@@ -186,11 +186,11 @@ pub(super) struct Cells {
 #[derive(Clone)]
 pub(super) struct EarlierNode {
     /// The number of the cell that binds it.
-    pub n: usize,
+    pub(crate) n: usize,
     /// The name it is bound to and where.
-    pub name: Symbol,
-    pub span: Span,
-    pub body: NodeBody,
+    pub(crate) name: Symbol,
+    pub(crate) span: Span,
+    pub(crate) body: NodeBody,
 }
 
 /// What an [`EarlierNode`] runs.
