@@ -126,15 +126,28 @@ pub(crate) struct LeafRounds {
     parts: Vec<Type>,
     index: HashMap<u64, Vec<usize>>,
     way: Vec<(usize, std::collections::HashSet<usize>)>,
-    /// The method's type in the outer round's impl or default, and each
-    /// set of its type variables a need site of it reads together
+    /// Each impl method (or default) the rounds reach, by its type: the
+    /// sets of its type variables its need sites read together and its
+    /// calls of itself that build a part of two others
     /// (`TypeChecker::sites_of`).
-    scheme_ty: Option<Type>,
-    sites: Vec<Vec<TyVar>>,
-    /// Each site's types as rounds gave them (by site, the numbers of
-    /// the types), with the least growth of the rounds at them.
-    tuples: HashMap<(usize, Vec<usize>), usize>,
+    entries: Vec<(Type, Sites)>,
+    /// Each site's types as rounds gave them (by method, site, and the
+    /// numbers of the types), with the least growth of the rounds there.
+    tuples: HashMap<(usize, usize, Vec<usize>), usize>,
     looked: HashMap<(Symbol, u64), Vec<(TraitKey, Type, Type, usize)>>,
+}
+
+/// What `TypeChecker::sites_of` finds of a method calling itself.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sites {
+    /// The sets of type variables need sites read together, closed under
+    /// the method's calls of itself that hand each type on to one part.
+    sites: Vec<Vec<TyVar>>,
+    /// The calls of itself that build a part of two or more others
+    /// (`Pair(b, c)`): looked into from every round, also one that gives
+    /// its sites nothing new, so no closed set needs to be wider than a
+    /// site the program wrote.
+    builds: Vec<(TraitKey, Symbol, Type, Type)>,
 }
 
 impl LeafRounds {
@@ -164,29 +177,12 @@ impl LeafRounds {
         })
     }
 
-    /// Whether a round whose method (of the type `scheme_ty`) has its
-    /// type variables at the types `mapping`, `growth` rounds grown,
-    /// gives some need site types it reads that no round gave it with as
-    /// little growth; kept. A round of another impl's method, whose
-    /// sites are not the outer round's, is new by its whole type.
-    fn new_tuples(
-        &mut self,
-        scheme_ty: &Type,
-        mapping: &HashMap<TyVar, Type>,
-        growth: usize,
-    ) -> bool {
-        let whole: Vec<Vec<TyVar>>;
-        let sites = match self.scheme_ty.as_ref() == Some(scheme_ty) {
-            true => std::mem::take(&mut self.sites),
-            false => {
-                whole = vec![free_vars_in(scheme_ty)];
-                whole.clone()
-            }
-        };
-        let base = match self.scheme_ty.as_ref() == Some(scheme_ty) {
-            true => 0,
-            false => usize::MAX / 2,
-        };
+    /// Whether a round of the method `entries[entry]`, its type variables
+    /// at the types `mapping`, `growth` rounds grown, gives some need
+    /// site the types it reads in a way no round gave it with as little
+    /// growth; kept.
+    fn new_tuples(&mut self, entry: usize, mapping: &HashMap<TyVar, Type>, growth: usize) -> bool {
+        let sites = std::mem::take(&mut self.entries[entry].1.sites);
         let mut new = false;
         for (k, site) in sites.iter().enumerate() {
             let ids: Vec<usize> = (site.iter())
@@ -195,15 +191,13 @@ impl LeafRounds {
                     self.id(&ty)
                 })
                 .collect();
-            let least = self.tuples.entry((base + k, ids)).or_insert(usize::MAX);
+            let least = self.tuples.entry((entry, k, ids)).or_insert(usize::MAX);
             if growth < *least {
                 *least = growth;
                 new = true;
             }
         }
-        if self.scheme_ty.as_ref() == Some(scheme_ty) {
-            self.sites = sites;
-        }
+        self.entries[entry].1.sites = sites;
         new
     }
 
@@ -679,21 +673,58 @@ impl TypeChecker {
                 .filter(|(t, m, r, _)| *t == tr && *m == method && same_shape(&[r], &[&receiver]))
                 .count()
                 == 1;
-            let scheme = self.reached_scheme(tr, &receiver, method, &method_ty);
+            let reached = self.reached_entry(outer, tr, &receiver, method, &method_ty);
             let rounds = (self.leaf_seen.iter_mut())
                 .find(|rounds| rounds.outer == outer)
                 .expect("made above");
             let ids = rounds.ids(&method_ty);
             let growth = rounds.growth_of(&ids);
-            let new = (scheme.as_ref())
-                .is_some_and(|(ty, mapping)| rounds.new_tuples(ty, mapping, growth));
-            if !first_round && (growth > 2 || !new) {
-                self.leaf_low = self.leaf_low.min(outer);
-                return Rc::new(Vec::new());
-            }
+            let new = (reached.as_ref())
+                .is_some_and(|(entry, mapping)| rounds.new_tuples(*entry, mapping, growth));
             let mut seen =
                 (rounds.way.last()).map_or_else(Default::default, |(_, seen)| seen.clone());
             seen.extend(ids);
+            if !first_round && growth > 2 {
+                self.leaf_low = self.leaf_low.min(outer);
+                return Rc::new(Vec::new());
+            }
+            if !first_round && !new {
+                // (What its sites read is gathered: its calls that build
+                // a part of others are looked into still.)
+                self.leaf_low = self.leaf_low.min(outer);
+                let Some((entry, mapping)) = reached else {
+                    return Rc::new(Vec::new());
+                };
+                let builds = rounds.entries[entry].1.builds.clone();
+                if builds.is_empty() {
+                    return Rc::new(Vec::new());
+                }
+                rounds.way.push((growth, seen));
+                self.leaf_busy
+                    .push((tr, method, receiver.clone(), method_ty.clone()));
+                let mut out = Vec::new();
+                for (via_tr, via_method, on, at) in builds {
+                    let via = ViaNeed {
+                        tr: via_tr,
+                        method: via_method,
+                        receiver: self.apply(&substitute_vars(&on, &mapping)),
+                        method_ty: self.apply(&substitute_vars(&at, &mapping)),
+                    };
+                    self.expand(via, &mut out);
+                }
+                self.leaf_busy.pop();
+                if let Some(rounds) = self
+                    .leaf_seen
+                    .iter_mut()
+                    .find(|rounds| rounds.outer == outer)
+                {
+                    rounds.way.pop();
+                }
+                return Rc::new(out);
+            }
+            let rounds = (self.leaf_seen.iter_mut())
+                .find(|rounds| rounds.outer == outer)
+                .expect("made above");
             rounds.way.push((growth, seen));
             round_of = Some(outer);
         } else if let Some(at) = self.looked_into(tr, method, &receiver, &method_ty) {
@@ -825,36 +856,44 @@ impl TypeChecker {
     /// with the need sites of its impl's method (or default) there.
     fn leaf_rounds(&mut self, outer: usize) -> LeafRounds {
         let (tr, method, receiver, method_ty) = self.leaf_busy[outer].clone();
-        let mut rounds = LeafRounds::new(outer, &method_ty);
-        let entry = (self.reached_method(tr, &receiver, method, &method_ty))
-            .filter(|entry| !entry.structural)
-            .cloned();
-        if let Some(entry) = entry {
-            let scheme = self.method_scheme(&entry);
-            let mut mapping: HashMap<TyVar, Type> = HashMap::new();
-            match_type(&scheme.ty, &method_ty, &scheme.vars, &mut mapping);
-            rounds.sites = self.sites_of(tr, method, &receiver, &scheme, &mapping);
-            rounds.scheme_ty = Some(scheme.ty.clone());
-            rounds.new_tuples(&scheme.ty, &mapping, 0);
+        self.leaf_seen.push(LeafRounds::new(outer, &method_ty));
+        if let Some((entry, mapping)) = self.reached_entry(outer, tr, &receiver, method, &method_ty)
+        {
+            let rounds = self.leaf_seen.last_mut().expect("pushed above");
+            rounds.new_tuples(entry, &mapping, 0);
         }
-        rounds
+        self.leaf_seen.pop().expect("pushed above")
     }
 
-    /// The type of the method of `tr` a call on `receiver` at `method_ty`
-    /// reaches, with its type variables at the types of the call.
-    fn reached_scheme(
-        &self,
+    /// The impl method (or default) a round of the method whose outer
+    /// round is `leaf_busy[outer]` reaches at `method_ty`, as its number
+    /// in the rounds' `entries` (its sites found the first time), with
+    /// its type variables at the types of the round.
+    fn reached_entry(
+        &mut self,
+        outer: usize,
         tr: TraitKey,
         receiver: &Type,
         method: Symbol,
         method_ty: &Type,
-    ) -> Option<(Type, HashMap<TyVar, Type>)> {
+    ) -> Option<(usize, HashMap<TyVar, Type>)> {
         let entry = (self.reached_method(tr, receiver, method, method_ty))
-            .filter(|entry| !entry.structural)?;
-        let scheme = self.method_scheme(entry);
+            .filter(|entry| !entry.structural)?
+            .clone();
+        let scheme = self.method_scheme(&entry);
         let mut mapping: HashMap<TyVar, Type> = HashMap::new();
         match_type(&scheme.ty, method_ty, &scheme.vars, &mut mapping);
-        Some((scheme.ty, mapping))
+        let k = self
+            .leaf_seen
+            .iter()
+            .position(|rounds| rounds.outer == outer)?;
+        if let Some(at) = (self.leaf_seen[k].entries.iter()).position(|(ty, _)| *ty == scheme.ty) {
+            return Some((at, mapping));
+        }
+        let sites = self.sites_of(tr, method, receiver, &scheme, &mapping);
+        let entries = &mut self.leaf_seen[k].entries;
+        entries.push((scheme.ty.clone(), sites));
+        Some((entries.len() - 1, mapping))
     }
 
     /// The need sites of the method `scheme` of `tr` on `receiver`, its
@@ -874,7 +913,7 @@ impl TypeChecker {
         receiver: &Type,
         scheme: &Scheme,
         mapping: &HashMap<TyVar, Type>,
-    ) -> Vec<Vec<TyVar>> {
+    ) -> Sites {
         fn vars_of(types: &[&Type]) -> Vec<TyVar> {
             let mut vars: Vec<TyVar> = types.iter().flat_map(|ty| free_vars_in(ty)).collect();
             vars.sort();
@@ -921,16 +960,32 @@ impl TypeChecker {
                 _ => {}
             }
         }
+        // (A trait with parameters may reach another impl's method at
+        // other trait arguments: such a call reads all it passes.)
+        let plain = (self.tables.traits.get(&tr)).is_some_and(|info| info.param_var_ids.is_empty());
+        let mut builds = Vec::new();
         for (via_tr, via_method, on, at) in &vias {
-            let own = *via_tr == tr
+            let own = plain
+                && *via_tr == tr
                 && *via_method == method
-                && same_shape(&[&self.apply(&substitute_vars(on, mapping))], &[receiver]);
-            if own {
-                let mut call: HashMap<TyVar, Type> = HashMap::new();
-                match_type(&scheme.ty, at, &scheme.vars, &mut call);
-                calls.push(call);
-            } else {
+                && same_shape(&[&self.apply(&substitute_vars(on, mapping))], &[receiver])
+                && (self.reached_method(
+                    tr,
+                    receiver,
+                    method,
+                    &self.apply(&substitute_vars(at, mapping)),
+                ))
+                .is_some_and(|entry| self.method_scheme(entry).ty == scheme.ty);
+            if !own {
                 sites.push(vars_of(&[on, at]));
+                continue;
+            }
+            let mut call: HashMap<TyVar, Type> = HashMap::new();
+            match_type(&scheme.ty, at, &scheme.vars, &mut call);
+            if call.values().any(|ty| free_vars_in(ty).len() > 1) {
+                builds.push((*via_tr, *via_method, on.clone(), at.clone()));
+            } else {
+                calls.push(call);
             }
         }
         sites.retain(|site| !site.is_empty());
@@ -950,11 +1005,14 @@ impl TypeChecker {
                 }
             }
             if sites.len() > 256 {
-                return vec![free_vars_in(&scheme.ty)];
+                return Sites {
+                    sites: vec![free_vars_in(&scheme.ty)],
+                    builds,
+                };
             }
             k += 1;
         }
-        sites
+        Sites { sites, builds }
     }
 
     /// The outer round of a method calling itself, still going, in whose
@@ -1404,6 +1462,10 @@ impl TypeChecker {
                         self.apply_via(&via, use_.in_body, None);
                     }
                 }
+                // (What a method asks grew: what `leaves` kept is old.)
+                if !self.grown_needs.is_empty() {
+                    self.leaf_memo.clear();
+                }
                 for key in std::mem::take(&mut self.grown_needs) {
                     for &u in by_given.get(&key).into_iter().flatten() {
                         if !queued[u] {
@@ -1419,6 +1481,9 @@ impl TypeChecker {
                 if self.names_a_variable(&use_.need) {
                     grown |= self.apply_via(&use_.need, use_.in_body, None);
                 }
+            }
+            if !self.grown_needs.is_empty() {
+                self.leaf_memo.clear();
             }
             for key in std::mem::take(&mut self.grown_needs) {
                 for &u in by_given.get(&key).into_iter().flatten() {
