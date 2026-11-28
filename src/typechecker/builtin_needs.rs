@@ -466,13 +466,21 @@ impl TypeChecker {
         // if the call is the method's own; else where a type argument
         // gives it.)
         let argument = param.and_then(|param| placing.arguments.get(param).copied().flatten());
-        let (origin, written) = argument.unwrap_or_else(|| {
-            (placing.places.iter())
-                .find(|(given, ..)| self.apply(given) == *ty)
-                .map_or((placing.origin, None), |(_, origin, written)| {
-                    (*origin, *written)
-                })
+        // (A type made of one the call gives, `List(Meta)` of a function
+        // that wraps the `Meta` it is given: where that one is given.)
+        let argument = argument.or_else(|| {
+            let exact = (placing.places.iter()).find(|(given, ..)| self.apply(given) == *ty);
+            let within = || {
+                (placing.places.iter())
+                    .filter(|(given, ..)| {
+                        let given = self.apply(given);
+                        !matches!(given, Type::Var(_)) && part_of(&given, ty)
+                    })
+                    .max_by_key(|(given, ..)| type_size(&self.apply(given)))
+            };
+            (exact.or_else(within)).map(|(_, origin, written)| (*origin, *written))
         });
+        let (origin, written) = argument.unwrap_or((placing.origin, None));
         let check = match check {
             BuiltinCheck::Decodes {
                 builtin, decoding, ..
@@ -1240,11 +1248,18 @@ impl TypeChecker {
         // (`unplaced` holds places in `given_waiting`.)
         self.unplaced.clear();
         for use_ in std::mem::take(&mut self.given_waiting) {
-            if use_.taken || matches!(self.apply(&use_.subject), Type::Rigid(_)) {
+            if use_.taken {
                 continue;
             }
+            // (A decoded type with impls for some instantiations only is
+            // judged at the type the use gives, an annotation variable of
+            // the caller too: `Box(c)` is no instantiation with an impl,
+            // as where the caller decodes it itself.)
             if self.tables.held_needs.contains_key(&use_.given) {
                 self.judge_held_decode(&use_);
+                continue;
+            }
+            if matches!(self.apply(&use_.subject), Type::Rigid(_)) {
                 continue;
             }
             let needs = self.builtin_needs_of(use_.given, use_.body);
@@ -1305,6 +1320,13 @@ impl TypeChecker {
         if !free_vars_in(&whole).is_empty() {
             return;
         }
+        // (An annotation variable of the caller gives it, `wrap(text: String,
+        // type c)` of `boxed(text, c)`: no instantiation the impls are for
+        // is `Box(c)`, as where the caller decodes it itself.)
+        if !super::inference::rigid_vars(&whole).is_empty() {
+            self.refuse_held_at_variable(use_, check, &whole);
+            return;
+        }
         let builtin = check.builtin();
         // (A note names a decoder of a module, `json.parse`; a type's
         // `decode` method, `Box(t).decode(v)`, is no link a note writes.)
@@ -1314,6 +1336,65 @@ impl TypeChecker {
         if self.decodes_whole_refused(check, &whole, &owners) {
             let passer = (note.then_some(use_.passer), &use_.through[..]);
             self.check_builtin_argument(check, &whole, passer, &owners, use_.origin);
+        }
+    }
+
+    /// Refuse, at the use `use_`, the decoded type `whole` of a held need
+    /// where it names an annotation variable of the caller: a type in it
+    /// with impls for some instantiations only (`Box(c)` beside an impl
+    /// for `Box(Int)`) is none of them.
+    fn refuse_held_at_variable(&mut self, use_: &GivenUse, check: BuiltinCheck, whole: &Type) {
+        let Some(part) = self.held_lacking(whole) else {
+            return;
+        };
+        let Type::Generic(head, _) = &part else {
+            return;
+        };
+        let decode = self.written_builtin("json.Decode");
+        let message = match self.only_decode_impl(*head) {
+            Some(only) => format!(
+                "type `{}` does not implement trait `{decode}`: the only impl is for `{}`",
+                self.show_type(&part),
+                self.show_type(&only)
+            ),
+            None => format!(
+                "type '{}' does not implement trait '{decode}'",
+                self.show_type(&part)
+            ),
+        };
+        let span = use_.origin.span;
+        if !self.lacking.insert(self.refused_argument(span, &part)) {
+            return;
+        }
+        let mut diagnostic = Diagnostic::error(Code::MissingTraitImpl, span, message);
+        let builtin = check.builtin();
+        if use_.passer != builtin && resolve(builtin).contains('.') {
+            let (passer, links) =
+                self.through_let(use_.origin.callee, use_.passer, use_.through.clone());
+            let builtin = intern(&self.written_builtin(&resolve(builtin)));
+            diagnostic =
+                diagnostic.with_note(super::builtin_checks::passes_note(passer, &links, builtin));
+        }
+        self.errors.push(diagnostic);
+    }
+
+    /// The type in `ty`, a decoded type, with `json.Decode` impls for
+    /// some instantiations only and none at its arguments, which name an
+    /// annotation variable (`held_instance_in` of a caller's variable).
+    fn held_lacking(&self, ty: &Type) -> Option<Type> {
+        let tr = TraitKey::builtin("Decode");
+        match ty {
+            Type::Generic(head, args) => {
+                if self.has_instances(tr, *head)
+                    && !super::inference::rigid_vars(ty).is_empty()
+                    && !self.has_decode_impl_at(*head, args)
+                {
+                    return Some(ty.clone());
+                }
+                args.iter().find_map(|arg| self.held_lacking(arg))
+            }
+            Type::Container(c) => c.parts().find_map(|part| self.held_lacking(part)),
+            _ => None,
         }
     }
 
@@ -1453,16 +1534,30 @@ const GROWTH_STEPS: u8 = 2;
 /// The size of the types of the call `need`: how many types it is
 /// made of.
 fn need_size(need: &ViaNeed) -> usize {
-    fn size(ty: &Type) -> usize {
-        1 + match ty {
-            Type::Generic(_, parts) | Type::Con(_, parts) => parts.iter().map(size).sum(),
-            Type::Fun(params, ret) => params.iter().map(size).sum::<usize>() + size(ret),
-            Type::Container(c) => c.parts().map(size).sum(),
-            Type::App(head, arg) => size(head) + size(arg),
-            _ => 0,
-        }
+    type_size(&need.receiver) + type_size(&need.method_ty)
+}
+
+/// How many types `ty` is made of, itself included.
+fn type_size(ty: &Type) -> usize {
+    1 + match ty {
+        Type::Generic(_, parts) | Type::Con(_, parts) => parts.iter().map(type_size).sum(),
+        Type::Fun(params, ret) => params.iter().map(type_size).sum::<usize>() + type_size(ret),
+        Type::Container(c) => c.parts().map(type_size).sum(),
+        Type::App(head, arg) => type_size(head) + type_size(arg),
+        _ => 0,
     }
-    size(&need.receiver) + size(&need.method_ty)
+}
+
+/// Whether `part` is `ty` or a type `ty` is made of.
+fn part_of(part: &Type, ty: &Type) -> bool {
+    part == ty
+        || match ty {
+            Type::Generic(_, parts) | Type::Con(_, parts) => parts.iter().any(|t| part_of(part, t)),
+            Type::Fun(params, ret) => params.iter().any(|t| part_of(part, t)) || part_of(part, ret),
+            Type::Container(c) => c.parts().any(|t| part_of(part, t)),
+            Type::App(head, arg) => part_of(part, head) || part_of(part, arg),
+            _ => false,
+        }
 }
 
 /// Whether `a` and `b` have one shape: equal, with their type variables

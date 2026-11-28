@@ -1,0 +1,6 @@
+error[type]: type `Box(c)` does not implement trait `json.Decode`: the only impl is for `Box(Int)`
+ --> a_held_instance_handed_on_by_a_type_parameter_is_refused.silt:19:72
+    |
+ 19 | fn wrap(text: String, type c) -> String where c: Display { boxed(text, c) }
+    |                                                                        ^ type `Box(c)` does not implement trait `json.Decode`: the only impl is for `Box(Int)`
+  = note: `boxed` passes it to `json.parse`

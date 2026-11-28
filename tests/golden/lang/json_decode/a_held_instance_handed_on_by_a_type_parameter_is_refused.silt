@@ -1,0 +1,23 @@
+-- cmd: check
+-- exit: 1
+-- A function whose parameter holds a type decodes `Box(t)`, and `Box`
+-- has an impl for `Box(Int)` only: a function that hands it its own
+-- `type c` gives it `Box(c)`, which no impl is for, and is refused there,
+-- as a decode of `Box(c)` in its own body is.
+import json
+type X { X }
+type Box(a) { v: a }
+trait json.Decode for Box(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) { Ok(Box { v: 1 }) }
+}
+fn boxed(text, t) {
+  match json.parse(text, Box(t)) {
+    Ok(b) -> "ok {b.v}"
+    Err(e) -> "err {e}"
+  }
+}
+fn wrap(text: String, type c) -> String where c: Display { boxed(text, c) }
+fn main() {
+  println(wrap("""{"v": true}""", Bool))
+  println(wrap("""{"v": 5}""", Int))
+}
