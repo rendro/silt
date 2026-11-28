@@ -167,10 +167,36 @@ pub(super) struct Cells {
     /// The same of each method of an impl and default method of a trait
     /// of the committed cells, by its name (`Int.n`, `N.n`).
     method_uses: Vec<(String, HashSet<u16>)>,
-    /// Each top-level function the session binds now, as its cell's
-    /// check left it, with the cell's number: the recursion check of a
-    /// later cell reads it (`Cells::earlier_functions`).
-    functions: HashMap<Symbol, (usize, Arc<ast::FnDecl>)>,
+    /// What a call of a global slot of the committed cells runs, by
+    /// the slot, as its cell's check left it: the recursion check of a
+    /// later cell reads it (`Cells::earlier_nodes`). Each top-level
+    /// function of the committed cells (one defined again with its type
+    /// takes the old one's slot), and each top-level `let` of a
+    /// closure or of a name of one (`let h = f`, the function `f` was
+    /// then). A `let` that binds a name again has a slot of its own, so
+    /// the old closure stays: the code of the cells before still calls
+    /// it.
+    nodes: HashMap<u16, EarlierNode>,
+}
+
+/// A function or closure of a committed cell that a call of its global
+/// slot runs.
+#[derive(Clone)]
+pub(super) struct EarlierNode {
+    /// The number of the cell that binds it.
+    pub n: usize,
+    /// The name it is bound to and where.
+    pub name: Symbol,
+    pub span: Span,
+    pub body: NodeBody,
+}
+
+/// What an [`EarlierNode`] runs.
+#[derive(Clone)]
+pub(super) enum NodeBody {
+    Fn(Arc<ast::FnDecl>),
+    /// The closure (an `ExprKind::Lambda`).
+    Closure(Arc<ast::Expr>),
 }
 
 impl Cells {
@@ -395,29 +421,93 @@ impl Cells {
         slots
     }
 
+    /// Keep what the global slots of the committed cell `id` (number
+    /// `n`, its declarations `own`) run: its functions (but the
+    /// `wrapper`) and its `let`s of a closure or of a name of one.
+    fn note_nodes(
+        &mut self,
+        id: ModuleId,
+        n: usize,
+        own: &[Decl],
+        wrapper: Symbol,
+        defs: &DefTable,
+    ) {
+        for decl in own {
+            if let Decl::Fn(f) = decl
+                && f.name != wrapper
+                && !f.is_recovery_stub
+                && !f.is_signature_only
+            {
+                // (One defined again with the old one's type takes its
+                // slot; one of another type has a slot of its own.)
+                if let Some((_, slot)) = self.function(f.name) {
+                    let node = EarlierNode {
+                        n,
+                        name: f.name,
+                        span: f.name_span,
+                        body: NodeBody::Fn(Arc::new(f.clone())),
+                    };
+                    self.nodes.insert(slot, node);
+                }
+            }
+        }
+        for decl in own {
+            let Decl::Let { pattern, value, .. } = decl else {
+                continue;
+            };
+            let ast::PatternKind::Ident(name) = pattern.kind else {
+                continue;
+            };
+            let Some(slot) = (defs.named(id, name).iter())
+                .find(|def| {
+                    let def = defs.get(**def);
+                    matches!(def.kind, DefKind::Let) && def.span == pattern.span
+                })
+                .and_then(|def| self.globals.def(*def))
+            else {
+                continue;
+            };
+            let mut target = value;
+            while let ast::ExprKind::Ascription(inner, _) = &target.kind {
+                target = inner;
+            }
+            let body = match (&value.kind, &target.kind, target.res) {
+                (ast::ExprKind::Lambda { .. }, ..) => NodeBody::Closure(Arc::new(value.clone())),
+                // A name of a function or closure is what it is now.
+                (_, ast::ExprKind::Ident(_), Some(Res::Def(def))) => {
+                    match (self.globals.def(def)).and_then(|slot| self.nodes.get(&slot)) {
+                        Some(node) => node.body.clone(),
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            };
+            let node = EarlierNode {
+                n,
+                name,
+                span: pattern.span,
+                body,
+            };
+            self.nodes.insert(slot, node);
+        }
+    }
+
     /// The function the committed cells bind to `name`, with its slot.
     pub(super) fn function(&self, name: Symbol) -> Option<(DefId, u16)> {
         let def = self.scope.get(&name)?.def?;
         Some((def, self.globals.def(def)?))
     }
 
-    /// The top-level functions the committed cells bind, but those of the
-    /// names `replaced`, each with its global slot, in the order the
-    /// cells wrote them.
-    pub(super) fn earlier_functions(
-        &self,
-        replaced: &HashSet<Symbol>,
-    ) -> Vec<(Arc<ast::FnDecl>, u16)> {
-        let mut functions: Vec<(usize, u32, Arc<ast::FnDecl>, u16)> = (self.functions.iter())
-            .filter(|(name, _)| !replaced.contains(*name))
-            .filter_map(|(name, (n, f))| {
-                Some((*n, f.name_span.start, f.clone(), self.function(*name)?.1))
-            })
+    /// What the global slots of the committed cells run, but the slots
+    /// `taken` (a cell's function takes the old one's), each with its
+    /// slot, in the order the cells wrote them.
+    pub(super) fn earlier_nodes(&self, taken: &HashSet<u16>) -> Vec<(EarlierNode, u16)> {
+        let mut nodes: Vec<(EarlierNode, u16)> = (self.nodes.iter())
+            .filter(|(slot, _)| !taken.contains(*slot))
+            .map(|(slot, node)| (node.clone(), *slot))
             .collect();
-        functions.sort_by_key(|(n, start, ..)| (*n, *start));
-        (functions.into_iter())
-            .map(|(_, _, f, slot)| (f, slot))
-            .collect()
+        nodes.sort_by_key(|(node, _)| (node.n, node.span.start));
+        nodes
     }
 
     /// What names the definition of the global slot `slot` of what the
@@ -538,18 +628,7 @@ impl Cells {
         let wrapper = intern(&info.wrapper());
         let n = info.n;
         self.note_uses(own, &names, wrapper);
-        for name in &names {
-            self.functions.remove(name);
-        }
-        for decl in own {
-            if let Decl::Fn(f) = decl
-                && f.name != wrapper
-                && !f.is_recovery_stub
-                && !f.is_signature_only
-            {
-                self.functions.insert(f.name, (n, Arc::new(f.clone())));
-            }
-        }
+        self.note_nodes(id, n, own, wrapper, defs);
         self.installed.extend(
             modules
                 .iter()

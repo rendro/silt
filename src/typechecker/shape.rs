@@ -124,13 +124,28 @@ pub(crate) fn check(program: &Program, text: &str, defs: &DefTable) -> Shape {
 /// every caller, so a group can join functions of several entries.
 #[cfg(feature = "repl")]
 pub(crate) struct Earlier<'a> {
-    /// The functions the session binds that the entry does not bind
-    /// again, each with the text of its entry and its global slot.
-    pub(crate) functions: Vec<(&'a FnDecl, &'a str, u16)>,
+    /// What the global slots of the earlier entries run (their
+    /// functions, and closures their top-level `let`s bind), but the
+    /// slots the entry's functions take, each with its slot.
+    pub(crate) nodes: Vec<(EarlierNode<'a>, u16)>,
+    /// The texts of the earlier entries, by file.
+    pub(crate) texts: HashMap<FileId, &'a str>,
     /// The global slot of a definition of an earlier entry.
     pub(crate) slot_of: &'a dyn Fn(crate::defs::DefId) -> Option<u16>,
     /// The slots the entry's functions take, by name.
     pub(crate) takes: HashMap<Symbol, u16>,
+}
+
+/// A function or closure of an earlier REPL entry, as a node of a later
+/// entry's check.
+#[cfg(feature = "repl")]
+pub(crate) struct EarlierNode<'a> {
+    /// The name it is bound to and where.
+    pub(crate) name: Symbol,
+    pub(crate) name_span: Span,
+    pub(crate) deep: Option<Span>,
+    pub(crate) params: &'a [Param],
+    pub(crate) body: &'a Expr,
 }
 
 /// Check the REPL entry `program` as `check` does, with the functions
@@ -146,17 +161,17 @@ pub(crate) fn check_entry<'a>(
 ) -> Shape {
     let mut walk = Walk::new(program, Some(text), Some(defs));
     walk.slot_of = Some(earlier.slot_of);
-    for &(f, text, slot) in &earlier.functions {
-        walk.earlier_texts.insert(f.name_span.file, text);
-        walk.slot_node.insert(slot, walk.nodes.len());
+    walk.earlier_texts = earlier.texts.clone();
+    for (f, slot) in &earlier.nodes {
+        walk.slot_node.insert(*slot, walk.nodes.len());
         walk.nodes.push(Node {
             name: f.name,
             name_span: f.name_span,
             deep: f.deep,
             top: true,
             value: false,
-            params: &f.params,
-            body: &f.body,
+            params: f.params,
+            body: f.body,
             earlier: true,
         });
     }
@@ -1405,7 +1420,9 @@ impl<'a, 'd> Walk<'a, 'd> {
                 SiteKind::Closure { .. } => 1,
                 SiteKind::Call { .. } => 2,
             };
-            (rank, self.sites[s].span.start)
+            // (In a REPL entry's check, the earlier entries' files come
+            // first.)
+            (rank, self.sites[s].span.file, self.sites[s].span.start)
         };
         let mut firsts: Vec<usize> = (members.iter())
             .filter_map(|&m| {

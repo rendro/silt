@@ -922,7 +922,15 @@ impl Session {
             };
             if !shape.diagnostics.is_empty() {
                 check.diagnostics.extend(shape.diagnostics);
-                check.diagnostics.sort_by_key(|d| d.span.start);
+                // (An error of a REPL entry's recursion check can point
+                // into an earlier entry: those come first, as their text
+                // does.)
+                match kind {
+                    ModuleKind::Cell => check
+                        .diagnostics
+                        .sort_by_key(|d| (d.span.file, d.span.start)),
+                    _ => check.diagnostics.sort_by_key(|d| d.span.start),
+                }
             }
         }
         // A function is said to be never used only in a module that
@@ -1322,8 +1330,9 @@ impl Session {
     }
 
     /// The recursion check of the REPL cell `id` (`ast`, of the text
-    /// `text`): with the functions of the earlier cells, as a function it
-    /// defines again with the same type takes the old one's place for
+    /// `text`): with what the global slots of the earlier cells run
+    /// (their functions and the closures of their `let`s), as a function
+    /// it defines again with the same type takes the old one's place for
     /// every caller.
     #[cfg(feature = "repl")]
     fn entry_shape(
@@ -1332,24 +1341,50 @@ impl Session {
         ast: &ast::Program,
         text: &str,
     ) -> typechecker::shape::Shape {
-        let Some(cell) = self.cells.info.get(&id) else {
+        if !self.cells.info.contains_key(&id) {
             return typechecker::shape::check(ast, text, &self.defs);
-        };
-        let earlier = self.cells.earlier_functions(&cell.names());
-        let functions = (earlier.iter())
-            .filter_map(|(f, slot)| {
-                let file = self.sources.get(f.name_span.file)?;
-                Some((&**f, &*file.text, *slot))
-            })
-            .collect();
+        }
         // (One defined again with another type is a new function, or an
         // error of its own.)
-        let takes = (self.redefinitions(id).unwrap_or_default().into_iter())
+        let takes: HashMap<Symbol, u16> = (self.redefinitions(id).unwrap_or_default().into_iter())
             .map(|(def, slot)| (self.defs.get(def).name, slot))
             .collect();
+        let taken = takes.values().copied().collect();
+        let earlier = self.cells.earlier_nodes(&taken);
+        let mut texts = HashMap::new();
+        let mut nodes = Vec::new();
+        for (node, slot) in &earlier {
+            let (deep, params, body) = match &node.body {
+                cells::NodeBody::Fn(f) => (f.deep, &f.params[..], &f.body),
+                cells::NodeBody::Closure(e) => match &e.kind {
+                    ast::ExprKind::Lambda { params, body } => (None, &params[..], &**body),
+                    _ => continue,
+                },
+            };
+            // (An alias's function is written in another cell.)
+            let files = [node.span.file, body.span.file];
+            if !(files.iter()).all(|file| match self.sources.get(*file) {
+                Some(source) => {
+                    texts.insert(*file, &*source.text);
+                    true
+                }
+                None => false,
+            }) {
+                continue;
+            }
+            let node = typechecker::shape::EarlierNode {
+                name: node.name,
+                name_span: node.span,
+                deep,
+                params,
+                body,
+            };
+            nodes.push((node, *slot));
+        }
         let slot_of = |def: crate::defs::DefId| self.cells.globals.def(def);
         let earlier = typechecker::shape::Earlier {
-            functions,
+            nodes,
+            texts,
             slot_of: &slot_of,
             takes,
         };
