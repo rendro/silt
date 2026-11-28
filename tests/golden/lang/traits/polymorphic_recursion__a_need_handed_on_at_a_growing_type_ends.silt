@@ -1,0 +1,21 @@
+-- cmd: check
+-- exit: 1
+-- A function that calls a trait method on one parameter at the type of
+-- another, and calls itself with that other at a growing type, hands what
+-- it asks of the first on at a deeper type each round: the check ends,
+-- with the where clause's refusal of the deeper bound the call needs.
+type X { X }
+trait Pick(t) {
+  fn pick(self, y: t) -> Int
+}
+trait Pick(Int) for X { fn pick(self, y: Int) -> Int { 0 } }
+fn rot(n: Int, x: a, y: b) -> Int where a: Pick(b) + Pick(List(b)) {
+  match n {
+    0 -> Pick.pick(x, y)
+    _ -> rot(n - 1, x, [y])
+  }
+}
+
+fn main() {
+  println(rot(1, X, 1))
+}

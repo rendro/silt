@@ -267,6 +267,22 @@ impl TypeChecker {
         .collect()
     }
 
+    /// The path (`add_via_need`) of the need at `index` of the variable
+    /// `var` of `body`, handed on by the use `use_id`.
+    fn handed_path(
+        &self,
+        var: TyVar,
+        body: Option<Symbol>,
+        index: usize,
+        use_id: usize,
+    ) -> Rc<[usize]> {
+        let paths = self.via_paths.get(&(self.rigid_rep_var(var), body));
+        let held = paths.and_then(|paths| paths.get(index));
+        (held.into_iter().flat_map(|path| path.iter().copied()))
+            .chain([use_id])
+            .collect()
+    }
+
     /// `via_needs_of`, kept while the needs do not grow (`via_cache`).
     fn vias_of(&mut self, var: TyVar, body: Option<Symbol>) -> Rc<Vec<ViaNeed>> {
         let key = (self.rigid_rep_var(var), body);
@@ -293,7 +309,7 @@ impl TypeChecker {
     ) -> bool {
         match self.apply(&need.receiver) {
             Type::Var(_) | Type::Error | Type::Never => false,
-            Type::Rigid(r) => self.add_via_need(r, need, in_body),
+            Type::Rigid(r) => self.add_via_need(r, need, in_body, Rc::from([])),
             _ => {
                 self.via_waiting.push(ViaUse {
                     need,
@@ -310,12 +326,35 @@ impl TypeChecker {
 
     /// The body `in_body` calls a trait method on a value of the type of
     /// its annotation variable `r`. Whether that is news.
-    fn add_via_need(&mut self, r: RigidId, need: ViaNeed, in_body: Option<Symbol>) -> bool {
+    ///
+    /// `path` is the uses that handed the need on, one after another
+    /// (`GivenUse::use_id`; none for a call the body makes itself). A
+    /// function that calls itself at a growing type (`rot(n - 1, x, [y])`
+    /// of a `rot` that calls `Pick.pick(x, y)`) hands its need on one
+    /// level deeper each time round, without end: a need is gathered
+    /// while no use is on its path more than `ROUNDS_PER_USE` times, two
+    /// levels past the types the body's own calls give. That ends: the
+    /// uses are finitely many, so the paths are.
+    fn add_via_need(
+        &mut self,
+        r: RigidId,
+        need: ViaNeed,
+        in_body: Option<Symbol>,
+        path: Rc<[usize]>,
+    ) -> bool {
         let key = (self.rigid_rep_var(r.var), in_body);
         let needs = self.via_needs.entry(key).or_default();
         if needs.contains(&need) {
             return false;
         }
+        if let Some(&last) = path.last()
+            && path.iter().filter(|&&u| u == last).count() > ROUNDS_PER_USE
+        {
+            return false;
+        }
+        let paths = self.via_paths.entry(key).or_default();
+        paths.resize(needs.len(), Rc::from([]));
+        paths.push(path);
         needs.push(need);
         self.via_cache.clear();
         self.grown_needs.push(key);
@@ -360,10 +399,11 @@ impl TypeChecker {
         need: &ViaNeed,
         in_body: Option<Symbol>,
         placing: Option<&Placing>,
+        path: &Rc<[usize]>,
     ) -> bool {
         match self.apply(&need.receiver) {
             Type::Var(_) | Type::Error | Type::Never => false,
-            Type::Rigid(r) => self.add_via_need(r, need.clone(), in_body),
+            Type::Rigid(r) => self.add_via_need(r, need.clone(), in_body, path.clone()),
             receiver => {
                 let leaves = self.leaves(need.tr, need.method, &receiver, &need.method_ty);
                 // (The method of the type's impl a note names, `H.again`.)
@@ -391,7 +431,7 @@ impl TypeChecker {
                         },
                         Leaf::Via(via) => {
                             if let Type::Rigid(r) = self.apply(&via.receiver) {
-                                grown |= self.add_via_need(r, via.clone(), in_body);
+                                grown |= self.add_via_need(r, via.clone(), in_body, path.clone());
                             }
                         }
                     }
@@ -1023,10 +1063,11 @@ impl TypeChecker {
                 // (A call on types that name no annotation variable owes
                 // none of a body's: its checks are made below.)
                 let vias = self.vias_of(use_.given, use_.body);
-                for via in vias.iter() {
+                for (index, via) in vias.iter().enumerate() {
                     let via = self.at_use(via, &given_by_use[&use_.use_id]);
                     if self.names_a_variable(&via) {
-                        self.apply_via(&via, use_.in_body, None);
+                        let path = self.handed_path(use_.given, use_.body, index, use_.use_id);
+                        self.apply_via(&via, use_.in_body, None, &path);
                     }
                 }
                 for key in std::mem::take(&mut self.grown_needs) {
@@ -1042,7 +1083,7 @@ impl TypeChecker {
             for k in 0..self.via_waiting.len() {
                 let use_ = self.via_waiting[k].clone();
                 if self.names_a_variable(&use_.need) {
-                    grown |= self.apply_via(&use_.need, use_.in_body, None);
+                    grown |= self.apply_via(&use_.need, use_.in_body, None, &Rc::from([]));
                 }
             }
             for key in std::mem::take(&mut self.grown_needs) {
@@ -1068,7 +1109,7 @@ impl TypeChecker {
                 arguments: Vec::new(),
             };
             for via in vias {
-                self.apply_via(&via, use_.in_body, Some(&placing));
+                self.apply_via(&via, use_.in_body, Some(&placing), &Rc::from([]));
             }
         }
         // (The traits an impl's method of which asks something of what it
@@ -1135,7 +1176,7 @@ impl TypeChecker {
                 places,
                 arguments: use_.arguments,
             };
-            self.apply_via(&use_.need, use_.in_body, Some(&placing));
+            self.apply_via(&use_.need, use_.in_body, Some(&placing), &Rc::from([]));
         }
         // What another module, or a later REPL entry, reads of this
         // module's impls and traits: the needs, decided.
@@ -1392,6 +1433,10 @@ fn shape_hash(types: &[&Type]) -> u64 {
     }
     h.finish()
 }
+
+/// How often one use may be on the path of a need it hands on
+/// (`TypeChecker::add_via_need`).
+const ROUNDS_PER_USE: usize = 2;
 
 /// Whether `a` and `b` have one shape: equal, with their type variables
 /// renamed one to one.
