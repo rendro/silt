@@ -1,0 +1,22 @@
+-- cmd: check
+-- A function that calls itself in four places, each with the parameter a
+-- trait method sees wrapped in another type, hands that method's call on
+-- along every order of the four: the check ends at once, and accepts it.
+type X { X }
+type W1(a) { w: a }
+type W2(a) { w: a }
+type W3(a) { w: a }
+type W4(a) { w: a }
+trait Sh { fn sh(self, y: t) -> Int }
+trait Sh for X { fn sh(self, y: t) -> Int { 0 } }
+fn rot(n: Int, x: a, y: b) -> Int where a: Sh {
+  match n {
+    0 -> Sh.sh(x, y)
+    1 -> rot(n - 1, x, [y])
+    2 -> rot(n - 1, x, Some(y))
+    3 -> rot(n - 1, x, W1 { w: y })
+    4 -> rot(n - 1, x, W2 { w: y })
+    _ -> 1
+  }
+}
+fn main() { println(rot(1, X, 1)) }
