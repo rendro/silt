@@ -1523,6 +1523,18 @@ impl<'a, 'd> Walk<'a, 'd> {
         let site = &self.sites[s];
         let (from, to) = (&self.nodes[site.from], &self.nodes[site.to]);
         let (from_name, to_name) = (from.name, to.name);
+        // (An alias of an old version of a function of a REPL entry can
+        // join a group with the new one: the old one is "the earlier".)
+        let named = |m: usize| {
+            let name = self.nodes[m].name;
+            match self.nodes[m].earlier
+                && (members.iter()).any(|&o| o != m && self.nodes[o].name == name)
+            {
+                true => format!("the earlier `{name}`"),
+                false => format!("`{name}`"),
+            }
+        };
+        let (from_shown, to_shown) = (named(site.from), named(site.to));
         let d_from = best[at(site.from)];
         let d_to = best[at(site.to)];
         let arg = d_to.and_then(|i| site.args.get(i)).map(|s| self.shown(*s));
@@ -1547,24 +1559,24 @@ impl<'a, 'd> Walk<'a, 'd> {
             SiteKind::Value { .. } => {
                 let message = match site.passed_to {
                     Some(callee) => format!(
-                        "`{to_name}` is passed to `{}` as a value, so the compiler cannot see \
+                        "{to_shown} is passed to `{}` as a value, so the compiler cannot see \
                          how it is called",
                         self.shown(callee)
                     ),
                     None => format!(
-                        "`{to_name}` is used here as a value, so the compiler cannot see how \
+                        "{to_shown} is used here as a value, so the compiler cannot see how \
                          it is called"
                     ),
                 };
                 Diagnostic::error(Code::RecursionShape, site.span, message)
-                    .with_help(format!("call `{to_name}` where it is named"))
+                    .with_help(format!("call {to_shown} where it is named"))
                     .with_help(deep_help)
             }
             SiteKind::Closure { .. } => Diagnostic::error(
                 Code::RecursionShape,
                 site.span,
                 format!(
-                    "this call of `{to_name}` is inside a closure: it takes a frame for the \
+                    "this call of {to_shown} is inside a closure: it takes a frame for the \
                      closure and one for the call"
                 ),
             )
@@ -1582,8 +1594,8 @@ impl<'a, 'd> Walk<'a, 'd> {
                     Code::RecursionShape,
                     site.span,
                     format!(
-                        "this call of `{to_name}` passes `{arg}`, which is no part of a \
-                         parameter of `{from_name}`"
+                        "this call of {to_shown} passes `{arg}`, which is no part of a \
+                         parameter of {from_shown}"
                     ),
                 )
                 .with_note(
@@ -1602,7 +1614,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                 // only one (said when it descends on none).
                 let made_from = (d_to.and_then(|i| site.made_from.get(i).copied().flatten()))
                     .or_else(|| (from.params.len() == 1).then_some(0));
-                let not_last = format!("not the last thing `{from_name}` does");
+                let not_last = format!("not the last thing {from_shown} does");
                 // (The parameter itself only when it is the one descended on;
                 // anything else is said against that one.)
                 let label = match (&arg, measure, d_from) {
@@ -1644,16 +1656,16 @@ impl<'a, 'd> Walk<'a, 'd> {
                     // (A `let` of a value is a closure whose parameters
                     // the check does not see.)
                     (None, _, _) if to.value => format!(
-                        "{not_last}, and `{to_name}` is the value of a `let`, whose parameters the check does not see"
+                        "{not_last}, and {to_shown} is the value of a `let`, whose parameters the check does not see"
                     ),
                     (None, _, _) => {
-                        format!("{not_last}, and `{to_name}` takes no argument that gets smaller")
+                        format!("{not_last}, and {to_shown} takes no argument that gets smaller")
                     }
                 };
                 let d = Diagnostic::error(
                     Code::RecursionShape,
                     site.span,
-                    format!("this call of `{to_name}` takes a frame for every round"),
+                    format!("this call of {to_shown} takes a frame for every round"),
                 )
                 .with_note(label);
                 let counted = d_to
@@ -1688,14 +1700,11 @@ impl<'a, 'd> Walk<'a, 'd> {
         let written = self.shown(site.named_at);
         if !written.is_empty() && written != to_name.to_string() {
             d = d.with_note(format!(
-                "`{written}` is `{to_name}`: an alias is the function it names"
+                "`{written}` is {to_shown}: an alias is the function it names"
             ));
         }
         if names_group && members.len() > 1 {
-            let names: Vec<String> = members
-                .iter()
-                .map(|&m| format!("`{}`", self.nodes[m].name))
-                .collect();
+            let names: Vec<String> = members.iter().map(|&m| named(m)).collect();
             let names = match names.split_last() {
                 Some((last, front)) if !front.is_empty() => {
                     format!("{} and {last}", front.join(", "))
@@ -1712,12 +1721,12 @@ impl<'a, 'd> Walk<'a, 'd> {
                     .iter()
                     .find(|s| s.from == m && members.contains(&s.to))
                 {
-                    let (a, b) = (self.nodes[m].name, self.nodes[other.to].name);
+                    let (a, b) = (named(m), named(other.to));
                     let does = match other.kind {
                         SiteKind::Value { .. } => "passes",
                         _ => "calls",
                     };
-                    d = d.with_label(other.span, format!("`{a}` {does} `{b}` here"));
+                    d = d.with_label(other.span, format!("{a} {does} {b} here"));
                 }
             }
         }
