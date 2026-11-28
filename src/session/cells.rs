@@ -200,8 +200,10 @@ pub(super) enum NodeBody {
     /// The closure (an `ExprKind::Lambda`).
     Closure(Arc<ast::Expr>),
     /// The value of a `let` with a closure in it: only its closures run
-    /// again.
-    Value(Arc<ast::Expr>),
+    /// again. With whether its initialiser ran code (it is no plain
+    /// value: `id({ ... })`, not `R { run: { ... } }`), as a file's
+    /// initialisation order reads it.
+    Value(Arc<ast::Expr>, bool),
 }
 
 impl Cells {
@@ -493,7 +495,7 @@ impl Cells {
                     }
                 }
                 _ if value.any_expr(&mut |e| matches!(e.kind, ast::ExprKind::Lambda { .. })) => {
-                    NodeBody::Value(Arc::new(value.clone()))
+                    NodeBody::Value(Arc::new(value.clone()), !plain_value(value, defs))
                 }
                 _ => continue,
             };
@@ -833,4 +835,43 @@ pub(super) fn redefined_with_another_type(
         "a function defined again replaces the old one for every caller, so it keeps its type",
     )
     .with_help(help)
+}
+
+/// Whether initialising a `let` with `e` runs no code: the type
+/// checker's syntactic values (`TypeChecker::is_syntactic_value`, which
+/// the file's initialisation order reads), told from the definitions
+/// alone: a literal, a name, a closure, a name through its module, enum,
+/// trait or type, and a tuple, list, record, map, set or variant of them.
+fn plain_value(e: &ast::Expr, defs: &DefTable) -> bool {
+    use ast::ExprKind;
+    let all = |es: &[ast::Expr]| es.iter().all(|e| plain_value(e, defs));
+    match &e.kind {
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::StringLit(..)
+        | ExprKind::Unit
+        | ExprKind::Ident(_)
+        | ExprKind::Lambda { .. } => true,
+        ExprKind::FieldAccess(obj, ..) => {
+            matches!(e.res, Some(Res::Def(_)))
+                || matches!(obj.res, Some(Res::Def(def))
+                    if matches!(defs.get(def).kind, DefKind::Trait(_) | DefKind::Type(_)))
+        }
+        ExprKind::Tuple(elems) | ExprKind::SetLit(elems) => all(elems),
+        ExprKind::List(elems) => elems.iter().all(|e| match e {
+            ast::ListElem::Single(e) => plain_value(e, defs),
+            ast::ListElem::Spread(_) => false,
+        }),
+        ExprKind::RecordCreate { fields, .. } => fields.iter().all(|(_, e)| plain_value(e, defs)),
+        ExprKind::Map(entries) => entries
+            .iter()
+            .all(|(k, v)| plain_value(k, defs) && plain_value(v, defs)),
+        ExprKind::Call(callee, args) => {
+            matches!(callee.res, Some(Res::Def(def))
+                if matches!(defs.get(def).kind, DefKind::Variant { .. }))
+                && all(args)
+        }
+        _ => false,
+    }
 }

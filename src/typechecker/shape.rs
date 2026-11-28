@@ -150,6 +150,9 @@ pub(crate) struct EarlierNode<'a> {
     /// The value of a `let` (`params` empty): its own calls ran when
     /// its entry ran, so only the calls in its closures count.
     pub(crate) value: bool,
+    /// Of a `value`: its initialiser ran code (it is no plain value), so
+    /// what it holds is a closure that the code it is handed to can call.
+    pub(crate) ran: bool,
 }
 
 /// Check the REPL entry `program` as `check` does, with the functions
@@ -179,6 +182,7 @@ pub(crate) fn check_entry<'a>(
             params: f.params,
             body: f.body,
             earlier: true,
+            ran: f.ran,
         });
     }
     for (name, slot) in &earlier.takes {
@@ -249,6 +253,9 @@ struct Node<'a> {
     body: &'a Expr,
     /// A function of an earlier REPL entry (or a closure in one).
     earlier: bool,
+    /// A `let` of an earlier REPL entry whose initialiser ran code: a
+    /// value made by a call, which can be a closure.
+    ran: bool,
 }
 
 /// What a local name is bound to, as far as the check cares.
@@ -425,6 +432,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                         params: &f.params,
                         body: &f.body,
                         earlier: false,
+                        ran: false,
                     });
                 }
                 // A top-level `let` is a node whatever its value: `let g = f`
@@ -452,6 +460,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                             params,
                             body,
                             earlier: false,
+                            ran: false,
                         });
                     }
                 }
@@ -920,6 +929,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                                 params,
                                 body,
                                 earlier,
+                                ran: false,
                             });
                             self.scopes.push((*name, Origin::Node(n)));
                             self.function(n);
@@ -1090,13 +1100,11 @@ impl<'a, 'd> Walk<'a, 'd> {
         // A top-level `let` of a value (`let routes = [home, help]`) is
         // reached through a call of its name (`let g = f`, `g(n)`): to
         // read it (a table its handlers read) calls nothing.
-        // (One of an earlier REPL entry ran when its entry ran: what it
-        // holds now is a closure, which the call it is handed to can
-        // call. Read in other ways, `r.run`, it is still a table.)
-        if matches!(kind, SiteKind::Value { .. })
-            && self.nodes[to].value
-            && !(self.nodes[to].earlier && passed_to.is_some())
-        {
+        // (One of an earlier REPL entry made by a call, `id({ ... })`,
+        // can hold a closure, which the code it is handed to can call; in
+        // a file the initialisation order refuses it. A plain one,
+        // `R { run: { ... } }`, is a table, as in a file.)
+        if matches!(kind, SiteKind::Value { .. }) && self.nodes[to].value && !self.nodes[to].ran {
             return;
         }
         // (The `let` of a value of an earlier REPL entry made its own
