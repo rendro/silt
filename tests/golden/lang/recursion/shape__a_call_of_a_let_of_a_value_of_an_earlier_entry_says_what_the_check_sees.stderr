@@ -1,0 +1,20 @@
+error[type]: this call of `f` is inside a closure: it takes a frame for the closure and one for the call
+ --> <repl:3>:1:25
+   |
+ 1 | let g = pick({ n -> 1 + f(n) }, { n -> n })
+   |                         ^^^^ this call of `f` is inside a closure: it takes a frame for the closure and one for the call
+ ::: <repl:4>:2:11
+   |
+ 2 |  _ -> 1 + g(n - 1) } }
+   |           -------- `f` calls `g` here
+  = note: `f` and `g` call each other, so they are checked together
+  = help: a closure may call it only when it is handed to a `list` function that calls it with one element at a time (`list.map`, `list.fold`, `list.fold_until`, `list.find`, `list.try_each` and the others of their kind) over a part of a parameter, with the element
+  = help: if its depth is bounded by something the compiler cannot see, write `g` as a top-level `deep fn` that calls `f`
+error[type]: this call of `g` takes a frame for every round
+ --> <repl:4>:2:11
+   |
+ 2 |  _ -> 1 + g(n - 1) } }
+   |           ^^^^^^^^ this call of `g` takes a frame for every round
+  = note: not the last thing `f` does, and `g` is the value of a `let`, whose parameters the check does not see
+  = help: carry the running value in a parameter, so that the call comes last
+  = help: if its depth is bounded by something the compiler cannot see, write `deep fn f`

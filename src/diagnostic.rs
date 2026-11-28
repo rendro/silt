@@ -788,7 +788,8 @@ pub(crate) fn io_error_text(err: &std::io::Error) -> String {
 /// shows (every command, the REPL, the playground): its file, by the
 /// file's path made canonical and compared name by name (`a/b.silt`
 /// before `a-b.silt`, on every system; a file with no path, a REPL entry
-/// or stdin, after those with one, by its name); then its line, the errors
+/// or stdin, after those with one, by its name, REPL entries by their
+/// number); then its line, the errors
 /// of a line before its warnings (`let x = true / 1`: the operator's
 /// error, then "'x' is never used"); then its place. See [`PrintOrder`].
 pub(crate) type PrintKey = (u8, std::path::PathBuf, Option<u32>, bool, u32);
@@ -816,6 +817,9 @@ impl<'a> PrintOrder<'a> {
                 Some(SourceName::Path(p) | SourceName::Overlay(p) | SourceName::Manifest(p)) => {
                     (0, crate::source::canonical_path_lenient(p))
                 }
+                // (Entry 10 after entry 9: the number, written with
+                // zeros before it.)
+                Some(SourceName::Repl(n)) => (1, format!("<repl:{n:020}>").into()),
                 Some(other) => (1, source_name_for_display(other).unwrap_or_default().into()),
                 None => (2, std::path::PathBuf::new()),
             })

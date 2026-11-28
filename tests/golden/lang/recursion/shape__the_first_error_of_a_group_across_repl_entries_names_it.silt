@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n }\nfn g(n: Int) -> Int { n }\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> 1 + g(n - 1) } }\nfn g(n: Int) -> Int { match n { 0 -> 0\n _ -> 1 + f(n - 1) } }\nf(4)\n:quit\n
+-- stdout-contains: 4
+-- The errors of a group that joins two entries come in the order of
+-- the entries' text, and the first names the group, as in a file.
