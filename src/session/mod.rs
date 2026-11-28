@@ -1354,12 +1354,13 @@ impl Session {
         let mut texts = HashMap::new();
         let mut nodes = Vec::new();
         for (node, slot) in &earlier {
-            let (deep, params, body) = match &node.body {
-                cells::NodeBody::Fn(f) => (f.deep, &f.params[..], &f.body),
+            let (deep, params, body, value) = match &node.body {
+                cells::NodeBody::Fn(f) => (f.deep, &f.params[..], &f.body, false),
                 cells::NodeBody::Closure(e) => match &e.kind {
-                    ast::ExprKind::Lambda { params, body } => (None, &params[..], &**body),
+                    ast::ExprKind::Lambda { params, body } => (None, &params[..], &**body, false),
                     _ => continue,
                 },
+                cells::NodeBody::Value(e) => (None, &[][..], &**e, true),
             };
             // (An alias's function is written in another cell.)
             let files = [node.span.file, body.span.file];
@@ -1378,6 +1379,7 @@ impl Session {
                 deep,
                 params,
                 body,
+                value,
             };
             nodes.push((node, *slot));
         }

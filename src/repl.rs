@@ -1614,6 +1614,32 @@ mod tests {
     }
 
     /// The value `input` returns, which must run.
+    /// An alias an entry writes of a closure of an earlier entry is that
+    /// closure for the recursion check: with a function of the same entry
+    /// that takes the old one's place and calls the alias, the group is
+    /// checked whole, as in a file, and the old function stays. (The
+    /// terminal reads one declaration per entry; an entry of the session
+    /// can hold several.)
+    #[test]
+    fn an_alias_of_an_earlier_closure_with_a_redefinition_in_its_entry_is_checked() {
+        let mut repl = repl();
+        for entry in ["fn f(n: Int) -> Int { n }", "let g = { n -> 1 + f(n) }"] {
+            let evaluation = repl.eval(entry);
+            assert!(evaluation.committed, "{:?}", evaluation.diagnostics);
+        }
+        let evaluation =
+            repl.eval("let h = g\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> h(n - 1) } }");
+        let messages: Vec<&str> = (evaluation.diagnostics.iter())
+            .map(|d| d.message.as_str())
+            .collect();
+        assert!(!evaluation.committed, "{messages:?}");
+        assert!(
+            messages.contains(&"this call of `f` takes a frame for every round"),
+            "{messages:?}"
+        );
+        assert_eq!(value(&mut repl, "g(5)"), "6");
+    }
+
     fn value(repl: &mut Repl, input: &str) -> String {
         let evaluation = repl.eval(input);
         let messages: Vec<&str> = evaluation

@@ -173,7 +173,7 @@ pub(super) struct Cells {
     /// function of the committed cells (one defined again with its type
     /// takes the old one's slot), and each top-level `let` of a
     /// closure or of a name of one (`let h = f`, the function `f` was
-    /// then). A `let` that binds a name again has a slot of its own, so
+    /// then), or of a value with a closure in it. A `let` that binds a name again has a slot of its own, so
     /// the old closure stays: the code of the cells before still calls
     /// it.
     nodes: HashMap<u16, EarlierNode>,
@@ -197,6 +197,9 @@ pub(super) enum NodeBody {
     Fn(Arc<ast::FnDecl>),
     /// The closure (an `ExprKind::Lambda`).
     Closure(Arc<ast::Expr>),
+    /// The value of a `let` with a closure in it: only its closures run
+    /// again.
+    Value(Arc<ast::Expr>),
 }
 
 impl Cells {
@@ -479,6 +482,9 @@ impl Cells {
                         Some(node) => node.body.clone(),
                         None => continue,
                     }
+                }
+                _ if value.any_expr(&mut |e| matches!(e.kind, ast::ExprKind::Lambda { .. })) => {
+                    NodeBody::Value(Arc::new(value.clone()))
                 }
                 _ => continue,
             };

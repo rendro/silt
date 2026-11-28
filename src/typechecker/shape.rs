@@ -146,6 +146,9 @@ pub(crate) struct EarlierNode<'a> {
     pub(crate) deep: Option<Span>,
     pub(crate) params: &'a [Param],
     pub(crate) body: &'a Expr,
+    /// The value of a `let` (`params` empty): its own calls ran when
+    /// its entry ran, so only the calls in its closures count.
+    pub(crate) value: bool,
 }
 
 /// Check the REPL entry `program` as `check` does, with the functions
@@ -169,7 +172,7 @@ pub(crate) fn check_entry<'a>(
             name_span: f.name_span,
             deep: f.deep,
             top: true,
-            value: false,
+            value: f.value,
             params: f.params,
             body: f.body,
             earlier: true,
@@ -178,6 +181,39 @@ pub(crate) fn check_entry<'a>(
     for (name, slot) in &earlier.takes {
         if let Some(&n) = walk.top.get(name) {
             walk.slot_node.insert(*slot, n);
+        }
+    }
+    // A plain alias of the entry (`let h = g`) of what an earlier
+    // entry's slot runs is that node, through any chain of them.
+    loop {
+        let mut found = false;
+        for decl in &program.decls {
+            let Decl::Let { pattern, value, .. } = decl else {
+                continue;
+            };
+            let PatternKind::Ident(name) = &pattern.kind else {
+                continue;
+            };
+            let target = unwrapped(value);
+            if walk.top.contains_key(name) || walk.top_alias.contains_key(name) {
+                continue;
+            }
+            let n = match (&target.kind, target.res) {
+                (ExprKind::Ident(_), Some(Res::Def(id)))
+                    if let Some(slot) = (earlier.slot_of)(id) =>
+                {
+                    walk.slot_node.get(&slot).copied()
+                }
+                (ExprKind::Ident(to), _) => walk.top_alias.get(to).map(|&(_, n)| n),
+                _ => None,
+            };
+            if let Some(n) = n {
+                walk.top_alias.insert(*name, (pattern.span, n));
+                found = true;
+            }
+        }
+        if !found {
+            break;
         }
     }
     walk.run(program);
@@ -1052,6 +1088,15 @@ impl<'a, 'd> Walk<'a, 'd> {
         // reached through a call of its name (`let g = f`, `g(n)`): to
         // read it (a table its handlers read) calls nothing.
         if matches!(kind, SiteKind::Value { .. }) && self.nodes[to].value {
+            return;
+        }
+        // (The `let` of a value of an earlier REPL entry made its own
+        // calls when the entry ran: only those in its closures run again.)
+        if let Some(from) = self.node
+            && self.nodes[from].earlier
+            && self.nodes[from].value
+            && self.closure.is_none()
+        {
             return;
         }
         if let Some(from) = self.node {
