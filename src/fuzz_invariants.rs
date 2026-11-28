@@ -1673,6 +1673,12 @@ mod tests {
                     source = { path = \"../b\" }\n\n\
                     [[package]]\nname = \"a\"\nversion = \"0.1.0\"\n";
         check_package_files(lock).unwrap();
+        // Two entries of one name, not in the order they are written.
+        let lock = "version = 1\n\n[[package]]\nname = \"util\"\nversion = \"0.2.0\"\n\
+                    source = { path = \"../util\" }\n\n\
+                    [[package]]\nname = \"util\"\nversion = \"0.2.0\"\n\
+                    source = { path = \"../u@til\" }\n";
+        check_package_files(lock).unwrap();
     }
 
     /// Each committed seed of the fuzz target `target`

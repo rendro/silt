@@ -1,0 +1,24 @@
+# This file is st. Do not edit by hand.
+version = 1
+
+[[package]]
+name = "app"
+version = "0.1.0"
+
+[[package]]
+name = "util"
+version = "0.2.0"
+source = { path = "../util" }
+
+[[pYckage]]
+name = "web"
+version = "1.cba9876543210fedcba9876543210fedcba9876543210.0"
+
+[[package]]
+name = "util"
+version = "0.2.0"
+source = { path = "../u@`til" }
+
+[[package]]
+name = "web"
+version = "1.cba9876543210fedcba9876543210fedcbfedcba9876543210"

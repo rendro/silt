@@ -702,8 +702,10 @@ pub(crate) fn parse_lockfile(text: &str) -> Result<Lockfile, LockParseError> {
             });
         }
     }
-    // Sort to match `write` so a load-then-write round-trips byte-stably.
-    packages.sort_by(|a, b| a.name.cmp(&b.name));
+    // Sort to match `write` (by name, then by source) so a
+    // load-then-write round-trips byte-stably, also with two packages of
+    // one name.
+    packages.sort_by(LockedPackage::order);
     Ok(Lockfile {
         version: 1,
         packages,
@@ -713,6 +715,39 @@ pub(crate) fn parse_lockfile(text: &str) -> Result<Lockfile, LockParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two entries of one name (two packages of one name from two
+    /// sources) read in the order the writer writes them, by name and
+    /// then by source, whatever their order in the file: what is read
+    /// and what its written text reads as agree. FAILS before: the
+    /// reader kept them in file order, the writer sorted them by source.
+    #[test]
+    fn two_entries_of_one_name_read_in_the_written_order() {
+        let entry = |path: &str| {
+            format!(
+                "[[package]]\nname = \"util\"\nversion = \"0.2.0\"\nsource = {{ path = \"{path}\" }}\n\n"
+            )
+        };
+        let text = format!(
+            "{LOCKFILE_HEADER}version = 1\n\n{}{}",
+            entry("../util"),
+            entry("../u@`til")
+        );
+        let lock = parse_lockfile(&text).unwrap();
+        let paths: Vec<String> = (lock.packages.iter())
+            .map(|p| match &p.source {
+                LockedSource::Path { path } => path.to_string_lossy().into_owned(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(paths, ["../u@`til", "../util"]);
+        let written = render_lockfile(&lock);
+        let again = parse_lockfile(&written).unwrap();
+        assert_eq!(again, lock);
+        assert_eq!(render_lockfile(&again), written);
+        assert!(lock.same_pins(&again) && again.same_pins(&lock));
+        assert!(lock.same_places(&again, Path::new("/w/app")));
+    }
 
     #[test]
     fn render_round_trips() {
