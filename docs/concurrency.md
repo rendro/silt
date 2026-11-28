@@ -507,12 +507,14 @@ What a stop does to a task depends on where the task is.
   or after 2,000 steps.
 
 A stopped call returns when every task it stopped has ended, and every
-stage of a stream they held (a stage in a call of its function finishes
-that call first), so what comes after it sees everything they did: closing the channel they sent
-on loses nothing they sent. A stop is no orderly shutdown. Where
-nothing may be lost, tell the work to finish over a channel (the close
-of its input, a stop message), and let a `task.join` wait for it. The
-whole rule, step by step, is in the reference:
+stage of a stream they let go of, as every call that waits for its
+tasks does. Such a stage is stopped too: it has its last steps as a
+task above does, also in a call of its function, and begins no other
+call. So what comes after the call sees everything they did: closing
+the channel they sent on loses nothing they sent. A stop is no orderly
+shutdown. Where nothing may be lost, tell the work to finish over a
+channel (the close of its input, a stop message), and let a `task.join`
+wait for it. The whole rule, step by step, is in the reference:
 [Stops](stdlib/channel-task.md#stops).
 
 

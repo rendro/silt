@@ -719,9 +719,10 @@ stopped with it; one that the task handed on (returned it, sent it on a
 channel, or put it in a value it returned or sent) stays whole for
 whoever has it. The call that stops tasks returns when they have
 ended, and every task below them: their last steps (below) have run.
-So have the stages of the streams they let go of: a stage that was in a
-call of its function when the stop came ends that call first, and none
-begins another.
+So have the stages of the streams they let go of, as every call that
+waits for its tasks waits for them: such a stage is stopped too and has
+its last steps as a stopped task does (below), also in a call of its
+function, and begins no other call.
 What comes after it (closing the channel the tasks sent on, counting
 what they sent, removing a file they wrote) sees everything they did.
 

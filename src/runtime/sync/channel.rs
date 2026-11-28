@@ -570,7 +570,7 @@ impl Channel {
     /// channel whose feeder has no stop of its own here: the channel that
     /// the function of `stream.from_fn` sends into. Set once, when the
     /// channel is made.
-    pub fn let_go_with(&self, let_go: impl Fn() + Send + Sync + 'static) {
+    pub(crate) fn let_go_with(&self, let_go: impl Fn() + Send + Sync + 'static) {
         let _ = self.on_let_go.set(Box::new(move || {
             let_go();
             Vec::new()
