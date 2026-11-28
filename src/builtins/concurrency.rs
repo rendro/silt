@@ -237,7 +237,7 @@ pub(crate) mod channel {
                 .map(|arm| match arm {
                     Arm::Recv(ch) => (ch.clone(), false),
                     Arm::Send(ch, _) => (ch.clone(), true),
-                    Arm::Cell(_) | Arm::Demand(_) => unreachable!("a select has channel arms"),
+                    Arm::Cell(_) | Arm::Demand(..) => unreachable!("a select has channel arms"),
                 })
                 .collect();
             // The wait completes the first arm that is possible, from
@@ -838,11 +838,19 @@ impl Native for Deadline {
 /// after each such end, until none is left. A stream that a task handed
 /// on stays whole, and is not waited for.
 fn ending(tasks: &[Arc<TaskHandle>]) -> Option<Wait> {
-    let arms: Vec<Arm> = tasks
-        .iter()
-        .flat_map(|task| family::ending_below(task))
-        .map(|stage| Arm::Cell(stage.stopped()))
-        .collect();
+    let mut arms: Vec<Arm> = Vec::new();
+    for task in tasks {
+        let ending = family::ending_below(task);
+        arms.extend(ending.tasks.iter().map(|stage| Arm::Cell(stage.stopped())));
+        // (A stage that held its own output at the look: looked at again
+        // when it lets go.)
+        arms.extend(
+            ending
+                .released
+                .into_iter()
+                .map(|released| Arm::Cell(released)),
+        );
+    }
     (!arms.is_empty()).then(|| Wait::new(arms))
 }
 

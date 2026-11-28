@@ -1768,6 +1768,10 @@ pub struct TaskHandle {
     /// The `task.join` or `task.background` the task is one of, and
     /// what it is there: its failure and its end are told to it.
     together: Option<(Arc<super::together::Together>, super::together::Role)>,
+    /// The counted holds that the stage the task runs has of its output
+    /// (`runtime::sync::channel::OwnHolds`), for a stop's look at who
+    /// still holds its stream.
+    own_holds: Option<Arc<crate::runtime::sync::channel::OwnHolds>>,
 }
 
 impl TaskHandle {
@@ -1796,6 +1800,7 @@ impl TaskHandle {
             stopped: Cell::new(),
             family: Default::default(),
             together: None,
+            own_holds: None,
         }
     }
 
@@ -1852,6 +1857,20 @@ impl TaskHandle {
             stage: Some(stage),
             ..self
         }
+    }
+
+    /// The handle, for a stage whose holds of its output are counted in
+    /// `holds`.
+    pub(crate) fn holding(self, holds: Arc<crate::runtime::sync::channel::OwnHolds>) -> Self {
+        Self {
+            own_holds: Some(holds),
+            ..self
+        }
+    }
+
+    /// The counted holds of the stage's output ([`TaskHandle::holding`]).
+    pub(crate) fn own_holds(&self) -> Option<&crate::runtime::sync::channel::OwnHolds> {
+        self.own_holds.as_deref()
     }
 
     /// The name of the stream stage the task runs, if it runs one.

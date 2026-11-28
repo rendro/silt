@@ -31,6 +31,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use parking_lot::Mutex;
 
 use super::handle::TaskHandle;
+use super::sync::Cell;
+use super::sync::channel::{Holders, OwnHolds};
 
 /// The hasher of the keys, which are unique counts: one multiplication.
 #[derive(Default)]
@@ -182,23 +184,34 @@ pub(crate) fn running_below(handle: &TaskHandle) -> Vec<Arc<TaskHandle>> {
     running
 }
 
+/// What a call that waits for the end of a task waits for too
+/// ([`ending_below`]).
+#[derive(Default)]
+pub(crate) struct Ending {
+    /// The tasks below it that have not ended and are to end.
+    pub(crate) tasks: Vec<Arc<TaskHandle>>,
+    /// For each stage below it that held its own output at the look
+    /// (`OwnHolds::holders`): complete when it lets go, to look again.
+    pub(crate) released: Vec<Arc<Cell<()>>>,
+}
+
 /// The tasks below `handle` in its tree that have not ended and that a
 /// call waiting for the end of `handle`'s task waits for too: the
 /// stages of the streams that every reader let go of
-/// ([`TaskHandle::is_unheld`]: their stop is on its way, or done), and
-/// the tasks that were stopped (one that such a stage started). Such a
-/// stage may be in a call of its function when its stop comes: the
-/// call returns, or comes to its next operation that takes, before the
-/// stage ends. It does not go into a stage that is held: a stream
-/// handed on stays whole for whoever has it, and so does what its
-/// stages started. Wherever the search finds nothing, a task that has
-/// stopped ([`TaskHandle::has_stopped`]) and let go of its streams has
-/// nothing of them running any more.
-pub(crate) fn ending_below(handle: &TaskHandle) -> Vec<Arc<TaskHandle>> {
+/// ([`TaskHandle::is_unheld`]: their stop is on its way, or done, or the
+/// output is gone), and the tasks that were stopped (one that such a
+/// stage started). Such a stage may be in a call of its function when
+/// its stop comes: the call returns, or comes to its next operation that
+/// takes, before the stage ends. It does not go into a stage that is
+/// held by somebody else: a stream handed on stays whole for whoever has
+/// it, and so does what its stages started. A stage that holds its own
+/// output for a moment at the look cannot be told apart yet: the caller
+/// waits until it lets go ([`Ending::released`]) and looks again.
+pub(crate) fn ending_below(handle: &TaskHandle) -> Ending {
+    let mut ending = Ending::default();
     let Some((tree, key)) = handle.family().0.get() else {
-        return Vec::new();
+        return ending;
     };
-    let mut ending = Vec::new();
     // The handles that are not kept, dropped once the lock is released.
     let mut seen = Vec::new();
     {
@@ -215,14 +228,24 @@ pub(crate) fn ending_below(handle: &TaskHandle) -> Vec<Arc<TaskHandle>> {
                 todo.extend(node.kids.iter().copied());
                 continue;
             };
-            let unheld = task.is_unheld();
+            let mut unheld = task.is_unheld();
             if task.stage_of().is_some() && !unheld {
-                seen.push(task);
-                continue;
+                match task.own_holds().map(OwnHolds::holders) {
+                    Some(Holders::Gone) => unheld = true,
+                    Some(Holders::Busy(released)) => {
+                        ending.released.push(released);
+                        seen.push(task);
+                        continue;
+                    }
+                    Some(Holders::Held) | None => {
+                        seen.push(task);
+                        continue;
+                    }
+                }
             }
             todo.extend(node.kids.iter().copied());
             if !task.has_stopped() && (unheld || task.is_cancelled()) {
-                ending.push(task);
+                ending.tasks.push(task);
             } else {
                 seen.push(task);
             }
@@ -337,20 +360,20 @@ mod tests {
         assert!(!spawned(&root, &held));
         assert!(!spawned(&held, &below_held));
         below_held.mark_cancelled();
-        assert!(ending_below(&root).is_empty());
+        assert!(ending_below(&root).tasks.is_empty());
         let_go.let_go();
         below_it.mark_cancelled();
         assert_eq!(
-            ids(&ending_below(&root)),
+            ids(&ending_below(&root).tasks),
             ids(&[let_go.clone(), below_it.clone()])
         );
         let_go.stop(wake);
         assert_eq!(
-            ids(&ending_below(&root)),
+            ids(&ending_below(&root).tasks),
             ids(std::slice::from_ref(&below_it))
         );
         below_it.stop(wake);
-        assert!(ending_below(&root).is_empty());
+        assert!(ending_below(&root).tasks.is_empty());
         assert!(has_spawned(&root) && has_spawned(&let_go));
         assert!(!has_spawned(&below_it) && !has_spawned(&task()));
     }
