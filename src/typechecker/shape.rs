@@ -126,8 +126,9 @@ pub(crate) fn check(program: &Program, text: &str, defs: &DefTable) -> Shape {
 pub(crate) struct Earlier<'a> {
     /// What the global slots of the earlier entries run (their
     /// functions, and closures their top-level `let`s bind), but the
-    /// slots the entry's functions take, each with its slot.
-    pub(crate) nodes: Vec<(EarlierNode<'a>, u16)>,
+    /// slots the entry's functions take, each with its slots (a `let` of
+    /// a name shares the node it names).
+    pub(crate) nodes: Vec<(EarlierNode<'a>, Vec<u16>)>,
     /// The texts of the earlier entries, by file.
     pub(crate) texts: HashMap<FileId, &'a str>,
     /// The global slot of a definition of an earlier entry.
@@ -165,8 +166,10 @@ pub(crate) fn check_entry<'a>(
     let mut walk = Walk::new(program, Some(text), Some(defs));
     walk.slot_of = Some(earlier.slot_of);
     walk.earlier_texts = earlier.texts.clone();
-    for (f, slot) in &earlier.nodes {
-        walk.slot_node.insert(*slot, walk.nodes.len());
+    for (f, slots) in &earlier.nodes {
+        for slot in slots {
+            walk.slot_node.insert(*slot, walk.nodes.len());
+        }
         walk.nodes.push(Node {
             name: f.name,
             name_span: f.name_span,

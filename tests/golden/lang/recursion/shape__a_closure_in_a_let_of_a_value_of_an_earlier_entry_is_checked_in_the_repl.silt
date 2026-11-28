@@ -1,10 +1,14 @@
 -- cmd: repl
--- stdin: fn id(g: Fn(Int) -> Int) -> Fn(Int) -> Int { g }\nfn f(n: Int) -> Int { n }\nlet g = id({ n -> 1 + f(n) })\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\ng(5)\n:quit\n
+-- stdin: fn id(g: Fn(Int) -> Int) -> Fn(Int) -> Int { g }\nfn f(n: Int) -> Int { n + 100 }\nlet g = id({ n -> 1 + f(n) })\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\ng(5)\nfn p(n: Int) -> Int { n + 400 }\nlet r = { n -> 1 + p(n) } as Fn(Int) -> Int\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> r(n - 1) } }\nr(5)\n:quit\n
 -- stderr-contains: this call of `f` is inside a closure: it takes a frame for the closure and one for the call
 -- stderr-contains: `f` and `g` call each other, so they are checked together
--- stdout-contains: 6
+-- stderr-contains: this call of `p` is inside a closure: it takes a frame for the closure and one for the call
+-- stderr-contains: `p` and `r` call each other, so they are checked together
+-- stdout-contains: 106
+-- stdout-contains: 406
 -- A top-level `let` of a value made its own calls when its entry ran,
--- but a closure in it (here the one `id` gives back) calls the
--- functions it names whenever it runs: a function defined again that
--- calls the `let` closes a group with it, which is checked whole, and
--- the old function stays.
+-- but a closure in it (here the one `id` gives back, or a closure
+-- under `as`) calls the functions it names whenever it runs: a
+-- function defined again that calls the `let` closes a group with it,
+-- which is checked whole, and the old function stays (g(5) is 106 and
+-- r(5) 406 with the old bodies).

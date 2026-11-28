@@ -173,10 +173,12 @@ pub(super) struct Cells {
     /// function of the committed cells (one defined again with its type
     /// takes the old one's slot), and each top-level `let` of a
     /// closure or of a name of one (`let h = f`, the function `f` was
-    /// then), or of a value with a closure in it. A `let` that binds a name again has a slot of its own, so
-    /// the old closure stays: the code of the cells before still calls
-    /// it.
-    nodes: HashMap<u16, EarlierNode>,
+    /// then), or of a value with a closure in it. A `let` that binds a
+    /// name again has a slot of its own, so the old closure stays: the
+    /// code of the cells before still calls it. A `let` of a name
+    /// (`let h = g`) is what it names: its slot holds that node, one
+    /// node for both slots, as in a file an alias is what it names.
+    nodes: HashMap<u16, Arc<EarlierNode>>,
 }
 
 /// A function or closure of a committed cell that a call of its global
@@ -450,7 +452,7 @@ impl Cells {
                         span: f.name_span,
                         body: NodeBody::Fn(Arc::new(f.clone())),
                     };
-                    self.nodes.insert(slot, node);
+                    self.nodes.insert(slot, Arc::new(node));
                 }
             }
         }
@@ -476,10 +478,16 @@ impl Cells {
             }
             let body = match (&value.kind, &target.kind, target.res) {
                 (ast::ExprKind::Lambda { .. }, ..) => NodeBody::Closure(Arc::new(value.clone())),
-                // A name of a function or closure is what it is now.
+                // A name of a function or closure is what it names now:
+                // its node, which a later definition of the name leaves
+                // to the alias.
                 (_, ast::ExprKind::Ident(_), Some(Res::Def(def))) => {
                     match (self.globals.def(def)).and_then(|slot| self.nodes.get(&slot)) {
-                        Some(node) => node.body.clone(),
+                        Some(node) => {
+                            let node = node.clone();
+                            self.nodes.insert(slot, node);
+                            continue;
+                        }
                         None => continue,
                     }
                 }
@@ -494,7 +502,7 @@ impl Cells {
                 span: pattern.span,
                 body,
             };
-            self.nodes.insert(slot, node);
+            self.nodes.insert(slot, Arc::new(node));
         }
     }
 
@@ -505,14 +513,21 @@ impl Cells {
     }
 
     /// What the global slots of the committed cells run, but the slots
-    /// `taken` (a cell's function takes the old one's), each with its
-    /// slot, in the order the cells wrote them.
-    pub(super) fn earlier_nodes(&self, taken: &HashSet<u16>) -> Vec<(EarlierNode, u16)> {
-        let mut nodes: Vec<(EarlierNode, u16)> = (self.nodes.iter())
-            .filter(|(slot, _)| !taken.contains(*slot))
-            .map(|(slot, node)| (node.clone(), *slot))
-            .collect();
-        nodes.sort_by_key(|(node, _)| (node.n, node.span.start));
+    /// `taken` (a cell's function takes the old one's): each node once,
+    /// with its slots, in the order the cells wrote them.
+    pub(super) fn earlier_nodes(&self, taken: &HashSet<u16>) -> Vec<(Arc<EarlierNode>, Vec<u16>)> {
+        let mut by_node: HashMap<*const EarlierNode, (Arc<EarlierNode>, Vec<u16>)> = HashMap::new();
+        for (slot, node) in self.nodes.iter().filter(|(slot, _)| !taken.contains(*slot)) {
+            (by_node.entry(Arc::as_ptr(node)))
+                .or_insert_with(|| (node.clone(), Vec::new()))
+                .1
+                .push(*slot);
+        }
+        let mut nodes: Vec<(Arc<EarlierNode>, Vec<u16>)> = by_node.into_values().collect();
+        for (_, slots) in &mut nodes {
+            slots.sort_unstable();
+        }
+        nodes.sort_by_key(|(node, slots)| (node.n, node.span.start, slots[0]));
         nodes
     }
 

@@ -1349,11 +1349,16 @@ impl Session {
         let takes: HashMap<Symbol, u16> = (self.redefinitions(id).unwrap_or_default().into_iter())
             .map(|(def, slot)| (self.defs.get(def).name, slot))
             .collect();
+        // (No earlier code calls what the entry defines unless one of its
+        // functions takes an old one's slot: then no group joins them.)
+        if takes.is_empty() {
+            return typechecker::shape::check(ast, text, &self.defs);
+        }
         let taken = takes.values().copied().collect();
         let earlier = self.cells.earlier_nodes(&taken);
         let mut texts = HashMap::new();
         let mut nodes = Vec::new();
-        for (node, slot) in &earlier {
+        for (node, slots) in &earlier {
             let (deep, params, body, value) = match &node.body {
                 cells::NodeBody::Fn(f) => (f.deep, &f.params[..], &f.body, false),
                 cells::NodeBody::Closure(e) => match &e.kind {
@@ -1381,7 +1386,7 @@ impl Session {
                 body,
                 value,
             };
-            nodes.push((node, *slot));
+            nodes.push((node, slots.clone()));
         }
         let slot_of = |def: crate::defs::DefId| self.cells.globals.def(def);
         let earlier = typechecker::shape::Earlier {
