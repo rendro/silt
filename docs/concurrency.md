@@ -506,8 +506,9 @@ What a stop does to a task depends on where the task is.
   at its next operation that would take something, wait, or start I/O,
   or after 2,000 steps.
 
-A stopped call returns when every task it stopped has ended, so what
-comes after it sees everything they did: closing the channel they sent
+A stopped call returns when every task it stopped has ended, and every
+stage of a stream they held (a stage in a call of its function finishes
+that call first), so what comes after it sees everything they did: closing the channel they sent
 on loses nothing they sent. A stop is no orderly shutdown. Where
 nothing may be lost, tell the work to finish over a channel (the close
 of its input, a stop message), and let a `task.join` wait for it. The

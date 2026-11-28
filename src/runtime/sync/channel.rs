@@ -472,6 +472,18 @@ impl Channel {
         let _ = self.on_abandon.set(Box::new(stop));
     }
 
+    /// What is done at once where the channel is let go of with the
+    /// stream it feeds (`Channel::let_go_of_feeders`), or dropped, for a
+    /// channel whose feeder has no stop of its own here: the channel that
+    /// the function of `stream.from_fn` sends into. Set once, when the
+    /// channel is made.
+    pub fn let_go_with(&self, let_go: impl Fn() + Send + Sync + 'static) {
+        let _ = self.on_let_go.set(Box::new(move || {
+            let_go();
+            Vec::new()
+        }));
+    }
+
     /// Every reader has let the channel go: what its feeder does at once
     /// (`Channel::stop_feeder_with`), and so for each channel that feeds
     /// it, up the chain, in one pass and without a lock. The stop that

@@ -13,6 +13,7 @@ use parking_lot::Mutex;
 
 use super::time;
 use super::typed::{Arg, Chan, List, builtins, unsound};
+use crate::runtime::family;
 use crate::runtime::handle::TaskHandle;
 use crate::runtime::sync::{Arm, Channel, Close, Fired, Outcome, TryReceive, TrySend, Wait};
 use crate::runtime::together::{Role, Together};
@@ -710,6 +711,9 @@ enum DeadlineState {
     /// The caller was cancelled, and the cancel reached the task: the
     /// frame waits until the task's last step has run.
     Stopping,
+    /// The task has its result: the frame waits until it has ended, and
+    /// the stages of the streams it let go of with it ([`ending`]).
+    Ending,
     /// The task was ended at a time that is the caller's own too: the
     /// caller's task is over, and ends in the wait it has entered.
     Over,
@@ -761,10 +765,21 @@ impl Native for Deadline {
                     return Ok(Step::park(wait));
                 }
             }
-            DeadlineState::Stopping => {
+            DeadlineState::Stopping | DeadlineState::Ending => {
                 vm.woken()?;
             }
             DeadlineState::Over => return timeout(),
+        }
+        // The function has ended, and what it let go of with it: the
+        // call returns when nothing of it runs any more.
+        let ended = self.task.has_stopped() || !family::has_spawned(&self.task);
+        let wait = match ended {
+            true => ending(std::slice::from_ref(&self.task)),
+            false => Some(Wait::new(vec![Arm::Cell(self.task.stopped())])),
+        };
+        if let Some(wait) = wait {
+            self.state = DeadlineState::Ending;
+            return Ok(Step::park(wait.unbounded().stays()));
         }
         // The task was stopped by the cancel that stopped the caller:
         // the caller ends here.
@@ -813,6 +828,24 @@ impl Native for Deadline {
     }
 }
 
+/// A wait for the end of one of the stages of the streams that `tasks`
+/// let go of, and of the tasks those started, that still run
+/// (`runtime::family::ending_below`), if one does. A call that waits
+/// for `tasks` (`task.deadline`, `task.join` and the other calls of
+/// [`Joined`]) returns when they have ended, and these too: a stage
+/// in a call of its function when its stop came has returned from it
+/// by then, or come to the next operation that takes. Asked again
+/// after each such end, until none is left. A stream that a task handed
+/// on stays whole, and is not waited for.
+fn ending(tasks: &[Arc<TaskHandle>]) -> Option<Wait> {
+    let arms: Vec<Arm> = tasks
+        .iter()
+        .flat_map(|task| family::ending_below(task))
+        .map(|stage| Arm::Cell(stage.stopped()))
+        .collect();
+    (!arms.is_empty()).then(|| Wait::new(arms))
+}
+
 /// `task.join(pieces)`, `task.background(helpers, body)`,
 /// `task.each(work, at_once, f)`, `task.map(xs, at_once, f)` and
 /// `task.first_ok(works)`: every function (a piece, a helper, the body,
@@ -830,7 +863,8 @@ impl Native for Deadline {
 ///   that still run; its value is the call's. The first `Ok` of a
 ///   piece of `task.first_ok` stops the other pieces in the same way.
 /// - The call returns, or raises, only when every task of it has
-///   ended: no task of the call runs on.
+///   ended: no task of the call runs on, nor a stage of a stream that
+///   one of them let go of ([`ending`]).
 /// - The tasks have the caller's time, if it has one (a deadline
 ///   around the call), and its count of late steps: that time ends
 ///   them by the rule that ends the caller, and then the caller, in
@@ -1023,6 +1057,11 @@ impl Native for Joined {
             }
             JoinedState::Ending => {
                 vm.woken()?;
+                // Every task has ended, and what they let go of with
+                // them is to end too.
+                if let Some(wait) = ending(&self.tasks) {
+                    return Ok(Step::park(wait.unbounded().stays()));
+                }
                 self.finish(vm)
             }
             JoinedState::Over => Err(VmError::internal("a task went on whose time was over")),

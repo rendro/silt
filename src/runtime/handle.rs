@@ -1720,6 +1720,12 @@ pub struct TaskHandle {
     /// go while the code of its owner still ran ([`TaskHandle::let_go`]):
     /// a failure of the task is dismissed, whenever it comes.
     let_go: AtomicBool,
+    /// Set when every reader of the output of the task's stage let it
+    /// go, as `let_go` but whether or not the code of its owner has
+    /// ended ([`TaskHandle::unhold`]): the stage is being stopped, and
+    /// a call that waits for a task that held it waits for its end
+    /// (`runtime::family::ending_below`).
+    unheld: AtomicBool,
     /// Who the task belongs to (`Vm::set_task_owner`): the
     /// program, or one test of a test run.
     owner: u64,
@@ -1778,6 +1784,7 @@ impl TaskHandle {
             unread_failure: AtomicBool::new(false),
             kept: AtomicBool::new(false),
             let_go: AtomicBool::new(false),
+            unheld: AtomicBool::new(false),
             owner,
             deadline: None,
             expired: AtomicBool::new(false),
@@ -1987,10 +1994,26 @@ impl TaskHandle {
     /// ran (`Vm::run_program`'s, as `main` returns) showed the failure
     /// of a stage that the program had let go of.
     pub(crate) fn let_go(&self) {
+        self.unhold();
         if !self.kept.load(AtomicOrdering::SeqCst) {
             self.let_go.store(true, AtomicOrdering::SeqCst);
             self.unread_failure.store(false, AtomicOrdering::SeqCst);
         }
+    }
+
+    /// Every reader of the stream the task feeds has let it go: its stop
+    /// is on its way, or done (`TaskHandle::let_go` does this, and the
+    /// source of a `stream.from_fn` for its feeder). Set at once, where
+    /// the stream is let go of: before the task that let go of it has
+    /// ended, and so before a call that waits for that task looks
+    /// (`runtime::family::ending_below`).
+    pub(crate) fn unhold(&self) {
+        self.unheld.store(true, AtomicOrdering::SeqCst);
+    }
+
+    /// Whether [`TaskHandle::unhold`] was called.
+    pub(crate) fn is_unheld(&self) -> bool {
+        self.unheld.load(AtomicOrdering::SeqCst)
     }
 
     /// A cancel: the task's result is the cancellation unless it

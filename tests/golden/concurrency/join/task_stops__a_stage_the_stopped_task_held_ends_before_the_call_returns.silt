@@ -1,0 +1,96 @@
+-- repeat: 2
+-- A stage of a stream that a stopped task still holds may be in a call of
+-- its function when the stop comes: the call that stopped the task (the
+-- time of task.deadline passed, the body of task.background returned,
+-- another piece of task.join failed, a function of task.first_ok gave
+-- Ok) returns when that stage has ended, so nothing of the stage runs
+-- after it has returned. Each stage here logs on a channel at the end of
+-- every call of its function; after the call has returned and the log
+-- was emptied, nothing more may come on it.
+import channel
+import stream
+import task
+import time
+
+fn spin(n) {
+  match n {
+    0 -> 0
+    _ -> spin(n - 1)
+  }
+}
+
+-- an endless stream whose stage computes and then logs, for every value
+fn logging(log) {
+  stream.from_range(1, 1000000000) |> stream.map { x ->
+    let _ = spin(100)
+    let _ = channel.try_send(log, x)
+    x
+  }
+}
+
+fn drain(s) {
+  match channel.receive(s) {
+    Some(_) -> drain(s)
+    None -> ()
+  }
+}
+
+-- 1 when something came on the log after the call returned, else 0
+fn late(log) {
+  let _ = channel.try_receive(log)
+  time.sleep(time.ms(3))
+  match channel.try_receive(log) {
+    channel.Message(_) -> 1
+    _ -> 0
+  }
+}
+
+fn deadline_round() {
+  let log = channel.new(1)
+  let _ = task.deadline(time.ms(4)) { -> drain(logging(log)) }
+  late(log)
+}
+
+fn background_round() {
+  let log = channel.new(1)
+  let _ = task.background([{ -> drain(logging(log)) }]) { -> time.sleep(time.ms(4)) }
+  late(log)
+}
+
+fn join_round() {
+  let log = channel.new(1)
+  let _ = task.guard { ->
+    task.join([{ -> drain(logging(log)) }, { ->
+      time.sleep(time.ms(4))
+      panic("the other piece")
+    }])
+  }
+  late(log)
+}
+
+fn first_ok_round() {
+  let log = channel.new(1)
+  let _ = task.first_ok([{ ->
+    drain(logging(log))
+    Err("never")
+  }, { ->
+    time.sleep(time.ms(4))
+    Ok("first")
+  }])
+  late(log)
+}
+
+-- how many of n rounds of `round` saw the stage run after the call
+fn rounds(round, n, seen) {
+  match n {
+    0 -> seen
+    _ -> rounds(round, n - 1, seen + round())
+  }
+}
+
+fn main() {
+  println("deadline: {rounds(deadline_round, 10, 0)} late")
+  println("background: {rounds(background_round, 10, 0)} late")
+  println("join: {rounds(join_round, 10, 0)} late")
+  println("first_ok: {rounds(first_ok_round, 10, 0)} late")
+}

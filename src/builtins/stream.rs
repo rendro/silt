@@ -467,6 +467,16 @@ impl Pipe {
                     }
                 }
                 Next::Call(callee, args) => {
+                    // A stage whose readers have let its output go calls
+                    // its function no more. (Looked at without holding the
+                    // output: a look that held it could be its last holder,
+                    // and the let-go would come after the call had begun,
+                    // later than the end of the reader that let it go, which
+                    // a stop waits for: `Channel`'s `Drop`.)
+                    if self.out.as_ref().is_some_and(|out| out.strong_count() == 0) {
+                        self.cut_short(vm);
+                        return Ok(Step::Done(Value::Unit));
+                    }
                     self.state = State::Calling;
                     return Ok(vm.call(callee, args));
                 }
@@ -1470,6 +1480,14 @@ fn fed_by_a_function(vm: &mut Vm, feed: Value) -> Result<Step, VmError> {
         output: into.id(),
         relays: false,
     }));
+    // Let go of with the stream: the source's stop stops the feeder, and
+    // a call that waits for a task that held the stream waits for it.
+    let unheld = Arc::downgrade(&feeder);
+    into.let_go_with(move || {
+        if let Some(feeder) = unheld.upgrade() {
+            feeder.unhold();
+        }
+    });
     let scheduler = Arc::downgrade(vm.scheduler());
     let stopped = feeder.clone();
     // Armed until the feeder has ended, not until the source has: a
