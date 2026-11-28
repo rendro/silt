@@ -1,0 +1,113 @@
+-- repeat: 2
+-- A stage of a stream that a stopped task still holds may be in a call of
+-- its function when the stop comes: the call that stopped the task (the
+-- time of task.deadline passed, the body of task.background returned,
+-- another piece of task.join failed, a function of task.first_ok gave
+-- Ok) returns when that stage has ended, so nothing of the stage runs
+-- after it has returned. So for the function of stream.from_fn, which
+-- runs on its own: it is stopped with its stream. Each stage here logs on
+-- a channel in every call of its function (each value of the feed); after
+-- the call has returned and the log was emptied, nothing more may come.
+import channel
+import stream
+import task
+import time
+
+fn spin(n) {
+  match n {
+    0 -> 0
+    _ -> spin(n - 1)
+  }
+}
+
+-- an endless stream whose map stage computes and then logs, for every value
+fn mapping(log) {
+  stream.from_range(1, 1000000000) |> stream.map { x ->
+    let _ = spin(100)
+    let _ = channel.try_send(log, x)
+    x
+  }
+}
+
+fn feed(ch, log, x) {
+  let _ = spin(100)
+  let _ = channel.try_send(log, x)
+  channel.send(ch, x)
+  feed(ch, log, x + 1)
+}
+
+-- an endless stream whose feed computes, logs and sends, for every value
+fn feeding(log) {
+  stream.from_fn { ch -> feed(ch, log, 1) }
+}
+
+fn drain(s) {
+  match channel.receive(s) {
+    Some(_) -> drain(s)
+    None -> ()
+  }
+}
+
+-- 1 when something came on the log after the call returned, else 0
+fn late(log) {
+  let _ = channel.try_receive(log)
+  time.sleep(time.ms(3))
+  match channel.try_receive(log) {
+    channel.Message(_) -> 1
+    _ -> 0
+  }
+}
+
+fn deadline_round(make) {
+  let log = channel.new(1)
+  let _ = task.deadline(time.ms(4)) { -> drain(make(log)) }
+  late(log)
+}
+
+fn background_round(make) {
+  let log = channel.new(1)
+  let _ = task.background([{ -> drain(make(log)) }]) { -> time.sleep(time.ms(4)) }
+  late(log)
+}
+
+fn join_round(make) {
+  let log = channel.new(1)
+  let _ = task.guard { ->
+    task.join([{ -> drain(make(log)) }, { ->
+      time.sleep(time.ms(4))
+      panic("the other piece")
+    }])
+  }
+  late(log)
+}
+
+fn first_ok_round(make) {
+  let log = channel.new(1)
+  let _ = task.first_ok([{ ->
+    drain(make(log))
+    Err("never")
+  }, { ->
+    time.sleep(time.ms(4))
+    Ok("first")
+  }])
+  late(log)
+}
+
+-- how many of n rounds of `round` saw the stage run after the call
+fn rounds(round, make, n, seen) {
+  match n {
+    0 -> seen
+    _ -> rounds(round, make, n - 1, seen + round(make))
+  }
+}
+
+fn main() {
+  println("deadline, map: {rounds(deadline_round, mapping, 8, 0)} late")
+  println("background, map: {rounds(background_round, mapping, 8, 0)} late")
+  println("join, map: {rounds(join_round, mapping, 8, 0)} late")
+  println("first_ok, map: {rounds(first_ok_round, mapping, 8, 0)} late")
+  println("deadline, from_fn: {rounds(deadline_round, feeding, 8, 0)} late")
+  println("background, from_fn: {rounds(background_round, feeding, 8, 0)} late")
+  println("join, from_fn: {rounds(join_round, feeding, 8, 0)} late")
+  println("first_ok, from_fn: {rounds(first_ok_round, feeding, 8, 0)} late")
+}

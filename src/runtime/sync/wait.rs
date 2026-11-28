@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use super::cell::Completion;
-use super::channel::{Channel, TryReceive, TrySend};
+use super::channel::{Channel, Own, TryReceive, TrySend};
 use super::queue::{Waiter, Wakes};
 use super::timer::{Timer, TimerId};
 use super::token::{Fired, Outcome, Resumed, TaskId, Token, Wake, is_set};
@@ -23,8 +23,9 @@ pub(crate) enum Arm {
     /// for one, or its buffer has room; or it is closed. What feeds
     /// the channel waits so before it takes anything to feed it with.
     /// It takes nothing from the channel: the wait of a task that
-    /// takes nothing new is refused it, as a receive.
-    Demand(Arc<Channel>),
+    /// takes nothing new is refused it, as a receive. The stage's own
+    /// output, with its hold counted ([`Own`]) until the task is queued.
+    Demand(Arc<Channel>, Option<Own>),
 }
 
 impl Arm {
@@ -34,7 +35,16 @@ impl Arm {
             Arm::Recv(channel) => (Source::Recv(channel), None),
             Arm::Send(channel, value) => (Source::Send(channel), Some(value)),
             Arm::Cell(cell) => (Source::Cell(cell), None),
-            Arm::Demand(channel) => (Source::Demand(Arc::downgrade(&channel)), None),
+            Arm::Demand(channel, _) => (Source::Demand(Arc::downgrade(&channel)), None),
+        }
+    }
+
+    /// The count of a stage's hold of its output, taken out of the arm to
+    /// be kept until the wait has begun.
+    fn take_own(&mut self) -> Option<Own> {
+        match self {
+            Arm::Demand(_, own) => own.take(),
+            _ => None,
         }
     }
 }
@@ -229,6 +239,9 @@ pub(crate) fn park(task: TaskId, wait: Wait, timer: &Arc<Timer>, wake: &dyn Wake
         bounded: _,
         stays,
     } = wait;
+    // A stage's holds of its output stay counted until the wait has
+    // begun: the channel is held below until then. (Dropped last.)
+    let _owns: Vec<Own> = arms.iter_mut().filter_map(Arm::take_own).collect();
     // The clock is an embedder's code: it is not called under a lock.
     let now = (deadline.is_some() || task_deadline.is_some()).then(|| timer.now());
     let over = |at: Option<Duration>| at.is_some_and(|at| now.is_some_and(|now| now >= at));

@@ -1720,6 +1720,12 @@ pub struct TaskHandle {
     /// go while the code of its owner still ran ([`TaskHandle::let_go`]):
     /// a failure of the task is dismissed, whenever it comes.
     let_go: AtomicBool,
+    /// Set when every reader of the output of the task's stage let it
+    /// go, as `let_go` but whether or not the code of its owner has
+    /// ended ([`TaskHandle::unhold`]): the stage is being stopped, and
+    /// a call that waits for a task that held it waits for its end
+    /// (`runtime::family::ending_below`).
+    unheld: AtomicBool,
     /// Who the task belongs to (`Vm::set_task_owner`): the
     /// program, or one test of a test run.
     owner: u64,
@@ -1762,6 +1768,10 @@ pub struct TaskHandle {
     /// The `task.join` or `task.background` the task is one of, and
     /// what it is there: its failure and its end are told to it.
     together: Option<(Arc<super::together::Together>, super::together::Role)>,
+    /// The counted holds that the stage the task runs has of its output
+    /// (`runtime::sync::channel::OwnHolds`), for a stop's look at who
+    /// still holds its stream.
+    own_holds: Option<Arc<crate::runtime::sync::channel::OwnHolds>>,
 }
 
 impl TaskHandle {
@@ -1778,6 +1788,7 @@ impl TaskHandle {
             unread_failure: AtomicBool::new(false),
             kept: AtomicBool::new(false),
             let_go: AtomicBool::new(false),
+            unheld: AtomicBool::new(false),
             owner,
             deadline: None,
             expired: AtomicBool::new(false),
@@ -1789,6 +1800,7 @@ impl TaskHandle {
             stopped: Cell::new(),
             family: Default::default(),
             together: None,
+            own_holds: None,
         }
     }
 
@@ -1845,6 +1857,20 @@ impl TaskHandle {
             stage: Some(stage),
             ..self
         }
+    }
+
+    /// The handle, for a stage whose holds of its output are counted in
+    /// `holds`.
+    pub(crate) fn holding(self, holds: Arc<crate::runtime::sync::channel::OwnHolds>) -> Self {
+        Self {
+            own_holds: Some(holds),
+            ..self
+        }
+    }
+
+    /// The counted holds of the stage's output ([`TaskHandle::holding`]).
+    pub(crate) fn own_holds(&self) -> Option<&crate::runtime::sync::channel::OwnHolds> {
+        self.own_holds.as_deref()
     }
 
     /// The name of the stream stage the task runs, if it runs one.
@@ -1987,10 +2013,26 @@ impl TaskHandle {
     /// ran (`Vm::run_program`'s, as `main` returns) showed the failure
     /// of a stage that the program had let go of.
     pub(crate) fn let_go(&self) {
+        self.unhold();
         if !self.kept.load(AtomicOrdering::SeqCst) {
             self.let_go.store(true, AtomicOrdering::SeqCst);
             self.unread_failure.store(false, AtomicOrdering::SeqCst);
         }
+    }
+
+    /// Every reader of the stream the task feeds has let it go: its stop
+    /// is on its way, or done (`TaskHandle::let_go` does this, and the
+    /// source of a `stream.from_fn` for its feeder). Set at once, where
+    /// the stream is let go of: before the task that let go of it has
+    /// ended, and so before a call that waits for that task looks
+    /// (`runtime::family::ending_below`).
+    pub(crate) fn unhold(&self) {
+        self.unheld.store(true, AtomicOrdering::SeqCst);
+    }
+
+    /// Whether [`TaskHandle::unhold`] was called.
+    pub(crate) fn is_unheld(&self) -> bool {
+        self.unheld.load(AtomicOrdering::SeqCst)
     }
 
     /// A cancel: the task's result is the cancellation unless it
