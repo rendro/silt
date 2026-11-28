@@ -498,22 +498,33 @@ impl TypeChecker {
             return found.3.clone();
         }
         // A method that calls itself on the same types: what it asks is
-        // what the outer call gathers. One that calls itself at another
-        // type (a default method's `Nest.nest(self, [x], n - 1)`) would
-        // ask at a new type each round: past the second round, what it
-        // asks is what the rounds before it gather.
-        let mut rounds = 0;
-        for (t, m, r, ty) in &self.leaf_busy {
+        // what the outer call gathers. One that calls itself at other
+        // types asks at new types each round: a default method's
+        // `Nest.nest(self, [x], n - 1)` wraps its type in a list,
+        // `Rot.rot(self, n - 1, b, c, a)` hands each type on to the
+        // parameter before it. A round is gathered while it gives a
+        // parameter a type no round before it gave it (`new_round`);
+        // past that, what it asks is what the rounds before it gather.
+        let mut outer = None;
+        for (i, (t, m, r, ty)) in self.leaf_busy.iter().enumerate() {
             if *t == tr && *m == method && same_shape(&[r], &[&receiver]) {
                 if same_shape(&[ty], &[&method_ty]) {
                     return Rc::new(Vec::new());
                 }
-                rounds += 1;
+                outer.get_or_insert(i);
             }
         }
-        if rounds >= 2 {
+        if let Some(outer) = outer
+            && !self.new_round(outer, &method_ty)
+        {
+            self.leaf_low = self.leaf_low.min(outer);
             return Rc::new(Vec::new());
         }
+        // (What a round past the outer one gathers leaves out what the
+        // rounds beside it gathered: kept only when no round below it
+        // was cut so.)
+        let index = self.leaf_busy.len();
+        let low = std::mem::replace(&mut self.leaf_low, usize::MAX);
         let mut out = Vec::new();
         let entry = (self.reached_method(tr, &receiver, method, &method_ty))
             .filter(|entry| !entry.structural)
@@ -585,6 +596,8 @@ impl TypeChecker {
                 }
             }
             self.leaf_busy.pop();
+            let depth = self.leaf_busy.len();
+            self.leaf_seen.retain(|(at, ..)| *at < depth);
         }
         // (Each once: methods that call each other give the same checks
         // many times over.)
@@ -600,8 +613,52 @@ impl TypeChecker {
             }
         }
         let out = Rc::new(leaves);
-        (self.leaf_memo.entry(key).or_default()).push((tr, receiver, method_ty, out.clone()));
+        let cut_below = self.leaf_low;
+        self.leaf_low = low.min(cut_below);
+        if cut_below >= index {
+            (self.leaf_memo.entry(key).or_default()).push((tr, receiver, method_ty, out.clone()));
+        }
         out
+    }
+
+    /// Whether a round of the method whose outer round is `leaf_busy[outer]`,
+    /// called at the type `method_ty`, gives one of its parameters (or
+    /// its result) a type no round of it gave that one before: a type
+    /// at most two levels deeper than the deepest of the outer round's.
+    /// A type that only moves between parameters is new to each once;
+    /// one that grows each round is new until it is that deep, which
+    /// ends the rounds. The types are kept as new (`leaf_seen`).
+    fn new_round(&mut self, outer: usize, method_ty: &Type) -> bool {
+        fn parts(ty: &Type) -> Vec<Type> {
+            match ty {
+                Type::Fun(params, ret) => params.iter().chain([&**ret]).cloned().collect(),
+                ty => vec![ty.clone()],
+            }
+        }
+        if !self.leaf_seen.iter().any(|(at, ..)| *at == outer) {
+            let first = parts(&self.leaf_busy[outer].3);
+            let deepest = first.iter().map(type_depth).max().unwrap_or(0);
+            let seen = first.into_iter().map(|part| vec![part]).collect();
+            self.leaf_seen.push((outer, seen, deepest + 2));
+        }
+        let Some((_, seen, deepest)) = self.leaf_seen.iter_mut().find(|(at, ..)| *at == outer)
+        else {
+            return false;
+        };
+        let mut new = false;
+        for (i, part) in parts(method_ty).into_iter().enumerate() {
+            if type_depth(&part) > *deepest {
+                continue;
+            }
+            if seen.len() <= i {
+                seen.resize(i + 1, Vec::new());
+            }
+            if !seen[i].iter().any(|known| same_shape(&[known], &[&part])) {
+                seen[i].push(part);
+                new = true;
+            }
+        }
+        new
     }
 
     /// The leaves of the trait-method call `via`, gathered into `out`.
@@ -1391,6 +1448,21 @@ fn shape_hash(types: &[&Type]) -> u64 {
         walk(ty, &mut h, &mut vars);
     }
     h.finish()
+}
+
+/// How deep a type is: 1 for a type of no parts, one more than its
+/// deepest part for another.
+fn type_depth(ty: &Type) -> usize {
+    1 + match ty {
+        Type::Fun(params, ret) => (params.iter().chain([&**ret]))
+            .map(type_depth)
+            .max()
+            .unwrap_or(0),
+        Type::Container(c) => c.parts().map(type_depth).max().unwrap_or(0),
+        Type::Generic(_, args) => args.iter().map(type_depth).max().unwrap_or(0),
+        Type::App(head, arg) => type_depth(head).max(type_depth(arg)),
+        _ => 0,
+    }
 }
 
 /// Whether `a` and `b` have one shape: equal, with their type variables

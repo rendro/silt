@@ -1,0 +1,29 @@
+-- cmd: check
+-- exit: 1
+-- A default method that calls itself with its type parameters moved
+-- one place on: the decoder is given each type the call gives, the
+-- fourth one at the fourth level, as the same function is.
+import json
+import toml
+
+trait Rot {
+  fn rot(self, text: String, n: Int, type a, type b, type c, type d) -> String where a: json.Decode, b: json.Decode, c: json.Decode, d: json.Decode {
+    let here = match toml.parse(text, a) {
+      Ok(_) -> "ok"
+      Err(e) -> "{e}"
+    }
+    match n {
+      0 -> here
+      _ -> "{here} {Rot.rot(self, text, n - 1, b, c, d, a)}"
+    }
+  }
+}
+
+type B { v: Int }
+type Meta { title: String }
+
+trait Rot for B { }
+
+fn main() {
+  println(Rot.rot(B { v: 1 }, "title = \"T\"\n", 3, Meta, Meta, Meta, Int))
+}

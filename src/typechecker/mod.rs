@@ -388,6 +388,14 @@ pub(crate) struct TypeChecker {
     /// the calls being looked into (`leaves`).
     pub(super) leaf_memo: builtin_needs::LeafMemo,
     pub(super) leaf_busy: Vec<(TraitKey, Symbol, Type, Type)>,
+    /// Of a method in `leaf_busy` calling itself at other types: by the
+    /// index of its outer round, the types each of its parameters (and
+    /// its result) held in the rounds gathered, and how deep a new one
+    /// may be (`new_round`).
+    pub(super) leaf_seen: Vec<(usize, Vec<Vec<Type>>, usize)>,
+    /// The outermost round in `leaf_busy` a round of `leaves` was cut
+    /// at for giving no new type: what is gathered above it is not kept.
+    pub(super) leaf_low: usize,
     pub(super) via_cache:
         HashMap<(TyVar, Option<Symbol>), std::rc::Rc<Vec<builtin_needs::ViaNeed>>>,
     /// The `wanted` goals of decoders whose type was unknown when they
@@ -949,6 +957,8 @@ impl TypeChecker {
             via_waiting: Vec::new(),
             leaf_memo: HashMap::new(),
             leaf_busy: Vec::new(),
+            leaf_seen: Vec::new(),
+            leaf_low: usize::MAX,
             via_cache: HashMap::new(),
             waiting_decoders: Vec::new(),
             waiting_vias: Vec::new(),
