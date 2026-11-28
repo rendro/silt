@@ -1,0 +1,12 @@
+-- cmd: repl
+-- stdin: fn id(g: Fn(Int) -> Int) -> Fn(Int) -> Int { g }\nfn apply(h: Fn(Int) -> Int, n: Int) -> Int { h(n) }\nfn f(n: Int) -> Int { n + 100 }\nlet g = id({ n -> 1 + f(n) })\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> apply(g, n - 1) } }\ng(5)\nfn p(n: Int) -> Int { n + 400 }\nlet r = { n -> 1 + p(n) } as Fn(Int) -> Int\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> apply(r, n - 1) } }\nr(5)\n:quit\n
+-- stderr-contains: `g` is passed to `apply` as a value, so the compiler cannot see how it is called
+-- stderr-contains: `f` and `g` call each other, so they are checked together
+-- stderr-contains: `r` is passed to `apply` as a value, so the compiler cannot see how it is called
+-- stderr-contains: `p` and `r` call each other, so they are checked together
+-- stdout-contains: 106
+-- stdout-contains: 406
+-- The `let` of a value of an earlier entry holds a closure now, which
+-- the call it is handed to can call: a function defined again that
+-- hands it on closes a group with it, as a closure of a `let` does,
+-- and the old function stays (g(5) is 106, r(5) 406).

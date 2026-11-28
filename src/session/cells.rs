@@ -477,7 +477,8 @@ impl Cells {
                 target = inner;
             }
             let body = match (&value.kind, &target.kind, target.res) {
-                (ast::ExprKind::Lambda { .. }, ..) => NodeBody::Closure(Arc::new(value.clone())),
+                // (A closure under `as` too.)
+                (_, ast::ExprKind::Lambda { .. }, _) => NodeBody::Closure(Arc::new(target.clone())),
                 // A name of a function or closure is what it names now:
                 // its node, which a later definition of the name leaves
                 // to the alias.

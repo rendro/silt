@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: fn pick(a: Fn(Int) -> Int, b: Fn(Int) -> Int) -> Fn(Int) -> Int { b }\nfn f(n: Int) -> Int { n }\nlet g = pick({ n -> 1 + f(n) }, { n -> n })\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> 1 + g(n - 1) } }\nf(5)\n:quit\n
+-- stdout-contains: 5
+-- A call of the `let` of a value of an earlier entry: the check does
+-- not see the parameters of the closure it holds, and says so.

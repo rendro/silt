@@ -1090,7 +1090,13 @@ impl<'a, 'd> Walk<'a, 'd> {
         // A top-level `let` of a value (`let routes = [home, help]`) is
         // reached through a call of its name (`let g = f`, `g(n)`): to
         // read it (a table its handlers read) calls nothing.
-        if matches!(kind, SiteKind::Value { .. }) && self.nodes[to].value {
+        // (One of an earlier REPL entry ran when its entry ran: what it
+        // holds now is a closure, which the call it is handed to can
+        // call. Read in other ways, `r.run`, it is still a table.)
+        if matches!(kind, SiteKind::Value { .. })
+            && self.nodes[to].value
+            && !(self.nodes[to].earlier && passed_to.is_some())
+        {
             return;
         }
         // (The `let` of a value of an earlier REPL entry made its own
@@ -1635,6 +1641,11 @@ impl<'a, 'd> Walk<'a, 'd> {
                         ),
                         None => format!("{not_last}, and `{arg}` is not a part of a parameter"),
                     },
+                    // (A `let` of a value is a closure whose parameters
+                    // the check does not see.)
+                    (None, _, _) if to.value => format!(
+                        "{not_last}, and `{to_name}` is the value of a `let`, whose parameters the check does not see"
+                    ),
                     (None, _, _) => {
                         format!("{not_last}, and `{to_name}` takes no argument that gets smaller")
                     }

@@ -1627,17 +1627,22 @@ mod tests {
             let evaluation = repl.eval(entry);
             assert!(evaluation.committed, "{:?}", evaluation.diagnostics);
         }
-        let evaluation =
-            repl.eval("let h = g\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> h(n - 1) } }");
-        let messages: Vec<&str> = (evaluation.diagnostics.iter())
-            .map(|d| d.message.as_str())
-            .collect();
-        assert!(!evaluation.committed, "{messages:?}");
-        assert!(
-            messages.contains(&"this call of `f` takes a frame for every round"),
-            "{messages:?}"
-        );
-        assert_eq!(value(&mut repl, "g(5)"), "6");
+        // (Through a chain of two aliases too.)
+        for entry in [
+            "let h = g\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> h(n - 1) } }",
+            "let h = g\nlet k = h\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> k(n - 1) } }",
+        ] {
+            let evaluation = repl.eval(entry);
+            let messages: Vec<&str> = (evaluation.diagnostics.iter())
+                .map(|d| d.message.as_str())
+                .collect();
+            assert!(!evaluation.committed, "`{entry}`: {messages:?}");
+            assert!(
+                messages.contains(&"this call of `f` takes a frame for every round"),
+                "`{entry}`: {messages:?}"
+            );
+            assert_eq!(value(&mut repl, "g(5)"), "6");
+        }
     }
 
     fn value(repl: &mut Repl, input: &str) -> String {
