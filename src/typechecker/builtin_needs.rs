@@ -113,11 +113,10 @@ pub(crate) type LeafMemo = HashMap<(Symbol, u64), Vec<(TraitKey, Type, Type, Rc<
 
 /// The rounds of a method calling itself at other types, its outer round
 /// at `outer` in `TypeChecker::leaf_busy`. `parts` numbers the types the
-/// parts of the method's type (its parameters and its result, by place)
-/// took (`index`: by shape). `way`: for each round on the way to the
-/// innermost, its `growth` and the types the rounds up to it gave.
-/// `pairs`: each two parts as the rounds gave them together, with the
-/// least growth of the rounds at them. `looked`: each call of another
+/// rounds gave (`index`: by shape). `way`: for each round on the way to
+/// the innermost, its `growth` and the types of the parts of the method's
+/// type (its parameters and its result) the rounds up to it gave.
+/// `sites` and `tuples`: what the need sites read, below. `looked`: each call of another
 /// method looked into while the rounds go, by the method and the shape
 /// of its types, with the growth at it. What either asks is in what the
 /// outer round gathers: the rounds look into each once.
@@ -127,7 +126,14 @@ pub(crate) struct LeafRounds {
     parts: Vec<Type>,
     index: HashMap<u64, Vec<usize>>,
     way: Vec<(usize, std::collections::HashSet<usize>)>,
-    pairs: HashMap<(usize, usize, usize, usize), usize>,
+    /// The method's type in the outer round's impl or default, and each
+    /// set of its type variables a need site of it reads together
+    /// (`TypeChecker::sites_of`).
+    scheme_ty: Option<Type>,
+    sites: Vec<Vec<TyVar>>,
+    /// Each site's types as rounds gave them (by site, the numbers of
+    /// the types), with the least growth of the rounds at them.
+    tuples: HashMap<(usize, Vec<usize>), usize>,
     looked: HashMap<(Symbol, u64), Vec<(TraitKey, Type, Type, usize)>>,
 }
 
@@ -140,27 +146,70 @@ impl LeafRounds {
             ..LeafRounds::default()
         };
         let ids = rounds.ids(first);
-        rounds.new_pairs(&ids, 0);
         rounds.way.push((0, ids.into_iter().collect()));
         rounds
     }
 
+    /// The number of the type `ty`.
+    fn id(&mut self, ty: &Type) -> usize {
+        let hash = shape_hash(&[ty]);
+        let known = (self.index.get(&hash).into_iter().flatten())
+            .find(|id| same_shape(&[&self.parts[**id]], &[ty]))
+            .copied();
+        known.unwrap_or_else(|| {
+            self.parts.push(ty.clone());
+            let id = self.parts.len() - 1;
+            self.index.entry(hash).or_default().push(id);
+            id
+        })
+    }
+
+    /// Whether a round whose method (of the type `scheme_ty`) has its
+    /// type variables at the types `mapping`, `growth` rounds grown,
+    /// gives some need site types it reads that no round gave it with as
+    /// little growth; kept. A round of another impl's method, whose
+    /// sites are not the outer round's, is new by its whole type.
+    fn new_tuples(
+        &mut self,
+        scheme_ty: &Type,
+        mapping: &HashMap<TyVar, Type>,
+        growth: usize,
+    ) -> bool {
+        let whole: Vec<Vec<TyVar>>;
+        let sites = match self.scheme_ty.as_ref() == Some(scheme_ty) {
+            true => std::mem::take(&mut self.sites),
+            false => {
+                whole = vec![free_vars_in(scheme_ty)];
+                whole.clone()
+            }
+        };
+        let base = match self.scheme_ty.as_ref() == Some(scheme_ty) {
+            true => 0,
+            false => usize::MAX / 2,
+        };
+        let mut new = false;
+        for (k, site) in sites.iter().enumerate() {
+            let ids: Vec<usize> = (site.iter())
+                .map(|v| {
+                    let ty = mapping.get(v).cloned().unwrap_or(Type::Var(*v));
+                    self.id(&ty)
+                })
+                .collect();
+            let least = self.tuples.entry((base + k, ids)).or_insert(usize::MAX);
+            if growth < *least {
+                *least = growth;
+                new = true;
+            }
+        }
+        if self.scheme_ty.as_ref() == Some(scheme_ty) {
+            self.sites = sites;
+        }
+        new
+    }
+
     /// The numbers of the types of the parts of `method_ty`.
     fn ids(&mut self, method_ty: &Type) -> Vec<usize> {
-        let mut ids = Vec::new();
-        for part in parts(method_ty) {
-            let hash = shape_hash(&[&part]);
-            let known = (self.index.get(&hash).into_iter().flatten())
-                .find(|id| same_shape(&[&self.parts[**id]], &[&part]))
-                .copied();
-            ids.push(known.unwrap_or_else(|| {
-                self.parts.push(part);
-                let id = self.parts.len() - 1;
-                self.index.entry(hash).or_default().push(id);
-                id
-            }));
-        }
-        ids
+        parts(method_ty).iter().map(|part| self.id(part)).collect()
     }
 
     /// The growth of the rounds on the way to the innermost.
@@ -175,30 +224,6 @@ impl LeafRounds {
             return 0;
         };
         growth + usize::from(ids.iter().any(|id| !seen.contains(id)))
-    }
-
-    /// Whether a round that gives the parts the types `ids`, `growth`
-    /// rounds grown, gives two of its parts (or one twice) types that no
-    /// round gave them together with as little growth; kept. A need
-    /// reads the types of one or two parts at once (a trait method called
-    /// on one with a trait argument of another): a round that gives each
-    /// two parts what earlier rounds gave them, and whose own calls hand
-    /// each type on to one part, asks what those rounds asked.
-    fn new_pairs(&mut self, ids: &[usize], growth: usize) -> bool {
-        let mut new = false;
-        for i in 0..ids.len() {
-            for j in i..ids.len() {
-                let least = self
-                    .pairs
-                    .entry((i, j, ids[i], ids[j]))
-                    .or_insert(usize::MAX);
-                if growth < *least {
-                    *least = growth;
-                    new = true;
-                }
-            }
-        }
-        new
     }
 }
 
@@ -623,12 +648,16 @@ impl TypeChecker {
         // types asks at new types each round: a default method's
         // `Nest.nest(self, [x], n - 1)` wraps its type in a list,
         // `Rot.rot(self, n - 1, b, c, a)` hands each type on to the
-        // parameter before it. Each method type its rounds reach is
-        // looked into once (`looked_into`); a type that only moves
-        // between parameters, or a type made of the ones the rounds gave,
-        // is followed to the end, and at most two rounds on the way may
-        // bring a type no round before them gave (`growth`): past them,
-        // what it asks is what the rounds before it gather.
+        // parameter before it. The rounds the outer one calls are each
+        // looked into; a round past them is looked into while it gives
+        // some need site of the method the types it reads in a way no
+        // round gave them (`sites_of`, `LeafRounds::new_tuples`). A
+        // type that only moves between parameters, or a type made of the
+        // ones the rounds gave, is followed to the end, and at most two
+        // rounds on the way may bring a type no round before them gave
+        // (`growth`): past them, what it asks is what the rounds before
+        // it gather. Another method the rounds call is looked into once
+        // (`looked_into`).
         let mut outer = None;
         for (i, (t, m, r, ty)) in self.leaf_busy.iter().enumerate() {
             if *t == tr && *m == method && same_shape(&[r], &[&receiver]) {
@@ -641,15 +670,24 @@ impl TypeChecker {
         let mut round_of = None;
         if let Some(outer) = outer {
             if !self.leaf_seen.iter().any(|rounds| rounds.outer == outer) {
-                let first = self.leaf_busy[outer].3.clone();
-                self.leaf_seen.push(LeafRounds::new(outer, &first));
+                let rounds = self.leaf_rounds(outer);
+                self.leaf_seen.push(rounds);
             }
+            // (Each round the outer one calls is looked into, as each
+            // was before the rounds were followed further.)
+            let first_round = (self.leaf_busy[outer..].iter())
+                .filter(|(t, m, r, _)| *t == tr && *m == method && same_shape(&[r], &[&receiver]))
+                .count()
+                == 1;
+            let scheme = self.reached_scheme(tr, &receiver, method, &method_ty);
             let rounds = (self.leaf_seen.iter_mut())
                 .find(|rounds| rounds.outer == outer)
                 .expect("made above");
             let ids = rounds.ids(&method_ty);
             let growth = rounds.growth_of(&ids);
-            if growth > 2 || !rounds.new_pairs(&ids, growth) {
+            let new = (scheme.as_ref())
+                .is_some_and(|(ty, mapping)| rounds.new_tuples(ty, mapping, growth));
+            if !first_round && (growth > 2 || !new) {
                 self.leaf_low = self.leaf_low.min(outer);
                 return Rc::new(Vec::new());
             }
@@ -781,6 +819,142 @@ impl TypeChecker {
             (self.leaf_memo.entry(key).or_default()).push((tr, receiver, method_ty, out.clone()));
         }
         out
+    }
+
+    /// The rounds of the method whose outer round is `leaf_busy[outer]`,
+    /// with the need sites of its impl's method (or default) there.
+    fn leaf_rounds(&mut self, outer: usize) -> LeafRounds {
+        let (tr, method, receiver, method_ty) = self.leaf_busy[outer].clone();
+        let mut rounds = LeafRounds::new(outer, &method_ty);
+        let entry = (self.reached_method(tr, &receiver, method, &method_ty))
+            .filter(|entry| !entry.structural)
+            .cloned();
+        if let Some(entry) = entry {
+            let scheme = self.method_scheme(&entry);
+            let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+            match_type(&scheme.ty, &method_ty, &scheme.vars, &mut mapping);
+            rounds.sites = self.sites_of(tr, method, &receiver, &scheme, &mapping);
+            rounds.scheme_ty = Some(scheme.ty.clone());
+            rounds.new_tuples(&scheme.ty, &mapping, 0);
+        }
+        rounds
+    }
+
+    /// The type of the method of `tr` a call on `receiver` at `method_ty`
+    /// reaches, with its type variables at the types of the call.
+    fn reached_scheme(
+        &self,
+        tr: TraitKey,
+        receiver: &Type,
+        method: Symbol,
+        method_ty: &Type,
+    ) -> Option<(Type, HashMap<TyVar, Type>)> {
+        let entry = (self.reached_method(tr, receiver, method, method_ty))
+            .filter(|entry| !entry.structural)?;
+        let scheme = self.method_scheme(entry);
+        let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+        match_type(&scheme.ty, method_ty, &scheme.vars, &mut mapping);
+        Some((scheme.ty, mapping))
+    }
+
+    /// The need sites of the method `scheme` of `tr` on `receiver`, its
+    /// type variables at the outer round's types `mapping`: for each, the
+    /// variables whose types it reads together. A site is a check of a
+    /// type a builtin is given, a trait method called on a type, or a
+    /// method of another impl the method calls (which reads what it is
+    /// given). The method's calls of itself on `receiver` hand its types
+    /// on: a set of variables a site reads, read one round later, is the
+    /// set of the variables the call builds them of; each such set is a
+    /// site too, so a round that gives every site what earlier rounds
+    /// gave it leads only to rounds that do so too.
+    fn sites_of(
+        &self,
+        tr: TraitKey,
+        method: Symbol,
+        receiver: &Type,
+        scheme: &Scheme,
+        mapping: &HashMap<TyVar, Type>,
+    ) -> Vec<Vec<TyVar>> {
+        fn vars_of(types: &[&Type]) -> Vec<TyVar> {
+            let mut vars: Vec<TyVar> = types.iter().flat_map(|ty| free_vars_in(ty)).collect();
+            vars.sort();
+            vars.dedup();
+            vars
+        }
+        // (A body's variable at the type the method's use gives it.)
+        let given: HashMap<TyVar, Type> = (scheme.preds.iter())
+            .filter_map(|pred| match pred {
+                Pred::Given { subject, given, .. } => {
+                    Some((self.rigid_rep_var(*given), subject.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut sites: Vec<Vec<TyVar>> = Vec::new();
+        let mut calls: Vec<HashMap<TyVar, Type>> = Vec::new();
+        let mut vias: Vec<(TraitKey, Symbol, Type, Type)> = Vec::new();
+        for pred in &scheme.preds {
+            match pred {
+                Pred::Builtin { subject, .. } => sites.push(vars_of(&[subject])),
+                Pred::Given {
+                    subject,
+                    given: var,
+                    body,
+                    ..
+                } => {
+                    if !self.builtin_needs_of(*var, *body).is_empty() {
+                        sites.push(vars_of(&[subject]));
+                    }
+                    for need in self.via_needs_of(*var, *body) {
+                        let on = substitute_vars(&need.receiver, &given);
+                        let at = substitute_vars(&need.method_ty, &given);
+                        vias.push((need.tr, need.method, on, at));
+                    }
+                }
+                Pred::Via {
+                    tr,
+                    method,
+                    receiver,
+                    method_ty,
+                    ..
+                } => vias.push((*tr, *method, receiver.clone(), method_ty.clone())),
+                _ => {}
+            }
+        }
+        for (via_tr, via_method, on, at) in &vias {
+            let own = *via_tr == tr
+                && *via_method == method
+                && same_shape(&[&self.apply(&substitute_vars(on, mapping))], &[receiver]);
+            if own {
+                let mut call: HashMap<TyVar, Type> = HashMap::new();
+                match_type(&scheme.ty, at, &scheme.vars, &mut call);
+                calls.push(call);
+            } else {
+                sites.push(vars_of(&[on, at]));
+            }
+        }
+        sites.retain(|site| !site.is_empty());
+        sites.sort();
+        sites.dedup();
+        // (What each site reads one round later, to a fixed point; past
+        // 256 sets, the whole type is the one site.)
+        let mut k = 0;
+        while k < sites.len() {
+            for call in &calls {
+                let earlier: Vec<Type> = (sites[k].iter())
+                    .map(|v| call.get(v).cloned().unwrap_or(Type::Var(*v)))
+                    .collect();
+                let earlier = vars_of(&earlier.iter().collect::<Vec<_>>());
+                if !earlier.is_empty() && !sites.contains(&earlier) {
+                    sites.push(earlier);
+                }
+            }
+            if sites.len() > 256 {
+                return vec![free_vars_in(&scheme.ty)];
+            }
+            k += 1;
+        }
+        sites
     }
 
     /// The outer round of a method calling itself, still going, in whose
