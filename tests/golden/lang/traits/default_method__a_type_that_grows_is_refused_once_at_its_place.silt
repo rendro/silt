@@ -1,0 +1,29 @@
+-- cmd: check
+-- exit: 1
+import json
+import toml
+-- A default method that moves its types on and wraps one in a list:
+-- the fourth type reaches the decoder at the fourth level, lists at
+-- the fifth and deeper. Each is refused once at its place, the list by
+-- the shallowest list the rounds reach.
+trait Rot {
+  fn rot(self, text: String, n: Int, type a, type b, type c, type d) -> String where a: json.Decode, b: json.Decode, c: json.Decode, d: json.Decode {
+    let here = match toml.parse(text, a) {
+      Ok(_) -> "ok"
+      Err(e) -> "{e}"
+    }
+    match n {
+      0 -> here
+      _ -> "{here} {Rot.rot(self, text, n - 1, b, c, d, List(a))}"
+    }
+  }
+}
+
+type B { v: Int }
+type Meta { title: String }
+
+trait Rot for B { }
+
+fn main() {
+  println(Rot.rot(B { v: 1 }, "title = \"T\"\n", 3, Meta, Meta, Meta, Int))
+}
