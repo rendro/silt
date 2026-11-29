@@ -291,7 +291,7 @@ pub struct Decoding {
     /// Whether the type is decoded in an `Option` (what a type variable
     /// in `Option(a)` stands for): an `Option` there is an Option in an
     /// Option.
-    pub in_option: bool,
+    pub(crate) in_option: bool,
 }
 
 impl Decoding {
@@ -330,7 +330,7 @@ impl Decoding {
     /// What a type variable in a field of a CSV row stands for (`a` of
     /// `Row(a)` whose field is `x: a`): a cell, one leaf or an `Option`
     /// of one.
-    pub const CSV_CELL: Decoding = Decoding {
+    pub(crate) const CSV_CELL: Decoding = Decoding {
         family: Family::Csv,
         primitives: true,
         in_option: false,
@@ -339,7 +339,7 @@ impl Decoding {
     /// The decoding of a type a need of a type variable in it is judged
     /// in whole (`Row(List(Int))` of a cell given `List(Int)`): a CSV
     /// cell's is the row's, and the whole is in no `Option`.
-    pub fn of_whole(self) -> Decoding {
+    pub(crate) fn of_whole(self) -> Decoding {
         let whole = Decoding {
             in_option: false,
             ..self
@@ -352,7 +352,7 @@ impl Decoding {
 
     /// The decoding of what a type variable directly in an `Option`
     /// stands for.
-    pub fn in_an_option(self) -> Decoding {
+    pub(crate) fn in_an_option(self) -> Decoding {
         Decoding {
             in_option: true,
             ..self
