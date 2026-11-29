@@ -734,17 +734,12 @@ impl Tables {
     /// table that is not one can.
     #[cfg(feature = "repl")]
     pub(crate) fn can_hold_fn(&self, ty: &Type) -> bool {
-        self.holds_fn(ty, Vars::Open, &mut std::collections::HashSet::new())
+        self.holds_fn(ty, Vars::Open, &mut Judged::default())
     }
 
     /// See `can_hold_fn`; whether a type variable counts is `vars`.
     #[cfg(feature = "repl")]
-    fn holds_fn(
-        &self,
-        ty: &Type,
-        vars: Vars,
-        seen: &mut std::collections::HashSet<TypeRef>,
-    ) -> bool {
+    fn holds_fn(&self, ty: &Type, vars: Vars, seen: &mut Judged) -> bool {
         match ty {
             Type::Int | Type::Float | Type::Bool | Type::String | Type::Unit | Type::Never => false,
             Type::Var(_) | Type::Rigid(_) => vars == Vars::Count,
@@ -773,7 +768,17 @@ impl Tables {
                         .and_then(|name| crate::builtins::registry::registry().opaque_arity(name))
                         .is_none();
                 };
-                if !seen.insert(*r) {
+                // (Each type with its arguments is judged once: a type
+                // that several fields reach, `T19 { a: Option(T20), b:
+                // Option(T20) }`, is not walked again for each.)
+                if let Some(&(.., holds)) = (seen.judged.get(r).into_iter().flatten())
+                    .find(|(judged, at, _)| *at == vars && judged == args)
+                {
+                    return holds;
+                }
+                // (One on the way to itself holds what the rest of it
+                // holds: `type Tree { kids: List(Tree) }`.)
+                if !seen.path.insert(*r) {
                     return false;
                 }
                 // The fields with the arguments for the parameters: a
@@ -781,8 +786,6 @@ impl Tables {
                 // puts it under a `Channel` (`Box(_)` of `type Box(a) { ch:
                 // Channel(a) }`). (Of a parameter with no argument, as
                 // a parameter.)
-                // (`seen` guards the path only: what a type holds depends
-                // on its arguments, `(Box(Int), Box(_))`.)
                 let mut fields = parts.into_iter().flatten();
                 let holds = match params.len() == args.len() {
                     true => {
@@ -792,7 +795,8 @@ impl Tables {
                     }
                     false => fields.any(|t| self.holds_fn(&t, Vars::Params, seen)),
                 };
-                seen.remove(r);
+                seen.path.remove(r);
+                (seen.judged.entry(*r).or_default()).push((args.clone(), vars, holds));
                 holds
             }
             _ => true,
@@ -976,6 +980,16 @@ impl Tables {
             self.statement_units.remove(&id);
         }
     }
+}
+
+/// What [`Tables::can_hold_fn`] has judged of the declared types in
+/// one judgement: the types on the way to the one judged now, and each
+/// type it judged with its arguments, with the answer.
+#[cfg(feature = "repl")]
+#[derive(Default)]
+struct Judged {
+    path: std::collections::HashSet<TypeRef>,
+    judged: HashMap<TypeRef, Vec<(Vec<Type>, Vars, bool)>>,
 }
 
 /// Whether a type variable counts as able to hold a function, in

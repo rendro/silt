@@ -1423,8 +1423,13 @@ impl Session {
                 },
                 cells::NodeBody::Value(e, ran) => (None, &[][..], &**e, true, *ran),
             };
-            // (An alias's function is written in another cell.)
-            let files = [node.span.file, body.span.file];
+            // (An alias's function is written in another cell; what a
+            // value holds of a function its initialiser ran is named in
+            // that function's.)
+            let reached = node.reaches.iter().map(|(span, ..)| span.file);
+            let files: Vec<crate::source::FileId> = ([node.span.file, body.span.file].into_iter())
+                .chain(reached)
+                .collect();
             if !(files.iter()).all(|file| match self.sources.get(*file) {
                 Some(source) => {
                     texts.insert(*file, &*source.text);
@@ -1468,6 +1473,7 @@ impl Session {
         }
         let slot_of = |def: crate::defs::DefId| self.cells.globals.def(def);
         let earlier = typechecker::shape::Earlier {
+            file: self.graph.module(id).file,
             nodes,
             texts,
             slot_of: &slot_of,

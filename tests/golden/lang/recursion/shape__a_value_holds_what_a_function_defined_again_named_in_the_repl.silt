@@ -1,0 +1,10 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\nfn mk2() -> Fn(Int) -> Int { f2 }\nfn mk3() -> Fn(Int) -> Int { mk2() }\nlet g = mk3()\nfn f2(n: Int) -> Int { n }\nfn mk2() -> Fn(Int) -> Int { { n -> n } }\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\nf(10000000)\n:quit\n
+-- stderr-contains: `f2` is used here as a value, so the compiler cannot see how it is called
+-- stderr-contains: `g` can hold `f2`: `mk2` named it when `g` was made
+-- stderr-not-contains: an alias is
+-- stdout-contains: 105
+-- stdout-contains: 10000100
+-- `g = mk3()` holds the `f2` that the `mk2` that `mk3` called named then,
+-- also once `f2` and `mk2` are defined again: `f` defined again to call
+-- `g` is refused, and the error shows that old `mk2`'s text.

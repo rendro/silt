@@ -131,6 +131,8 @@ pub(crate) struct Earlier<'a> {
     pub(crate) nodes: Vec<(EarlierNode<'a>, Vec<u16>)>,
     /// The texts of the earlier entries, by file.
     pub(crate) texts: HashMap<FileId, &'a str>,
+    /// The entry's own file.
+    pub(crate) file: Option<FileId>,
     /// The global slot of a definition of an earlier entry.
     pub(crate) slot_of: &'a dyn Fn(crate::defs::DefId) -> Option<u16>,
     /// The slots the entry's functions take, by name.
@@ -186,6 +188,7 @@ pub(crate) fn check_entry<'a>(
     let mut walk = Walk::new(program, Some(text), Some(defs));
     walk.slot_of = Some(earlier.slot_of);
     walk.earlier_texts = earlier.texts.clone();
+    walk.file = earlier.file;
     walk.earlier_elements = earlier.elements.clone();
     let first = walk.nodes.len();
     for (i, (f, _)) in earlier.nodes.iter().enumerate() {
@@ -392,6 +395,8 @@ struct Walk<'a, 'd> {
     text: Option<&'a str>,
     /// The texts of the earlier REPL entries whose functions are nodes.
     earlier_texts: HashMap<FileId, &'a str>,
+    /// The file of the REPL entry checked, when it is one.
+    file: Option<FileId>,
     /// The global slot of a definition of an earlier REPL entry.
     slot_of: Option<&'a dyn Fn(crate::defs::DefId) -> Option<u16>>,
     /// The node of each global slot the nodes of a REPL entry's check
@@ -558,6 +563,7 @@ impl<'a, 'd> Walk<'a, 'd> {
         Walk {
             text,
             earlier_texts: HashMap::new(),
+            file: None,
             slot_of: None,
             slot_node: HashMap::new(),
             earlier_elements: HashMap::new(),
@@ -1378,7 +1384,12 @@ impl<'a, 'd> Walk<'a, 'd> {
     /// The text `span` is in: the program's, or an earlier REPL
     /// entry's.
     fn text_of(&self, span: Span) -> Option<&'a str> {
-        self.earlier_texts.get(&span.file).copied().or(self.text)
+        match self.earlier_texts.get(&span.file) {
+            Some(text) => Some(text),
+            // (Of a file it has no text of, none: not the entry's.)
+            None if self.file.is_some_and(|file| file != span.file) => None,
+            None => self.text,
+        }
     }
 
     /// The text of `span` on one line, cut short when it is long.
