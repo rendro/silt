@@ -1,15 +1,18 @@
 -- An arm after the `_` arm never runs: the `_` arm always matches. So
--- does an arm whose condition is `true`, which ends the match as `_`
--- does. A warning, as for an arm of a match on a value that never
--- matches.
+-- does an arm whose condition is `true` (which is warned itself: `_`
+-- is the one arm that always matches). A warning, as for an arm of a
+-- match on a value that never matches.
 -- cmd: check --deny-warnings
 -- exit: 1
--- stderr-contains: warning[type]: this arm never runs: the arm at 18:5 always matches
--- stderr-contains: guardless_match__an_arm_after_the_default_is_warned.silt:19:5
--- stderr-contains: help: remove it, or put it before the arm at 18:5
--- stderr-contains: warning[type]: this arm never runs: the arm at 26:5 always matches
--- stderr-contains: guardless_match__an_arm_after_the_default_is_warned.silt:27:5
--- stderr-contains: guardless_match__an_arm_after_the_default_is_warned.silt:28:5
+-- stderr-contains: warning[type]: this arm never runs: the arm at 21:5 always matches
+-- stderr-contains: guardless_match__an_arm_after_the_default_is_warned.silt:22:5
+-- stderr-contains: help: remove it, or put it before the arm at 21:5
+-- stderr-contains: warning[type]: this condition is always true: write `_`
+-- stderr-contains: guardless_match__an_arm_after_the_default_is_warned.silt:29:5
+-- stderr-contains: warning[type]: this arm never runs: the arm at 29:5 always matches
+-- stderr-contains: guardless_match__an_arm_after_the_default_is_warned.silt:30:5
+-- stderr-contains: guardless_match__an_arm_after_the_default_is_warned.silt:31:5
+-- stderr-contains: help: remove it, and write `_` in place of the condition `true` at 29:5
 -- stderr-not-contains: must end with
 -- stderr-not-contains: error[
 fn size(n: Int) -> String {
@@ -29,13 +32,6 @@ fn sign(n: Int) -> String {
   }
 }
 
-fn ends(n: Int) -> String {
-  match {
-    n > 0 -> "positive"
-    true -> "other"
-  }
-}
-
 fn main() {
-  println("{size(50)} {sign(-1)} {ends(-1)}")
+  println("{size(50)} {sign(-1)}")
 }

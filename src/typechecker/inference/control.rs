@@ -402,43 +402,81 @@ impl TypeChecker {
             None => {
                 // Guardless match: each arm's guard is a boolean
                 // condition. When no condition holds there is no
-                // value, so the match must end with an arm that always
-                // matches: `_`, or a condition that is the literal
-                // `true`. The arms after the first such arm never run:
-                // a warning, as for a match on a value.
-                let always = |arm: &MatchArm| match &arm.guard {
-                    None => true,
-                    Some(guard) => matches!(guard.kind, ExprKind::Bool(true)),
+                // value, so the match must end with `_`, the one arm
+                // that always matches. A condition that is the literal
+                // `true` or `false` is a warning: `true` is `_` written
+                // another way, and an arm whose condition is `false`
+                // never runs. The arms after the first arm that always
+                // matches never run: a warning, as for a match on a
+                // value.
+                let constant = |arm: &MatchArm| match arm.guard.as_deref()?.kind {
+                    ExprKind::Bool(holds) => Some(holds),
+                    _ => None,
                 };
-                match arms.iter().position(always) {
-                    None => self.error(
+                let always = |arm: &MatchArm| arm.guard.is_none() || constant(arm) == Some(true);
+                let place = |checker: &Self, what: &str, at: Span| match checker.line_col(at) {
+                    Some((line, col)) => format!("{what} at {line}:{col}"),
+                    None => what.to_string(),
+                };
+                let ends = arms.iter().any(|arm| arm.guard.is_none());
+                let first_true = arms.iter().find(|arm| constant(arm) == Some(true));
+                if !ends {
+                    let mut refusal = Diagnostic::error(
                         Code::NonExhaustive,
-                        "a `match` without a scrutinee must end with a `_ -> ...` arm \
-                         for when no condition is true"
-                            .to_string(),
                         span,
-                    ),
-                    Some(first) => {
-                        let at = arms[first].pattern.span;
-                        let by = match self.line_col(at) {
-                            Some((line, col)) => format!("the arm at {line}:{col}"),
-                            None => "an arm before it".to_string(),
-                        };
-                        for arm in &arms[first + 1..] {
-                            let help = match always(arm) {
-                                true => "remove it".to_string(),
-                                false => format!("remove it, or put it before {by}"),
-                            };
-                            self.errors.push(
-                                Diagnostic::warning(
-                                    Code::UnreachableArm,
-                                    arm.pattern.span,
-                                    format!("this arm never runs: {by} always matches"),
-                                )
-                                .with_help(help),
-                            );
-                        }
+                        "a `match` without a scrutinee must end with a `_ -> ...` arm \
+                         for when no condition is true",
+                    );
+                    if let Some(arm) = first_true {
+                        let at = place(self, "the condition `true`", arm.pattern.span);
+                        refusal = refusal.with_help(format!("write `_` in place of {at}"));
                     }
+                    self.errors.push(refusal);
+                }
+                let first = arms.iter().position(always);
+                if let Some(first) = first {
+                    let by_true = constant(&arms[first]) == Some(true);
+                    let by = place(self, "the arm", arms[first].pattern.span);
+                    let condition = place(self, "the condition `true`", arms[first].pattern.span);
+                    for arm in &arms[first + 1..] {
+                        let help = match (always(arm), by_true && arm.guard.is_none()) {
+                            (_, true) => {
+                                format!("remove it, and write `_` in place of {condition}")
+                            }
+                            (true, false) => "remove it".to_string(),
+                            (false, false) => format!("remove it, or put it before {by}"),
+                        };
+                        self.errors.push(
+                            Diagnostic::warning(
+                                Code::UnreachableArm,
+                                arm.pattern.span,
+                                format!("this arm never runs: {by} always matches"),
+                            )
+                            .with_help(help),
+                        );
+                    }
+                }
+                // (The arms after the first that always matches are
+                // warned above; a `true` of a match that is refused is
+                // named by the refusal's help.)
+                let upto = first.map_or(arms.len(), |first| first + 1);
+                for arm in &arms[..upto] {
+                    let warning = match constant(arm) {
+                        Some(true) if ends => Diagnostic::warning(
+                            Code::ConstantCondition,
+                            arm.pattern.span,
+                            "this condition is always true: write `_`",
+                        )
+                        .with_help("`_` is the arm for when no condition before it is true"),
+                        Some(false) => Diagnostic::warning(
+                            Code::ConstantCondition,
+                            arm.pattern.span,
+                            "this arm never runs: its condition is `false`",
+                        )
+                        .with_help("remove it"),
+                        _ => continue,
+                    };
+                    self.errors.push(warning);
                 }
                 let result_ty = wanted.unwrap_or_else(|| self.fresh_var());
                 // Same rule as the scrutinee form: arms that all

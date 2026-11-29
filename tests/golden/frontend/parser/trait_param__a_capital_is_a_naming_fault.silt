@@ -1,0 +1,13 @@
+-- cmd: check --format json
+-- exit: 1
+-- stdout-contains: "code":"E0115"
+-- stdout-contains: trait parameter 'T' must be a lowercase type variable
+-- A trait parameter that starts with a capital breaks the naming rule,
+-- as a type parameter does: the same code, E0115.
+trait Conv(T) {
+  fn conv(self) -> T
+}
+
+fn main() {
+  println(1)
+}

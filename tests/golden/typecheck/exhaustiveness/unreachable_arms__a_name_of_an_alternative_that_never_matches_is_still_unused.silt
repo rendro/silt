@@ -1,0 +1,23 @@
+-- cmd: check
+-- exit: 0
+-- stderr-contains: warning[type]: this alternative never matches
+-- stderr-contains: .silt:16:5
+-- stderr-contains: 'x' is never used
+-- stderr-contains: .silt:16:6
+-- An alternative that never matches binds the names that the other
+-- alternatives of its arm bind: the name `x` here is bound by `(x, 2)`,
+-- which matches, and nothing uses it. It is warned as never used, as
+-- it is once the alternative that never matches is removed. (A name of
+-- an arm that never matches is not: the arm's warning says to remove
+-- it.)
+fn f(p: (Int, Int)) -> Int {
+  match p {
+    (_, 1) -> 1
+    (x, 1) | (x, 2) -> 2
+    _ -> 3
+  }
+}
+
+fn main() {
+  println(f((1, 2)))
+}

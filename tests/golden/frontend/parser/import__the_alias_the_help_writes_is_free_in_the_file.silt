@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: module alias 'Helper' starts with a capital
+-- stderr-contains: write `import string as helper_`
+-- stderr-contains: module alias 'Seq' starts with a capital
+-- stderr-contains: write `import list as seq_`
+-- stderr-contains: module alias 'Pick' starts with a capital
+-- stderr-contains: write `import option as pick_`
+-- stderr-not-contains: write `import string as helper`
+-- The alias the help of a module alias with a capital writes is a name
+-- the file does not bind at its top level: written as `helper`, the
+-- import would be refused again, the name being bound twice (by the
+-- import and by the function). So a function's, a `let`'s or another
+-- import's name gets a `_`, as a builtin module's does.
+import string as Helper
+import list as Seq
+import math as seq
+import option as Pick
+
+let pick = 1
+
+fn helper() -> Int {
+  1
+}
+
+fn main() {
+  println(helper() + pick)
+}
