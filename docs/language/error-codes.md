@@ -94,7 +94,7 @@ missing belong to codes that are gone.
 | `E0338` | A field named twice in a record type, literal, pattern or update, or a key written twice as the same constant in a map literal or pattern. |
 | `E0339` | A top-level `let` whose initialiser can reach the `let` itself. |
 | `E0340` | A statement whose value nothing uses. |
-| `E0342` | A type given to a decoder that has no decoder for it (a field of a type no decoder exists for, an enum, a generic type without its type arguments, ...), or an opaque type decoded or json-encoded outside its module without the module's impl. |
+| `E0342` | A type given to a decoder that has no decoder for it (a field of a type no decoder exists for, an enum, a generic type without its type arguments, ...), or an opaque type decoded or json-encoded outside its module without the module's impl, or a call of a trait method that calls itself at more types than the check follows (1,500), so what it gives decoders is not known. |
 | `E0343` | A type constructor where a type is needed, or a type where a type constructor is needed. |
 | `E0344` | A value of an opaque type built, taken apart, updated or read outside its module. |
 | `E0345` | A function, or a group of functions that call each other, that takes a frame for every round without descending on a parameter: a call that is not a tail call and does not pass a part of a parameter, a tail call that passes something bigger than a part, a call inside a closure, a function passed as a value (see [Repeating](loops-and-pipes.md#repeating)). |

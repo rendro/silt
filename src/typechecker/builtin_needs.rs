@@ -556,9 +556,9 @@ impl TypeChecker {
         self.gave_up_spans.push(origin.span);
         let message = format!(
             "the check of what `{link}` gives builtins gave up after {} of the types it calls itself at",
-            thousands(MAX_ROUNDS)
+            super::shape::thousands(MAX_ROUNDS)
         );
-        let help = "call it at fewer types: each type it moves between its parameters or builds of them is one more";
+        let help = "call it at fewer types: each type it hands on to another parameter, or builds from its parameters' types, counts as one more";
         self.errors
             .push(Diagnostic::error(Code::Undecodable, origin.span, message).with_help(help));
     }
@@ -658,6 +658,13 @@ impl TypeChecker {
     ) -> Rc<Vec<Leaf>> {
         let receiver = self.apply(receiver);
         let method_ty = self.apply(method_ty);
+        // (A call whose rounds the check gave up on gives up again.)
+        if (self.leaf_given_up.iter())
+            .any(|(t, r, ty)| *t == tr && same_shape(&[r, ty], &[&receiver, &method_ty]))
+        {
+            self.leaf_gave_up = true;
+            return Rc::new(Vec::new());
+        }
         let key = (method, shape_hash(&[&receiver, &method_ty]));
         let same = |at: &(TraitKey, Type, Type, Rc<Vec<Leaf>>)| {
             at.0 == tr && same_shape(&[&at.1, &at.2], &[&receiver, &method_ty])
@@ -668,13 +675,6 @@ impl TypeChecker {
             .and_then(|at| at.iter().find(|at| same(at)))
         {
             return found.3.clone();
-        }
-        // (A call whose rounds the check gave up on gives up again.)
-        if (self.leaf_given_up.iter())
-            .any(|(t, r, ty)| *t == tr && same_shape(&[r, ty], &[&receiver, &method_ty]))
-        {
-            self.leaf_gave_up = true;
-            return Rc::new(Vec::new());
         }
         // A method that calls itself on the same types: what it asks is
         // what the outer call gathers. One that calls itself at other
@@ -1609,11 +1609,16 @@ impl TypeChecker {
             ) {
                 let need = &use_.need;
                 let asked = *asking.entry(need.tr).or_insert_with(|| asks(self, need.tr));
-                if !asked
-                    || self
-                        .leaves(need.tr, need.method, &receiver, &need.method_ty)
-                        .is_empty()
+                if !asked {
+                    continue;
+                }
+                let (tr, method) = (need.tr, need.method);
+                if self
+                    .leaves(tr, method, &receiver, &need.method_ty)
+                    .is_empty()
                 {
+                    // (Empty because the check gave up: the call is refused.)
+                    self.gave_up_at(use_.origin, use_.passer.unwrap_or(method));
                     continue;
                 }
             }
@@ -1904,19 +1909,6 @@ fn parts(ty: &Type) -> Vec<Type> {
         Type::Fun(params, ret) => params.iter().chain([&**ret]).cloned().collect(),
         ty => vec![ty.clone()],
     }
-}
-
-/// `n` with a comma between each three digits (`1,500`).
-fn thousands(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// How deep a type is: 1 for a type of no parts, one more than its

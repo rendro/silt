@@ -1,6 +1,13 @@
 error[type]: the check of what `B.rot` gives builtins gave up after 1,500 of the types it calls itself at
- --> default_method__too_many_types_to_follow_is_refused.silt:30:11
+ --> default_method__too_many_types_to_follow_is_refused.silt:31:11
     |
- 30 |   println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 1, M1, M2, M3, M4, M5))
+ 31 |   println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 1, M1, M2, M3, M4, M5))
     |           ^^^^^^^ the check of what `B.rot` gives builtins gave up after 1,500 of the types it calls itself at
-  = help: call it at fewer types: each type it moves between its parameters or builds of them is one more
+  = help: call it at fewer types: each type it hands on to another parameter, or builds from its parameters' types, counts as one more
+
+error[type]: the check of what `B.rot` gives builtins gave up after 1,500 of the types it calls itself at
+ --> default_method__too_many_types_to_follow_is_refused.silt:32:11
+    |
+ 32 |   println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 1, M1, M2, M3, M4, M5))
+    |           ^^^^^^^ the check of what `B.rot` gives builtins gave up after 1,500 of the types it calls itself at
+  = help: call it at fewer types: each type it hands on to another parameter, or builds from its parameters' types, counts as one more

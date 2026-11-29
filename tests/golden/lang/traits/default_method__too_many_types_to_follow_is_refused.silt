@@ -3,7 +3,8 @@
 -- A default method with five type parameters that moves them on and
 -- builds pairs of them in four calls of itself: the check follows 1,500
 -- of the types it calls itself at, then refuses the call, as it cannot
--- say what the rest give the decoder.
+-- say what the rest give the decoder. A second call at the same types
+-- is refused too.
 import json
 import toml
 type B { v: Int }
@@ -27,5 +28,6 @@ trait Rot {
 }
 trait Rot for B { }
 fn main() {
+  println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 1, M1, M2, M3, M4, M5))
   println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 1, M1, M2, M3, M4, M5))
 }
