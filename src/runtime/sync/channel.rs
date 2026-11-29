@@ -379,15 +379,15 @@ impl OwnHolds {
         Some((out, own))
     }
 
-    /// Who holds the output besides the stage. Exact when the stage holds
-    /// it not at all: every hold of the stage is counted, before it takes
-    /// the output and until after it lets it go.
     /// How many holds were taken.
     #[cfg(test)]
     pub(crate) fn taken(&self) -> usize {
         self.taken.load(Ordering::SeqCst)
     }
 
+    /// Who holds the output besides the stage. Exact when the stage holds
+    /// it not at all: every hold of the stage is counted, before it takes
+    /// the output and until after it lets it go.
     pub(crate) fn holders(&self) -> Holders {
         let mut state = self.state.lock();
         if state.count > 0 {
