@@ -1398,7 +1398,7 @@ fn the_waiting_tasks_are_shown_with_what_they_wait_on() {
                         .map(|source| match source {
                             Source::Recv(channel) => format!("receive {}", channel.id()),
                             Source::Send(channel) => format!("send {}", channel.id()),
-                            Source::Demand(channel, _) => {
+                            Source::Demand(channel, ..) => {
                                 format!("demand {}", channel.upgrade().map_or(0, |c| c.id()))
                             }
                             Source::Cell(_) => "cell".to_string(),
@@ -1804,4 +1804,23 @@ fn a_wait_to_be_asked_gives_back_every_count_it_took() {
     assert!(matches!(holds.holders(), super::channel::Holders::Held));
     drop(reader);
     assert!(matches!(holds.holders(), super::channel::Holders::Gone));
+}
+
+/// The registry asks whether a wait ends by itself under its own locks
+/// (`Parking::park`, the scheduler's look at the tasks that wait). For a
+/// wait to be asked the answer takes no hold of the stage's output: a
+/// counted hold, given back, could wake a task that waits for the stage to
+/// let go, and that wake takes a lock of the registry, a second time on
+/// that thread.
+#[test]
+fn whether_a_wait_to_be_asked_ends_by_itself_takes_no_hold_of_the_output() {
+    let d = Double::new();
+    let (_scheduler, reader, holds) = stage_output();
+    let (out, own) = holds.hold().expect("the reader holds the output");
+    let parked = park_only(&d, 1, Wait::new(vec![Arm::Demand(out, Some(own))]));
+    let taken = holds.taken();
+    assert!(!parked.sources()[0].ends_by_itself());
+    assert_eq!(holds.taken(), taken, "the look took a hold of the output");
+    drop(parked);
+    drop(reader);
 }

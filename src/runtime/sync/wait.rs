@@ -35,10 +35,11 @@ impl Arm {
             Arm::Recv(channel) => (Source::Recv(channel), None),
             Arm::Send(channel, value) => (Source::Send(channel), Some(value)),
             Arm::Cell(cell) => (Source::Cell(cell), None),
-            Arm::Demand(channel, own) => (
-                Source::Demand(Arc::downgrade(&channel), own.as_ref().map(Own::holds)),
-                None,
-            ),
+            Arm::Demand(channel, own) => {
+                let ends = channel.closes_by_timer() || channel.fed_from_outside();
+                let holds = own.as_ref().map(Own::holds);
+                (Source::Demand(Arc::downgrade(&channel), holds, ends), None)
+            }
         }
     }
 
@@ -178,8 +179,13 @@ pub(crate) enum Source {
     /// a closed one. With the place where the stage counts its holds of
     /// the output, if it counts them: a look at the channel through the
     /// source after the wait has begun holds it counted, as the stage's
-    /// own hold (`demanded`).
-    Demand(Weak<Channel>, Option<Arc<OwnHolds>>),
+    /// own hold (`demanded`). And whether the channel ends by itself
+    /// ([`Source::ends_by_itself`]), read when the arm is split, while the
+    /// arm holds the channel: a channel says so from the time it is made,
+    /// and the registry asks under its locks, where a counted look could
+    /// wake a task that waits for the stage to let go, and so take a lock
+    /// of the registry a second time.
+    Demand(Weak<Channel>, Option<Arc<OwnHolds>>, bool),
 }
 
 /// `what` of the channel of a `Demand` source, if it is still there. Held
@@ -216,9 +222,7 @@ impl Source {
         let ends = |channel: &Channel| channel.closes_by_timer() || channel.fed_from_outside();
         match self {
             Source::Recv(channel) | Source::Send(channel) => ends(channel),
-            Source::Demand(channel, holds) => {
-                demanded(channel, holds.as_ref(), ends).unwrap_or(false)
-            }
+            Source::Demand(_, _, by_itself) => *by_itself,
             Source::Cell(_) => false,
         }
     }
@@ -229,7 +233,7 @@ impl Source {
     fn channel(&self) -> Option<Arc<Channel>> {
         match self {
             Source::Recv(channel) | Source::Send(channel) => Some(channel.clone()),
-            Source::Demand(channel, _) => channel.upgrade(),
+            Source::Demand(channel, ..) => channel.upgrade(),
             Source::Cell(_) => None,
         }
     }
@@ -349,7 +353,7 @@ pub(crate) fn park(task: TaskId, wait: Wait, timer: &Arc<Timer>, wake: &dyn Wake
         let source = &sources[arm];
         let outcome = match source {
             Source::Recv(_) | Source::Demand(..) if no_takes => None,
-            Source::Demand(channel, _) => match channel.upgrade() {
+            Source::Demand(channel, ..) => match channel.upgrade() {
                 Some(channel) => states[lock_of(&channel)].demand(),
                 None => Some(Outcome::Closed(super::channel::Close::default())),
             },
@@ -417,7 +421,7 @@ pub(crate) fn park(task: TaskId, wait: Wait, timer: &Arc<Timer>, wake: &dyn Wake
             Source::Recv(channel) => states[lock_of(channel)].recvq.push_back(waiter),
             Source::Send(channel) => states[lock_of(channel)].sendq.push_back(waiter),
             // (Held in `channels`: there.)
-            Source::Demand(channel, _) => {
+            Source::Demand(channel, ..) => {
                 if let Some(channel) = channel.upgrade() {
                     states[lock_of(&channel)].demandq.push_back(waiter);
                 }
@@ -655,7 +659,9 @@ impl Drop for Parked {
             }
             match source {
                 Source::Recv(channel) | Source::Send(channel) => channel.forget(&self.token),
-                Source::Demand(channel, holds) => {
+                // (Outside the registry's locks: a counted look may wake a
+                // task, through the stage's released cell.)
+                Source::Demand(channel, holds, _) => {
                     let _ = demanded(channel, holds.as_ref(), |channel| {
                         channel.forget(&self.token)
                     });
