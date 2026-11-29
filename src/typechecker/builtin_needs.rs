@@ -106,6 +106,9 @@ struct Placing {
     origin: Origin,
     places: Places,
     arguments: Arguments,
+    /// Whether `origin` is the call of a method (the place of the type
+    /// it gives `Self`), not an argument of a function's call.
+    at_call: bool,
 }
 
 /// How many rounds of a method calling itself at other types one call of
@@ -734,6 +737,15 @@ impl TypeChecker {
         let argument = param.and_then(|param| placing.arguments.get(param).copied().flatten());
         // (A type made of one the call gives, `List(Meta)` of a function
         // that wraps the `Meta` it is given: where that one is given.)
+        // (A type whose head no argument gives, a list the body makes of
+        // what it is given: at the call of the method itself, where the
+        // use is one, once.)
+        let headed = matches!(ty, Type::Generic(..) | Type::Container(_));
+        let given_head =
+            (placing.places.iter()).any(|(given, ..)| same_head(&self.apply(given), ty));
+        if argument.is_none() && headed && !given_head && placing.at_call {
+            return (placing.origin, None);
+        }
         let argument = argument.or_else(|| {
             // (Of two arguments that give it, the first: `Int, Int`.)
             let exact = (placing.places.iter())
@@ -1729,6 +1741,7 @@ impl TypeChecker {
                 origin: use_.origin,
                 places,
                 arguments: Vec::new(),
+                at_call: use_.body.is_some(),
             };
             for via in vias {
                 self.apply_via(&via, use_.in_body, Some(&placing), Rc::from([]));
@@ -1802,6 +1815,7 @@ impl TypeChecker {
                 origin: use_.origin,
                 places,
                 arguments: use_.arguments,
+                at_call: true,
             };
             self.apply_via(&use_.need, use_.in_body, Some(&placing), Rc::from([]));
         }
@@ -2200,6 +2214,18 @@ fn type_depth(ty: &Type) -> usize {
         Type::Generic(_, args) => args.iter().map(type_depth).max().unwrap_or(0),
         Type::App(head, arg) => type_depth(head).max(type_depth(arg)),
         _ => 0,
+    }
+}
+
+/// Whether `a` and `b` are types of one head: `List(Int)` and
+/// `List(Meta)`, `Box(a)` and `Box(Int)`.
+fn same_head(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Generic(x, _), Type::Generic(y, _)) => x == y,
+        (Type::Container(x), Type::Container(y)) => {
+            std::mem::discriminant(x) == std::mem::discriminant(y)
+        }
+        _ => false,
     }
 }
 
