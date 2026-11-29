@@ -324,6 +324,15 @@ pub struct Decoding {
     /// arguments are past [`ARGUMENT_DEPTH_LIMIT`]. `None`: no such
     /// place.
     pub(crate) depth_room: Option<u8>,
+    /// Whether the type is put where a field holds it through builtin
+    /// types only (`x: c`, `x: List(c)`): a record or enum type it is,
+    /// or holds so, must have its type arguments within
+    /// [`ARGUMENT_DEPTH_LIMIT`] there.
+    pub(crate) own_args_limited: bool,
+    /// Whether the check asks only that the type fits where it is put
+    /// (`depth_room`, `own_args_limited`): what else a decoder asks of it
+    /// another check of the variable asks.
+    pub(crate) place_only: bool,
 }
 
 impl Decoding {
@@ -333,6 +342,8 @@ impl Decoding {
         primitives: true,
         in_option: false,
         depth_room: None,
+        own_args_limited: false,
+        place_only: false,
     };
     /// `toml.parse`: a document is a table, a record or a variant with
     /// fields.
@@ -341,6 +352,8 @@ impl Decoding {
         primitives: false,
         in_option: false,
         depth_room: None,
+        own_args_limited: false,
+        place_only: false,
     };
     /// `toml.parse_list`, `toml.parse_map`.
     pub const TOML: Decoding = Decoding {
@@ -348,6 +361,8 @@ impl Decoding {
         primitives: true,
         in_option: false,
         depth_room: None,
+        own_args_limited: false,
+        place_only: false,
     };
     /// The postgres functions that decode rows: a row is a record of its
     /// columns, or a `json.Value`.
@@ -356,6 +371,8 @@ impl Decoding {
         primitives: false,
         in_option: false,
         depth_room: None,
+        own_args_limited: false,
+        place_only: false,
     };
     /// `csv.parse`: a row is a record of its columns.
     pub const CSV: Decoding = Decoding {
@@ -363,6 +380,8 @@ impl Decoding {
         primitives: false,
         in_option: false,
         depth_room: None,
+        own_args_limited: false,
+        place_only: false,
     };
     /// What a type variable in a field of a CSV row stands for (`a` of
     /// `Row(a)` whose field is `x: a`): a cell, one leaf or an `Option`
@@ -372,6 +391,8 @@ impl Decoding {
         primitives: true,
         in_option: false,
         depth_room: None,
+        own_args_limited: false,
+        place_only: false,
     };
 
     /// The decoding of a type a need of a type variable in it is judged
@@ -381,6 +402,8 @@ impl Decoding {
         let whole = Decoding {
             in_option: false,
             depth_room: None,
+            own_args_limited: false,
+            place_only: false,
             ..self
         };
         match whole == Decoding::CSV_CELL {
@@ -410,6 +433,20 @@ impl Decoding {
         Decoding {
             depth_room: Some(self.depth_room.map_or(room, |held| held.min(room))),
             ..self
+        }
+    }
+
+    /// The decoding of what a type variable stands for where a field puts
+    /// it `level` levels into the type arguments of a record or enum type
+    /// (`with_depth_room`), or, at 0, through builtin types only
+    /// (`own_args_limited`).
+    pub(crate) fn with_place(self, level: usize) -> Decoding {
+        match level {
+            0 => Decoding {
+                own_args_limited: true,
+                ..self
+            },
+            level => self.with_depth_room(Some(level)),
         }
     }
 

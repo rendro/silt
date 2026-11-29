@@ -346,18 +346,24 @@ impl TypeChecker {
         if walk.grew {
             return;
         }
-        let mut owed: Vec<(Type, usize)> = Vec::new();
+        let mut owed: Vec<(Type, Decoding)> = Vec::new();
         for (var, level) in levels {
             match owed.iter_mut().find(|(v, _)| *v == var) {
-                Some((_, held)) => *held = (*held).max(level),
-                None => owed.push((var, level)),
+                Some((_, held)) => *held = held.with_place(level),
+                None => {
+                    let place_only = Decoding {
+                        place_only: true,
+                        ..Decoding::JSON
+                    };
+                    owed.push((var, place_only.with_place(level)))
+                }
             }
         }
-        for (var, level) in owed {
+        for (var, decoding) in owed {
             let check = crate::types::BuiltinCheck::Decodes {
                 // (The decoder's key in the registry: not a text)
                 builtin: origin.callee.unwrap_or_else(|| intern("json.parse")),
-                decoding: Decoding::JSON.with_depth_room(Some(level)),
+                decoding,
                 written: None,
             };
             self.owe_for_variable(check, var, ty, None, owners, origin);

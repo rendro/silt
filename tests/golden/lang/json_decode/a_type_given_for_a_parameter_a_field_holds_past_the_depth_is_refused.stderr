@@ -1,0 +1,39 @@
+error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))` where the decoded type puts it: there it is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_type_given_for_a_parameter_a_field_holds_past_the_depth_is_refused.silt:41:23
+    |
+ 41 |   println(page("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = note: `page` passes it to `json.parse`
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `toml.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))` where the decoded type puts it: there it is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_type_given_for_a_parameter_a_field_holds_past_the_depth_is_refused.silt:42:30
+    |
+ 42 |   println(page_toml("k = 1", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = note: `page_toml` passes it to `toml.parse`
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.parse` cannot decode `Listed(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))`: field `x` has type `List(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_type_given_for_a_parameter_a_field_holds_past_the_depth_is_refused.silt:43:25
+    |
+ 43 |   println(listed("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = note: `listed` passes it to `json.parse`
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))` where the decoded type puts it: there it is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_type_given_for_a_parameter_a_field_holds_past_the_depth_is_refused.silt:44:25
+    |
+ 44 |   println(paired("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = note: `paired` passes it to `json.parse`
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.parse` cannot decode `Mapped(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))`: field `x` has type `Map(String, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_type_given_for_a_parameter_a_field_holds_past_the_depth_is_refused.silt:45:25
+    |
+ 45 |   println(mapped("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = note: `mapped` passes it to `json.parse`
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own

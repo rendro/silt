@@ -399,6 +399,17 @@ impl TypeChecker {
         subject: Type,
         owners: &[crate::defs::ModuleId],
     ) -> (BuiltinCheck, Type) {
+        // (A check of where the type is put judges the whole for that
+        // alone: the decoder's other refusals of it are another need's,
+        // with its own note.)
+        if matches!(check, BuiltinCheck::Decodes { decoding, .. } if decoding.place_only) {
+            return match self.within_at(var, body, index, &subject) {
+                Some(whole) if self.decodes_whole_too_deep(check, &whole, owners) => {
+                    (of_whole(check), whole)
+                }
+                _ => (check, subject),
+            };
+        }
         match self.within_at(var, body, index, &subject) {
             Some(whole) if self.decodes_whole_refused(check, &whole, owners) => {
                 (of_whole(check), whole)
@@ -412,6 +423,36 @@ impl TypeChecker {
                 _ => (check, subject),
             },
         }
+    }
+
+    /// Whether the decoder of `check` refuses `ty`, given whole, as
+    /// nested too deeply.
+    fn decodes_whole_too_deep(
+        &self,
+        check: BuiltinCheck,
+        ty: &Type,
+        owner: &[crate::defs::ModuleId],
+    ) -> bool {
+        let BuiltinCheck::Decodes {
+            builtin, decoding, ..
+        } = check
+        else {
+            return false;
+        };
+        let ty = crate::types::canonical::canonicalize(self.tables.resolver(), &self.apply(ty));
+        (self.decode_refusal(
+            &resolve(builtin),
+            decoding.of_whole(),
+            None,
+            &ty,
+            owner,
+            Span::BUILTIN,
+        ))
+        .is_some_and(|refusal| {
+            refusal
+                .message
+                .contains(super::builtin_checks::NESTED_TOO_DEEPLY)
+        })
     }
 
     /// Whether the decoder of `check` refuses `ty`, given whole.
@@ -657,7 +698,8 @@ impl TypeChecker {
     ) -> bool {
         let key = (self.rigid_rep_var(r.var), in_body);
         let needs = self.builtin_needs.entry(key).or_default();
-        if needs.contains(&check.unwritten()) {
+        let unplaced = super::builtin_checks::unplaced;
+        if (needs.iter()).any(|held| unplaced(*held) == unplaced(check.unwritten())) {
             return false;
         }
         needs.push(check.unwritten());
@@ -1138,7 +1180,7 @@ impl TypeChecker {
                             // (An Option in an Option the type makes in the
                             // decoded type, `Box(t)` of a field `List(Option(a))`:
                             // judged whole, which names the field.)
-                            let in_option = matches!(check, BuiltinCheck::Decodes { decoding, .. } if decoding.in_option || decoding.depth_room.is_some());
+                            let in_option = matches!(check, BuiltinCheck::Decodes { decoding, .. } if decoding.in_option || decoding.place_only);
                             let (check, subject) = match subject {
                                 Type::Rigid(_) | Type::Var(_) => (check, subject),
                                 _ if !in_option => (check, subject),
