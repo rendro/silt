@@ -510,12 +510,12 @@ impl Keys {
         let n = chain.len();
         let record = |p: usize| chain.get(p).map_or(here, |(_, record)| *record);
         // From a position, on to every later one of the same type.
-        let close = |reach: &mut Vec<bool>| {
+        let close = |reach: &mut [bool]| {
             for p in 0..=n {
                 if reach[p] {
-                    for q in p + 1..=n {
+                    for (q, at) in reach.iter_mut().enumerate().skip(p + 1) {
                         if record(q) == record(p) {
-                            reach[q] = true;
+                            *at = true;
                         }
                     }
                 }
