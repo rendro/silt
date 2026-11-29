@@ -1784,11 +1784,19 @@ fn do_connect_with(url: String, opts: ConnectOpts) -> Value {
             // invalid; its cause says what in it (an unknown option and
             // its name, or the option whose value is no good). In the
             // `key=value` form a word of a password with a space in it
-            // reads as an option of its own, so there only an option
-            // whose value is no good is named, which shows no value.
+            // reads as an option of its own, as a piece of a password in
+            // the query of a URL with an `&` in it does, so there only an
+            // option whose value is no good is named, which shows no
+            // value.
             let cause = std::error::Error::source(&e).map(ToString::to_string);
+            let password_in_query = || {
+                connection_options(&stripped_url)
+                    .iter()
+                    .any(|option| option.key == "password")
+            };
             let shown = cause.filter(|cause| {
-                url_query(&stripped_url).is_some() || cause.starts_with("invalid value for option")
+                (url_query(&stripped_url).is_some() && !password_in_query())
+                    || cause.starts_with("invalid value for option")
             });
             let why = match shown {
                 Some(cause) => format!("{e}: {cause}"),
@@ -4720,11 +4728,28 @@ mod tests {
              invalid value for option `port`)"
         );
         // In the key=value form an unknown option may be a piece of a
-        // password: it is not shown.
-        let result = do_connect("host=127.0.0.1 user=u password=ab cd=ef sslmode=disable".into());
+        // password: it is not shown. Nor in a URL whose query holds a
+        // password, of which an `&` makes a piece an option.
+        for url in [
+            "host=127.0.0.1 user=u password=ab cd=ef sslmode=disable",
+            "postgres://u@127.0.0.1:1/db?sslmode=disable&password=ab&cd=ef",
+            "postgresql://u@127.0.0.1:1/db?sslmode=disable&password=Hunter2&Secret2=1",
+            "postgres://u@127.0.0.1:1/db?sslmode=disable&pass%77ord=ab&cd=ef",
+        ] {
+            let result = do_connect(url.into());
+            assert_eq!(
+                result.to_string(),
+                "Err(postgres connect failed: postgres: invalid URL: invalid connection string)",
+                "{url}"
+            );
+        }
+        // An option whose value is no good is named all the same.
+        let result =
+            do_connect("postgres://u@127.0.0.1:1/db?sslmode=disable&password=ab&port=x".into());
         assert_eq!(
             result.to_string(),
-            "Err(postgres connect failed: postgres: invalid URL: invalid connection string)"
+            "Err(postgres connect failed: postgres: invalid URL: invalid connection string: \
+             invalid value for option `port`)"
         );
     }
 
