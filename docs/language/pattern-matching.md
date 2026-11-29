@@ -52,10 +52,11 @@ fn classify(n) {
 
 The arms are tried in order and the first true condition wins. Such a match
 must end with a `_ -> ...` arm, the value when no condition is true; leaving
-it out is a type error. (The condition `true` always holds too, so an arm
-`true -> ...` ends the match as `_` does.) An arm after one that always
-matches never runs, which is a warning (`W0303`), as for a match on a value
-(below).
+it out is a type error. `_` is the one arm that always matches: a condition
+that is the literal `true` is `_` written another way, and one that is the
+literal `false` never holds, so its arm never runs; both are warnings
+(`W0304`). An arm after one that always matches never runs, which is a
+warning (`W0303`), as for a match on a value (below).
 
 ## Literal Patterns
 

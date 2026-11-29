@@ -5447,10 +5447,13 @@ impl<'src> Parser<'src> {
                 });
             }
             let condition = self.parse_expr()?;
+            // (The arm's place is the condition as written, its
+            // parentheses too: `(true)`.)
+            let written = self.close(arm_start);
             let arrow = self.expect(&Token::Arrow)?.span;
             let body = self.arm_body(arrow)?;
             return Ok(MatchArm {
-                pattern: Pattern::new(PatternKind::Wildcard, condition.span),
+                pattern: Pattern::new(PatternKind::Wildcard, written),
                 guard: Some(Box::new(condition)),
                 body,
             });
