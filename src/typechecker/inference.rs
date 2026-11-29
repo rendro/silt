@@ -1276,6 +1276,34 @@ impl TypeChecker {
         Some(self.show_type(&substitute_vars(&target, &named)))
     }
 
+    /// The error for the alias `alias` of `target` given for the type
+    /// constructor `m` of a `type m` parameter: it renames none.
+    fn alias_not_a_constructor(&mut self, alias: TypeRef, target: &str, m: &Type, at: Span) {
+        let message = format!(
+            "'{}' is an alias of `{target}`, which no type constructor stands for: an \
+             alias given for a type constructor renames one, its first parameter the \
+             constructor's first type argument (`type Opt(a) = Option(a)`)",
+            alias.name
+        );
+        self.error(Code::KindMismatch, message, at);
+        // (The constructor is unknown: what the call gives is too.)
+        self.unify(m, &Type::Error, at);
+    }
+
+    /// The type constructor `m` of a parameter `type m`, `None` for a
+    /// parameter of another type.
+    fn constructor_param(&self, param: &Type) -> Option<Type> {
+        let Type::Generic(name, of) = self.apply(param) else {
+            return None;
+        };
+        let [m] = of.as_slice() else {
+            return None;
+        };
+        (name.is_builtin(crate::defs::TYPE_OF)
+            && (self.of_constructors(m) || matches!(m, Type::Con(..))))
+        .then(|| m.clone())
+    }
+
     /// The type of an argument of the type `arg_ty` for the parameter
     /// `param`: a type given to a `type m` that the callee's signature
     /// applies is the type constructor of the type (`Option(_)` for
@@ -1286,7 +1314,7 @@ impl TypeChecker {
     fn constructor_argument(
         &mut self,
         param: &Type,
-        (arg_ty, full, alias): (Type, bool, Option<TypeRef>),
+        (arg_ty, full, alias, written): (Type, bool, Option<TypeRef>, Option<TypeRef>),
         callee: &Expr,
         shown: (&[String], usize),
         at: Span,
@@ -1321,15 +1349,7 @@ impl TypeChecker {
             && let Some(alias) = alias
             && let Some(target) = self.alias_no_constructor(alias)
         {
-            let message = format!(
-                "'{}' is an alias of `{target}`, which no type constructor stands for: an \
-                 alias given for a type constructor renames one, its first parameter the \
-                 constructor's first type argument (`type Opt(a) = Option(a)`)",
-                alias.name
-            );
-            self.error(Code::KindMismatch, message, at);
-            // (The constructor is unknown: what the call gives is too.)
-            self.unify(m, &Type::Error, at);
+            self.alias_not_a_constructor(alias, &target, m, at);
             return Type::Error;
         }
         match given.split_constructor().filter(|_| !full) {
@@ -1346,10 +1366,13 @@ impl TypeChecker {
                 };
                 let named = (var.and_then(|var| self.tables.constructor_names.get(&var)))
                     .map_or_else(|| "m".to_string(), |name| resolve(*name));
-                let message = format!(
-                    "'{}' is a type, but '{named}' is a type constructor",
-                    self.show_type(&given)
-                );
+                // (An alias as the program wrote it: `IntA` of `type IntA
+                // = Int`.)
+                let given = match written {
+                    Some(alias) => resolve(alias.name),
+                    None => self.show_type(&given),
+                };
+                let message = format!("'{given}' is a type, but '{named}' is a type constructor");
                 let (args, place) = shown;
                 let mut args = args.to_vec();
                 let help = super::names::shown_path(callee).map(|callee| {
@@ -4119,9 +4142,29 @@ impl TypeChecker {
             self.open_type_arguments.insert(arg.span);
         }
         let before_arg = self.errors.len();
-        let arg_ty = match spelled {
-            Some(ty) => Type::type_of(ty),
-            None => self.infer_expr(arg, env),
+        // An alias with parameters given for a `type m` that renames no
+        // type constructor (`type Id(a) = a`): what it is, before it is
+        // taken for a value.
+        let alias_of_arg = (self.res_def(arg.res))
+            .filter(|def| def.kind == crate::defs::DefKind::TypeAlias)
+            .and(self.res_type(arg.res));
+        let no_constructor = match (spelled.is_none(), param, alias_of_arg) {
+            (true, Some(param), Some(alias))
+                if self.type_arity(alias).is_some_and(|arity| arity > 0) =>
+            {
+                (self.constructor_param(param))
+                    .and_then(|m| Some((m, self.alias_no_constructor(alias)?)))
+                    .map(|(m, target)| {
+                        self.alias_not_a_constructor(alias, &target, &m, arg.span);
+                        Type::Error
+                    })
+            }
+            _ => None,
+        };
+        let arg_ty = match (no_constructor, spelled) {
+            (Some(ty), _) => ty,
+            (None, Some(ty)) => Type::type_of(ty),
+            (None, None) => self.infer_expr(arg, env),
         };
         if alone {
             self.note_bare_written(arg, arg.span);
@@ -4132,13 +4175,10 @@ impl TypeChecker {
         let reported = self.errors.len();
         let arg_ty = match param {
             Some(param) => {
-                let alias = (self.res_def(arg.res))
-                    .filter(|def| def.kind == crate::defs::DefKind::TypeAlias)
-                    .and(self.res_type(arg.res))
-                    .filter(|_| alone);
+                let alias = alias_of_arg.filter(|_| alone);
                 self.constructor_argument(
                     param,
-                    (arg_ty, full, alias),
+                    (arg_ty, full, alias, alias_of_arg),
                     callee,
                     (shown_args, i),
                     arg.span,
