@@ -448,18 +448,6 @@ impl<'a> FieldPath<'a> {
     pub(crate) fn field(&'a self, name: &'a str, record: Record<'a>) -> FieldPath<'a> {
         FieldPath::Field(self, name, record)
     }
-
-    /// The path as the map writes it (empty for the document).
-    fn text(&self) -> std::string::String {
-        let mut names = Vec::new();
-        let mut here = self;
-        while let FieldPath::Field(up, field, _) = here {
-            names.push(*field);
-            here = up;
-        }
-        names.reverse();
-        names.join(".")
-    }
 }
 
 /// The path of the field `name` of a record at the path `at`.
@@ -484,28 +472,79 @@ pub(crate) static NO_KEYS: Keys = Keys(std::collections::BTreeMap::new());
 
 impl Keys {
     /// The key the field `name` of a record of type `here` at `path`
-    /// is read from: the entry of its own path; else, where the type
-    /// comes again inside itself, the entry of the field at the nearest
-    /// record of the same type above it (so `label` holds at every
-    /// depth of `type Node { label: String, kids: List(Node) }`, and
-    /// `kids.label` below the top); else its own name.
+    /// is read from: the entry [`Keys::entry`] finds, else its own name.
     pub(crate) fn key<'k>(&'k self, path: &FieldPath, here: Record, name: &'k str) -> &'k str {
         if self.0.is_empty() {
             return name;
         }
-        if let Some(key) = self.0.get(&joined(&path.text(), name)) {
-            return key;
-        }
+        let mut chain = Vec::new();
         let mut at = path;
-        while let FieldPath::Field(up, _, record) = at {
-            if *record == here
-                && let Some(key) = self.0.get(&joined(&up.text(), name))
-            {
-                return key;
-            }
+        while let FieldPath::Field(up, field, record) = at {
+            chain.push((*field, *record));
             at = up;
         }
-        name
+        chain.reverse();
+        self.entry(&chain, here, name).unwrap_or(name)
+    }
+
+    /// The entry for the field `name` of a record of type `here` that
+    /// the fields `chain` lead to from the top (each with the record it
+    /// is a field of): the entry of its own path; else the longest entry
+    /// whose path the field's comes to when the stretches of it that lead
+    /// from a record type back to the same type are left out. So an
+    /// entry holds at every depth below its path where a type comes again
+    /// inside itself: `label` of `type Node { label: String, kids:
+    /// List(Node) }` at `kids.kids.label`, and `val.id` of `type Tree {
+    /// val: User, kids: List(Tree) }` at `kids.val.id`, where the
+    /// record above `val` is the one that comes again.
+    fn entry<'k>(&'k self, chain: &[(&str, Record)], here: Record, name: &str) -> Option<&'k str> {
+        let own: Vec<&str> = chain
+            .iter()
+            .map(|(field, _)| *field)
+            .chain([name])
+            .collect();
+        if let Some(key) = self.0.get(&own.join(".")) {
+            return Some(key);
+        }
+        // Position `p` is the record the first `p` fields lead to.
+        let n = chain.len();
+        let record = |p: usize| chain.get(p).map_or(here, |(_, record)| *record);
+        // From a position, on to every later one of the same type.
+        let close = |reach: &mut Vec<bool>| {
+            for p in 0..=n {
+                if reach[p] {
+                    for q in p + 1..=n {
+                        if record(q) == record(p) {
+                            reach[q] = true;
+                        }
+                    }
+                }
+            }
+        };
+        let mut best: Option<(usize, &str)> = None;
+        for (path, key) in &self.0 {
+            let mut segments: Vec<&str> = path.split('.').collect();
+            if segments.pop() != Some(name) || best.is_some_and(|(m, _)| m >= segments.len()) {
+                continue;
+            }
+            let mut reach = vec![false; n + 1];
+            reach[0] = true;
+            close(&mut reach);
+            for segment in &segments {
+                let mut next = vec![false; n + 1];
+                for p in 0..n {
+                    if reach[p] && chain[p].0 == *segment {
+                        next[p + 1] = true;
+                    }
+                }
+                close(&mut next);
+                reach = next;
+            }
+            if reach[n] {
+                best = Some((segments.len(), key));
+            }
+        }
+        best.map(|(_, key)| key)
     }
 
     /// As [`Keys::key`], for a record of type `here` at the path `path`
@@ -518,13 +557,25 @@ impl Keys {
         above: &[Met],
         name: &str,
     ) -> std::string::String {
-        let own = path.and_then(|path| self.0.get(&joined(path, name)));
-        let below = || {
-            (above.iter())
-                .filter(|(_, id, args)| (*id, args.as_slice()) == here)
-                .find_map(|(at, _, _)| self.0.get(&joined(at, name)))
-        };
-        own.or_else(below)
+        if let Some(path) = path {
+            // The records above, from the top, each with its field on
+            // the way to `path`.
+            let mut chain = Vec::new();
+            let mut tops: Vec<&Met> = above.iter().collect();
+            tops.reverse();
+            for (i, (at, id, args)) in tops.iter().enumerate() {
+                let next = tops.get(i + 1).map_or(path, |(next, _, _)| next.as_str());
+                let field = next.strip_prefix(at.as_str()).unwrap_or(next);
+                let field = field.strip_prefix('.').unwrap_or(field);
+                chain.push((field, (*id, args.as_slice())));
+            }
+            return (self.entry(&chain, here, name)).unwrap_or(name).to_string();
+        }
+        // Somewhere below the records `above`, at a path no entry names:
+        // the entry of the field at the nearest of them of the same type.
+        (above.iter())
+            .filter(|(_, id, args)| (*id, args.as_slice()) == here)
+            .find_map(|(at, _, _)| self.0.get(&joined(at, name)))
             .cloned()
             .unwrap_or_else(|| name.to_string())
     }

@@ -782,7 +782,9 @@ the records of `tags: List(Tag)` have their fields at `tags.label`, the
 same key for every element. An entry holds at its path and at every
 depth below it where the same type comes again inside itself: for `type
 Node { label: String, kids: List(Node) }`, `#{"label": "Label"}` reads
-`Label` in every node of the tree. A longer entry of the same field wins
+`Label` in every node of the tree, and `#{"val.user_id": "uid"}` reads
+`uid` in the user of every node of `type Tree { val: User, kids:
+List(Tree) }`, where the type that comes again is the one above `val`. A longer entry of the same field wins
 below its own path (`kids.label` for every node but the top), and one type
 at two places that are not inside each other keeps an entry for each
 (`author.name` holds for the author, not the editor). The map reaches no field of a type with a

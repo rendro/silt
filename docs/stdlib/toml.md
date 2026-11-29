@@ -27,7 +27,7 @@ show it with `"{e}"` when you just want a rendered string:
 
 | Variant | Fields | Meaning |
 |---------|--------|---------|
-| `Syntax(msg, offset, line, column)` | `String`, `Int`, `Int`, `Int` | Malformed TOML at the byte `offset` |
+| `Syntax(msg, offset, line, column)` | `String`, `Int`, `Int`, `Int` | Malformed TOML at the byte `offset`. A number beyond its range is one too (`x = 1e400`: `invalid floating-point number`; `x = 9223372036854775808`: `number too large`): the TOML reader refuses it before any type is known, where `json.parse` gives the field's `TypeMismatch` |
 | `TypeMismatch(expected, actual, offset, line, column)` | `String`, `String`, `Int`, `Int`, `Int` | A value's TOML type did not match the type it decodes into; `actual` ends with the value's path, `offset` is the byte where the value starts |
 | `MissingField(name, offset, line, column)` | `String`, `Int`, `Int`, `Int` | A required (non-`Option`) field was absent; `name` is its path, `offset` the byte where its table's header starts (`[server]`, `[[posts]]`, the `{` of an inline table), 0 for the top level |
 | `Other(msg, offset, line, column)` | `String`, `Int`, `Int`, `Int` | Anything else (a date that is none, serialization failures, document-shape violations); `offset` is the byte where the value starts; offset, line and column are 0 for one of no place in a text |
@@ -360,7 +360,7 @@ names is read from the key the map gives for it, as
 of a nested record by its path of fields (`package.default_features`), a
 list, an `Option`, a map, a tuple or a variant on the way adding nothing to
 it, and an entry holding at every depth below it where the same type comes
-again inside itself (`label` reads the key in every node of a tree; a
+again inside itself, the field's record or one above it (`label` reads the key in every node of a tree; a
 longer entry of the field, `kids.label`, wins below its own path). An entry whose path goes
 into a type with a `json.Decode` impl, which decodes its part itself, is a
 runtime error. This reads a key with a `-` (`default-features`) or a capital letter,
