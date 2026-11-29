@@ -1600,6 +1600,29 @@ impl<'a, 'd> Walk<'a, 'd> {
         self.diagnostics.extend(errors);
     }
 
+    /// Of the node `data`, if it is the `let` of plain data of an earlier
+    /// REPL entry in the group `members` (`let a = Some(f2)`): the member
+    /// it holds (`f2`) and the member made of it (`g` of `let g =
+    /// unwrap(a)`).
+    fn held_by(&self, members: &[usize], data: usize) -> Option<(usize, usize, usize)> {
+        let node = &self.nodes[data];
+        if !(node.earlier && node.value && !node.ran) {
+            return None;
+        }
+        let member = |m: usize| m != data && members.contains(&m);
+        let held = self
+            .sites
+            .iter()
+            .find(|s| s.from == data && member(s.to))?
+            .to;
+        let maker = self
+            .sites
+            .iter()
+            .find(|s| s.to == data && member(s.from))?
+            .from;
+        Some((data, held, maker))
+    }
+
     /// The E0345 error of the call `s` of a refused group; `names_group`:
     /// it says which functions are checked together.
     fn refused(
@@ -1664,9 +1687,25 @@ impl<'a, 'd> Walk<'a, 'd> {
                          it is called"
                     ),
                 };
-                Diagnostic::error(Code::RecursionShape, site.span, message)
-                    .with_help(format!("call {to_shown} where it is named"))
-                    .with_help(deep_help)
+                // (A `let` of data of an earlier REPL entry, `let a = Some(f2)`,
+                // is neither called nor a function: what it holds is said.)
+                match self
+                    .held_by(members, site.from)
+                    .or_else(|| self.held_by(members, site.to))
+                {
+                    Some((data, held, maker)) => {
+                        let help = format!(
+                            "{} holds {}, which {} is made of",
+                            named(data),
+                            named(held),
+                            named(maker)
+                        );
+                        Diagnostic::error(Code::RecursionShape, site.span, message).with_help(help)
+                    }
+                    None => Diagnostic::error(Code::RecursionShape, site.span, message)
+                        .with_help(format!("call {to_shown} where it is named"))
+                        .with_help(deep_help),
+                }
             }
             SiteKind::Closure { .. } => Diagnostic::error(
                 Code::RecursionShape,
