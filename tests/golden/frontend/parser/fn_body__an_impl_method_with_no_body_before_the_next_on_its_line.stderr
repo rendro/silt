@@ -1,0 +1,6 @@
+error[parse]: `name` has no body: a function needs a body in braces, `{ ... }`
+ --> fn_body__an_impl_method_with_no_body_before_the_next_on_its_line.silt:15:3
+    |
+ 15 |   fn name(self)fn size(self) -> Int {
+    |   ^^^^^^^^^^^^^ `name` has no body: a function needs a body in braces, `{ ... }`
+  = help: only a trait's own methods may leave out the body; to keep the trait's default, leave the method out of the impl
