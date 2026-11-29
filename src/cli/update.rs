@@ -128,10 +128,13 @@ fn run_dependency_update(names: &[String]) {
 
 /// What changed between the lock `before` and the lock `after` (of the
 /// package in `root`): a line for each dependency, by name, whose pin is
-/// new, gone or another. The package itself is not one. Where packages
-/// of one name come from different places, each is paired with the one
-/// of its own place (its repository, or its directory), and its line
-/// names the place after the name.
+/// new, gone or another. The package itself is not one. A name is not a
+/// package: each entry is paired with the one of its own place (its
+/// repository, however its URL is written, or its directory), so a
+/// package that leaves and another of its name that comes are a line
+/// each. A line names the place after the name where the name alone
+/// does not tell which package it is about, and so does each line of a
+/// git dependency that is added.
 fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path) -> Vec<String> {
     let dependencies = |lock: Option<&Lockfile>| -> BTreeMap<String, Vec<LockedPackage>> {
         let mut by_name: BTreeMap<String, Vec<LockedPackage>> = BTreeMap::new();
@@ -155,20 +158,9 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
             old.get(name).map(Vec::as_slice).unwrap_or_default(),
             new.get(name).map(Vec::as_slice).unwrap_or_default(),
         );
-        let shown = escape_for_display(name);
-        if old.len() <= 1 && new.len() <= 1 {
-            let change = match (old.first(), new.first()) {
-                (None, Some(new)) => format!("added, {}", pin(&new.source)),
-                (Some(_), None) => "removed".to_string(),
-                (Some(old), Some(new)) => match change(old, new, root) {
-                    Some(change) => change,
-                    None => continue,
-                },
-                (None, None) => continue,
-            };
-            lines.push(format!("{shown}: {change}"));
-            continue;
-        }
+        // Each line of the name: the place it is about, whether the line
+        // names it whatever else the name has, and what changed.
+        let mut changes: Vec<(String, bool, String)> = Vec::new();
         let mut paired = vec![false; new.len()];
         for old in old {
             let at = new
@@ -185,14 +177,19 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
                 }
                 None => "removed".to_string(),
             };
-            lines.push(format!("{shown} ({}): {change}", place(&old.source)));
+            changes.push((place(&old.source), false, change));
         }
         for (new, _) in new.iter().zip(&paired).filter(|(_, paired)| !**paired) {
-            // (A path is its own place.)
+            // (A path is its own place, and its pin says it.)
             let (place, pin) = (place(&new.source), pin(&new.source));
-            match place == pin {
-                true => lines.push(format!("{shown}: added, {pin}")),
-                false => lines.push(format!("{shown} ({place}): added, {pin}")),
+            changes.push((place.clone(), place != pin, format!("added, {pin}")));
+        }
+        let alone = old.len() <= 1 && new.len() <= 1 && changes.len() == 1;
+        let shown = escape_for_display(name);
+        for (place, named, change) in changes {
+            match named || !alone && !change.starts_with("added, ") {
+                true => lines.push(format!("{shown} ({place}): {change}")),
+                false => lines.push(format!("{shown}: {change}")),
             }
         }
     }
@@ -200,10 +197,21 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
 }
 
 /// Whether `old` and `new` come from one place: one directory, or one
-/// repository (at any commit).
+/// repository (at any commit) however its URL is written, a local one
+/// from the directory of the lock (`root`).
 fn same_origin(old: &LockedSource, new: &LockedSource, root: &Path) -> bool {
+    let repository = |url: &str| {
+        let relative = !url.starts_with("file:") && Path::new(url).is_relative();
+        let url = match crate::git::is_local_git_url(url) && relative {
+            true => root.join(url).to_string_lossy().into_owned(),
+            false => url.to_string(),
+        };
+        crate::git::display_url(&crate::package_graph::repository_form(&url))
+    };
     match (old, new) {
-        (LockedSource::Git { url: a, .. }, LockedSource::Git { url: b, .. }) => a == b,
+        (LockedSource::Git { url: a, .. }, LockedSource::Git { url: b, .. }) => {
+            repository(a) == repository(b)
+        }
         (a, b) => a.same_place(b, root),
     }
 }

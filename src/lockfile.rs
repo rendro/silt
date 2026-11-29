@@ -595,6 +595,9 @@ pub(crate) fn parse_lockfile(text: &str) -> Result<Lockfile, LockParseError> {
     }
 
     let mut packages = Vec::new();
+    // Each repository a git entry pins, however its URL is written, with
+    // the commit and the place of the first entry that pins it.
+    let mut pinned: Vec<(String, String)> = Vec::new();
     if let Some(arr) = table.get("package") {
         let arr = arr
             .as_array()
@@ -694,6 +697,32 @@ pub(crate) fn parse_lockfile(text: &str) -> Result<Lockfile, LockParseError> {
                 LockedSource::Git { .. } => checksum()?,
                 LockedSource::Local | LockedSource::Path { .. } => String::new(),
             };
+            // A program holds one copy of a repository, so a lock pins it
+            // at one commit. Two (a merge of two branches' locks, an
+            // edit by hand) leave which one runs to chance. (An entry
+            // written twice is one pin.)
+            if let LockedSource::Git {
+                url, resolved_sha, ..
+            } = &source
+            {
+                let repository = crate::package_graph::repository_form(url);
+                match pinned.iter().find(|(seen, _)| *seen == repository) {
+                    Some((_, first)) if first != resolved_sha => {
+                        let mut commits = [first.as_str(), resolved_sha.as_str()]
+                            .map(|sha| sha[..sha.len().min(7)].to_string());
+                        commits.sort();
+                        return Err(bad(format!(
+                            "it pins the repository {} at two commits, {} and {}: a program \
+                             holds one copy of a repository",
+                            git::hide_userinfo(url),
+                            commits[0],
+                            commits[1]
+                        )));
+                    }
+                    Some(_) => {}
+                    None => pinned.push((repository, resolved_sha.clone())),
+                }
+            }
             packages.push(LockedPackage {
                 name,
                 version: version_str,
@@ -871,6 +900,42 @@ mod tests {
                 other => panic!("rev {rev:?} must be a parse error, got {other:?}"),
             }
         }
+    }
+
+    /// A lock that pins one repository at two commits (a merge of two
+    /// branches' locks, an edit by hand) is refused at the second entry,
+    /// also where the URL is written another way; an entry written twice
+    /// is one pin, and two repositories are two. FAILS on the base: the
+    /// lock was read, and the commit whose id sorts first ran.
+    #[test]
+    fn a_lock_that_pins_one_repository_at_two_commits_is_refused() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let entry = |url: &str, rev: &str| {
+            format!(
+                "[[package]]\nname = \"utils\"\nversion = \"0.1.0\"\n\
+                 source = {{ git = \"{url}\", tag = \"v1\", rev = \"{rev}\" }}\n\
+                 checksum = \"sha256:00\"\n\n"
+            )
+        };
+        let lock = |entries: &[String]| format!("version = 1\n\n{}", entries.concat());
+        let url = "https://example.com/u.git";
+        for second in [url, "https://example.com/u.git/"] {
+            let text = lock(&[entry(url, &b), entry(second, &a)]);
+            let err = parse_lockfile(&text).expect_err("two commits of one repository");
+            assert_eq!(
+                err.message,
+                format!(
+                    "it pins the repository {second} at two commits, aaaaaaa and bbbbbbb: a \
+                     program holds one copy of a repository"
+                )
+            );
+            // The second entry.
+            assert!(text[err.span.0..err.span.1].contains(&a), "{:?}", err.span);
+        }
+        let twice = lock(&[entry(url, &a), entry(url, &a)]);
+        assert!(parse_lockfile(&twice).is_ok());
+        let two = lock(&[entry(url, &a), entry("https://example.com/v.git", &b)]);
+        assert!(parse_lockfile(&two).is_ok());
     }
 
     const HOSTILE_ESCAPED: &str = "x\\nerror: FORGED\\u{1b}[2K\\u{202e}";
