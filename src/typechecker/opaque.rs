@@ -119,20 +119,45 @@ impl TypeChecker {
     /// and is not looked into; but for its arguments at the places the
     /// impl's type leaves open (`trait json.Decode for Box(a) where a:
     /// json.Decode`), which their own decoders build.
+    /// `way`: the instances the walk is inside (`decodable::Way`).
     fn opaque_decoded(
         &self,
         head: TypeRef,
         args: &[Type],
-        seen: &mut Vec<(crate::defs::TypeId, Vec<Type>)>,
+        (seen, way): (
+            &mut Vec<(crate::defs::TypeId, Vec<Type>)>,
+            &mut super::decodable::Way,
+        ),
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
         let instance = (head.id, args.to_vec());
         // (A type that grows with every level is refused as one no
         // decoder has: `undecodable_field`.)
-        if seen.contains(&instance) || super::decodable::too_deep(args) {
+        if seen.contains(&instance)
+            || super::decodable::too_deep(args)
+            || super::decodable::grows_on(way, head.id, args)
+        {
             return None;
         }
         seen.push(instance);
+        way.push((head.id, super::decodable::size_of(args)));
+        let found = self.opaque_decoded_in(head, args, (seen, way), viewer);
+        way.pop();
+        found
+    }
+
+    /// [`Self::opaque_decoded`] of an instance not looked into before,
+    /// `way` ending with it.
+    fn opaque_decoded_in(
+        &self,
+        head: TypeRef,
+        args: &[Type],
+        (seen, way): (
+            &mut Vec<(crate::defs::TypeId, Vec<Type>)>,
+            &mut super::decodable::Way,
+        ),
+        viewer: &[crate::defs::ModuleId],
+    ) -> Option<(TypeRef, Symbol)> {
         let parts: Vec<Type> = if self.has_decode_impl_at(head, args) {
             self.decode_impl_open_args(head, args)
         } else {
@@ -153,7 +178,7 @@ impl TypeChecker {
             self.outer_decoded(ty, &mut outer);
         }
         (outer.into_iter())
-            .find_map(|(nested, args)| self.opaque_decoded(nested, &args, seen, viewer))
+            .find_map(|(nested, args)| self.opaque_decoded(nested, &args, (seen, way), viewer))
     }
 
     /// The type arguments `args` of `head` that the `json.Decode` impl
@@ -273,28 +298,42 @@ impl TypeChecker {
         let mut inside = Vec::new();
         walk(ty, true, &mut inside);
         for var in inside {
-            match var {
-                Type::Rigid(_) => {
-                    // (A use judges the decoded type whole: `Box(Set(Int))`.)
-                    let within = matches!(check, crate::types::BuiltinCheck::Decodes { .. })
-                        .then(|| self.apply(ty));
-                    let around = std::mem::replace(&mut self.owing_within, within);
-                    self.check_builtin_argument(check, &var, (passer, &[]), owner, origin);
-                    self.owing_within = around;
-                }
-                _ => {
-                    let pred = Pred::Builtin {
-                        check,
-                        subject: var,
-                        passer,
-                    };
-                    let around = std::mem::replace(&mut self.instantiating, owner.first().copied());
-                    let also = owner.get(1..).unwrap_or_default().to_vec();
-                    let also_around = std::mem::replace(&mut self.instantiating_also, also);
-                    let _ = self.want(pred, origin);
-                    self.instantiating = around;
-                    self.instantiating_also = also_around;
-                }
+            self.owe_for_variable(check, var, ty, passer, owner, origin);
+        }
+    }
+
+    /// Owe `check` of `var`, a type variable in `ty` (the type given to
+    /// the builtin), as [`Self::owe_for_variables_inside`] does.
+    pub(super) fn owe_for_variable(
+        &mut self,
+        check: crate::types::BuiltinCheck,
+        var: Type,
+        ty: &Type,
+        passer: Option<Symbol>,
+        owner: &[crate::defs::ModuleId],
+        origin: super::solve::Origin,
+    ) {
+        match var {
+            Type::Rigid(_) => {
+                // (A use judges the decoded type whole: `Box(Set(Int))`.)
+                let within = matches!(check, crate::types::BuiltinCheck::Decodes { .. })
+                    .then(|| self.apply(ty));
+                let around = std::mem::replace(&mut self.owing_within, within);
+                self.check_builtin_argument(check, &var, (passer, &[]), owner, origin);
+                self.owing_within = around;
+            }
+            _ => {
+                let pred = Pred::Builtin {
+                    check,
+                    subject: var,
+                    passer,
+                };
+                let around = std::mem::replace(&mut self.instantiating, owner.first().copied());
+                let also = owner.get(1..).unwrap_or_default().to_vec();
+                let also_around = std::mem::replace(&mut self.instantiating_also, also);
+                let _ = self.want(pred, origin);
+                self.instantiating = around;
+                self.instantiating_also = also_around;
             }
         }
     }
@@ -375,9 +414,14 @@ impl TypeChecker {
         let Type::Generic(head, args) = &ty else {
             return None;
         };
-        let mut found = self.opaque_decoded(*head, args, &mut Vec::new(), &[self.module])?;
+        let mut found = self.opaque_decoded(
+            *head,
+            args,
+            (&mut Vec::new(), &mut Vec::new()),
+            &[self.module],
+        )?;
         if (self.def(found.0.id.0)).is_some_and(|def| owner.contains(&def.module)) {
-            found = self.opaque_decoded(*head, args, &mut Vec::new(), owner)?;
+            found = self.opaque_decoded(*head, args, (&mut Vec::new(), &mut Vec::new()), owner)?;
         }
         let (ty, module) = found;
         Some(

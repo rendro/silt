@@ -1,9 +1,9 @@
-error[type]: `toml.parse` cannot decode `List(Int)`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
- --> default_method__a_type_that_grows_is_refused_once_at_its_place.silt:28:11
+error[type]: `toml.parse` cannot decode `List(a)`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
+ --> default_method__a_type_that_grows_is_refused_once_at_its_place.silt:17:48
     |
- 28 |   println(Rot.rot(B { v: 1 }, "title = \"T\"\n", 3, Meta, Meta, Meta, Int))
-    |           ^^^^^^^ here
-  = note: `B.rot` passes it to `toml.parse`
+ 17 |       _ -> "{here} {Rot.rot(self, text, n - 1, b, c, d, List(a))}"
+    |                                                ^ here
+  = note: `rot` passes it to itself, which passes it to `toml.parse`
   = help: use `toml.parse_list` for a list
 
 error[type]: `toml.parse` cannot decode `Int`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
@@ -11,5 +11,5 @@ error[type]: `toml.parse` cannot decode `Int`: its type argument must be a recor
     |
  28 |   println(Rot.rot(B { v: 1 }, "title = \"T\"\n", 3, Meta, Meta, Meta, Int))
     |                                                                       ^^^ here
-  = note: `B.rot` passes it to `toml.parse`
+  = note: `B.rot` passes it to `rot`, which passes it to itself, which passes it to `toml.parse`
   = help: declare a record type with a field of the type you want, and decode into the record

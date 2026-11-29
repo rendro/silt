@@ -1,0 +1,42 @@
+-- exit: 1
+-- A default method that decodes `Self` and calls itself on a value of a
+-- type made of `self` (`R { v: self }`, `[self]`) needs that type in
+-- full: `Self` is known only by its type there, and no annotation of
+-- the value gives it. The help names the `type t` parameter that does.
+import json
+type R(a) { v: a }
+trait Rot {
+  fn rot(self, text: String, n: Int) -> String where Self: json.Decode {
+    let here = match json.parse(text, Self) {
+      Ok(_) -> "ok"
+      Err(e) -> "{e}"
+    }
+    match n {
+      0 -> here
+      _ -> {
+        let r: R(Self) = R { v: self }
+        "{here} {Rot.rot(r, text, n - 1)}"
+      }
+    }
+  }
+}
+trait Rot for Int { }
+trait Rot for R(a) where a: Rot + json.Decode { }
+trait Listed {
+  fn listed(self, text: String, n: Int) -> String where Self: json.Decode {
+    let here = match json.parse(text, Self) {
+      Ok(_) -> "ok"
+      Err(e) -> "{e}"
+    }
+    match n {
+      0 -> here
+      _ -> "{here} {Listed.listed([self], text, n - 1)}"
+    }
+  }
+}
+trait Listed for Int { }
+trait Listed for List(a) where a: Listed + json.Decode { }
+fn main() {
+  println(Rot.rot(5, "1", 2))
+  println(Listed.listed(5, "1", 2))
+}

@@ -1,0 +1,32 @@
+-- exit: 1
+-- A type with `json.Decode` impls for some instantiations only, in a
+-- field of the decoded type (`b: Box(a)` of `Outer(t)`, a variant's
+-- field), is judged at the type each use gives: `Box(Bool)` has no impl,
+-- and `Box(c)` of a caller's `type c` is none of the instantiations.
+import json
+type Box(a) { v: a }
+trait json.Decode for Box(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) { Ok(Box { v: 1 }) }
+}
+type Outer(a) { b: Box(a) }
+type E(a) { One(Box(a)), Zero }
+fn outer(text, t) {
+  match json.parse(text, Outer(t)) {
+    Ok(o) -> "ok {o.b.v}"
+    Err(e) -> "err {e}"
+  }
+}
+fn en(text, t) {
+  match json.parse(text, E(t)) {
+    Ok(One(b)) -> "ok {b.v}"
+    Ok(Zero) -> "zero"
+    Err(e) -> "err {e}"
+  }
+}
+fn wrap(text: String, type c) -> String where c: Display + json.Decode { outer(text, c) }
+fn main() {
+  println(outer("""{"b": {"v": 5}}""", Int))
+  println(outer("""{"b": {"v": true}}""", Bool))
+  println(en("""{"variant": "One", "fields": [{"v": true}]}""", Bool))
+  println(wrap("""{"b": {"v": true}}""", Bool))
+}

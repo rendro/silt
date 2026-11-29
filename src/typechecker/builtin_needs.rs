@@ -365,6 +365,7 @@ impl TypeChecker {
             return false;
         };
         let ty = crate::types::canonical::canonicalize(self.tables.resolver(), &self.apply(ty));
+        let decoding = decoding.of_whole();
         (self.decode_refusal(&resolve(builtin), decoding, None, &ty, owner, Span::BUILTIN))
             .is_some()
     }
@@ -434,6 +435,7 @@ impl TypeChecker {
     ) -> bool {
         match self.apply(&need.receiver) {
             Type::Var(_) | Type::Error | Type::Never => false,
+            Type::Rigid(r) if self.hands_on_to_itself(r, &need, in_body, origin) => false,
             Type::Rigid(r) => self.add_via_need(r, need, in_body, Rc::from([])),
             _ => {
                 self.via_waiting.push(ViaUse {
@@ -447,6 +449,70 @@ impl TypeChecker {
                 false
             }
         }
+    }
+
+    /// Whether the call `need`, in the body `in_body` on a value of the
+    /// type of its annotation variable `r`, is a trait's default method
+    /// calling itself on `self` (`Rot.rot(self, n - 1, b, a)`, a trait
+    /// without parameters): it runs the same body at the same `Self`, so
+    /// what it asks is what the body's own variables owe at the types it
+    /// gives them, handed on as a function's call of itself hands them (a
+    /// `Pred::Given` of each variable, `add_via_need`'s growth cut per
+    /// part), once for the method, not in a round for each type each use
+    /// gives (`leaves`). Owed so here.
+    fn hands_on_to_itself(
+        &mut self,
+        r: RigidId,
+        need: &ViaNeed,
+        in_body: Option<Symbol>,
+        origin: Origin,
+    ) -> bool {
+        let Some(info) = self.tables.traits.get(&need.tr) else {
+            return false;
+        };
+        if !info.param_var_ids.is_empty()
+            || in_body != Some(body_key(need.tr, "", need.method))
+            || self.rigid_rep_var(r.var) != info.self_var
+        {
+            return false;
+        }
+        let Some((_, declared)) = info.methods.iter().find(|(name, _)| *name == need.method) else {
+            return false;
+        };
+        let (declared, self_var) = (declared.clone(), info.self_var);
+        let own = free_vars_in(&declared);
+        let mut vars = own.clone();
+        vars.push(self_var);
+        let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+        match_type(&declared, &self.apply(&need.method_ty), &vars, &mut mapping);
+        let itself = |checker: &Self, var: TyVar, ty: Option<&Type>| matches!(ty, Some(Type::Rigid(at)) if checker.rigid_rep_var(at.var) == var);
+        // (On `self` itself, at a type for each of the method's variables.)
+        if !itself(self, self_var, mapping.get(&self_var))
+            || own.iter().any(|var| !mapping.contains_key(var))
+        {
+            return false;
+        }
+        // (One use: the types it gives the variables are read together.)
+        self.uses += 1;
+        let around = std::mem::replace(&mut self.use_id, self.uses);
+        let body = std::mem::replace(&mut self.body_owner, in_body);
+        for var in own {
+            // (At itself too: what the body calls on it at the others is
+            // handed on with them, `Dec.dec(d, b)` of `Dec.dec(d, a)`.)
+            let subject = self.apply(&mapping[&var]);
+            let given = Pred::Given {
+                subject,
+                given: var,
+                written: None,
+                passer: need.method,
+                body: in_body,
+                group: None,
+            };
+            let _ = self.want(given, origin);
+        }
+        self.body_owner = body;
+        self.use_id = around;
+        true
     }
 
     /// The body `in_body` calls a trait method on a value of the type of
@@ -596,9 +662,11 @@ impl TypeChecker {
                                     if self.via_refused.contains(&at) {
                                         continue;
                                     }
-                                    let errors = self.errors.len();
+                                    let errors = (self.errors.len(), self.lacking.len());
                                     self.check_placed(*check, &ty, *param, placing, link);
-                                    if self.errors.len() > errors {
+                                    // (Refused, also where the error of the place
+                                    // said it already.)
+                                    if (self.errors.len(), self.lacking.len()) != errors {
                                         self.via_refused.push(at);
                                     }
                                 }
@@ -1911,14 +1979,14 @@ impl TypeChecker {
                 let (check, subject) =
                     match self.within_at(use_.given, use_.body, index, &use_.subject) {
                         Some(whole) if self.decodes_whole_refused(check, &whole, &owners) => {
-                            (check.unwritten(), whole)
+                            (of_whole(check), whole)
                         }
                         // (An Option in an Option whatever else is open:
                         // `read(s, Option(u))` where `read` decodes
                         // `Option(t)`.)
                         _ => match self.within_given(use_.given, use_.body, index, &use_.subject) {
                             Some(whole) if super::builtin_checks::nests_option(&whole) => {
-                                (check.unwritten(), whole)
+                                (of_whole(check), whole)
                             }
                             _ => (check, use_.subject.clone()),
                         },
@@ -1965,7 +2033,7 @@ impl TypeChecker {
     /// with impls for some instantiations only (`Box(c)` beside an impl
     /// for `Box(Int)`) is none of them.
     fn refuse_held_at_variable(&mut self, use_: &GivenUse, check: BuiltinCheck, whole: &Type) {
-        let Some(part) = self.held_lacking(whole) else {
+        let Some(part) = self.held_lacking(whole, &mut Vec::new()) else {
             return;
         };
         let Type::Generic(head, _) = &part else {
@@ -1984,7 +2052,11 @@ impl TypeChecker {
             ),
         };
         let span = use_.origin.span;
-        if !self.lacking.insert(self.refused_argument(span, &part)) {
+        // (One error for one place: a bound the caller lacks there, `c` not
+        // known to implement `json.Decode`, says it first.)
+        if !self.lacking.insert(self.refused_argument(span, &part))
+            || (self.errors.iter()).any(|e| e.span == span && e.is_error())
+        {
             return;
         }
         let mut diagnostic = Diagnostic::error(Code::MissingTraitImpl, span, message);
@@ -2001,8 +2073,9 @@ impl TypeChecker {
 
     /// The type in `ty`, a decoded type, with `json.Decode` impls for
     /// some instantiations only and none at its arguments, which name an
-    /// annotation variable (`held_instance_in` of a caller's variable).
-    fn held_lacking(&self, ty: &Type) -> Option<Type> {
+    /// annotation variable (`held_instance_in` of a caller's variable),
+    /// also in a field: `Box(c)` of `Outer(c)` whose field is `b: Box(a)`.
+    fn held_lacking(&self, ty: &Type, seen: &mut Vec<Type>) -> Option<Type> {
         let tr = TraitKey::builtin("Decode");
         match ty {
             Type::Generic(head, args) => {
@@ -2012,9 +2085,12 @@ impl TypeChecker {
                 {
                     return Some(ty.clone());
                 }
-                args.iter().find_map(|arg| self.held_lacking(arg))
+                (args.iter().find_map(|arg| self.held_lacking(arg, seen))).or_else(|| {
+                    (self.structure_fields(*head, args, seen).iter())
+                        .find_map(|field| self.held_lacking(field, seen))
+                })
             }
-            Type::Container(c) => c.parts().find_map(|part| self.held_lacking(part)),
+            Type::Container(c) => c.parts().find_map(|part| self.held_lacking(part, seen)),
             _ => None,
         }
     }
@@ -2099,6 +2175,22 @@ impl TypeChecker {
 /// Whether `ty` holds a value whose type mentions `TypeOf(subject)` (a
 /// decoder of that type, in a record or a list too), each part read
 /// through `apply`.
+/// `check`, a need of a type variable in a decoded type, as the decoder
+/// judges the type whole (`Decoding::of_whole`), without the name a call
+/// gives the type.
+fn of_whole(check: BuiltinCheck) -> BuiltinCheck {
+    match check {
+        BuiltinCheck::Decodes {
+            builtin, decoding, ..
+        } => BuiltinCheck::Decodes {
+            builtin,
+            decoding: decoding.of_whole(),
+            written: None,
+        },
+        other => other.unwritten(),
+    }
+}
+
 fn mentions_type_of(ty: &Type, subject: &Type, apply: &dyn Fn(&Type) -> Type) -> bool {
     let within = |t: &Type| mentions_type_of(&apply(t), subject, apply);
     match ty {

@@ -1093,8 +1093,13 @@ fn lacks_here(rt: &Reader, family: Family, field_type: &FieldType) -> bool {
 }
 
 /// The types looked into by a walk for a field no decoder fills: each
-/// at its type arguments, for a family.
-type Seen = Vec<(TypeId, Vec<FieldType>, Family)>;
+/// at its type arguments, for a family; and those the walk is inside,
+/// the outermost first, each with the size of its arguments.
+#[derive(Default)]
+struct Seen {
+    looked: Vec<(TypeId, Vec<FieldType>, Family)>,
+    way: Vec<(TypeId, usize)>,
+}
 
 /// How deep the type arguments of an instance a walk for a field no
 /// decoder fills meets may be: past it, the type grows with every level
@@ -1102,8 +1107,41 @@ type Seen = Vec<(TypeId, Vec<FieldType>, Family)>;
 /// (The decoding itself meets a field no decoder fills there: its error.)
 const ARGUMENT_DEPTH_LIMIT: usize = 32;
 
+/// How many types the type arguments of such an instance may hold: past
+/// it, too, the type grows with every level (`p: Option(T(Pair(a, a)))`
+/// doubles them), as the checker's `ARGUMENT_SIZE_LIMIT` says.
+const ARGUMENT_SIZE_LIMIT: usize = 4096;
+
+/// How often such a walk may, on one way down, meet a type inside an
+/// instance of itself at larger arguments, as the checker's
+/// `GROWTH_LIMIT` says: two fields that each grow make twice as many
+/// instances with every level; fields of one type at many arguments
+/// beside each other do not count.
+const GROWTH_LIMIT: usize = 8;
+
+/// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
+fn size_of(args: &[FieldType]) -> usize {
+    fn count(ty: &FieldType, left: &mut usize) {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        match ty {
+            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => count(t, left),
+            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
+                ts.iter().for_each(|t| count(t, left))
+            }
+            _ => {}
+        }
+    }
+    let mut left = ARGUMENT_SIZE_LIMIT + 1;
+    args.iter().for_each(|arg| count(arg, &mut left));
+    ARGUMENT_SIZE_LIMIT + 1 - left
+}
+
 /// Whether the type arguments `args` are deeper than
-/// [`ARGUMENT_DEPTH_LIMIT`].
+/// [`ARGUMENT_DEPTH_LIMIT`] or hold more types than
+/// [`ARGUMENT_SIZE_LIMIT`].
 fn too_deep(args: &[FieldType]) -> bool {
     fn depth(ty: &FieldType) -> usize {
         1 + match ty {
@@ -1114,7 +1152,7 @@ fn too_deep(args: &[FieldType]) -> bool {
             _ => 0,
         }
     }
-    args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
+    size_of(args) > ARGUMENT_SIZE_LIMIT || args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
 /// The first field of a field of type `field_type` that `family` has no
@@ -1155,10 +1193,33 @@ fn lacking_in(
     seen: &mut Seen,
 ) -> Option<(Place, std::string::String)> {
     let instance = (ty.id, args.to_vec(), family);
-    if seen.contains(&instance) || too_deep(args) || rt.written(ty.id, args) {
+    let size = size_of(args);
+    let grows = (seen.way.iter())
+        .filter(|(id, at)| *id == ty.id && *at < size)
+        .count();
+    if seen.looked.contains(&instance)
+        || too_deep(args)
+        || grows >= GROWTH_LIMIT
+        || rt.written(ty.id, args)
+    {
         return None;
     }
-    seen.push(instance);
+    seen.looked.push(instance);
+    seen.way.push((ty.id, size));
+    let found = lacking_fields(rt, family, ty, args, seen);
+    seen.way.pop();
+    found
+}
+
+/// [`lacking_in`] of an instance not looked into before, the walk's way
+/// ending with it.
+fn lacking_fields(
+    rt: &Reader,
+    family: Family,
+    ty: &TypeInfo,
+    args: &[FieldType],
+    seen: &mut Seen,
+) -> Option<(Place, std::string::String)> {
     let fields: Vec<(Place, &FieldType)> = match &ty.shape {
         Shape::Record(fields) => (fields.iter())
             .map(|(name, field)| (Place::Field(ty.name.clone(), name.clone()), field))
@@ -1195,14 +1256,14 @@ pub(crate) fn record_refusal(
     // which the cache does not say; nor does it say a generic type's
     // arguments.)
     if rt.impls.is_some() || !args.is_empty() {
-        return lacking_in(rt, family, ty, args, &mut Vec::new())
+        return lacking_in(rt, family, ty, args, &mut Seen::default())
             .map(|(place, declared)| place.message(&declared));
     }
     let (at, of) = (ty.id.0.0 as usize, family as usize);
     if let Some(Some(found)) = rt.refusals.read().get(at).map(|known| &known[of]) {
         return found.clone();
     }
-    let found = lacking_in(rt, family, ty, &[], &mut Vec::new())
+    let found = lacking_in(rt, family, ty, &[], &mut Seen::default())
         .map(|(place, declared)| place.message(&declared));
     let mut refusals = rt.refusals.write();
     if refusals.len() <= at {
@@ -1220,7 +1281,7 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
         Target::Record(ty) => record_refusal(rt, family, ty, &[]),
         Target::Value(FieldType::Enum(id)) => record_refusal(rt, family, &*rt.type_info(*id)?, &[]),
         Target::Value(field_type) => {
-            let (place, declared) = lacking(rt, family, field_type, &mut Vec::new())?;
+            let (place, declared) = lacking(rt, family, field_type, &mut Seen::default())?;
             // (A type argument that is no record or enum is one the
             // family decodes: `target` took it.)
             place.map(|place| place.message(&declared))
@@ -1239,7 +1300,7 @@ pub(crate) fn refused(rt: &Reader, rules: &Rules, target: &Target) -> Option<Val
 /// record and enum types it names too.
 #[cfg(feature = "postgres")]
 pub(crate) fn decodes(rt: &Reader, family: Family, field_type: &FieldType) -> bool {
-    lacking(rt, family, field_type, &mut Vec::new()).is_none()
+    lacking(rt, family, field_type, &mut Seen::default()).is_none()
 }
 /// The record type `id` a record field names, from the program's types.
 fn field_record_type(rt: &Runtime, caller: &str, id: TypeId) -> Result<Arc<TypeInfo>, VmError> {

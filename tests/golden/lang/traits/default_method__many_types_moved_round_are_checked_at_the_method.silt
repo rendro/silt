@@ -1,10 +1,8 @@
--- cmd: check
--- exit: 1
 -- A default method with five type parameters that moves them on and
--- builds pairs of them in four calls of itself: the check follows 1,500
--- of the types it calls itself at, then refuses the call, as it cannot
--- say what the rest give the decoder. A second call at the same types
--- is refused too.
+-- builds pairs of them in six calls of itself on `self`: what it gives
+-- the decoder is what its type parameters owe, handed on from call to
+-- call as a function's are, once for the method; the program, whose
+-- types are all records, checks and runs.
 import json
 import toml
 type B { v: Int }

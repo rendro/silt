@@ -15,8 +15,70 @@ use crate::types::canonical::canonicalize;
 /// gives `T` ever deeper arguments), and has no end of instances.
 pub(crate) const ARGUMENT_DEPTH_LIMIT: usize = 32;
 
+/// How many types (`Pair(Int, Int)` is three) the type arguments of such
+/// an instance may hold: past it, too, the type grows with every level.
+/// A type that doubles its argument (`p: Option(T(Pair(a, a)))`) reaches
+/// it in a dozen levels, long before the depth, whose instance would hold
+/// some four billion types.
+pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
+
+/// How often a walk through the fields of a type may, on one way down,
+/// meet a type inside an instance of itself at larger arguments
+/// (`T(Pair(a, a))` in `T(a)`): past it, too, the type grows with every
+/// level. Two fields that each grow (`kids: List(T(List(a)))`, `p:
+/// Option(T(Pair(a, a)))`) make an instance of `T` for every way of
+/// taking them, twice as many with every level, though each stays small:
+/// this ends them in a few levels. A type that does not grow meets itself
+/// at larger arguments once at most (`T(List(Int))` in `T(a)`); its
+/// fields of one type at many arguments (`f0: Box(R0)`, ...) are beside
+/// each other, not inside each other, and do not count.
+pub(crate) const GROWTH_LIMIT: usize = 8;
+
+/// The instances a walk through the fields of a type is inside, the
+/// outermost first: each type with the size of its arguments.
+pub(crate) type Way = Vec<(crate::defs::TypeId, usize)>;
+
+/// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
+pub(crate) fn size_of(args: &[Type]) -> usize {
+    ARGUMENT_SIZE_LIMIT + 1 - left_of(args)
+}
+
+/// Whether `head` at `args`, met on the way `way`, is inside
+/// [`GROWTH_LIMIT`] instances of itself at smaller arguments.
+pub(crate) fn grows_on(
+    way: &[(crate::defs::TypeId, usize)],
+    head: crate::defs::TypeId,
+    args: &[Type],
+) -> bool {
+    let size = size_of(args);
+    (way.iter())
+        .filter(|(id, at)| *id == head && *at < size)
+        .count()
+        >= GROWTH_LIMIT
+}
+
+/// What of [`ARGUMENT_SIZE_LIMIT`] `args` leave: none past it.
+fn left_of(args: &[Type]) -> usize {
+    // (Counted up to the limit: the count ends there.)
+    fn count(ty: &Type, left: &mut usize) {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        match ty {
+            Type::Generic(_, ts) => ts.iter().for_each(|t| count(t, left)),
+            Type::Container(c) => c.parts().for_each(|t| count(t, left)),
+            _ => {}
+        }
+    }
+    let mut left = ARGUMENT_SIZE_LIMIT + 1;
+    args.iter().for_each(|arg| count(arg, &mut left));
+    left
+}
+
 /// Whether the type arguments `args` are deeper than
-/// [`ARGUMENT_DEPTH_LIMIT`].
+/// [`ARGUMENT_DEPTH_LIMIT`] or hold more types than
+/// [`ARGUMENT_SIZE_LIMIT`].
 pub(crate) fn too_deep(args: &[Type]) -> bool {
     fn depth(ty: &Type) -> usize {
         1 + match ty {
@@ -25,7 +87,13 @@ pub(crate) fn too_deep(args: &[Type]) -> bool {
             _ => 0,
         }
     }
-    args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
+    too_large(args) || args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
+}
+
+/// Whether the type arguments `args` hold more types than
+/// [`ARGUMENT_SIZE_LIMIT`].
+pub(crate) fn too_large(args: &[Type]) -> bool {
+    left_of(args) == 0
 }
 
 /// A type as messages write it, a record type by its name.

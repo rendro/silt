@@ -1,0 +1,618 @@
+-- A record of many fields of one generic type at as many arguments
+-- (`f0: Option(R0)` ... `f199: Option(R199)`, `g0: Box(R0)` ...) is no
+-- type that grows: its fields are beside each other, not inside each
+-- other. It is decoded, compared and shown as any record is.
+import json
+type Box(a) { v: a }
+type R0 { v: Int }
+type R1 { v: Int }
+type R2 { v: Int }
+type R3 { v: Int }
+type R4 { v: Int }
+type R5 { v: Int }
+type R6 { v: Int }
+type R7 { v: Int }
+type R8 { v: Int }
+type R9 { v: Int }
+type R10 { v: Int }
+type R11 { v: Int }
+type R12 { v: Int }
+type R13 { v: Int }
+type R14 { v: Int }
+type R15 { v: Int }
+type R16 { v: Int }
+type R17 { v: Int }
+type R18 { v: Int }
+type R19 { v: Int }
+type R20 { v: Int }
+type R21 { v: Int }
+type R22 { v: Int }
+type R23 { v: Int }
+type R24 { v: Int }
+type R25 { v: Int }
+type R26 { v: Int }
+type R27 { v: Int }
+type R28 { v: Int }
+type R29 { v: Int }
+type R30 { v: Int }
+type R31 { v: Int }
+type R32 { v: Int }
+type R33 { v: Int }
+type R34 { v: Int }
+type R35 { v: Int }
+type R36 { v: Int }
+type R37 { v: Int }
+type R38 { v: Int }
+type R39 { v: Int }
+type R40 { v: Int }
+type R41 { v: Int }
+type R42 { v: Int }
+type R43 { v: Int }
+type R44 { v: Int }
+type R45 { v: Int }
+type R46 { v: Int }
+type R47 { v: Int }
+type R48 { v: Int }
+type R49 { v: Int }
+type R50 { v: Int }
+type R51 { v: Int }
+type R52 { v: Int }
+type R53 { v: Int }
+type R54 { v: Int }
+type R55 { v: Int }
+type R56 { v: Int }
+type R57 { v: Int }
+type R58 { v: Int }
+type R59 { v: Int }
+type R60 { v: Int }
+type R61 { v: Int }
+type R62 { v: Int }
+type R63 { v: Int }
+type R64 { v: Int }
+type R65 { v: Int }
+type R66 { v: Int }
+type R67 { v: Int }
+type R68 { v: Int }
+type R69 { v: Int }
+type R70 { v: Int }
+type R71 { v: Int }
+type R72 { v: Int }
+type R73 { v: Int }
+type R74 { v: Int }
+type R75 { v: Int }
+type R76 { v: Int }
+type R77 { v: Int }
+type R78 { v: Int }
+type R79 { v: Int }
+type R80 { v: Int }
+type R81 { v: Int }
+type R82 { v: Int }
+type R83 { v: Int }
+type R84 { v: Int }
+type R85 { v: Int }
+type R86 { v: Int }
+type R87 { v: Int }
+type R88 { v: Int }
+type R89 { v: Int }
+type R90 { v: Int }
+type R91 { v: Int }
+type R92 { v: Int }
+type R93 { v: Int }
+type R94 { v: Int }
+type R95 { v: Int }
+type R96 { v: Int }
+type R97 { v: Int }
+type R98 { v: Int }
+type R99 { v: Int }
+type R100 { v: Int }
+type R101 { v: Int }
+type R102 { v: Int }
+type R103 { v: Int }
+type R104 { v: Int }
+type R105 { v: Int }
+type R106 { v: Int }
+type R107 { v: Int }
+type R108 { v: Int }
+type R109 { v: Int }
+type R110 { v: Int }
+type R111 { v: Int }
+type R112 { v: Int }
+type R113 { v: Int }
+type R114 { v: Int }
+type R115 { v: Int }
+type R116 { v: Int }
+type R117 { v: Int }
+type R118 { v: Int }
+type R119 { v: Int }
+type R120 { v: Int }
+type R121 { v: Int }
+type R122 { v: Int }
+type R123 { v: Int }
+type R124 { v: Int }
+type R125 { v: Int }
+type R126 { v: Int }
+type R127 { v: Int }
+type R128 { v: Int }
+type R129 { v: Int }
+type R130 { v: Int }
+type R131 { v: Int }
+type R132 { v: Int }
+type R133 { v: Int }
+type R134 { v: Int }
+type R135 { v: Int }
+type R136 { v: Int }
+type R137 { v: Int }
+type R138 { v: Int }
+type R139 { v: Int }
+type R140 { v: Int }
+type R141 { v: Int }
+type R142 { v: Int }
+type R143 { v: Int }
+type R144 { v: Int }
+type R145 { v: Int }
+type R146 { v: Int }
+type R147 { v: Int }
+type R148 { v: Int }
+type R149 { v: Int }
+type R150 { v: Int }
+type R151 { v: Int }
+type R152 { v: Int }
+type R153 { v: Int }
+type R154 { v: Int }
+type R155 { v: Int }
+type R156 { v: Int }
+type R157 { v: Int }
+type R158 { v: Int }
+type R159 { v: Int }
+type R160 { v: Int }
+type R161 { v: Int }
+type R162 { v: Int }
+type R163 { v: Int }
+type R164 { v: Int }
+type R165 { v: Int }
+type R166 { v: Int }
+type R167 { v: Int }
+type R168 { v: Int }
+type R169 { v: Int }
+type R170 { v: Int }
+type R171 { v: Int }
+type R172 { v: Int }
+type R173 { v: Int }
+type R174 { v: Int }
+type R175 { v: Int }
+type R176 { v: Int }
+type R177 { v: Int }
+type R178 { v: Int }
+type R179 { v: Int }
+type R180 { v: Int }
+type R181 { v: Int }
+type R182 { v: Int }
+type R183 { v: Int }
+type R184 { v: Int }
+type R185 { v: Int }
+type R186 { v: Int }
+type R187 { v: Int }
+type R188 { v: Int }
+type R189 { v: Int }
+type R190 { v: Int }
+type R191 { v: Int }
+type R192 { v: Int }
+type R193 { v: Int }
+type R194 { v: Int }
+type R195 { v: Int }
+type R196 { v: Int }
+type R197 { v: Int }
+type R198 { v: Int }
+type R199 { v: Int }
+type Big {
+  f0: Option(R0),
+  g0: Box(R0),
+  f1: Option(R1),
+  g1: Box(R1),
+  f2: Option(R2),
+  g2: Box(R2),
+  f3: Option(R3),
+  g3: Box(R3),
+  f4: Option(R4),
+  g4: Box(R4),
+  f5: Option(R5),
+  g5: Box(R5),
+  f6: Option(R6),
+  g6: Box(R6),
+  f7: Option(R7),
+  g7: Box(R7),
+  f8: Option(R8),
+  g8: Box(R8),
+  f9: Option(R9),
+  g9: Box(R9),
+  f10: Option(R10),
+  g10: Box(R10),
+  f11: Option(R11),
+  g11: Box(R11),
+  f12: Option(R12),
+  g12: Box(R12),
+  f13: Option(R13),
+  g13: Box(R13),
+  f14: Option(R14),
+  g14: Box(R14),
+  f15: Option(R15),
+  g15: Box(R15),
+  f16: Option(R16),
+  g16: Box(R16),
+  f17: Option(R17),
+  g17: Box(R17),
+  f18: Option(R18),
+  g18: Box(R18),
+  f19: Option(R19),
+  g19: Box(R19),
+  f20: Option(R20),
+  g20: Box(R20),
+  f21: Option(R21),
+  g21: Box(R21),
+  f22: Option(R22),
+  g22: Box(R22),
+  f23: Option(R23),
+  g23: Box(R23),
+  f24: Option(R24),
+  g24: Box(R24),
+  f25: Option(R25),
+  g25: Box(R25),
+  f26: Option(R26),
+  g26: Box(R26),
+  f27: Option(R27),
+  g27: Box(R27),
+  f28: Option(R28),
+  g28: Box(R28),
+  f29: Option(R29),
+  g29: Box(R29),
+  f30: Option(R30),
+  g30: Box(R30),
+  f31: Option(R31),
+  g31: Box(R31),
+  f32: Option(R32),
+  g32: Box(R32),
+  f33: Option(R33),
+  g33: Box(R33),
+  f34: Option(R34),
+  g34: Box(R34),
+  f35: Option(R35),
+  g35: Box(R35),
+  f36: Option(R36),
+  g36: Box(R36),
+  f37: Option(R37),
+  g37: Box(R37),
+  f38: Option(R38),
+  g38: Box(R38),
+  f39: Option(R39),
+  g39: Box(R39),
+  f40: Option(R40),
+  g40: Box(R40),
+  f41: Option(R41),
+  g41: Box(R41),
+  f42: Option(R42),
+  g42: Box(R42),
+  f43: Option(R43),
+  g43: Box(R43),
+  f44: Option(R44),
+  g44: Box(R44),
+  f45: Option(R45),
+  g45: Box(R45),
+  f46: Option(R46),
+  g46: Box(R46),
+  f47: Option(R47),
+  g47: Box(R47),
+  f48: Option(R48),
+  g48: Box(R48),
+  f49: Option(R49),
+  g49: Box(R49),
+  f50: Option(R50),
+  g50: Box(R50),
+  f51: Option(R51),
+  g51: Box(R51),
+  f52: Option(R52),
+  g52: Box(R52),
+  f53: Option(R53),
+  g53: Box(R53),
+  f54: Option(R54),
+  g54: Box(R54),
+  f55: Option(R55),
+  g55: Box(R55),
+  f56: Option(R56),
+  g56: Box(R56),
+  f57: Option(R57),
+  g57: Box(R57),
+  f58: Option(R58),
+  g58: Box(R58),
+  f59: Option(R59),
+  g59: Box(R59),
+  f60: Option(R60),
+  g60: Box(R60),
+  f61: Option(R61),
+  g61: Box(R61),
+  f62: Option(R62),
+  g62: Box(R62),
+  f63: Option(R63),
+  g63: Box(R63),
+  f64: Option(R64),
+  g64: Box(R64),
+  f65: Option(R65),
+  g65: Box(R65),
+  f66: Option(R66),
+  g66: Box(R66),
+  f67: Option(R67),
+  g67: Box(R67),
+  f68: Option(R68),
+  g68: Box(R68),
+  f69: Option(R69),
+  g69: Box(R69),
+  f70: Option(R70),
+  g70: Box(R70),
+  f71: Option(R71),
+  g71: Box(R71),
+  f72: Option(R72),
+  g72: Box(R72),
+  f73: Option(R73),
+  g73: Box(R73),
+  f74: Option(R74),
+  g74: Box(R74),
+  f75: Option(R75),
+  g75: Box(R75),
+  f76: Option(R76),
+  g76: Box(R76),
+  f77: Option(R77),
+  g77: Box(R77),
+  f78: Option(R78),
+  g78: Box(R78),
+  f79: Option(R79),
+  g79: Box(R79),
+  f80: Option(R80),
+  g80: Box(R80),
+  f81: Option(R81),
+  g81: Box(R81),
+  f82: Option(R82),
+  g82: Box(R82),
+  f83: Option(R83),
+  g83: Box(R83),
+  f84: Option(R84),
+  g84: Box(R84),
+  f85: Option(R85),
+  g85: Box(R85),
+  f86: Option(R86),
+  g86: Box(R86),
+  f87: Option(R87),
+  g87: Box(R87),
+  f88: Option(R88),
+  g88: Box(R88),
+  f89: Option(R89),
+  g89: Box(R89),
+  f90: Option(R90),
+  g90: Box(R90),
+  f91: Option(R91),
+  g91: Box(R91),
+  f92: Option(R92),
+  g92: Box(R92),
+  f93: Option(R93),
+  g93: Box(R93),
+  f94: Option(R94),
+  g94: Box(R94),
+  f95: Option(R95),
+  g95: Box(R95),
+  f96: Option(R96),
+  g96: Box(R96),
+  f97: Option(R97),
+  g97: Box(R97),
+  f98: Option(R98),
+  g98: Box(R98),
+  f99: Option(R99),
+  g99: Box(R99),
+  f100: Option(R100),
+  g100: Box(R100),
+  f101: Option(R101),
+  g101: Box(R101),
+  f102: Option(R102),
+  g102: Box(R102),
+  f103: Option(R103),
+  g103: Box(R103),
+  f104: Option(R104),
+  g104: Box(R104),
+  f105: Option(R105),
+  g105: Box(R105),
+  f106: Option(R106),
+  g106: Box(R106),
+  f107: Option(R107),
+  g107: Box(R107),
+  f108: Option(R108),
+  g108: Box(R108),
+  f109: Option(R109),
+  g109: Box(R109),
+  f110: Option(R110),
+  g110: Box(R110),
+  f111: Option(R111),
+  g111: Box(R111),
+  f112: Option(R112),
+  g112: Box(R112),
+  f113: Option(R113),
+  g113: Box(R113),
+  f114: Option(R114),
+  g114: Box(R114),
+  f115: Option(R115),
+  g115: Box(R115),
+  f116: Option(R116),
+  g116: Box(R116),
+  f117: Option(R117),
+  g117: Box(R117),
+  f118: Option(R118),
+  g118: Box(R118),
+  f119: Option(R119),
+  g119: Box(R119),
+  f120: Option(R120),
+  g120: Box(R120),
+  f121: Option(R121),
+  g121: Box(R121),
+  f122: Option(R122),
+  g122: Box(R122),
+  f123: Option(R123),
+  g123: Box(R123),
+  f124: Option(R124),
+  g124: Box(R124),
+  f125: Option(R125),
+  g125: Box(R125),
+  f126: Option(R126),
+  g126: Box(R126),
+  f127: Option(R127),
+  g127: Box(R127),
+  f128: Option(R128),
+  g128: Box(R128),
+  f129: Option(R129),
+  g129: Box(R129),
+  f130: Option(R130),
+  g130: Box(R130),
+  f131: Option(R131),
+  g131: Box(R131),
+  f132: Option(R132),
+  g132: Box(R132),
+  f133: Option(R133),
+  g133: Box(R133),
+  f134: Option(R134),
+  g134: Box(R134),
+  f135: Option(R135),
+  g135: Box(R135),
+  f136: Option(R136),
+  g136: Box(R136),
+  f137: Option(R137),
+  g137: Box(R137),
+  f138: Option(R138),
+  g138: Box(R138),
+  f139: Option(R139),
+  g139: Box(R139),
+  f140: Option(R140),
+  g140: Box(R140),
+  f141: Option(R141),
+  g141: Box(R141),
+  f142: Option(R142),
+  g142: Box(R142),
+  f143: Option(R143),
+  g143: Box(R143),
+  f144: Option(R144),
+  g144: Box(R144),
+  f145: Option(R145),
+  g145: Box(R145),
+  f146: Option(R146),
+  g146: Box(R146),
+  f147: Option(R147),
+  g147: Box(R147),
+  f148: Option(R148),
+  g148: Box(R148),
+  f149: Option(R149),
+  g149: Box(R149),
+  f150: Option(R150),
+  g150: Box(R150),
+  f151: Option(R151),
+  g151: Box(R151),
+  f152: Option(R152),
+  g152: Box(R152),
+  f153: Option(R153),
+  g153: Box(R153),
+  f154: Option(R154),
+  g154: Box(R154),
+  f155: Option(R155),
+  g155: Box(R155),
+  f156: Option(R156),
+  g156: Box(R156),
+  f157: Option(R157),
+  g157: Box(R157),
+  f158: Option(R158),
+  g158: Box(R158),
+  f159: Option(R159),
+  g159: Box(R159),
+  f160: Option(R160),
+  g160: Box(R160),
+  f161: Option(R161),
+  g161: Box(R161),
+  f162: Option(R162),
+  g162: Box(R162),
+  f163: Option(R163),
+  g163: Box(R163),
+  f164: Option(R164),
+  g164: Box(R164),
+  f165: Option(R165),
+  g165: Box(R165),
+  f166: Option(R166),
+  g166: Box(R166),
+  f167: Option(R167),
+  g167: Box(R167),
+  f168: Option(R168),
+  g168: Box(R168),
+  f169: Option(R169),
+  g169: Box(R169),
+  f170: Option(R170),
+  g170: Box(R170),
+  f171: Option(R171),
+  g171: Box(R171),
+  f172: Option(R172),
+  g172: Box(R172),
+  f173: Option(R173),
+  g173: Box(R173),
+  f174: Option(R174),
+  g174: Box(R174),
+  f175: Option(R175),
+  g175: Box(R175),
+  f176: Option(R176),
+  g176: Box(R176),
+  f177: Option(R177),
+  g177: Box(R177),
+  f178: Option(R178),
+  g178: Box(R178),
+  f179: Option(R179),
+  g179: Box(R179),
+  f180: Option(R180),
+  g180: Box(R180),
+  f181: Option(R181),
+  g181: Box(R181),
+  f182: Option(R182),
+  g182: Box(R182),
+  f183: Option(R183),
+  g183: Box(R183),
+  f184: Option(R184),
+  g184: Box(R184),
+  f185: Option(R185),
+  g185: Box(R185),
+  f186: Option(R186),
+  g186: Box(R186),
+  f187: Option(R187),
+  g187: Box(R187),
+  f188: Option(R188),
+  g188: Box(R188),
+  f189: Option(R189),
+  g189: Box(R189),
+  f190: Option(R190),
+  g190: Box(R190),
+  f191: Option(R191),
+  g191: Box(R191),
+  f192: Option(R192),
+  g192: Box(R192),
+  f193: Option(R193),
+  g193: Box(R193),
+  f194: Option(R194),
+  g194: Box(R194),
+  f195: Option(R195),
+  g195: Box(R195),
+  f196: Option(R196),
+  g196: Box(R196),
+  f197: Option(R197),
+  g197: Box(R197),
+  f198: Option(R198),
+  g198: Box(R198),
+  f199: Option(R199),
+  g199: Box(R199),
+}
+fn main() {
+  match json.parse("""{"f0": null, "g0": {"v": {"v": 0}}, "f1": null, "g1": {"v": {"v": 1}}, "f2": null, "g2": {"v": {"v": 2}}, "f3": null, "g3": {"v": {"v": 3}}, "f4": null, "g4": {"v": {"v": 4}}, "f5": null, "g5": {"v": {"v": 5}}, "f6": null, "g6": {"v": {"v": 6}}, "f7": null, "g7": {"v": {"v": 7}}, "f8": null, "g8": {"v": {"v": 8}}, "f9": null, "g9": {"v": {"v": 9}}, "f10": null, "g10": {"v": {"v": 10}}, "f11": null, "g11": {"v": {"v": 11}}, "f12": null, "g12": {"v": {"v": 12}}, "f13": null, "g13": {"v": {"v": 13}}, "f14": null, "g14": {"v": {"v": 14}}, "f15": null, "g15": {"v": {"v": 15}}, "f16": null, "g16": {"v": {"v": 16}}, "f17": null, "g17": {"v": {"v": 17}}, "f18": null, "g18": {"v": {"v": 18}}, "f19": null, "g19": {"v": {"v": 19}}, "f20": null, "g20": {"v": {"v": 20}}, "f21": null, "g21": {"v": {"v": 21}}, "f22": null, "g22": {"v": {"v": 22}}, "f23": null, "g23": {"v": {"v": 23}}, "f24": null, "g24": {"v": {"v": 24}}, "f25": null, "g25": {"v": {"v": 25}}, "f26": null, "g26": {"v": {"v": 26}}, "f27": null, "g27": {"v": {"v": 27}}, "f28": null, "g28": {"v": {"v": 28}}, "f29": null, "g29": {"v": {"v": 29}}, "f30": null, "g30": {"v": {"v": 30}}, "f31": null, "g31": {"v": {"v": 31}}, "f32": null, "g32": {"v": {"v": 32}}, "f33": null, "g33": {"v": {"v": 33}}, "f34": null, "g34": {"v": {"v": 34}}, "f35": null, "g35": {"v": {"v": 35}}, "f36": null, "g36": {"v": {"v": 36}}, "f37": null, "g37": {"v": {"v": 37}}, "f38": null, "g38": {"v": {"v": 38}}, "f39": null, "g39": {"v": {"v": 39}}, "f40": null, "g40": {"v": {"v": 40}}, "f41": null, "g41": {"v": {"v": 41}}, "f42": null, "g42": {"v": {"v": 42}}, "f43": null, "g43": {"v": {"v": 43}}, "f44": null, "g44": {"v": {"v": 44}}, "f45": null, "g45": {"v": {"v": 45}}, "f46": null, "g46": {"v": {"v": 46}}, "f47": null, "g47": {"v": {"v": 47}}, "f48": null, "g48": {"v": {"v": 48}}, "f49": null, "g49": {"v": {"v": 49}}, "f50": null, "g50": {"v": {"v": 50}}, "f51": null, "g51": {"v": {"v": 51}}, "f52": null, "g52": {"v": {"v": 52}}, "f53": null, "g53": {"v": {"v": 53}}, "f54": null, "g54": {"v": {"v": 54}}, "f55": null, "g55": {"v": {"v": 55}}, "f56": null, "g56": {"v": {"v": 56}}, "f57": null, "g57": {"v": {"v": 57}}, "f58": null, "g58": {"v": {"v": 58}}, "f59": null, "g59": {"v": {"v": 59}}, "f60": null, "g60": {"v": {"v": 60}}, "f61": null, "g61": {"v": {"v": 61}}, "f62": null, "g62": {"v": {"v": 62}}, "f63": null, "g63": {"v": {"v": 63}}, "f64": null, "g64": {"v": {"v": 64}}, "f65": null, "g65": {"v": {"v": 65}}, "f66": null, "g66": {"v": {"v": 66}}, "f67": null, "g67": {"v": {"v": 67}}, "f68": null, "g68": {"v": {"v": 68}}, "f69": null, "g69": {"v": {"v": 69}}, "f70": null, "g70": {"v": {"v": 70}}, "f71": null, "g71": {"v": {"v": 71}}, "f72": null, "g72": {"v": {"v": 72}}, "f73": null, "g73": {"v": {"v": 73}}, "f74": null, "g74": {"v": {"v": 74}}, "f75": null, "g75": {"v": {"v": 75}}, "f76": null, "g76": {"v": {"v": 76}}, "f77": null, "g77": {"v": {"v": 77}}, "f78": null, "g78": {"v": {"v": 78}}, "f79": null, "g79": {"v": {"v": 79}}, "f80": null, "g80": {"v": {"v": 80}}, "f81": null, "g81": {"v": {"v": 81}}, "f82": null, "g82": {"v": {"v": 82}}, "f83": null, "g83": {"v": {"v": 83}}, "f84": null, "g84": {"v": {"v": 84}}, "f85": null, "g85": {"v": {"v": 85}}, "f86": null, "g86": {"v": {"v": 86}}, "f87": null, "g87": {"v": {"v": 87}}, "f88": null, "g88": {"v": {"v": 88}}, "f89": null, "g89": {"v": {"v": 89}}, "f90": null, "g90": {"v": {"v": 90}}, "f91": null, "g91": {"v": {"v": 91}}, "f92": null, "g92": {"v": {"v": 92}}, "f93": null, "g93": {"v": {"v": 93}}, "f94": null, "g94": {"v": {"v": 94}}, "f95": null, "g95": {"v": {"v": 95}}, "f96": null, "g96": {"v": {"v": 96}}, "f97": null, "g97": {"v": {"v": 97}}, "f98": null, "g98": {"v": {"v": 98}}, "f99": null, "g99": {"v": {"v": 99}}, "f100": null, "g100": {"v": {"v": 100}}, "f101": null, "g101": {"v": {"v": 101}}, "f102": null, "g102": {"v": {"v": 102}}, "f103": null, "g103": {"v": {"v": 103}}, "f104": null, "g104": {"v": {"v": 104}}, "f105": null, "g105": {"v": {"v": 105}}, "f106": null, "g106": {"v": {"v": 106}}, "f107": null, "g107": {"v": {"v": 107}}, "f108": null, "g108": {"v": {"v": 108}}, "f109": null, "g109": {"v": {"v": 109}}, "f110": null, "g110": {"v": {"v": 110}}, "f111": null, "g111": {"v": {"v": 111}}, "f112": null, "g112": {"v": {"v": 112}}, "f113": null, "g113": {"v": {"v": 113}}, "f114": null, "g114": {"v": {"v": 114}}, "f115": null, "g115": {"v": {"v": 115}}, "f116": null, "g116": {"v": {"v": 116}}, "f117": null, "g117": {"v": {"v": 117}}, "f118": null, "g118": {"v": {"v": 118}}, "f119": null, "g119": {"v": {"v": 119}}, "f120": null, "g120": {"v": {"v": 120}}, "f121": null, "g121": {"v": {"v": 121}}, "f122": null, "g122": {"v": {"v": 122}}, "f123": null, "g123": {"v": {"v": 123}}, "f124": null, "g124": {"v": {"v": 124}}, "f125": null, "g125": {"v": {"v": 125}}, "f126": null, "g126": {"v": {"v": 126}}, "f127": null, "g127": {"v": {"v": 127}}, "f128": null, "g128": {"v": {"v": 128}}, "f129": null, "g129": {"v": {"v": 129}}, "f130": null, "g130": {"v": {"v": 130}}, "f131": null, "g131": {"v": {"v": 131}}, "f132": null, "g132": {"v": {"v": 132}}, "f133": null, "g133": {"v": {"v": 133}}, "f134": null, "g134": {"v": {"v": 134}}, "f135": null, "g135": {"v": {"v": 135}}, "f136": null, "g136": {"v": {"v": 136}}, "f137": null, "g137": {"v": {"v": 137}}, "f138": null, "g138": {"v": {"v": 138}}, "f139": null, "g139": {"v": {"v": 139}}, "f140": null, "g140": {"v": {"v": 140}}, "f141": null, "g141": {"v": {"v": 141}}, "f142": null, "g142": {"v": {"v": 142}}, "f143": null, "g143": {"v": {"v": 143}}, "f144": null, "g144": {"v": {"v": 144}}, "f145": null, "g145": {"v": {"v": 145}}, "f146": null, "g146": {"v": {"v": 146}}, "f147": null, "g147": {"v": {"v": 147}}, "f148": null, "g148": {"v": {"v": 148}}, "f149": null, "g149": {"v": {"v": 149}}, "f150": null, "g150": {"v": {"v": 150}}, "f151": null, "g151": {"v": {"v": 151}}, "f152": null, "g152": {"v": {"v": 152}}, "f153": null, "g153": {"v": {"v": 153}}, "f154": null, "g154": {"v": {"v": 154}}, "f155": null, "g155": {"v": {"v": 155}}, "f156": null, "g156": {"v": {"v": 156}}, "f157": null, "g157": {"v": {"v": 157}}, "f158": null, "g158": {"v": {"v": 158}}, "f159": null, "g159": {"v": {"v": 159}}, "f160": null, "g160": {"v": {"v": 160}}, "f161": null, "g161": {"v": {"v": 161}}, "f162": null, "g162": {"v": {"v": 162}}, "f163": null, "g163": {"v": {"v": 163}}, "f164": null, "g164": {"v": {"v": 164}}, "f165": null, "g165": {"v": {"v": 165}}, "f166": null, "g166": {"v": {"v": 166}}, "f167": null, "g167": {"v": {"v": 167}}, "f168": null, "g168": {"v": {"v": 168}}, "f169": null, "g169": {"v": {"v": 169}}, "f170": null, "g170": {"v": {"v": 170}}, "f171": null, "g171": {"v": {"v": 171}}, "f172": null, "g172": {"v": {"v": 172}}, "f173": null, "g173": {"v": {"v": 173}}, "f174": null, "g174": {"v": {"v": 174}}, "f175": null, "g175": {"v": {"v": 175}}, "f176": null, "g176": {"v": {"v": 176}}, "f177": null, "g177": {"v": {"v": 177}}, "f178": null, "g178": {"v": {"v": 178}}, "f179": null, "g179": {"v": {"v": 179}}, "f180": null, "g180": {"v": {"v": 180}}, "f181": null, "g181": {"v": {"v": 181}}, "f182": null, "g182": {"v": {"v": 182}}, "f183": null, "g183": {"v": {"v": 183}}, "f184": null, "g184": {"v": {"v": 184}}, "f185": null, "g185": {"v": {"v": 185}}, "f186": null, "g186": {"v": {"v": 186}}, "f187": null, "g187": {"v": {"v": 187}}, "f188": null, "g188": {"v": {"v": 188}}, "f189": null, "g189": {"v": {"v": 189}}, "f190": null, "g190": {"v": {"v": 190}}, "f191": null, "g191": {"v": {"v": 191}}, "f192": null, "g192": {"v": {"v": 192}}, "f193": null, "g193": {"v": {"v": 193}}, "f194": null, "g194": {"v": {"v": 194}}, "f195": null, "g195": {"v": {"v": 195}}, "f196": null, "g196": {"v": {"v": 196}}, "f197": null, "g197": {"v": {"v": 197}}, "f198": null, "g198": {"v": {"v": 198}}, "f199": null, "g199": {"v": {"v": 199}}}""", Big) {
+    Ok(b) -> {
+      println(b.f0)
+      println(b.g199)
+      println(b == b)
+    }
+    Err(e) -> println("err {e}")
+  }
+}

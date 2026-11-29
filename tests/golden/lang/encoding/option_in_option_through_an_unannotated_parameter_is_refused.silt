@@ -1,0 +1,39 @@
+-- exit: 1
+-- A type an unannotated parameter hands on into an Option of the decoded
+-- type (`Option(t)`, a field `x: Option(a)` of `R(t)`) is no Option: an
+-- Option there is an Option in an Option, refused where the use gives it.
+import json
+import toml
+type R(a) { x: Option(a) }
+fn top(text, t) {
+  match json.parse(text, Option(t)) {
+    Ok(r) -> "ok {r}"
+    Err(e) -> "err {e}"
+  }
+}
+fn field(text, t) {
+  match json.parse(text, R(t)) {
+    Ok(r) -> "ok {r}"
+    Err(e) -> "err {e}"
+  }
+}
+fn table(text, t) {
+  match toml.parse(text, R(t)) {
+    Ok(r) -> "ok {r}"
+    Err(e) -> "err {e}"
+  }
+}
+fn typed(text: String, type t) -> String where t: json.Decode + Display {
+  match json.parse(text, R(t)) {
+    Ok(r) -> "ok {r}"
+    Err(e) -> "err {e}"
+  }
+}
+fn main() {
+  println(top("1", Int))
+  println(field("""{"x": 1}""", Int))
+  println(top("1", Option(Int)))
+  println(field("""{"x": 1}""", Option(Int)))
+  println(table("x = 1", Option(Int)))
+  println(typed("""{"x": 1}""", Option(Int)))
+}

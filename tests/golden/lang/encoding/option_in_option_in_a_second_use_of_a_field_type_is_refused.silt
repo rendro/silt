@@ -1,0 +1,17 @@
+-- exit: 1
+-- A generic type used twice in the decoded type, at two arguments
+-- (`x: W(a), y: W(b)` of `W(a) { v: Option(a) }`), is looked into at
+-- each: `b` given `Option(Int)` makes an Option in an Option.
+import json
+type W(a) { v: Option(a) }
+type O2(a, b) { x: W(a), y: W(b) }
+fn o2(text, t, u) {
+  match json.parse(text, O2(t, u)) {
+    Ok(o) -> "ok {o}"
+    Err(e) -> "err {e}"
+  }
+}
+fn main() {
+  println(o2("""{"x": {"v": 1}, "y": {"v": 2}}""", Int, Int))
+  println(o2("""{"x": {"v": 1}, "y": {"v": 2}}""", Int, Option(Int)))
+}

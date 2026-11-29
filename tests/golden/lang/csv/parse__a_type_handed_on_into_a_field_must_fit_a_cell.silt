@@ -1,0 +1,47 @@
+-- exit: 1
+-- A type a function hands on into a field of the row it parses (`x: a`
+-- of `Row(t)`, unannotated or through a caller's `type c` or a default
+-- that swaps its types) is a cell: a list, a record or an Option of an
+-- Option is refused where the use gives it, as `Row(List(Int))` is.
+import csv
+import json
+type Row(a) { x: a }
+type Opt(a) { x: Option(a), y: Int }
+type In { y: Int }
+type B { v: Int }
+fn rows(text, t) {
+  match csv.parse(text, Row(t)) {
+    Ok(r) -> "ok {r}"
+    Err(e) -> "err {e}"
+  }
+}
+fn opts(text, t) {
+  match csv.parse(text, Opt(t)) {
+    Ok(r) -> "ok {r}"
+    Err(e) -> "err {e}"
+  }
+}
+fn wrap(text: String, type c) -> String where c: Display { rows(text, List(c)) }
+trait Rot {
+  fn rot(self, text: String, n: Int, type a, type b) -> String where a: json.Decode, b: json.Decode {
+    let here = match csv.parse(text, Row(a)) {
+      Ok(_) -> "ok"
+      Err(e) -> "{e}"
+    }
+    match n {
+      0 -> here
+      _ -> "{here} {Rot.rot(self, text, n - 1, b, a)}"
+    }
+  }
+}
+trait Rot for B { }
+fn main() {
+  println(rows("x\n1\n", Int))
+  println(rows("x\n1\n", Option(Int)))
+  println(opts("x,y\n1,2\n", Int))
+  println(rows("x\n1\n", List(Int)))
+  println(rows("x\n1\n", In))
+  println(opts("x,y\n1,2\n", Option(Int)))
+  println(wrap("x\n1\n", Int))
+  println(Rot.rot(B { v: 1 }, "x\n1\n", 2, Int, List(Int)))
+}

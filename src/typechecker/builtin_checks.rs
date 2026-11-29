@@ -47,6 +47,13 @@ fn as_written(mut refusal: Diagnostic) -> Diagnostic {
     refusal
 }
 
+/// The type in backticks a refusal of an Option in an Option names that
+/// is one (`Option(Option(Meta))`), if it names one.
+fn option_in_option_named(message: &str) -> Option<&str> {
+    message.contains(OPTION_IN_OPTION).then_some(())?;
+    (message.split('`').skip(1).step_by(2)).find(|named| named.starts_with("Option(Option("))
+}
+
 /// Whether `ty` is an `Option` of an `Option`, which no decoder has:
 /// `Some(None)` is written as `None` is.
 fn option_in_option(ty: &Type) -> bool {
@@ -150,12 +157,33 @@ pub(super) fn passer_links(passer: Option<Symbol>) -> (Option<Symbol>, Vec<Symbo
     }
 }
 
+/// (A function that passes the type to itself, `rot` of a call of
+/// `rot` in its own body, says so once, however many rounds it takes:
+/// "`rot` passes it to itself, which passes it to `toml.parse`".)
 pub(super) fn passes_note(passer: Symbol, links: &[Symbol], builtin: Symbol) -> String {
     let mut note = format!("`{passer}` passes it to ");
-    for link in links {
+    let mut from = passer;
+    let mut said_itself = false;
+    for &link in links {
+        if link == from {
+            if !said_itself {
+                note.push_str("itself, which passes it to ");
+                said_itself = true;
+            }
+            continue;
+        }
         note.push_str(&format!("`{link}`, which passes it to "));
+        from = link;
+        said_itself = false;
     }
-    note.push_str(&format!("`{builtin}`"));
+    match builtin == from {
+        true if said_itself => {
+            // (Ends with the call of itself: "... passes it to itself".)
+            note.truncate(note.len() - ", which passes it to ".len());
+        }
+        true => note.push_str("itself"),
+        false => note.push_str(&format!("`{builtin}`")),
+    }
     note
 }
 
@@ -251,21 +279,33 @@ impl TypeChecker {
             // A decoded list, option, map or tuple, or a generic type at
             // its arguments: what a type variable in it stands for is
             // decoded too, as a part of it is (`Box(a)` of toml's
-            // decoder takes `Int` for `a`).
+            // decoder takes `Int` for `a`; of a CSV row's, a cell).
+            // (One directly in an Option, also in a field, is no Option:
+            // `a` of `Option(a)`.)
             if let BuiltinCheck::Decodes {
                 builtin, decoding, ..
             } = check
-                && !decoded_variables(&ty).is_empty()
             {
-                let check = BuiltinCheck::Decodes {
-                    builtin,
-                    decoding: crate::builtins::registry::decoding::Decoding {
-                        family: decoding.family.nested(),
+                let nested = match decoding.family {
+                    Family::Csv => Decoding::CSV_CELL,
+                    family => Decoding {
+                        family: family.nested(),
                         primitives: true,
+                        in_option: false,
                     },
-                    written: None,
                 };
-                self.owe_for_variables_inside(check, &ty, passer, owner, origin);
+                for (var, in_option) in self.decoded_variables_at(&ty, decoding.family) {
+                    let decoding = match in_option {
+                        true => nested.in_an_option(),
+                        false => nested,
+                    };
+                    let check = BuiltinCheck::Decodes {
+                        builtin,
+                        decoding,
+                        written: None,
+                    };
+                    self.owe_for_variable(check, var, &ty, passer, owner, origin);
+                }
             }
             return;
         };
@@ -293,7 +333,18 @@ impl TypeChecker {
         // (One error for one refusal at one place: the trait's route said
         // it there first, `toml.parse(s, P(Bool))`'s "the only impl is
         // for ...".)
-        if (self.errors.iter()).any(|e| e.span == span && e.message == diagnostic.message) {
+        // (Nor where the call is refused as needing its type in full, of
+        // which this type is made: `R(Self)` of a default's `R { v: self }`;
+        // nor for an Option in an Option refused there already, in a type
+        // made of it or met one round later: `Pair(Option(Option(Meta)), ..)`
+        // of a method that hands `Option(Option(Meta))` on.)
+        let nested = option_in_option_named(&diagnostic.message);
+        if (self.errors.iter()).any(|e| {
+            e.span == span
+                && (e.message == diagnostic.message
+                    || (e.code == Code::InvalidMethodCall && e.message.contains(" in full here: "))
+                    || (nested.is_some() && option_in_option_named(&e.message).is_some()))
+        }) {
             return;
         }
         self.errors.push(diagnostic);
@@ -358,6 +409,25 @@ impl TypeChecker {
                 })
                 .flatten()
         });
+        // (What a type variable directly in an Option stands for:
+        // `Some(None)` is written as `None` is.)
+        if decoding.in_option && head_ref(ty).is_some_and(|head| head.is_builtin("Option")) {
+            return Some(option_in_option_refusal(
+                &shown_builtin,
+                &self.show_type(&Type::option(ty.clone())),
+                span,
+                decoding.family.help(|n| self.written_builtin(n)),
+            ));
+        }
+        // What a type variable in a field of a CSV row stands for: a
+        // cell of the row.
+        if (Decoding {
+            in_option: false,
+            ..decoding
+        }) == Decoding::CSV_CELL
+        {
+            return self.cell_refusal(&shown_builtin, ty, span);
+        }
         // A list, an option, a map with String keys or a tuple
         // (`List(Int)`, `(Int, String)`): a decoder that takes any value
         // reads it as the type of a field, each part as one. (A type
@@ -601,7 +671,8 @@ impl TypeChecker {
                     record_help,
                 );
             }
-            let found = self.undecodable_field(head, args, family, &mut Vec::new())?;
+            let found =
+                self.undecodable_field(head, args, family, &mut Vec::new(), &mut Vec::new())?;
             let (place, has, kind) = match found.in_variant {
                 true => ("variant", "a field of type", "an enum"),
                 false => ("field", "type", "a record"),
@@ -862,6 +933,7 @@ impl TypeChecker {
                 let decoding = Decoding {
                     family,
                     primitives: true,
+                    in_option: false,
                 };
                 let refusal = self.decode_refusal(builtin, decoding, None, part, owner, span)?;
                 // (Needed in full: the whole type the use gives, its list
@@ -910,6 +982,100 @@ impl TypeChecker {
         }
     }
 
+    /// The type variables in `ty`, a type given to a decoder of
+    /// `family` that has a decoder, whose types the decoder decodes too
+    /// (`decoded_variables`), each with whether it is directly in an
+    /// `Option` there or in a field of a type in it (`x: Option(a)` of
+    /// `R(t)`). Of a CSV row, the variables its fields are, or are an
+    /// `Option` of: each is a cell.
+    fn decoded_variables_at(&self, ty: &Type, family: Family) -> Vec<(Type, bool)> {
+        fn is_var(ty: &Type) -> bool {
+            matches!(ty, Type::Var(_) | Type::Rigid(_))
+        }
+        let mut out: Vec<(Type, bool)> = Vec::new();
+        let mut add = |var: &Type, in_option: bool| match out.iter_mut().find(|(v, _)| v == var) {
+            Some((_, flag)) => *flag |= in_option,
+            None => out.push((var.clone(), in_option)),
+        };
+        if family == Family::Csv {
+            if let Type::Generic(head, args) = ty {
+                for field in self.structure_fields(*head, args, &mut Vec::new()) {
+                    match self.apply(&field) {
+                        var if is_var(&var) => add(&var, false),
+                        Type::Generic(option, inner) if option.is_builtin("Option") => (inner
+                            .iter())
+                        .filter(|t| is_var(t))
+                        .for_each(|var| add(var, true)),
+                        _ => {}
+                    }
+                }
+            }
+            return out;
+        }
+        let mut under = Vec::new();
+        self.vars_in_options(ty, &mut under, &mut Vec::new());
+        for var in decoded_variables(ty) {
+            let in_option = under.contains(&var);
+            add(&var, in_option);
+        }
+        out
+    }
+
+    /// The type variables directly in an `Option` in `ty`, a decoded
+    /// type, or in a field of a type in it, into `out`.
+    pub(super) fn vars_in_options(&self, ty: &Type, out: &mut Vec<Type>, seen: &mut Vec<Type>) {
+        match self.apply(ty) {
+            Type::Generic(head, args) => {
+                if head.is_builtin("Option") {
+                    (args.iter())
+                        .filter(|arg| matches!(arg, Type::Var(_) | Type::Rigid(_)))
+                        .for_each(|arg| out.push(arg.clone()));
+                }
+                for arg in &args {
+                    self.vars_in_options(arg, out, seen);
+                }
+                for field in self.structure_fields(head, &args, seen) {
+                    self.vars_in_options(&field, out, seen);
+                }
+            }
+            Type::Container(c) => c
+                .parts()
+                .for_each(|part| self.vars_in_options(part, out, seen)),
+            _ => {}
+        }
+    }
+
+    /// The error of the CSV decoder `shown_builtin` (as the file writes
+    /// it) given `ty` at `span` for a cell of a row (`Decoding::CSV_CELL`):
+    /// a cell is one leaf, or empty for an `Option` of one.
+    fn cell_refusal(&self, shown_builtin: &str, ty: &Type, span: Span) -> Option<Diagnostic> {
+        let family = Family::Csv;
+        let mut nested = Vec::new();
+        let part = match self
+            .tables
+            .decoded_field_type(ty, &type_variables(ty), &mut nested)
+        {
+            Err(part) => format!("`{}`", self.show_type(&part)),
+            Ok(field_type) => match family.lacks(&field_type) {
+                Some(part) if part.starts_with("a ") || part.starts_with("an ") => part.to_string(),
+                Some(leaf) => format!("`{}`", self.written_builtin(leaf)),
+                // (A row has no form for an enum.)
+                None => {
+                    let (enum_type, _) = (nested.iter()).find(|(t, _)| self.tables.is_enum(*t))?;
+                    format!("`{}`", self.written_type(*enum_type))
+                }
+            },
+        };
+        let message = format!(
+            "`{shown_builtin}` cannot decode `{}` in a field of a row: {part} has no decoder",
+            self.show_type(ty)
+        );
+        Some(
+            Diagnostic::error(Code::Undecodable, span, message)
+                .with_help(family.help(|n| self.written_builtin(n))),
+        )
+    }
+
     /// The first field that `family` cannot decode, in the record or
     /// enum type `record` at its type arguments `args` (none for a type
     /// without parameters) or in a record or enum type nested in it
@@ -919,18 +1085,36 @@ impl TypeChecker {
     /// `json.Decode` impl is the impl's to decode: it is not looked
     /// into, and an enum type with one is decoded where a family
     /// decodes no enum (a postgres row's field).
+    /// `way`: the instances the walk is inside (`decodable::Way`).
     fn undecodable_field(
         &self,
         record: TypeRef,
         args: &[Type],
         family: Family,
         seen: &mut Vec<(TypeId, Vec<Type>, Family)>,
+        way: &mut super::decodable::Way,
     ) -> Option<UndecodableField> {
         let instance = (record.id, args.to_vec(), family);
         if seen.contains(&instance) {
             return None;
         }
         seen.push(instance);
+        way.push((record.id, super::decodable::size_of(args)));
+        let found = self.undecodable_field_in(record, args, family, seen, way);
+        way.pop();
+        found
+    }
+
+    /// [`Self::undecodable_field`] of an instance not looked into before,
+    /// `way` ending with it.
+    fn undecodable_field_in(
+        &self,
+        record: TypeRef,
+        args: &[Type],
+        family: Family,
+        seen: &mut Vec<(TypeId, Vec<Type>, Family)>,
+        way: &mut super::decodable::Way,
+    ) -> Option<UndecodableField> {
         let in_variant = self.tables.is_enum(record);
         let fields = match in_variant {
             // (Each field of each variant, by the variant's name.)
@@ -1011,7 +1195,9 @@ impl TypeChecker {
                 }
                 // This field gives a type ever deeper arguments: the type
                 // that declares it, the field as it declares it.
-                if super::decodable::too_deep(&nested_args) {
+                if super::decodable::too_deep(&nested_args)
+                    || super::decodable::grows_on(way, nested_record.id, &nested_args)
+                {
                     return Some(UndecodableField {
                         record: resolve(record.name),
                         field: resolve(field),
@@ -1026,7 +1212,7 @@ impl TypeChecker {
                     });
                 }
                 if let Some(found) =
-                    self.undecodable_field(nested_record, &nested_args, family, seen)
+                    self.undecodable_field(nested_record, &nested_args, family, seen, way)
                 {
                     return Some(UndecodableField {
                         nested: true,

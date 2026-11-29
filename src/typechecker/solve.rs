@@ -121,6 +121,8 @@ pub(super) struct Walk {
     /// The nominal types looked at, each at its arguments: a type that
     /// comes up again is not looked at twice.
     seen: Vec<(TypeRef, Vec<Type>)>,
+    /// The nominal types the judgement is inside (`decodable::Way`).
+    way: super::decodable::Way,
     /// The parts whose type is unknown, or an annotation variable.
     pub(super) open: Vec<Type>,
     /// The parts that have a written `Display` impl.
@@ -1756,6 +1758,7 @@ impl TypeChecker {
                 // `Option(t)`: each use judges the whole at the type it
                 // gives `t`, which is no Option there.)
                 self.owe_option_around_rigid(&resolved, origin, &owners);
+                self.owe_option_around_variables(&resolved, origin, &owners);
                 // What a type variable in a decoded list, option, map or
                 // tuple stands for is decoded too. (Not of a type written
                 // alone, `Map`: refused as one.)
@@ -2084,6 +2087,14 @@ impl TypeChecker {
                 if walk.seen.iter().any(|(h, a)| *h == head && *a == args) {
                     return None;
                 }
+                // (Arguments that grew past a size no type the program
+                // writes has, `T(Pair(a, a))` round after round: as one
+                // past the depth.)
+                if super::decodable::too_large(&args)
+                    || super::decodable::grows_on(&walk.way, head.id, &args)
+                {
+                    return leaf(self, Some(TOO_DEEP));
+                }
                 walk.seen.push((head, args.clone()));
                 // The type's parts, at its arguments.
                 let parts: Vec<(String, Type)> = if let Some(info) = self.tables.records.get(name) {
@@ -2122,7 +2133,10 @@ impl TypeChecker {
                 } else {
                     Vec::new()
                 };
-                first(self, walk, parts)
+                walk.way.push((head.id, super::decodable::size_of(&args)));
+                let gap = first(self, walk, parts);
+                walk.way.pop();
+                gap
             }
         }
     }

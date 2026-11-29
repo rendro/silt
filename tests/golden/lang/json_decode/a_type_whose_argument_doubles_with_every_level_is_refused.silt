@@ -1,0 +1,28 @@
+-- exit: 1
+-- A type that gives itself a larger argument with every level is
+-- refused as one that grows, also where the argument doubles
+-- (`p: Option(T(Pair(a, a)))`) and stays far from the depth the check
+-- looks to, and where two fields grow (one instance for each way of
+-- taking them): by a decoder, by a structural trait, of an enum. The
+-- check ends at once.
+import json
+import toml
+type Pair(x, y) { x: x, y: y }
+type T(a) { v: a, p: Option(T(Pair(a, a))) }
+type U(a) { v: a, kids: List(U(List(a))), p: Option(U(Pair(a, a))) }
+type E(a) { Leaf(a), Two(E(Pair(a, a))), Many(List(E(List(a)))) }
+fn main() {
+  match json.parse("""{"v": 1, "p": null}""", T(Int)) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+  match toml.parse("v = 1\nkids = []", U(Int)) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+  match json.parse("1", E(Int)) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+  println(T { v: 1, p: None })
+}

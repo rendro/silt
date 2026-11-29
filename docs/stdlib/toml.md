@@ -123,19 +123,10 @@ An `Option` directly inside an `Option` (`Option(Option(Int))`, at any
 depth) has no decoder either: `None` and `Some(None)` are both written by
 leaving the key out, so `Some(None)` would never read back.
 
-An Option in an Option can still reach a decoder through a trait method
-called through a bound, as it can for [`json.parse`](json.md): such a call
-is judged by the trait's signature, which says only `t: json.Decode`, so an
-impl that decodes its type parameter inside an `Option` (a record field
-`v: Option(t)`), given an `Option` that way, decodes an `Option` in an
-`Option`. Nothing crashes. In a field of a record or a variant, or anywhere
-inside a field's type (`v: Option(t)`, `items: List(Option(t))`), the
-decoder refuses that record or enum type when it runs, whatever the document
-holds (the key left out, another variant of the enum): `Err(Other(...))`,
-"a value of type Option(Option(Int)) cannot be decoded". Outside every field, as the
-element type of `toml.parse_list` or the value type of `toml.parse_map`, a
-value reads as `Some(Some(...))`; an array or a table of TOML leaves no
-value out there.
+As for [`json.parse`](json.md), the check follows a type into a trait
+method also where the call goes through a bound: an impl that decodes its
+type parameter inside an `Option` (a record field `v: Option(t)`), given
+an `Option` that way, is refused where the use gives that `Option`.
 
 A `json.Value`, as the type argument or in a field, holds its part of the
 document as a [`json.Decode` impl](#types-with-a-jsondecode-impl) is given

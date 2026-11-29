@@ -1,0 +1,13 @@
+error[type]: method 'rot' of trait 'Rot' needs the type `R(Self)` in full here: `Self` is known only by its type
+ --> a_default_handing_on_a_type_made_of_self_needs_it_in_full.silt:18:18
+    |
+ 18 |         "{here} {Rot.rot(r, text, n - 1)}"
+    |                  ^^^^^^^ method 'rot' of trait 'Rot' needs the type `R(Self)` in full here: `Self` is known only by its type
+  = help: take the type as a parameter, `type t`, and hand on `R(t)`
+
+error[type]: method 'listed' of trait 'Listed' needs the type `List(Self)` in full here: `Self` is known only by its type
+ --> a_default_handing_on_a_type_made_of_self_needs_it_in_full.silt:33:21
+    |
+ 33 |       _ -> "{here} {Listed.listed([self], text, n - 1)}"
+    |                     ^^^^^^^^^^^^^ method 'listed' of trait 'Listed' needs the type `List(Self)` in full here: `Self` is known only by its type
+  = help: take the type as a parameter, `type t`, and hand on `List(t)`

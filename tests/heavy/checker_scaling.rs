@@ -32,6 +32,15 @@
 //! set beside the list of them. And in the number of impls of one trait
 //! for one type: each new impl was unified with every one before it, and
 //! each use of a trait without arguments with every impl.
+//!
+//! And a trait's default method that calls itself on `self` at other
+//! types costs what the same function does: the checker followed each
+//! type such a default calls itself at, again for every call of it at new
+//! types, so 12 calls took 7 s where the function took 0.1 s, and 32 calls
+//! of itself that each wrap a type parameter in another record took 9 s
+//! (40 were refused after 23 s). What the default's type parameters owe
+//! is now handed on from call to call as a function's is, once for the
+//! method.
 
 use std::path::Path;
 use std::process::Command;
@@ -993,4 +1002,133 @@ fn thousands_of_ranges_that_cover_int_are_exhaustive() {
         check_time(&file);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The type `Pair(Pair(...))` of `depth` levels of `Meta`.
+fn pairs(depth: usize) -> String {
+    match depth {
+        0 => "Meta".to_string(),
+        _ => {
+            let inner = pairs(depth - 1);
+            format!("Pair({inner}, {inner})")
+        }
+    }
+}
+
+/// A module whose `rot` decodes its first type parameter and calls
+/// itself four times, moving its two type parameters round and building
+/// pairs of them, called by `main` at `calls` second types: a trait's
+/// default method on `self` (`default`), or the same function.
+fn self_calls_at_new_types(calls: usize, default: bool) -> String {
+    let mut source =
+        String::from("import json\nimport toml\ntype B { v: Int }\ntype Meta { title: String }\n");
+    for i in 0..calls {
+        source.push_str(&format!("type Mx{i} {{ title: String }}\n"));
+    }
+    source.push_str("type Pair(x, y) { x: x, y: y }\n");
+    let (head, call, tail) = match default {
+        true => (
+            "trait Rot {\n  fn rot(self, ",
+            "Rot.rot(self, ",
+            "  }\n}\ntrait Rot for B { }\n",
+        ),
+        false => ("deep fn rot(", "rot(", "}\n"),
+    };
+    source.push_str(&format!(
+        "{head}text: String, n: Int, type a, type b) -> String where a: json.Decode, b: json.Decode {{\n\
+         let here = match toml.parse(text, a) {{\n  Ok(_) -> \"ok\"\n  Err(e) -> \"{{e}}\"\n}}\n\
+         match n {{\n  0 -> here\n  _ -> \"{{here}} {{{call}text, n - 1, Pair(a, b), b)}} {{{call}text, n - 1, a, Pair(b, a))}} \
+         {{{call}text, n - 1, b, a)}} {{{call}text, n - 1, Pair(b, b), Pair(a, a))}}\"\n}}\n{tail}"
+    ));
+    source.push_str("fn main() {\n");
+    let first = pairs(7);
+    for i in 0..calls {
+        let callee = match default {
+            true => "Rot.rot(B { v: 1 }, ",
+            false => "rot(",
+        };
+        source.push_str(&format!(
+            "  println({callee}\"title = \\\"T\\\"\\n\", 1, {first}, Mx{i}))\n"
+        ));
+    }
+    source.push_str("}\n");
+    source
+}
+
+/// A module whose `rot` calls itself in `k` arms, each wrapping its type
+/// parameter `b` in another one-field record, and at the end hands `b`
+/// and `c` to a trait method that decodes both: a trait's default method
+/// on `self` (`default`), or the same function.
+fn self_calls_wrapping(k: usize, default: bool) -> String {
+    let mut source = String::from("import json\nimport toml\ntype X { X }\ntype M { t: String }\n");
+    for i in 0..k {
+        source.push_str(&format!("type W{i}(a) {{ w: a }}\n"));
+    }
+    source.push_str(
+        "trait Sh { fn sh(self, text: String, type t, type u) -> Int where t: json.Decode, u: json.Decode }\n\
+         trait Sh for X { fn sh(self, text: String, type t, type u) -> Int where t: json.Decode, u: json.Decode {\n\
+         match (toml.parse(text, t), toml.parse(text, u)) {\n  (Ok(_), Ok(_)) -> 0\n  _ -> 1\n}\n} }\n",
+    );
+    let (head, call) = match default {
+        true => ("trait Rot {\n  fn rot(self, ", "Rot.rot(self, "),
+        false => ("fn rot(", "rot("),
+    };
+    source.push_str(&format!(
+        "{head}n: Int, x: a, text: String, type b, type c) -> Int where a: Sh, b: json.Decode, c: json.Decode {{\n\
+         match n {{\n  0 -> Sh.sh(x, text, b, c)\n"
+    ));
+    for i in 0..k {
+        source.push_str(&format!(
+            "  {} -> {call}n - 1, x, text, W{i}(b), c)\n",
+            i + 1
+        ));
+    }
+    source.push_str("  _ -> 1\n}\n}\n");
+    match default {
+        true => source.push_str(
+            "}\ntype B { v: Int }\ntrait Rot for B { }\n\
+             fn main() { println(Rot.rot(B { v: 1 }, 1, X, \"t = 1\\n\", M, M)) }\n",
+        ),
+        false => source.push_str("fn main() { println(rot(1, X, \"t = 1\\n\", M, M)) }\n"),
+    }
+    source
+}
+
+/// Write the default form and the function form of a module, and check
+/// that the default's check takes at most three times as long as the
+/// function's (`within`): both followed the same types once each.
+fn default_costs_what_the_function_does(name: &str, module: impl Fn(bool) -> String) {
+    let dir = std::env::temp_dir().join(format!(
+        "silt_checker_scaling_{name}_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("a temporary directory");
+    let default = dir.join("default.silt");
+    let function = dir.join("function.silt");
+    std::fs::write(&default, module(true)).expect("the default's module is written");
+    std::fs::write(&function, module(false)).expect("the function's module is written");
+    let measured = within(3.0, || best_times(&default, &function, 3));
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(over) = measured {
+        panic!(
+            "`silt check` of the default method took more than 3 times as long as that of the \
+             same function in each of three measurements ({}): the default's calls of itself \
+             are followed type by type again",
+            shown(&over)
+        );
+    }
+}
+
+/// 12 calls at 12 second types: the default took 7.1 s (0.6 s a call),
+/// the function 0.11 s, in a release build; now 0.13 s.
+#[test]
+fn a_default_calling_itself_called_at_twelve_types_costs_what_the_function_does() {
+    default_costs_what_the_function_does("calls12", |default| self_calls_at_new_types(12, default));
+}
+
+/// 32 calls of itself wrapping a type in 32 records: the default took
+/// 8.9 s, the function 0.35 s, in a release build; now 0.44 s.
+#[test]
+fn a_default_wrapping_its_type_in_32_records_costs_what_the_function_does() {
+    default_costs_what_the_function_does("wrap32", |default| self_calls_wrapping(32, default));
 }
