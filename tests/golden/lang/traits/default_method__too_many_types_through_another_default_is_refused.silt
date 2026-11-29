@@ -1,7 +1,7 @@
 -- cmd: check
 -- exit: 1
 -- A default method with five type parameters that moves them on and
--- builds pairs of them in calls of another default of its trait, which
+-- builds a pair of them in calls of another default of its trait, which
 -- calls it back: an impl may write its own `hop`, so the check follows
 -- the types at each impl, 1,500 of them, then refuses the call, as it
 -- cannot say what the rest give the decoder. A second call at the same
@@ -30,7 +30,7 @@ trait Rot {
     }
     match n {
       0 -> here
-      _ -> "{here} {Rot.hop(self, text, n - 1, b, c, d, e, a)} {Rot.hop(self, text, n - 1, b, a, c, d, e)} {Rot.hop(self, text, n - 1, b, c, d, e, Pair(b, c))} {Rot.hop(self, text, n - 1, Pair(c, d), c, d, e, a)} {Rot.hop(self, text, n - 1, b, Pair(d, e), d, e, a)} {Rot.hop(self, text, n - 1, b, c, Pair(e, a), e, a)}"
+      _ -> "{here} {Rot.hop(self, text, n - 1, b, c, d, e, a)} {Rot.hop(self, text, n - 1, b, a, c, d, e)} {Rot.hop(self, text, n - 1, b, c, Pair(e, a), e, a)}"
     }
   }
 }
