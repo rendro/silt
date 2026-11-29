@@ -1843,14 +1843,34 @@ struct Progress {
     /// When the client last took a piece, as nanoseconds after `began`
     /// (0 if it has taken none).
     last: std::sync::atomic::AtomicU64,
+    /// The connection, and how many bytes of what was written on it the
+    /// system held when last looked at, where it says
+    /// ([`TcpStreamHandle::unsent_bytes`]; `usize::MAX` where not).
+    stream: Arc<TcpStreamHandle>,
+    held: AtomicUsize,
 }
 
 #[cfg(feature = "http")]
 impl Progress {
-    fn new(began: std::time::Instant) -> Progress {
+    fn new(began: std::time::Instant, stream: &Arc<TcpStreamHandle>) -> Progress {
         Progress {
             began,
             last: Default::default(),
+            stream: stream.clone(),
+            held: AtomicUsize::new(stream.unsent_bytes().unwrap_or(usize::MAX)),
+        }
+    }
+
+    /// Where the system says how much of what was written it still
+    /// holds (macOS, where a write that waits returns only once much of
+    /// a large queue has gone), less than when last looked at means the
+    /// client has taken some since: it is counted as taken now.
+    fn look(&self) {
+        let Some(held) = self.stream.unsent_bytes() else {
+            return;
+        };
+        if held < self.held.swap(held, Ordering::Relaxed) {
+            self.took(std::time::Instant::now());
         }
     }
 
@@ -1864,6 +1884,7 @@ impl Progress {
     /// When the client last took a piece: when the response began to
     /// wait, if it has taken none.
     fn last(&self) -> std::time::Instant {
+        self.look();
         self.began + Duration::from_nanos(self.last.load(Ordering::Relaxed))
     }
 }
@@ -2045,7 +2066,7 @@ impl Unsent {
         bytes: usize,
     ) -> Unsent {
         let key = budget.unsent_keys.fetch_add(1, Ordering::Relaxed);
-        let progress = Arc::new(Progress::new(std::time::Instant::now()));
+        let progress = Arc::new(Progress::new(std::time::Instant::now(), stream));
         let mut closed = Vec::new();
         {
             let mut unsent = budget.unsent.lock();
