@@ -150,12 +150,20 @@ pub(super) fn passer_links(passer: Option<Symbol>) -> (Option<Symbol>, Vec<Symbo
     }
 }
 
+/// (A function that passes the type to itself, `rot` of a call of
+/// `rot` in its own body, says so: "`rot` passes it to itself".)
 pub(super) fn passes_note(passer: Symbol, links: &[Symbol], builtin: Symbol) -> String {
     let mut note = format!("`{passer}` passes it to ");
-    for link in links {
-        note.push_str(&format!("`{link}`, which passes it to "));
+    let mut from = passer;
+    let to = |from: Symbol, link: Symbol| match link == from {
+        true => "itself".to_string(),
+        false => format!("`{link}`"),
+    };
+    for &link in links {
+        note.push_str(&format!("{}, which passes it to ", to(from, link)));
+        from = link;
     }
-    note.push_str(&format!("`{builtin}`"));
+    note.push_str(&to(from, builtin));
     note
 }
 

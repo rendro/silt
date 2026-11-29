@@ -863,6 +863,21 @@ impl TypeChecker {
             // impl would be picked from a value (`{ x -> Dec.again(Box { v:
             // x }, s) }`), which the help says, with the type route.
             let letter = in_full_letter(&error.message);
+            // (`Self` of a trait's default method, in a type made of it,
+            // `R { v: self }`: no annotation gives it in full, a type
+            // parameter the method takes and hands on does.)
+            if letter == Some(intern("Self")) {
+                let help = match in_full_type(&error.message) {
+                    Some(shown) => format!(
+                        "take the type as a parameter, `type t`, and hand on `{}`",
+                        with_letter(&shown, "Self", "t")
+                    ),
+                    None => "take the type as a parameter, `type t`".to_string(),
+                };
+                error.help = vec![help];
+                kept.push(error);
+                continue;
+            }
             let closure = (closures.iter())
                 .filter(|(at, written)| {
                     within(*at, span) && letter.is_some_and(|l| !written.contains(&l))
@@ -1502,6 +1517,35 @@ fn in_full_callee(message: &str) -> Option<String> {
 fn in_full_letter(message: &str) -> Option<Symbol> {
     let (_, rest) = message.split_once(" in full here: `")?;
     rest.split('`').next().map(intern)
+}
+
+/// The type an in-full refusal names: `Box(a)` of "needs the type
+/// `Box(a)` in full".
+fn in_full_type(message: &str) -> Option<String> {
+    let (_, rest) = message.split_once("needs the type `")?;
+    rest.split('`').next().map(str::to_string)
+}
+
+/// `shown`, a type as a message shows it, with each name `letter` in it
+/// written `by`: `R(t)` of `R(Self)`.
+fn with_letter(shown: &str, letter: &str, by: &str) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        out.push_str(if word == letter { by } else { word });
+        word.clear();
+    };
+    for c in shown.chars() {
+        match c.is_alphanumeric() || c == '_' || c == '.' {
+            true => word.push(c),
+            false => {
+                flush(&mut word, &mut out);
+                out.push(c);
+            }
+        }
+    }
+    flush(&mut word, &mut out);
+    out
 }
 
 /// The head of the type an in-full refusal names, if it names one with

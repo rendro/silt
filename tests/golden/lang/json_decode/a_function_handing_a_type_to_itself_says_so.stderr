@@ -1,0 +1,7 @@
+error[type]: `rot` cannot decode `Option(Option(b))`: an Option in an Option has no decoder
+ --> a_function_handing_a_type_to_itself_says_so.silt:16:81
+    |
+ 16 |       _ -> "{here} {rot(text, n - 1, a, List(b))} {rot(text, n - 1, Pair(a, b), Option(b))}"
+    |                                                                                 ^^^^^^^^^ `rot` cannot decode `Option(Option(b))`: an Option in an Option has no decoder
+  = note: `rot` passes it to itself
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
