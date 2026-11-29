@@ -593,6 +593,15 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
             .or_else(|| docs::type_summary(&enum_name));
         return Some(with_summary(line, summary));
     }
+    // A method of a trait of a module (`json.Encode.encode`): the
+    // trait's declaration and what its section says first.
+    if let Some((owner, member)) = name.rsplit_once('.')
+        && owner.contains('.')
+        && let Some(line) = docs::trait_line(owner)
+        && line.contains(&format!("fn {member}("))
+    {
+        return Some(with_summary(line, docs::section_summary(owner)));
+    }
     // A variant by its enum (`Option.Some`) and a method by its trait
     // (`Number.from_int`), as code writes them.
     if let Some((owner, member)) = name.split_once('.')
@@ -859,6 +868,11 @@ impl Repl {
             Some(Decl::Fn(f)) if none(&f.doc) && f.name_span != f.span => f.name_span,
             Some(Decl::Type(t)) if none(&t.doc) => t.name_span,
             Some(Decl::Trait(t)) if none(&t.doc) => t.name_span,
+            Some(Decl::Let { pattern, doc, .. })
+                if none(doc) && matches!(pattern.kind, crate::ast::PatternKind::Ident(_)) =>
+            {
+                pattern.span
+            }
             _ => return,
         };
         self.input_docs.insert(name_span, doc);
@@ -892,26 +906,34 @@ impl Repl {
             let name = intern::intern(name);
             def_of(values.get(&name)).or_else(|| def_of(types.get(&name)))
         };
+        // A variant by its type (`T.A`), a method by its trait (`Sh.sh`).
+        let member_of = |owner: Option<crate::defs::DefId>, member| {
+            let owner = owner?;
+            match session.defs().get(owner).kind {
+                DefKind::Type(_) => {
+                    let variant = (session.defs().variants(owner).iter().copied())
+                        .find(|v| intern::resolve(session.defs().get(*v).name) == member)?;
+                    Some((variant, None))
+                }
+                DefKind::Trait(_) => Some((owner, Some(member))),
+                _ => None,
+            }
+        };
         // The definition, and for `Trait.method` the method's name.
         let (def, method) = match name.split_once('.') {
             None => (either(&scope.values, &scope.types, name)?, None),
             Some((first, member)) => match scope.values.get(&intern::intern(first)) {
+                // (Of a module, also `m.T.A` and `m.Sh.sh`.)
                 Some(Binding::Module(id)) => {
                     let exports = &session.module_analysis(*id)?.scope.exports;
-                    (either(&exports.values, &exports.types, member)?, None)
-                }
-                _ => {
-                    let owner = def_of(scope.types.get(&intern::intern(first)))?;
-                    match session.defs().get(owner).kind {
-                        DefKind::Type(_) => {
-                            let variant = (session.defs().variants(owner).iter().copied())
-                                .find(|v| intern::resolve(session.defs().get(*v).name) == member)?;
-                            (variant, None)
+                    match member.split_once('.') {
+                        None => (either(&exports.values, &exports.types, member)?, None),
+                        Some((owner, member)) => {
+                            member_of(def_of(exports.types.get(&intern::intern(owner))), member)?
                         }
-                        DefKind::Trait(_) => (owner, Some(member)),
-                        _ => return None,
                     }
                 }
+                _ => member_of(def_of(scope.types.get(&intern::intern(first))), member)?,
             },
         };
         let entry = session.defs().get(def);
@@ -990,6 +1012,24 @@ impl Repl {
                     }
                 };
                 Some(with_doc(text, doc))
+            }
+            // A `let`: its name and type, as `:type` writes it.
+            DefKind::Let => {
+                let (program, _) = declared_in(entry)?;
+                let doc = (program.decls.iter()).find_map(|decl| match decl {
+                    Decl::Let { pattern, doc, .. }
+                        if (pattern.binders().iter()).any(|(_, at)| *at == entry.span) =>
+                    {
+                        Some(doc.as_ref())
+                    }
+                    _ => None,
+                })?;
+                let scheme = session.def_scheme(def)?;
+                let file = session.cell_file(committed)?;
+                let ty = written_scheme(&scheme, |def, name| {
+                    session.shadowed_cell_name(file, def, name)
+                });
+                Some(with_doc(format!("{name}: {ty}"), doc_text(doc, entry.span)))
             }
             _ => None,
         }
@@ -2074,6 +2114,23 @@ mod tests {
             "{text}"
         );
         assert_eq!(doc_text("Number.to_int"), None);
+        // (A method of a trait of a module.)
+        let text = doc_text("json.Encode.encode").expect(":doc json.Encode.encode");
+        assert!(
+            text.starts_with("trait Encode { fn encode(self) -> Value }\n"),
+            "{text}"
+        );
+        assert_eq!(doc_text("json.Encode.decode"), None);
+    }
+
+    #[test]
+    fn doc_of_a_let_is_its_type_and_its_doc_comment() {
+        let mut repl = repl();
+        value(&mut repl, "-- The count.");
+        value(&mut repl, "let k = 3");
+        assert_eq!(repl.session_doc("k").as_deref(), Some("k: Int\nThe count."));
+        value(&mut repl, "let g = { n: Int -> n + k }");
+        assert_eq!(repl.session_doc("g").as_deref(), Some("g: Fn(Int) -> Int"));
     }
 
     #[test]

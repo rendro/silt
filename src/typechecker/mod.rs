@@ -1339,21 +1339,10 @@ impl TypeChecker {
             .map(|(_, id)| *id)
             .collect();
         live.extend(own.iter().flat_map(|decl| decl.refers.iter().copied()));
-        loop {
-            let reached: Vec<crate::defs::DefId> = self
-                .tables
-                .waiting
-                .values()
-                .flat_map(|cell| &cell.decls)
-                .filter(|decl| decl.defs.iter().any(|id| live.contains(id)))
-                .flat_map(|decl| decl.refers.iter().copied())
-                .filter(|id| !live.contains(id))
-                .collect();
-            if reached.is_empty() {
-                break;
-            }
-            live.extend(reached);
-        }
+        let decls: Vec<&CellDecl> = (self.tables.waiting.values())
+            .flat_map(|cell| &cell.decls)
+            .collect();
+        in_reach(&mut live, &decls);
         for (module, waiting) in &self.tables.waiting {
             if *module == self.module {
                 continue;
@@ -2823,6 +2812,40 @@ pub(super) mod test_helpers;
 
 #[cfg(test)]
 mod size_locks;
+
+/// Add to `live` what the declarations `decls` of a definition in it
+/// refer to, through any chain of them (see
+/// `TypeChecker::take_up_waiting`). Each declaration is followed once,
+/// so a session whose functions call one another in a long chain costs
+/// no more than one whose chains are short; the number followed.
+fn in_reach(
+    live: &mut std::collections::HashSet<crate::defs::DefId>,
+    decls: &[&CellDecl],
+) -> usize {
+    let mut decls_of: HashMap<crate::defs::DefId, Vec<usize>> = HashMap::new();
+    for (i, decl) in decls.iter().enumerate() {
+        for id in &decl.defs {
+            decls_of.entry(*id).or_default().push(i);
+        }
+    }
+    let mut followed = vec![false; decls.len()];
+    let mut count = 0;
+    let mut next: Vec<crate::defs::DefId> = live.iter().copied().collect();
+    while let Some(id) = next.pop() {
+        for &i in decls_of.get(&id).into_iter().flatten() {
+            if std::mem::replace(&mut followed[i], true) {
+                continue;
+            }
+            count += 1;
+            for refers in &decls[i].refers {
+                if live.insert(*refers) {
+                    next.push(*refers);
+                }
+            }
+        }
+    }
+    count
+}
 
 #[cfg(test)]
 mod tests;

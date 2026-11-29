@@ -1,0 +1,8 @@
+-- cmd: repl
+-- stdin: fn q(n: Int) -> Int { n }\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> 1 + q(n - 1) } }\nlet h1 = f\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> 2 + q(n - 1) } }\nlet h2 = f\nfn q(n: Int) -> Int { h1(n) + h2(n) }\nq(3)\n:quit\n
+-- stderr-contains: `q`, the `f` of entry 2 and the `f` of entry 4 call each other, so they are checked together
+-- stderr-contains: the `f` of entry 4 calls `q` here
+-- stderr-contains: `h1` is the `f` of entry 2: an alias is the function it names
+-- `h1` and `h2` keep two old versions of `f`, which join a group with the
+-- `q` that calls both: each is named by its entry, not both "the earlier
+-- `f`".

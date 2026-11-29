@@ -1,0 +1,19 @@
+-- An element function of `list` named by a `let` (`let fold =
+-- list.fold`, top-level or local, also an alias of such an alias) is that
+-- function: a call of it hands its closure one element at a time, as
+-- `list.fold(..)` does, and the descent over the parts of `t` is accepted.
+import list
+type T { v: Int, kids: List(T) }
+let fold = list.fold
+let fold2 = fold
+fn f(t: T) -> Int { fold(t.kids, t.v) { acc, k -> acc + f(k) } }
+fn g(t: T) -> Int {
+  let m = list.map
+  let m2 = m
+  m2(t.kids) { k -> g(k) } |> list.fold(t.v) { a, b -> a + b }
+}
+fn h(t: T) -> Int { fold2(t.kids, t.v) { acc, k -> acc + h(k) } }
+fn main() {
+  let t = T { v: 1, kids: [T { v: 2, kids: [] }, T { v: 3, kids: [T { v: 4, kids: [] }] }] }
+  println("{f(t)} {g(t)} {h(t)}")
+}

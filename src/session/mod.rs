@@ -477,9 +477,11 @@ impl Session {
         let (Some(analysis), Some(result)) = (self.analyses.get(&id), self.results.get(&id)) else {
             return;
         };
-        if let Some(before) = self
-            .cells
-            .commit(id, &analysis.ast, &result.modules, &self.defs)
+        let holds_fn = |def| {
+            (self.tables.scheme_of(def)).is_none_or(|scheme| self.tables.can_hold_fn(&scheme.ty))
+        };
+        if let Some(before) =
+            (self.cells).commit(id, &analysis.ast, &result.modules, &self.defs, &holds_fn)
         {
             self.release_cell(before);
         }
@@ -1365,15 +1367,37 @@ impl Session {
         let takes: HashMap<Symbol, u16> = (self.redefinitions(id).unwrap_or_default().into_iter())
             .map(|(def, slot)| (self.defs.get(def).name, slot))
             .collect();
+        // (A `let` of an earlier entry that names an element function,
+        // `let fold = list.fold`, is that function.)
+        let elements = self.cells.element_aliases();
         // (No earlier code calls what the entry defines unless one of its
         // functions takes an old one's slot: then no group joins them.)
-        if takes.is_empty() {
+        if takes.is_empty() && elements.is_empty() {
             return typechecker::shape::check(ast, text, &self.defs);
         }
         let taken = takes.values().copied().collect();
-        let earlier = self.cells.earlier_nodes(&taken);
+        let mut earlier = match takes.is_empty() {
+            true => Vec::new(),
+            false => self.cells.earlier_nodes(&taken),
+        };
+        // (What a value was made of is the version of each
+        // function its initialiser named then, also one that no slot runs
+        // any more: a node of its own, with no slot.)
+        let mut i = 0;
+        while i < earlier.len() {
+            let made_of: Vec<_> = (earlier[i].0.made_of.iter())
+                .map(|(_, node)| node.clone())
+                .collect();
+            for node in made_of {
+                if !(earlier.iter()).any(|(known, _)| Arc::ptr_eq(known, &node)) {
+                    earlier.push((node, Vec::new()));
+                }
+            }
+            i += 1;
+        }
         let mut texts = HashMap::new();
         let mut nodes = Vec::new();
+        let mut index: HashMap<*const cells::EarlierNode, usize> = HashMap::new();
         for (node, slots) in &earlier {
             let (deep, params, body, value, ran) = match &node.body {
                 cells::NodeBody::Fn(f) => (f.deep, &f.params[..], &f.body, false, false),
@@ -1396,7 +1420,10 @@ impl Session {
             }) {
                 continue;
             }
+            index.insert(Arc::as_ptr(node), nodes.len());
             let node = typechecker::shape::EarlierNode {
+                entry: node.n,
+                made_of: Vec::new(),
                 name: node.name,
                 name_span: node.span,
                 deep,
@@ -1407,12 +1434,21 @@ impl Session {
             };
             nodes.push((node, slots.clone()));
         }
+        for (node, _) in &earlier {
+            let Some(&at) = index.get(&Arc::as_ptr(node)) else {
+                continue;
+            };
+            nodes[at].0.made_of = (node.made_of.iter())
+                .filter_map(|(def, made)| Some((*def, *index.get(&Arc::as_ptr(made))?)))
+                .collect();
+        }
         let slot_of = |def: crate::defs::DefId| self.cells.globals.def(def);
         let earlier = typechecker::shape::Earlier {
             nodes,
             texts,
             slot_of: &slot_of,
             takes,
+            elements,
         };
         typechecker::shape::check_entry(ast, text, &self.defs, &earlier)
     }
