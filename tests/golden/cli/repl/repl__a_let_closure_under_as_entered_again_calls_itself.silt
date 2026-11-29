@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: let h = { n: Int -> 100 }\nlet h = ({ n: Int -> match n { 0 -> 42\n _ -> h(n - 1) } } as Fn(Int) -> Int)\nh(10)\nh(1000000)\n:quit\n
+-- In `let h = ({ ... } as Fn(Int) -> Int)` entered again, `h` inside the
+-- closure is the new closure, as without the `as`: it calls itself (42,
+-- not the 100 of the earlier `h`), in constant stack.

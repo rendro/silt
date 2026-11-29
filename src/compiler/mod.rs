@@ -949,8 +949,8 @@ impl<'a> Compiler<'a> {
                 };
                 // A closure the `let` binds directly is the binding's
                 // value, named as it is: `let top = { ... }` is `top`.
-                if let (PatternKind::Ident(_), ExprKind::Lambda { .. }) =
-                    (&pattern.kind, &value.kind)
+                if let PatternKind::Ident(_) = &pattern.kind
+                    && value.is_closure_literal()
                 {
                     self.closure_label = place.clone();
                 }
@@ -969,8 +969,8 @@ impl<'a> Compiler<'a> {
                     _ => {
                         // (A closure the `let` binds jumps to its start
                         // where it calls itself in tail position.)
-                        if let (PatternKind::Ident(name), ExprKind::Lambda { .. }) =
-                            (&pattern.kind, &value.kind)
+                        if let PatternKind::Ident(name) = &pattern.kind
+                            && value.is_closure_literal()
                             && self.jumps_to_itself()
                         {
                             self.closure_global = Some(self.own_slot(*name, span)?);
@@ -1266,8 +1266,8 @@ impl<'a> Compiler<'a> {
                 // dead-coding the binding (and the implicit Unit result).
                 // Only `Stmt::Expr` legitimately inherits tail position.
                 self.in_tail_position = false;
-                let own_name = match (&pattern.kind, &value.kind) {
-                    (PatternKind::Ident(name), ExprKind::Lambda { .. }) => Some(*name),
+                let own_name = match &pattern.kind {
+                    PatternKind::Ident(name) if value.is_closure_literal() => Some(*name),
                     _ => None,
                 };
                 self.closure_label = own_name.map(|name| self.let_closure_name(name));

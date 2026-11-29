@@ -497,7 +497,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                             aliases.push((*name, pattern.span, *target));
                             continue;
                         }
-                        let (params, body, is_value) = match &value.kind {
+                        let (params, body, is_value) = match &unwrapped(value).kind {
                             ExprKind::Lambda { params, body } => (&params[..], &**body, false),
                             _ => (&[][..], value, true),
                         };
@@ -1015,9 +1015,9 @@ impl<'a, 'd> Walk<'a, 'd> {
         for (i, stmt) in stmts.iter().enumerate() {
             match stmt {
                 Stmt::Let { pattern, value, .. } => {
-                    match (&pattern.kind, &value.kind) {
-                        // A closure bound by a `let` is a node; it may
-                        // call itself by the name.
+                    match (&pattern.kind, &unwrapped(value).kind) {
+                        // A closure bound by a `let` is a node (also under
+                        // `as`); it may call itself by the name.
                         (PatternKind::Ident(name), ExprKind::Lambda { params, body }) => {
                             let n = self.nodes.len();
                             let earlier = self.node.is_some_and(|m| self.nodes[m].earlier);

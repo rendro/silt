@@ -5146,8 +5146,8 @@ impl TypeChecker {
                 // In `let f = { … }` the closure is `f` inside itself: of
                 // one type there, the closure's, which is generalised
                 // only after it is checked.
-                let mut val_ty = if let (PatternKind::Ident(name), ExprKind::Lambda { .. }) =
-                    (&pattern.kind, &value.kind)
+                let mut val_ty = if let PatternKind::Ident(name) = &pattern.kind
+                    && value.is_closure_literal()
                 {
                     self.frame_owner = Some(unused::FrameOwner::Local(*name));
                     let itself = self.fresh_var();

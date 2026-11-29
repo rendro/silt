@@ -171,6 +171,8 @@ fn plain_value(
         ExprKind::RecordCreate { fields, .. } => {
             fields.iter().all(|(_, e)| plain_value(checker, e, reads))
         }
+        // (`as` runs nothing: `({ ... } as Fn(Int) -> Int)` is the closure.)
+        ExprKind::Ascription(inner, _) => plain_value(checker, inner, reads),
         ExprKind::Call(callee, args) => {
             checker.is_syntactic_value(expr) && {
                 reads.push(callee.res);

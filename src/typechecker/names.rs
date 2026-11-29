@@ -2441,10 +2441,11 @@ impl Resolver<'_> {
                 }
                 // A REPL cell's `let` that binds a name an earlier cell
                 // bound reads the earlier value in its initializer, but
-                // in the closure it binds, written right there, the name
-                // is that closure, as in a file's top-level `let`.
-                let own = match (&pattern.kind, &value.kind) {
-                    (PatternKind::Ident(name), ExprKind::Lambda { .. }) => Some(*name),
+                // in the closure it binds, written right there (also
+                // under `as`), the name is that closure, as in a file's
+                // top-level `let`.
+                let own = match &pattern.kind {
+                    PatternKind::Ident(name) if value.is_closure_literal() => Some(*name),
                     _ => None,
                 };
                 if self.kind == ModuleKind::Cell {
@@ -3460,7 +3461,7 @@ impl Resolver<'_> {
                         self.type_expr(ty);
                     }
                     match (&pattern.kind, &value.kind) {
-                        (PatternKind::Ident(name), ExprKind::Lambda { .. }) => {
+                        (PatternKind::Ident(name), _) if value.is_closure_literal() => {
                             self.named_closure(*name, pattern.span, value);
                         }
                         (PatternKind::Ident(name), _) => {

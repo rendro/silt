@@ -396,8 +396,9 @@ them away would move a comment, and inside a string it keeps as written.)
 Named functions are always top-level, keeping scoping rules simple.
 
 **A local helper can call itself.** In `let f = { ... }`, where the value
-is a closure written right there, `f` inside the closure is the closure
-itself, as it is in a top-level `let`. The closure keeps the values it
+is a closure written right there (also under `as`: `let f = ({ ... } as
+Fn(Int) -> Int)`), `f` inside the closure is the closure itself, as it is
+in a top-level `let`. The closure keeps the values it
 captures, so they need not be passed along on every call:
 
 ```silt

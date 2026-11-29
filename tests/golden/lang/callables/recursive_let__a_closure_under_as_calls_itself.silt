@@ -1,0 +1,16 @@
+-- A closure written right there under `as` is the closure the `let`
+-- binds, as the bare one is: inside it, its name is the closure itself, at
+-- the top level and in a function. Its tail calls of itself take no frame.
+let g = ({ n: Int -> match n { 0 -> 42
+ _ -> g(n - 1) } } as Fn(Int) -> Int)
+
+fn local() -> Int {
+  let k = ({ n: Int -> match n { 0 -> 7
+   _ -> k(n - 1) } } as Fn(Int) -> Int)
+  k(1000000)
+}
+
+fn main() {
+  println(g(1000000))
+  println(local())
+}
