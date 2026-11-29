@@ -724,6 +724,7 @@ impl Tables {
     /// type in it, a type variable (any type), or a field or variant of
     /// a declared type that can. A builtin type that declares no fields
     /// can (a stream holds the functions of its stages).
+    #[cfg(feature = "repl")]
     pub(crate) fn can_hold_fn(&self, ty: &Type) -> bool {
         self.holds_fn(ty, true, &mut std::collections::HashSet::new())
     }
@@ -731,6 +732,7 @@ impl Tables {
     /// See `can_hold_fn`; a type variable counts when `vars` (in a
     /// declaration's fields it is a parameter, whose argument is seen
     /// where the type is named).
+    #[cfg(feature = "repl")]
     fn holds_fn(
         &self,
         ty: &Type,
