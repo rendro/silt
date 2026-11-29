@@ -1216,10 +1216,12 @@ fn one_repository_at_two_commits_is_said_so() {
              tag `v0.2.0`) and {} (dependency `b` of `app`, tag `v0.1.0`)\n",
             &second[..7],
             &first[..7]
-        )) && err.contains(
-            "a graph holds one copy of a repository: make every dependency on `remote` point at \
-             the same source"
-        ),
+        )) && err.lines().any(|line| {
+            (line.trim_start())
+                .starts_with("= help: a graph holds one copy of a repository: require ")
+                && line.contains("lib")
+                && line.ends_with(" at the same branch, tag or rev in every dependency on it")
+        }) && err.contains("`app` depends on `remote` as `a` here"),
         "{err}"
     );
 
@@ -1240,6 +1242,9 @@ fn one_repository_at_two_commits_is_said_so() {
             err.starts_with(
                 "error[package]: `remote` is required from one repository, its URL written in \
                  different ways\n"
+            ) && err.contains(
+                "a graph holds one copy of a repository: write its URL one way in every \
+                 dependency on it"
             ),
             "{err}"
         );
@@ -1330,7 +1335,7 @@ fn silt_update_says_what_moved() {
     assert_eq!(
         update(),
         format!(
-            "calc: added, path ../calc\nremote: added, tag `v0.1.0` at {}\n",
+            "calc: added, path ../calc\nremote (../lib): added, tag `v0.1.0` at {}\n",
             &first[..7]
         )
     );
@@ -1353,8 +1358,30 @@ fn silt_update_says_what_moved() {
         )
     );
 
-    // The same commit from another URL: the URL, then the pin once. FAIL
-    // before the review fix: the same pin on both sides of an arrow.
+    // The same repository by another spelling of its URL (its absolute
+    // path): the URL, then the pin once. FAIL before the review fix: the
+    // same pin on both sides of an arrow.
+    let absolute = format!(
+        "remote = {{ git = {}, tag = \"v0.1.0\" }}",
+        toml_path(&repo)
+    );
+    let spelled = [absolute.as_str(), "calc = { path = \"../calc\" }"];
+    write_package(&app, "app", &spelled, "main.silt", "fn main() {}\n");
+    let said = update();
+    assert!(
+        said.starts_with("remote: URL ../lib -> ")
+            && said.ends_with(&format!(", tag `v0.1.0` at {}\n", &second[..7]))
+            && said.lines().count() == 1,
+        "{said}"
+    );
+    write_package(&app, "app", &deps, "main.silt", "fn main() {}\n");
+    assert!(update().starts_with("remote: URL "));
+
+    // The same commit from another repository (a clone), and then a
+    // package of the same name from a directory: a name is not a
+    // package, so one leaves and another comes. FAILS on the base: "URL
+    // ../lib -> ../lib2", and "tag `v0.1.0` at ... -> path ../near", as
+    // if one dependency had moved.
     git(&ws, &ws, &["clone", "--quiet", "lib", "lib2"]);
     let moved = [
         "remote = { git = \"../lib2\", tag = \"v0.1.0\" }",
@@ -1364,9 +1391,25 @@ fn silt_update_says_what_moved() {
     assert_eq!(
         update(),
         format!(
-            "remote: URL ../lib -> ../lib2, tag `v0.1.0` at {}\n",
+            "remote (../lib): removed\nremote (../lib2): added, tag `v0.1.0` at {}\n",
             &second[..7]
         )
+    );
+    write_package(
+        &ws.join("near"),
+        "remote",
+        &[],
+        "lib.silt",
+        "pub fn v() { 3 }\n",
+    );
+    let near = [
+        "remote = { path = \"../near\" }",
+        "calc = { path = \"../calc\" }",
+    ];
+    write_package(&app, "app", &near, "main.silt", "fn main() {}\n");
+    assert_eq!(
+        update(),
+        "remote (../lib2): removed\nremote: added, path ../near\n"
     );
 
     write_package(&app, "app", &deps[1..], "main.silt", "fn main() {}\n");
@@ -1402,7 +1445,7 @@ fn silt_update_with_names_moves_only_those() {
     assert_eq!(
         update(&["update"]),
         format!(
-            "other: added, branch `main` at {}\nremote: added, branch `main` at {}\n",
+            "other (../other): added, branch `main` at {}\nremote (../lib): added, branch `main` at {}\n",
             &other_first[..7],
             &remote_first[..7]
         )

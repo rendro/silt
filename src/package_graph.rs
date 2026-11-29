@@ -794,10 +794,7 @@ impl Resolver<'_> {
                 let own = intern::resolve(self.nodes[id.0 as usize].name);
                 d.notes.push(self.source_note(&own, id));
             }
-            d.help.push(format!(
-                "a graph holds one copy of a repository: make every dependency on `{name}` \
-                 point at the same source"
-            ));
+            d.help.push(self.one_copy_help(&ids));
             self.diagnostics.push(d);
         }
     }
@@ -852,6 +849,30 @@ impl Resolver<'_> {
         format!(
             "`{name}` is required at {count} commits: {}",
             and_list(&each)
+        )
+    }
+
+    /// What to do about the packages `ids` of one repository: require it
+    /// at one ref, or, where they are one commit, write its URL one way.
+    fn one_copy_help(&self, ids: &[PackageId]) -> String {
+        let mut commits: Vec<String> = (ids.iter())
+            .filter_map(|id| self.repository(*id))
+            .map(|(_, commit)| commit)
+            .collect();
+        commits.sort();
+        commits.dedup();
+        if commits.len() < ids.len() {
+            return "a graph holds one copy of a repository: write its URL one way in every \
+                    dependency on it"
+                .to_string();
+        }
+        let url = match &self.locked[ids[0].0 as usize].0 {
+            LockedSource::Git { url, .. } => crate::git::display_url(url),
+            _ => "the repository".to_string(),
+        };
+        format!(
+            "a graph holds one copy of a repository: require {url} at the same branch, tag or \
+             rev in every dependency on it"
         )
     }
 
@@ -999,13 +1020,19 @@ impl Resolver<'_> {
         let mut labels = Vec::new();
         let mut at = id;
         while let Some((parent, span)) = self.via[at.0 as usize] {
+            // By the key written there, where it is not the package's
+            // name.
+            let (parent_name, name) = (
+                intern::resolve(self.nodes[parent.0 as usize].name),
+                intern::resolve(self.nodes[at.0 as usize].name),
+            );
+            let key = self.via_key(at);
             labels.push((
                 span,
-                format!(
-                    "`{}` depends on `{}` here",
-                    intern::resolve(self.nodes[parent.0 as usize].name),
-                    intern::resolve(self.nodes[at.0 as usize].name),
-                ),
+                match key == name {
+                    true => format!("`{parent_name}` depends on `{name}` here"),
+                    false => format!("`{parent_name}` depends on `{name}` as `{key}` here"),
+                },
             ));
             at = parent;
         }
@@ -1126,7 +1153,7 @@ fn and_list(items: &[String]) -> String {
 /// repository: a local one by its canonical path, whether written as a
 /// path or a `file://` URL, with or without a `/` at its end; any other
 /// without a `/` at its end.
-fn repository_form(url: &str) -> String {
+pub(crate) fn repository_form(url: &str) -> String {
     if !git::is_local_git_url(url) {
         return url.trim_end_matches('/').to_string();
     }

@@ -1029,7 +1029,7 @@ pub fn check_package_files(text: &str) -> Result<(), String> {
             ));
         }
     }
-    let lock = match parse_lockfile(text) {
+    let lock = match parse_lockfile(text, std::path::Path::new(".")) {
         Err(e) if place_in(text, e.span) => return Ok(()),
         Err(e) => {
             return Err(format!(
@@ -1041,7 +1041,7 @@ pub fn check_package_files(text: &str) -> Result<(), String> {
         Ok(lock) => lock,
     };
     let written = render_lockfile(&lock);
-    let again = parse_lockfile(&written).map_err(|e| {
+    let again = parse_lockfile(&written, std::path::Path::new(".")).map_err(|e| {
         format!(
             "a lockfile that read is written to {written:?}, which does not read: {:?}",
             e.span
