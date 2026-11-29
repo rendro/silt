@@ -210,14 +210,40 @@ pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
 }
 
 /// What an `UnknownField` says of the keys its table takes: `expected
-/// match or account`, `expected a, b or c`, `expected no key`.
+/// match or account`, `expected a, b or c`, `expected no key`. A key
+/// that is no bare key of TOML (one of `json.parse_with`'s map, such as
+/// `user.id`) is quoted as TOML writes it, `"user.id"`: bare, it would
+/// read as a dotted key.
 fn expected_keys(keys: &crate::value::List) -> String {
-    let keys: Vec<String> = keys.iter().map(|key| key.to_string()).collect();
+    let keys: Vec<String> = keys
+        .iter()
+        .map(|key| key_as_written(&key.to_string()))
+        .collect();
     match keys.as_slice() {
         [] => "expected no key".to_string(),
         [one] => format!("expected {one}"),
         [rest @ .., last] => format!("expected {} or {last}", rest.join(", ")),
     }
+}
+
+/// The key `key` as a TOML document writes it: bare if it can be (ASCII
+/// letters, digits, `_` and `-`), else a basic string.
+fn key_as_written(key: &str) -> String {
+    let bare = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
+    if !key.is_empty() && key.bytes().all(bare) {
+        return key.to_string();
+    }
+    let mut out = String::from("\"");
+    for c in key.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────

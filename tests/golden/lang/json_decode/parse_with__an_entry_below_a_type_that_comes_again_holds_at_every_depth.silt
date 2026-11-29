@@ -1,0 +1,19 @@
+-- An entry holds at every depth below its path where a type ABOVE the
+-- field comes again inside itself, not only the field's own record:
+-- "val.user_id" reads uid in the User of every node of a tree, of a plain
+-- tree type and of a generic one at its argument.
+import json
+
+type User { user_id: Int }
+type Tree(a) { val: a, kids: List(Tree(a)) }
+type Plain { val: User, kids: List(Plain) }
+type Two { label: String, name: String, kids: List(Two) }
+
+fn main() {
+  let doc = """{"val": {"uid": 1}, "kids": [{"val": {"uid": 2}, "kids": [{"val": {"uid": 3}, "kids": []}]}]}"""
+  println(json.parse_with(doc, #{"val.user_id": "uid"}, Tree(User)))
+  println(json.parse_with(doc, #{"val.user_id": "uid"}, Plain))
+  -- Below the top, the swapped entries of kids hold at every depth.
+  let two = """{"label": "a", "name": "b", "kids": [{"name": "c", "label": "d", "kids": [{"name": "e", "label": "f", "kids": []}]}]}"""
+  println(json.parse_with(two, #{"kids.label": "name", "kids.name": "label"}, Two))
+}

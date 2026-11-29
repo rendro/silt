@@ -107,14 +107,31 @@ pub const TRANSFER_TIME: Duration = Duration::from_secs(5 * 60);
 /// is still sending before the answer does.
 pub const REFUSAL_TIME: Duration = Duration::from_secs(5);
 
-/// The most connections a server keeps open at a time. A client
-/// beyond it closes the connection that has waited longest for its
-/// next request, one that sent nothing of it; if none waits, it is
-/// not accepted until a connection ends. Each open connection may
-/// have one I/O operation in flight, of the program's 4,096
-/// (`IO_POOL_THREADS_MAX`): the rest of the program keeps 3,072 of
-/// them, whoever connects.
+/// The most connections the servers of a program keep open at a time,
+/// together. A client beyond it closes the connection, of any server,
+/// that has waited longest for its next request, one that sent nothing
+/// of it; else the one that has waited longest for a request whose head
+/// has been coming for more than [`HEAD_SLOW`] (with a 408); if there is
+/// neither, it is not accepted until a connection ends. Each open
+/// connection may have one I/O operation in flight, of the program's
+/// 4,096 (`IO_POOL_THREADS_MAX`): the rest of the program keeps 3,072
+/// of them, whoever connects and however many servers it has.
 pub(crate) const CONNS_MAX: usize = 1024;
+
+/// How long the head of a request may have been coming before its
+/// connection may be closed to make room for another, at
+/// [`CONNS_MAX`]. A client sends its head in one round trip: one that
+/// takes longer holds a connection by trickling its head.
+pub(crate) const HEAD_SLOW: Duration = Duration::from_secs(5);
+
+/// The most bytes of responses that the servers of a program hold for
+/// clients that have yet to take them, together: each response of which
+/// the system did not take all at once, counted whole (the server holds
+/// it whole until the client has taken the rest). A response that does
+/// not fit closes the connections whose clients have taken the least of
+/// their responses since they began to wait (the one that has waited
+/// longest of those that took as little), until it does.
+pub(crate) const UNSENT_MAX: usize = 256 * 1024 * 1024;
 
 /// How long the server waits before it accepts again after an accept
 /// that failed (the process has no descriptor left, the I/O pool no
@@ -635,6 +652,7 @@ pub(crate) fn reason(status: u16) -> &'static str {
         201 => "Created",
         202 => "Accepted",
         204 => "No Content",
+        205 => "Reset Content",
         301 => "Moved Permanently",
         302 => "Found",
         303 => "See Other",
@@ -705,7 +723,8 @@ pub(crate) struct Sending<'a> {
 /// `headers` are left out,
 /// as is a header whose name or value could not stand in a header
 /// line (a line end in it would start another header, or another
-/// response).
+/// response): a `Set-Cookie` value with a line end too, whole (it would
+/// start a cookie of its own).
 pub(crate) fn response(
     status: u16,
     headers: &[(String, String)],
@@ -720,6 +739,9 @@ pub(crate) fn response(
             .all(|byte| byte == b'\t' || (byte >= b' ' && byte != 0x7f))
     };
     let bodiless = !has_body(status);
+    // A 205 has no content (RFC 9110 15.3.6), but is not bodiless by
+    // its status: it says so with a length of 0.
+    let reset = status == 205;
     let mut out = Vec::with_capacity(body.len() + 256);
     out.extend_from_slice(format!("HTTP/1.1 {status} {}\r\n", reason(status)).as_bytes());
     for (name, value) in headers {
@@ -730,7 +752,9 @@ pub(crate) fn response(
     if !how.date.is_empty() {
         out.extend_from_slice(format!("Date: {}\r\n", how.date).as_bytes());
     }
-    if !bodiless {
+    if reset {
+        out.extend_from_slice(b"Content-Length: 0\r\n");
+    } else if !bodiless {
         out.extend_from_slice(format!("Content-Length: {}\r\n", body.len()).as_bytes());
     }
     if how.close {
@@ -739,7 +763,7 @@ pub(crate) fn response(
         out.extend_from_slice(b"Connection: keep-alive\r\n");
     }
     out.extend_from_slice(b"\r\n");
-    if !bodiless && !how.head_only {
+    if !bodiless && !reset && !how.head_only {
         out.extend_from_slice(body);
     }
     out
@@ -1523,6 +1547,23 @@ mod tests {
         assert_eq!(
             String::from_utf8(response(204, &[], b"ignored", Sending::default())).unwrap(),
             "HTTP/1.1 204 No Content\r\n\r\n"
+        );
+        // A Set-Cookie value with a line end is left out whole, as any
+        // value that could not stand in one header line: what follows
+        // the line end (text a handler took from a request) would be a
+        // cookie of its own.
+        let cookies = [
+            ("Set-Cookie".to_string(), "lang=en\nsession=x".to_string()),
+            ("X-A".to_string(), "1".to_string()),
+        ];
+        assert_eq!(
+            String::from_utf8(response(200, &cookies, b"", Sending::default())).unwrap(),
+            "HTTP/1.1 200 OK\r\nX-A: 1\r\nContent-Length: 0\r\n\r\n"
+        );
+        // A 205 has no content, and says so with its length.
+        assert_eq!(
+            String::from_utf8(response(205, &[], b"abc", Sending::default())).unwrap(),
+            "HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\n\r\n"
         );
         let kept = Sending {
             keep_alive: true,

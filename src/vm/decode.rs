@@ -72,7 +72,7 @@ impl Native for Reading {
             // An impl's `Err` is the result: the document read again to
             // its part says where that is.
             if failed {
-                return Ok(Step::Done(self.supplied(vm)));
+                return Ok(Step::Done(self.supplied(vm)?));
             }
         }
         let next = self.decoded.len();
@@ -87,23 +87,27 @@ impl Native for Reading {
         if let Some(error) = self.error.take() {
             return Ok(Step::Done(decode::result(self.rules, Err(error))));
         }
-        Ok(Step::Done(self.supplied(vm)))
+        Ok(Step::Done(self.supplied(vm)?))
     }
 }
 
 impl Reading {
     /// The result of the document read again with what the impls gave
     /// in the places of its parts.
-    fn supplied(&mut self, vm: &Vm) -> Value {
+    fn supplied(&mut self, vm: &Vm) -> Result<Value, VmError> {
         let table = self.table.clone();
         let written = move |id, args: &[FieldType]| table.decoded(id, args);
         let reader = Reader::with_impls(&vm.runtime, &written, Holes::Collect(Vec::new()));
         let given = std::mem::take(&mut self.decoded);
         let parts = Parts::supplying(&self.numbers, given, self.keep_fields);
-        match self.source.read(&reader, &self.expected, &parts) {
+        let result = match self.source.read(&reader, &self.expected, &parts) {
             Ok(decoded) => decode::result(self.rules, decoded),
             // (A text read once is a document.)
             Err(result) => result,
+        };
+        match parts.fault() {
+            Some(fault) => Err(VmError::new(fault)),
+            None => Ok(result),
         }
     }
 }
@@ -143,6 +147,11 @@ impl Vm {
             Ok(decoded) => decoded,
             Err(result) => return Ok(Step::Done(result)),
         };
+        // A fault of the map of `parse_with` that its check left to the
+        // reading: the program's, as the check's own error.
+        if let Some(fault) = parts.fault() {
+            return Err(VmError::new(fault));
+        }
         let built = parts.built();
         let (found, keep_fields) = parts.into_found();
         if found.is_empty() {
@@ -155,6 +164,7 @@ impl Vm {
                         Ok(decoded) => decoded,
                         Err(result) => return Ok(Step::Done(result)),
                     }
+                    // (Read alike: the first reading met any fault.)
                 }
                 (_, decoded) => decoded,
             };

@@ -174,7 +174,7 @@ impl std::error::Error for Unpacking {}
 /// The headers `headers`, of a request or a response, as the map a
 /// program gets: the values of a header that came more than once are
 /// joined with ", ", in the order they came, as HTTP lets a list be
-/// written in one header.
+/// written in one header; those of `Set-Cookie` with a line end.
 #[cfg(feature = "http")]
 fn header_map(headers: impl IntoIterator<Item = (String, String)>) -> crate::value::Map {
     use std::collections::btree_map::Entry;
@@ -185,8 +185,15 @@ fn header_map(headers: impl IntoIterator<Item = (String, String)>) -> crate::val
                 entry.insert(value);
             }
             Entry::Occupied(mut entry) => {
+                // Set-Cookie is the one header whose values cannot be
+                // one list (a cookie's date has a comma in it, RFC 9110
+                // 5.3): they are joined by a line end instead.
+                let between = match entry.key().eq_ignore_ascii_case("set-cookie") {
+                    true => "\n",
+                    false => ", ",
+                };
                 let joined = entry.get_mut();
-                joined.push_str(", ");
+                joined.push_str(between);
                 joined.push_str(&value);
             }
         }
@@ -523,6 +530,11 @@ impl Proxies {
             .filter(|entry| !entry.is_empty());
         let direct = direct.map(|entry| {
             let entry = entry.to_ascii_lowercase();
+            // An IPv6 address may be written in brackets, as in a URL.
+            let entry = match entry.strip_prefix('[').and_then(|e| e.strip_suffix(']')) {
+                Some(address) => address.to_string(),
+                None => entry,
+            };
             if entry == "*" {
                 Direct::All
             } else if let Some(ending) = entry.strip_prefix('*') {
@@ -1342,6 +1354,15 @@ fn request_hops(
         let Some((status, next)) = result.as_ref().ok().and_then(|r| redirect(r, &url)) else {
             return finish_http_response(result, &shown, method == "HEAD");
         };
+        // A redirect gives one place to go: of two, which one it means
+        // would be a guess (RFC 9110 10.2.2), as of two lengths.
+        if result
+            .as_ref()
+            .is_ok_and(|r| r.headers().get_all("location").iter().count() > 1)
+        {
+            let why = Value::string("a redirect with two locations");
+            return Value::variant(bv::ERR, [Value::variant(bv::HTTP_INVALID_RESPONSE, [why])]);
+        }
         let next = match next {
             Ok(next) => next,
             Err(location) => return invalid_url(location),
@@ -1638,19 +1659,10 @@ struct Server {
     /// The tasks of the connections that have not ended; `None` once
     /// the server has ended: no connection goes on then.
     conns: Mutex<Option<HashMap<usize, Arc<TaskHandle>>>>,
-    /// How many connections the server keeps open at a time
-    /// ([`wire::CONNS_MAX`]).
-    conns_max: usize,
-    /// The connections that wait for their next request, by when they
-    /// began to wait (oldest first): at the limit of connections, the
-    /// one that has waited longest is closed ([`Server::room_for_one_more`]).
-    idle: Mutex<std::collections::BTreeMap<u64, Idler>>,
-    /// Where the next of `idle` is put.
-    idle_keys: std::sync::atomic::AtomicU64,
-    /// Completed when a connection ends, for a server that has as many
-    /// as it may keep and none that waits for a request. Set and taken
-    /// under the lock of `conns`.
-    room: Mutex<Option<Arc<Cell<()>>>>,
+    /// What the server shares with the other servers of the program:
+    /// the connections they keep open together, and the bytes of
+    /// responses that clients have yet to take ([`Budget`]).
+    budget: Arc<Budget>,
     /// The flags that stop the task that serves: its cancel and the end
     /// of its deadline. Once one is set the server is stopped
     /// ([`Server::stopped`]), though its frame may not have ended yet.
@@ -1716,44 +1728,37 @@ impl Server {
         left == 0
     }
 
-    /// Room for one more connection ([`wire::CONNS_MAX`]): there is, or
-    /// the connection that has waited longest for its next request is
-    /// closed to make it. `Err(room)` if there is none, every connection
-    /// being busy with a request: `room` is completed when one ends.
-    fn room_for_one_more(&self) -> Result<(), Arc<Cell<()>>> {
-        let open = |conns: &Option<HashMap<usize, Arc<TaskHandle>>>| {
-            conns.as_ref().map_or(0, HashMap::len)
-        };
-        if open(&self.conns.lock()) < self.conns_max || self.close_the_longest_idle() {
-            return Ok(());
+    /// Room for one more connection ([`wire::CONNS_MAX`], of all the
+    /// servers of the program together): there is, or one is closed to
+    /// make it ([`Budget::close_one_for_room`]) at `now`; the place is
+    /// taken in the same step, as the `Opened` of the new connection.
+    /// `Err(room)` if there is none, every connection being busy with a
+    /// request: `room` is completed when one ends.
+    fn room_for_one_more(&self, now: std::time::Instant) -> Result<Opened, Arc<Cell<()>>> {
+        let budget = &self.budget;
+        if let Some(opened) = Opened::within(budget) {
+            return Ok(opened);
         }
-        let conns = self.conns.lock();
-        if open(&conns) < self.conns_max {
-            return Ok(());
+        // The place of the connection closed for room is the new one's.
+        // (One that ended meanwhile has given its place back itself.)
+        match budget.close_one_for_room(now) {
+            Some(true) => return Ok(Opened::given(budget)),
+            Some(false) => return Ok(Opened::counted(budget)),
+            None => {}
         }
+        let mut open = budget.open.lock();
+        if open.count < budget.max {
+            open.count += 1;
+            return Ok(Opened::given(budget));
+        }
+        // (A server waits for one room at a time: a newer one replaces
+        // the room it waited for before.)
         let room = Cell::new();
-        *self.room.lock() = Some(room.clone());
+        let me = std::ptr::from_ref(self) as usize;
+        open.waiting.retain(|(server, _, _)| *server != me);
+        open.waiting
+            .push((me, room.clone(), self.scheduler.clone()));
         Err(room)
-    }
-
-    /// Close the connection that has waited longest for its next
-    /// request and has had none of it: `false` if no connection waits
-    /// so. Its task ends as one whose client went away.
-    fn close_the_longest_idle(&self) -> bool {
-        let mut idle = self.idle.lock();
-        let Some(key) = idle
-            .iter()
-            .find(|(_, idler)| idler.waits())
-            .map(|(key, _)| *key)
-        else {
-            return false;
-        };
-        let idler = idle.remove(&key);
-        drop(idle);
-        if let Some(idler) = idler {
-            idler.stream.shut_down();
-        }
-        true
     }
 
     /// Complete `cell`, of a request that waits: `false` if it is
@@ -1766,8 +1771,240 @@ impl Server {
     }
 }
 
-/// A connection that waits for its next request, as the server sees
-/// it ([`Server::idle`]).
+/// What the servers of a program share ([`program_budget`]).
+///
+/// The connections they keep open, together at most `max`
+/// ([`wire::CONNS_MAX`]): each may have an operation of the I/O pool in
+/// flight, so that however many servers the program has, the rest of
+/// it keeps its share of the pool. At the limit, a connection that
+/// waits for its next request is closed to make room for a new one, of
+/// any server.
+///
+/// The bytes of responses that clients have yet to take, together at
+/// most [`wire::UNSENT_MAX`]: a response the system does not take at
+/// once waits in the server for its client ([`Unsent`]).
+#[cfg(feature = "http")]
+struct Budget {
+    max: usize,
+    open: Mutex<Open>,
+    /// The connections that wait for their next request, by when they
+    /// began to wait (oldest first).
+    idle: Mutex<std::collections::BTreeMap<u64, Idler>>,
+    /// Where the next of `idle` is put.
+    idle_keys: std::sync::atomic::AtomicU64,
+    unsent: Mutex<Unsents>,
+    /// Where the next of `unsent`'s responses is put.
+    unsent_keys: std::sync::atomic::AtomicU64,
+}
+
+/// The connections open ([`Budget`]).
+#[cfg(feature = "http")]
+#[derive(Default)]
+struct Open {
+    count: usize,
+    /// The servers that have as many connections as they may keep, none
+    /// of which waits for a request: each with the room it waits for,
+    /// completed when a connection ends, and who wakes it.
+    waiting: Vec<(
+        usize,
+        Arc<Cell<()>>,
+        std::sync::Weak<crate::scheduler::Scheduler>,
+    )>,
+}
+
+/// The responses that wait for their clients ([`Budget`]): how many
+/// bytes they hold together, and each, by when it began to wait (oldest
+/// first), with its connection, its bytes, and how many of them the
+/// client has taken since.
+#[cfg(feature = "http")]
+#[derive(Default)]
+struct Unsents {
+    bytes: usize,
+    responses: std::collections::BTreeMap<u64, (Arc<TcpStreamHandle>, usize, Arc<AtomicUsize>)>,
+}
+
+/// The servers of the program share one [`Budget`].
+#[cfg(feature = "http")]
+fn program_budget() -> Arc<Budget> {
+    static BUDGET: std::sync::LazyLock<Arc<Budget>> =
+        std::sync::LazyLock::new(|| Arc::new(Budget::new(wire::CONNS_MAX)));
+    BUDGET.clone()
+}
+
+#[cfg(feature = "http")]
+impl Budget {
+    fn new(max: usize) -> Budget {
+        Budget {
+            max,
+            open: Mutex::default(),
+            idle: Mutex::default(),
+            idle_keys: Default::default(),
+            unsent: Mutex::default(),
+            unsent_keys: Default::default(),
+        }
+    }
+
+    /// Close a connection to make room for a new one: the one that has
+    /// waited longest for its next request and has had none of it,
+    /// without a word; else the one that has waited longest for a
+    /// request whose head has been coming for more than
+    /// [`wire::HEAD_SLOW`] at `now`, with a 408. Its task ends as one
+    /// whose client went away. `None` if no connection is either;
+    /// `Some(true)` if its place is handed to the new connection, and
+    /// `Some(false)` if it had given its place back already (it ended).
+    fn close_one_for_room(&self, now: std::time::Instant) -> Option<bool> {
+        let mut idle = self.idle.lock();
+        let waits = idle.iter().find(|(_, idler)| idler.waits());
+        let slow = || {
+            (idle.iter())
+                .find(|(_, idler)| now.saturating_duration_since(idler.since) > wire::HEAD_SLOW)
+        };
+        let (key, slow) = (waits.map(|(key, _)| (*key, false)))
+            .or_else(|| slow().map(|(key, _)| (*key, true)))?;
+        let idler = idle.remove(&key)?;
+        drop(idle);
+        let handed = !idler.place.swap(true, Ordering::SeqCst);
+        if slow {
+            let _ = idler.stream.write_last_in_turn(&timed_out());
+        }
+        idler.stream.shut_down();
+        Some(handed)
+    }
+}
+
+/// One connection of a server, open, as the program's [`Budget`]
+/// counts it, until this is dropped: when the connection ends. Its place
+/// is given back then, unless it was handed to a connection that it was
+/// closed to make room for (`handed`, set once by whichever is first).
+#[cfg(feature = "http")]
+struct Opened {
+    budget: Arc<Budget>,
+    handed: Arc<AtomicBool>,
+}
+
+#[cfg(feature = "http")]
+impl Opened {
+    /// A place, if one is free within the limit.
+    fn within(budget: &Arc<Budget>) -> Option<Opened> {
+        let mut open = budget.open.lock();
+        if open.count >= budget.max {
+            return None;
+        }
+        open.count += 1;
+        Some(Opened::given(budget))
+    }
+
+    /// A place that is counted already: handed on, or just taken.
+    fn given(budget: &Arc<Budget>) -> Opened {
+        Opened {
+            budget: budget.clone(),
+            handed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// A place counted now, beyond the limit or not (the one of a
+    /// connection that gave its own back as it was closed for room).
+    fn counted(budget: &Arc<Budget>) -> Opened {
+        budget.open.lock().count += 1;
+        Opened::given(budget)
+    }
+
+    /// Whether the place was handed on: set to hand it on.
+    fn handed(&self) -> Arc<AtomicBool> {
+        self.handed.clone()
+    }
+}
+
+#[cfg(feature = "http")]
+impl Drop for Opened {
+    fn drop(&mut self) {
+        if self.handed.swap(true, Ordering::SeqCst) {
+            // (Its place is another connection's now.)
+            return;
+        }
+        let waiting = {
+            let mut open = self.budget.open.lock();
+            open.count = open.count.saturating_sub(1);
+            std::mem::take(&mut open.waiting)
+        };
+        // The servers that wait for room have it.
+        for (_, room, scheduler) in waiting {
+            let _ = match scheduler.upgrade() {
+                Some(scheduler) => room.complete((), scheduler.wake()),
+                None => room.complete((), &Nobody),
+            };
+        }
+    }
+}
+
+/// How much of a response that waits for its client is written at a
+/// time, and counted as taken ([`Unsent`]).
+#[cfg(feature = "http")]
+const SEND_PIECE: usize = 64 * 1024;
+
+/// The bytes of a response that its client has yet to take, as the
+/// program's [`Budget`] counts them, until this is dropped: when they
+/// have been taken, or the connection given up. `taken` counts what the
+/// client has taken of them since.
+#[cfg(feature = "http")]
+struct Unsent(Arc<Budget>, u64, Arc<AtomicUsize>);
+
+#[cfg(feature = "http")]
+impl Unsent {
+    /// Count `bytes` of the response on `stream`. Where they do not
+    /// fit, the connections whose clients have taken the least of their
+    /// responses since they began to wait (of those that took as little,
+    /// the one that has waited longest) are closed until they do: a
+    /// client that reads its answer keeps it, one that reads none goes
+    /// first. (A response larger than the room waits alone.)
+    fn hold(budget: &Arc<Budget>, stream: &Arc<TcpStreamHandle>, bytes: usize) -> Unsent {
+        let key = budget.unsent_keys.fetch_add(1, Ordering::Relaxed);
+        let taken = Arc::new(AtomicUsize::new(0));
+        let mut closed = Vec::new();
+        {
+            let mut unsent = budget.unsent.lock();
+            while unsent.bytes.saturating_add(bytes) > wire::UNSENT_MAX {
+                let least = (unsent.responses.iter())
+                    .min_by_key(|(key, (_, _, taken))| (taken.load(Ordering::Relaxed), **key))
+                    .map(|(key, _)| *key);
+                let Some((_, (least, held, _))) =
+                    least.and_then(|key| unsent.responses.remove_entry(&key))
+                else {
+                    break;
+                };
+                unsent.bytes -= held;
+                closed.push(least);
+            }
+            unsent.bytes += bytes;
+            unsent
+                .responses
+                .insert(key, (stream.clone(), bytes, taken.clone()));
+        }
+        // (Their sends fail, and their tasks end.)
+        for stream in closed {
+            stream.shut_down();
+        }
+        Unsent(budget.clone(), key, taken)
+    }
+
+    /// Where the bytes the client takes are counted.
+    fn taken(&self) -> Arc<AtomicUsize> {
+        self.2.clone()
+    }
+}
+
+#[cfg(feature = "http")]
+impl Drop for Unsent {
+    fn drop(&mut self) {
+        let mut unsent = self.0.unsent.lock();
+        if let Some((_, bytes, _)) = unsent.responses.remove(&self.1) {
+            unsent.bytes -= bytes;
+        }
+    }
+}
+
+/// A connection that waits for its next request, as the servers see it
+/// ([`Budget::idle`]).
 #[cfg(feature = "http")]
 struct Idler {
     stream: Arc<TcpStreamHandle>,
@@ -1776,6 +2013,10 @@ struct Idler {
     begun: Arc<AtomicBool>,
     /// Bytes have come since the wait began ([`Reads`]).
     heard: Arc<AtomicBool>,
+    /// When the wait began.
+    since: std::time::Instant,
+    /// The connection's place among those open ([`Opened::handed`]).
+    place: Arc<AtomicBool>,
 }
 
 #[cfg(feature = "http")]
@@ -1788,16 +2029,16 @@ impl Idler {
 }
 
 /// A connection's place among those that wait for a request
-/// ([`Server::idle`]), until this is dropped: when its wait is over.
+/// ([`Budget::idle`]), until this is dropped: when its wait is over.
 #[cfg(feature = "http")]
-struct IdleMark(Arc<Server>, u64);
+struct IdleMark(Arc<Budget>, u64);
 
 #[cfg(feature = "http")]
 impl IdleMark {
-    fn new(server: &Arc<Server>, idler: Idler) -> IdleMark {
-        let key = server.idle_keys.fetch_add(1, Ordering::Relaxed);
-        server.idle.lock().insert(key, idler);
-        IdleMark(server.clone(), key)
+    fn new(budget: &Arc<Budget>, idler: Idler) -> IdleMark {
+        let key = budget.idle_keys.fetch_add(1, Ordering::Relaxed);
+        budget.idle.lock().insert(key, idler);
+        IdleMark(budget.clone(), key)
     }
 }
 
@@ -2125,12 +2366,7 @@ fn response_bytes(
     body: &[u8],
     reply: Reply,
 ) -> Vec<u8> {
-    let now = vm.runtime.io.now().as_secs();
-    let date = i64::try_from(now)
-        .ok()
-        .and_then(|now| chrono::DateTime::from_timestamp(now, 0))
-        .map(|now| now.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
-        .unwrap_or_default();
+    let date = http_date(vm.runtime.io.now());
     let how = wire::Sending {
         date: &date,
         close: reply.close,
@@ -2138,6 +2374,32 @@ fn response_bytes(
         head_only: reply.head_only,
     };
     wire::response(status, headers, body, how)
+}
+
+/// The time `now` of the runtime's clock as the `Date` header writes it.
+#[cfg(feature = "http")]
+fn http_date(now: Duration) -> String {
+    i64::try_from(now.as_secs())
+        .ok()
+        .and_then(|now| chrono::DateTime::from_timestamp(now, 0))
+        .map(|now| now.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
+        .unwrap_or_default()
+}
+
+/// The 408 of a connection whose head has come too slowly, closed to
+/// make room for another ([`Budget::close_one_for_room`]). (Its date is
+/// the system's: the runtime's clock is not asked here.)
+#[cfg(feature = "http")]
+fn timed_out() -> Vec<u8> {
+    let headers = [("Content-Type".to_string(), TEXT.to_string())];
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let date = http_date(now.unwrap_or_default());
+    let how = wire::Sending {
+        date: &date,
+        close: true,
+        ..wire::Sending::default()
+    };
+    wire::response(408, &headers, wire::reason(408).as_bytes(), how)
 }
 
 /// What the body of a response of the server's own is: a word.
@@ -2178,18 +2440,32 @@ fn plain_response(vm: &Vm, status: u16, why: &str, reply: Reply) -> Vec<u8> {
 /// is the handler's to say: no `Content-Type` is added.
 #[cfg(feature = "http")]
 fn handler_response(vm: &Vm, returned: &Value, reply: Reply) -> Vec<u8> {
-    match extract_http_response(returned) {
-        Ok((status, body, fields)) => {
-            let mut headers = Vec::new();
-            if let Some(Value::Map(given)) = fields.get("headers") {
-                for (name, value) in given.iter() {
-                    if let (Value::String(name, _), Value::String(value, _)) = (name, value) {
-                        headers.push((name.to_string(), value.to_string()));
+    let given = extract_http_response(returned).and_then(|(status, body, fields)| {
+        let mut headers: Vec<(String, String)> = Vec::new();
+        // Each name in lower case, with the spelling it was first given.
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        if let Some(Value::Map(given)) = fields.get("headers") {
+            for (name, value) in given.iter() {
+                if let (Value::String(name, _), Value::String(value, _)) = (name, value) {
+                    // A header's name is the same in any case: two keys
+                    // that differ in case alone are one header given
+                    // twice, which no client reads alike.
+                    let lower = name.to_ascii_lowercase();
+                    if let Some(&first) = seen.get(&lower) {
+                        return Err(VmError::new(format!(
+                            "Response.headers gives the header {lower} twice, as {} and as {name}",
+                            headers[first].0
+                        )));
                     }
+                    seen.insert(lower, headers.len());
+                    headers.push((name.to_string(), value.to_string()));
                 }
             }
-            response_bytes(vm, status, &headers, body, reply)
         }
+        Ok((status, body, headers))
+    });
+    match given {
+        Ok((status, body, headers)) => response_bytes(vm, status, &headers, body, reply),
         Err(e) => {
             // Security: don't leak VmError contents (call stack, line
             // numbers, internal function names, possibly-sensitive panic
@@ -2276,6 +2552,9 @@ struct Conn {
     /// The connection's place among those that wait for their next
     /// request, while it waits for one.
     idle: Option<IdleMark>,
+    /// The connection as the program's [`Budget`] counts it: `None`
+    /// once another task goes on with it.
+    opened: Option<Opened>,
     /// How many requests the task has served since it last gave way
     /// (see [`Conn::TURN`]).
     served: usize,
@@ -2320,7 +2599,11 @@ enum ConnState {
     /// read, on a thread of the scheduler. Every way out of the state
     /// has the operation done, or ends the connection without another
     /// word.
-    Sending { op: crate::vm::IoOp, then: Then },
+    Sending {
+        op: crate::vm::IoOp,
+        then: Then,
+        unsent: Unsent,
+    },
     /// The server has said its last word, a refusal: what the client
     /// still sends is read and dropped.
     Draining(crate::vm::IoOp),
@@ -2458,8 +2741,10 @@ impl Conn {
             stream: self.stream.clone(),
             begun: self.begun.clone(),
             heard: self.heard.clone(),
+            since: std::time::Instant::now(),
+            place: (self.opened.as_ref()).map_or_else(Default::default, Opened::handed),
         };
-        self.idle = Some(IdleMark::new(&self.server, idler));
+        self.idle = Some(IdleMark::new(&self.server.budget, idler));
         let got: Arc<Mutex<Option<Got>>> = Arc::default();
         let body_follows: Arc<Cell<()>> = Cell::new();
         let (reader, stream, stopped) = (
@@ -2538,14 +2823,29 @@ impl Conn {
         if self.handle.is_cancelled() {
             return Conn::END;
         }
-        let (stream, stopped) = (self.stream.clone(), self.stream.clone());
+        // The rest waits in the server until the client takes it, and
+        // the response with it (the operation holds all of its bytes):
+        // with every response that waits so, within the room.
+        let unsent = Unsent::hold(&self.server.budget, &self.stream, bytes.len());
+        let (stream, stopped, taken) = (self.stream.clone(), self.stream.clone(), unsent.taken());
+        // Written in pieces, each counted as the client takes it: at the
+        // room's end, a client that reads its answer is not the one
+        // closed.
         let op = vm.io_op(
             not_served,
             Leave::interrupts(move |_| stopped.shut_down()),
-            move |_| Value::Bool(stream.write_all(&bytes[written..]).is_ok()),
+            move |_| {
+                for piece in bytes[written..].chunks(SEND_PIECE) {
+                    if stream.write_all(piece).is_err() {
+                        return Value::Bool(false);
+                    }
+                    taken.fetch_add(piece.len(), Ordering::Relaxed);
+                }
+                Value::Bool(true)
+            },
         );
         let wait = op.wait(vm, Limit::Own(wire::TRANSFER_TIME));
-        self.state = ConnState::Sending { op, then };
+        self.state = ConnState::Sending { op, then, unsent };
         Go::Step(Step::park(wait))
     }
 
@@ -2611,6 +2911,7 @@ impl Conn {
             pending: self.pending.clone(),
             heard: self.heard.clone(),
             idle: None,
+            opened: self.opened.take(),
             served: 0,
             state: ConnState::Answering {
                 bytes: plain_response(vm, 500, wire::reason(500), reply),
@@ -2756,9 +3057,9 @@ impl Conn {
                 self.send(vm, bytes, reply.then())
             }
             ConnState::Answering { bytes, then } => self.send(vm, bytes, then),
-            ConnState::Sending { op, then } => {
+            ConnState::Sending { op, then, unsent } => {
                 let sent = matches!(op.outcome(&vm.woken()?), Some(Value::Bool(true)));
-                drop(op);
+                drop((op, unsent));
                 match sent {
                     true => self.sent(vm, then),
                     // The client did not take the response.
@@ -2866,17 +3167,15 @@ impl Drop for Conn {
         self.state = ConnState::Ended;
         self.idle = None;
         self.stream.shut_down();
-        let (left, room) = match self.server.conns.lock().as_mut() {
+        let left = match self.server.conns.lock().as_mut() {
             Some(conns) => {
                 conns.remove(&self.handle.id);
-                (conns.len(), self.server.room.lock().take())
+                conns.len()
             }
-            None => (0, None),
+            None => 0,
         };
         // A server that waits for room for a connection has it.
-        if let Some(room) = room {
-            self.server.complete(&room);
-        }
+        self.opened = None;
         // The last connection of a server that drains: the drain is over.
         if left == 0 && self.server.draining() {
             self.server.complete(&self.server.drained);
@@ -2915,8 +3214,9 @@ enum ServeState {
 
 #[cfg(feature = "http")]
 impl Serve {
-    /// Start the task of a connection.
-    fn connection(&mut self, vm: &mut Vm, stream: Arc<TcpStreamHandle>) {
+    /// Start the task of a connection, which has its place among those
+    /// open (`opened`).
+    fn connection(&mut self, vm: &mut Vm, stream: Arc<TcpStreamHandle>, opened: Opened) {
         let id = vm.next_task_id();
         let handle = Arc::new(TaskHandle::with_owner(id, self.server.owner));
         if let Some(conns) = self.server.conns.lock().as_mut() {
@@ -2951,6 +3251,7 @@ impl Serve {
             pending,
             heard,
             idle: None,
+            opened: Some(opened),
             served: 0,
             stream,
             state: ConnState::Next,
@@ -3052,21 +3353,27 @@ impl crate::vm::Native for Serve {
                 // At the limit of connections, with none that waits for
                 // a request, the client waits in the listener's queue
                 // until one ends.
-                if let Err(room) = self.server.room_for_one_more() {
-                    if let Some(socket) = stream.socket() {
-                        self.listener.keep(socket);
-                    }
-                    return Ok(self.wait_for_room(vm, room));
-                }
-                self.connection(vm, stream);
-                // The accept took what else was ready with it.
-                while let Some(ready) = self.listener.take_kept() {
-                    if let Err(room) = self.server.room_for_one_more() {
-                        self.listener.keep(ready);
+                let opened = match self.server.room_for_one_more(std::time::Instant::now()) {
+                    Ok(opened) => opened,
+                    Err(room) => {
+                        if let Some(socket) = stream.socket() {
+                            self.listener.keep(socket);
+                        }
                         return Ok(self.wait_for_room(vm, room));
                     }
+                };
+                self.connection(vm, stream, opened);
+                // The accept took what else was ready with it.
+                while let Some(ready) = self.listener.take_kept() {
+                    let opened = match self.server.room_for_one_more(std::time::Instant::now()) {
+                        Ok(opened) => opened,
+                        Err(room) => {
+                            self.listener.keep(ready);
+                            return Ok(self.wait_for_room(vm, room));
+                        }
+                    };
                     let ready = TcpStreamHandle::plain(vm.next_tcp_id(), ready);
-                    self.connection(vm, ready);
+                    self.connection(vm, ready, opened);
                 }
             }
         }
@@ -3183,10 +3490,7 @@ builtins! {
                 drained: Cell::new(),
                 bodies: AtomicUsize::new(0),
                 conns: Mutex::new(Some(HashMap::new())),
-                conns_max: wire::CONNS_MAX,
-                idle: Mutex::default(),
-                idle_keys: Default::default(),
-                room: Mutex::default(),
+                budget: program_budget(),
                 stops: vm.cancelled.iter().chain(&vm.over).cloned().collect(),
             }),
             listener: listener.clone(),
@@ -3410,6 +3714,7 @@ mod serve_tests {
             pending,
             heard,
             idle: None,
+            opened: None,
             served: 0,
             stream,
             state: ConnState::Next,
@@ -3431,10 +3736,7 @@ mod serve_tests {
             drained: Cell::new(),
             bodies: AtomicUsize::new(0),
             conns: Mutex::new(Some(HashMap::new())),
-            conns_max: wire::CONNS_MAX,
-            idle: Mutex::default(),
-            idle_keys: Default::default(),
-            room: Mutex::default(),
+            budget: Arc::new(Budget::new(wire::CONNS_MAX)),
             stops: vec![stop.clone()],
         })
     }
@@ -3545,10 +3847,7 @@ mod serve_tests {
             drained: Cell::new(),
             bodies: AtomicUsize::new(0),
             conns: Mutex::new(Some(HashMap::new())),
-            conns_max: wire::CONNS_MAX,
-            idle: Mutex::default(),
-            idle_keys: Default::default(),
-            room: Mutex::default(),
+            budget: Arc::new(Budget::new(wire::CONNS_MAX)),
             stops: Vec::new(),
         });
         let mut serve = Serve {
@@ -3625,6 +3924,20 @@ mod proxy_tests {
             http_error_tests::failure(&socks_refused("ALL_PROXY")),
             "Connect(ALL_PROXY: a socks proxy is not supported)"
         );
+    }
+
+    /// An IPv6 address in `NO_PROXY` is the same written bare or in
+    /// brackets, as a URL writes it.
+    #[test]
+    fn an_ipv6_address_in_no_proxy_may_be_in_brackets() {
+        for no_proxy in ["::1", "[::1]", "x.test, [::1] "] {
+            let direct = proxies(&[("ALL_PROXY", "http://p.test:1"), ("NO_PROXY", no_proxy)]);
+            assert_eq!(through(&direct, "http://[::1]:8/"), None, "{no_proxy}");
+            assert!(
+                through(&direct, "http://[2001:db8::1]:8/").is_some(),
+                "{no_proxy}"
+            );
+        }
     }
 
     /// The proxy of a request is picked by its URL's scheme, as curl
@@ -3855,16 +4168,14 @@ mod conns_max_tests {
             drained: Cell::new(),
             bodies: AtomicUsize::new(0),
             conns: Mutex::new(Some(HashMap::new())),
-            conns_max: max,
-            idle: Mutex::default(),
-            idle_keys: Default::default(),
-            room: Mutex::default(),
+            budget: Arc::new(Budget::new(max)),
             stops: Vec::new(),
         })
     }
 
     /// `conn` counts among the server's open connections.
-    fn opened(server: &Server, conn: &Conn) {
+    fn opened(server: &Server, conn: &mut Conn) {
+        conn.opened = Some(Opened::counted(&server.budget));
         let mut conns = server.conns.lock();
         conns
             .as_mut()
@@ -3900,21 +4211,198 @@ mod conns_max_tests {
             assert!(Instant::now() < limit, "the bytes did not come");
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(server.room_for_one_more().is_ok(), "no room was made");
+        let first = place(server.room_for_one_more(Instant::now()));
         assert_eq!(all_of(old_client), "", "the oldest waiting was not closed");
         assert!(!begun.stream.is_closed() && !new.stream.is_closed());
         // The newer one that waits is next.
-        assert!(server.room_for_one_more().is_ok(), "no room was made");
+        let second = place(server.room_for_one_more(Instant::now()));
         assert!(new.stream.is_closed() && !begun.stream.is_closed());
-        // None waits: no room, until a connection ends.
-        let Err(room) = server.room_for_one_more() else {
+        // None waits: no room, until a connection ends. (The two closed
+        // for room have handed their places on: their ends free none.)
+        let Err(room) = server.room_for_one_more(Instant::now()) else {
             panic!("room without a connection that waits");
         };
         assert!(room.get().is_none());
-        drop(old);
+        drop((old, new));
+        assert!(room.get().is_none(), "a place handed on was given back");
+        assert_eq!(server.budget.open.lock().count, 3);
+        drop(first);
         assert!(room.get().is_some(), "the end of a connection was not told");
-        assert!(server.room_for_one_more().is_ok());
-        drop((begun, new));
+        let third = server.room_for_one_more(Instant::now());
+        assert!(third.is_ok());
+        drop((begun, second, third));
+        assert_eq!(server.budget.open.lock().count, 0);
+    }
+
+    /// The place that room was made for.
+    fn place(room: Result<Opened, Arc<Cell<()>>>) -> Opened {
+        match room {
+            Ok(opened) => opened,
+            Err(_) => panic!("no room was made"),
+        }
+    }
+
+    /// Two servers that share the program's budget of connections.
+    fn sharing(vm: &Vm, max: usize) -> (Arc<Server>, Arc<Server>) {
+        let budget = Arc::new(Budget::new(max));
+        let one = |budget: &Arc<Budget>| {
+            let server = keeping(vm, max);
+            let mut server = Arc::into_inner(server).expect("one owner");
+            server.budget = budget.clone();
+            Arc::new(server)
+        };
+        (one(&budget), one(&budget))
+    }
+
+    /// The servers of a program keep their connections within one
+    /// limit together: at it, a new connection of one closes the
+    /// connection of another that has waited longest for a request.
+    #[test]
+    fn the_limit_of_connections_is_one_for_all_servers() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let (a, b) = sharing(&vm, 2);
+        let (mut idle, idle_client) = connection_of(&mut vm, &a);
+        let (mut busy, _busy_client) = connection_of(&mut vm, &b);
+        opened(&a, &mut idle);
+        opened(&b, &mut busy);
+        let step = idle.resume(&mut vm, Value::Unit);
+        assert!(matches!(step, Ok(Step::Park(_))), "it did not wait");
+        // b has one connection, a the other: b has no room of its own.
+        let taken = place(b.room_for_one_more(Instant::now()));
+        assert_eq!(
+            all_of(idle_client),
+            "",
+            "a's waiting connection was not closed"
+        );
+        let Err(room) = a.room_for_one_more(Instant::now()) else {
+            panic!("room beyond the limit");
+        };
+        drop(busy);
+        assert!(
+            room.get().is_some(),
+            "the end of b's connection was not told to a"
+        );
+        drop((idle, taken));
+    }
+
+    /// The limit holds exactly: a place is taken in the same step as
+    /// the room for it is found, so two servers that accept at once do
+    /// not both find the last one.
+    #[test]
+    fn the_last_place_is_taken_once() {
+        let vm = Vm::new(crate::HostIo::process());
+        let (a, b) = sharing(&vm, 1);
+        let place = place(a.room_for_one_more(Instant::now()));
+        assert!(
+            b.room_for_one_more(Instant::now()).is_err(),
+            "the place was taken twice"
+        );
+        assert_eq!(a.budget.open.lock().count, 1);
+        drop(place);
+        assert!(b.room_for_one_more(Instant::now()).is_ok());
+        assert_eq!(a.budget.open.lock().count, 0);
+    }
+
+    /// At the limit, with no connection that waits for a request, the
+    /// one whose head has been coming longest is answered 408 and closed
+    /// to make room, once it has been coming for more than
+    /// `wire::HEAD_SLOW`: a client that trickles its head holds no
+    /// connection for long.
+    #[test]
+    fn at_the_limit_a_head_that_trickles_is_answered_408_and_closed() {
+        use std::io::Write;
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 1);
+        let (mut slow, mut slow_client) = connection_of(&mut vm, &server);
+        opened(&server, &mut slow);
+        let began = Instant::now();
+        let step = slow.resume(&mut vm, Value::Unit);
+        assert!(matches!(step, Ok(Step::Park(_))), "it did not wait");
+        slow_client.write_all(b"GE").expect("a part of a request");
+        let limit = Instant::now() + Duration::from_secs(10);
+        while !slow.heard.load(Ordering::SeqCst) {
+            assert!(Instant::now() < limit, "the bytes did not come");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            server
+                .room_for_one_more(began + Duration::from_secs(1))
+                .is_err(),
+            "a head that has come for a second is closed"
+        );
+        assert!(!slow.stream.is_closed());
+        let late = began + wire::HEAD_SLOW + Duration::from_secs(1);
+        assert!(server.room_for_one_more(late).is_ok(), "no room was made");
+        let answer = all_of(slow_client);
+        assert!(
+            answer.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{answer}"
+        );
+        assert!(answer.contains("Connection: close\r\n"), "{answer}");
+        drop(slow);
+    }
+
+    /// The bytes of responses that wait for their clients are held
+    /// within one room: one that does not fit closes the connections
+    /// whose responses have waited longest, until it does. One larger
+    /// than the room waits alone.
+    #[test]
+    fn responses_that_wait_for_their_clients_are_held_within_a_room() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 8);
+        let budget = &server.budget;
+        let held = || budget.unsent.lock().bytes;
+        let (first, _c1) = connection_of(&mut vm, &server);
+        let (second, _c2) = connection_of(&mut vm, &server);
+        let (third, _c3) = connection_of(&mut vm, &server);
+        let a = Unsent::hold(budget, &first.stream, wire::UNSENT_MAX / 2);
+        let b = Unsent::hold(budget, &second.stream, wire::UNSENT_MAX / 2);
+        assert_eq!(held(), wire::UNSENT_MAX);
+        assert!(!first.stream.is_closed() && !second.stream.is_closed());
+        let c = Unsent::hold(budget, &third.stream, 10);
+        assert!(first.stream.is_closed(), "the oldest was not closed");
+        assert!(!second.stream.is_closed() && !third.stream.is_closed());
+        assert_eq!(held(), wire::UNSENT_MAX / 2 + 10);
+        drop(a);
+        assert_eq!(
+            held(),
+            wire::UNSENT_MAX / 2 + 10,
+            "a closed one counts twice"
+        );
+        let (fourth, _c4) = connection_of(&mut vm, &server);
+        let d = Unsent::hold(budget, &fourth.stream, wire::UNSENT_MAX + 1);
+        assert!(second.stream.is_closed() && third.stream.is_closed());
+        assert!(!fourth.stream.is_closed());
+        assert_eq!(held(), wire::UNSENT_MAX + 1);
+        drop((b, c, d));
+        assert_eq!(held(), 0);
+        drop((first, second, third, fourth));
+    }
+
+    /// Of the responses that wait, the one whose client has taken the
+    /// least is closed to make room, not the oldest: a client that reads
+    /// its answer steadily keeps it while ones that read nothing come.
+    #[test]
+    fn a_client_that_takes_its_response_keeps_it_when_room_is_made() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 8);
+        let budget = &server.budget;
+        let (reading, _c1) = connection_of(&mut vm, &server);
+        let (idle, _c2) = connection_of(&mut vm, &server);
+        let (late, _c3) = connection_of(&mut vm, &server);
+        let a = Unsent::hold(budget, &reading.stream, wire::UNSENT_MAX / 2);
+        let b = Unsent::hold(budget, &idle.stream, wire::UNSENT_MAX / 2);
+        a.taken().fetch_add(SEND_PIECE, Ordering::Relaxed);
+        let c = Unsent::hold(budget, &late.stream, 10);
+        assert!(
+            idle.stream.is_closed(),
+            "the one that took nothing was not closed"
+        );
+        assert!(!reading.stream.is_closed(), "the one that reads was closed");
+        assert!(!late.stream.is_closed());
+        drop((a, b, c));
+        assert_eq!(budget.unsent.lock().bytes, 0);
+        drop((reading, idle, late));
     }
 
     /// A server at its limit of connections, none of which waits for a
@@ -3936,8 +4424,8 @@ mod conns_max_tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         let server = keeping(&vm, 1);
-        let (busy, _busy_client) = connection_of(&mut vm, &server);
-        opened(&server, &busy);
+        let (mut busy, _busy_client) = connection_of(&mut vm, &server);
+        opened(&server, &mut busy);
         let mut serve = Serve {
             server: server.clone(),
             listener: listener.clone(),
@@ -3952,13 +4440,16 @@ mod conns_max_tests {
         assert!(matches!(serve.state, ServeState::Retrying));
         let open = server.conns.lock().as_ref().map(HashMap::len);
         assert_eq!(open, Some(1), "a task was started for the client");
-        assert!(server.room.lock().is_some(), "the server waits for nothing");
+        assert!(
+            !server.budget.open.lock().waiting.is_empty(),
+            "the server waits for nothing"
+        );
         assert!(
             listener.take_kept().is_some(),
             "the client is not the listener's"
         );
         drop(busy);
-        assert!(server.room.lock().is_none());
+        assert!(server.budget.open.lock().waiting.is_empty());
     }
 }
 
@@ -4000,10 +4491,7 @@ mod queue_tests {
             drained: Cell::new(),
             bodies: AtomicUsize::new(0),
             conns: Mutex::new(Some(HashMap::new())),
-            conns_max: wire::CONNS_MAX,
-            idle: Mutex::default(),
-            idle_keys: Default::default(),
-            room: Mutex::default(),
+            budget: Arc::new(Budget::new(wire::CONNS_MAX)),
             stops: Vec::new(),
         })
     }
@@ -4516,6 +5004,25 @@ mod http_body_tests {
         // unpack: nothing went away.
         let got = failure(&do_http_get(&says_packed(half.to_vec())));
         assert!(got.starts_with("InvalidResponse("), "{got}");
+    }
+
+    /// A redirect with two locations is refused, not followed to one
+    /// of them; with one, or two of another status, it is not.
+    #[test]
+    fn a_redirect_with_two_locations_is_an_invalid_response() {
+        let two = b"HTTP/1.1 302 Found\r\nLocation: /first\r\nLocation: /second\r\n\
+                    Content-Length: 0\r\n\r\n";
+        let got = failure(&do_http_request("GET", &says(two.to_vec()), b"", &[]));
+        assert_eq!(got, "InvalidResponse(a redirect with two locations)");
+        let not_a_redirect = b"HTTP/1.1 200 OK\r\nLocation: /first\r\nLocation: /second\r\n\
+                               Content-Length: 2\r\n\r\nok";
+        let (body, _) = response(&do_http_request(
+            "GET",
+            &says(not_a_redirect.to_vec()),
+            b"",
+            &[],
+        ));
+        assert_eq!(body, b"ok".to_vec());
     }
 
     /// A response whose `Content-Length` headers disagree is refused,

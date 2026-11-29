@@ -1,0 +1,48 @@
+-- timeout: 30
+-- requires-feature: http
+-- stderr-contains: http.serve: handler returned malformed Response: Response.headers gives the header x-a twice, as X-A and as x-a
+-- stderr-not-contains: error[runtime]
+-- A header's name is the same in any case: a response whose headers give
+-- one name in two cases is answered 500, as a status that is none, with
+-- one line on stderr. A 205 has no content: its body is not sent.
+import bytes
+import http
+import map
+import task
+import tcp
+import url
+
+fn answer(req: http.Request) -> http.Response {
+  match url.segments(req.url) {
+    ["dup"] -> http.Response { status: 200, body: bytes.from_string("two"), headers: #{"X-A": "1", "x-a": "2"} }
+    ["reset"] -> http.Response { status: 205, body: bytes.from_string("abc"), headers: #{} }
+    _ -> http.Response { status: 200, body: bytes.from_string("ok"), headers: #{"X-A": "1"} }
+  }
+}
+
+fn show(label: String, answered: Result(http.Response, http.HttpError)) {
+  match answered {
+    Ok(response) -> println("{label}: {response.status} {bytes.length(response.body)} {map.get(response.headers, "x-a")}")
+    Err(e) -> println("{label}: {e}")
+  }
+}
+
+fn main() {
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else {
+    panic("cannot listen")
+  }
+  let base = "http://127.0.0.1:{tcp.local_port(listener)}"
+  let server = { -> http.serve(listener, answer) }
+  task.background([server]) { ->
+    show("dup", http.get(url_of("{base}/dup")))
+    show("reset", http.get(url_of("{base}/reset")))
+    show("one", http.get(url_of("{base}/")))
+  }
+}
+
+fn url_of(text: String) -> url.Url {
+  match url.parse(text) {
+    Ok(u) -> u
+    Err(e) -> panic("{e}")
+  }
+}

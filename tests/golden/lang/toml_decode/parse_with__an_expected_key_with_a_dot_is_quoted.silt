@@ -1,0 +1,12 @@
+-- The keys an unknown field's error lists are written as a document
+-- writes them: a key of the map with a dot in it is quoted, as bare it
+-- would be a dotted key.
+import toml
+
+type U { user_id: Int }
+
+fn main() {
+  println(toml.parse_with("user.id = 1", #{"user_id": "user.id"}, U))
+  println(toml.parse_with("\"user.id\" = 1", #{"user_id": "user.id"}, U))
+  println(toml.parse_with("x = 1", #{"user_id": "user id"}, U))
+}

@@ -1,0 +1,15 @@
+-- exit: 1
+-- stderr-contains: error[runtime]
+-- stderr-contains: json.parse_with: the map reads the fields `a` and `b` of U from one key, `k`
+-- kids.val.a holds at kids.more.val (T comes again at kids.more), and so
+-- does more.val.b (T at the top comes again at kids): a and b would be
+-- read from one key there, though no entry names a field at kids.more.
+-- Refused before the document is read.
+import json
+
+type U { a: Int, b: Int }
+type T { val: U, kids: List(T), more: List(T) }
+
+fn main() {
+  println(json.parse_with("\{}", #{"kids.val.a": "k", "more.val.b": "k"}, T))
+}

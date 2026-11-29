@@ -1150,16 +1150,11 @@ fn dynamic(rt: &Runtime, c: &ColumnPlan, col: &Col, raw: &[u8]) -> Result<Value,
             let text = document(col, raw).map_err(|_| malformed())?;
             let none = |_, _: &[FieldType]| None;
             let reader = Reader::with_impls(rt, &none, Holes::Collect(Vec::new()));
-            let finding = decode::seed::Parts::finding();
-            let decoded = decode::seed::json_text(
-                &reader,
-                &FieldType::JsonValue,
-                text,
-                &decode::NO_KEYS,
-                &finding,
-            );
-            // (A document is a json.Value.)
-            decoded.map_err(|_| malformed())?.expect("a json.Value")
+            // A document is a json.Value, save one with a number beyond
+            // `Float`: that is the column's mismatch, as of a plain column.
+            json::decode_field(&reader, text, &FieldType::JsonValue)
+                .map_err(|_| malformed())?
+                .map_err(|why| Mismatch::new(rt, &field, of_a_document(c, why)))?
         }
         Col::Void => Value::variant(bv::JSON_NULL, []),
         Col::Array(element) => {

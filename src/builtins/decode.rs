@@ -448,159 +448,245 @@ impl<'a> FieldPath<'a> {
     pub(crate) fn field(&'a self, name: &'a str, record: Record<'a>) -> FieldPath<'a> {
         FieldPath::Field(self, name, record)
     }
-
-    /// The path as the map writes it (empty for the document).
-    fn text(&self) -> std::string::String {
-        let mut names = Vec::new();
-        let mut here = self;
-        while let FieldPath::Field(up, field, _) = here {
-            names.push(*field);
-            here = up;
-        }
-        names.reverse();
-        names.join(".")
-    }
 }
-
-/// The path of the field `name` of a record at the path `at`.
-fn joined(at: &str, name: &str) -> std::string::String {
-    match at {
-        "" => name.to_string(),
-        at => format!("{at}.{name}"),
-    }
-}
-
-/// A record the map's rules meet: its path, its type and its arguments.
-type Met = (std::string::String, TypeId, Vec<FieldType>);
 
 /// The key of the document each field is read from, by the path of the
 /// field: the map `json.parse_with` and `toml.parse_with` are given. A
 /// field the map does not name is read from the key of its own name.
+/// With the builtin it was given to, which a fault of the map names.
 #[derive(Clone, Default)]
-pub(crate) struct Keys(std::collections::BTreeMap<std::string::String, std::string::String>);
+pub(crate) struct Keys(
+    std::collections::BTreeMap<std::string::String, std::string::String>,
+    std::string::String,
+);
+
+/// How many ways of reading a record type the check of a map looks at
+/// before it leaves the rest to the reading ([`Keys::of`]).
+const MAP_CHECK_PLACES: usize = 2_000;
 
 /// The keys of `json.parse` and `toml.parse`: each field its own name.
-pub(crate) static NO_KEYS: Keys = Keys(std::collections::BTreeMap::new());
+pub(crate) static NO_KEYS: Keys = Keys(
+    std::collections::BTreeMap::new(),
+    std::string::String::new(),
+);
 
 impl Keys {
     /// The key the field `name` of a record of type `here` at `path`
-    /// is read from: the entry of its own path; else, where the type
-    /// comes again inside itself, the entry of the field at the nearest
-    /// record of the same type above it (so `label` holds at every
-    /// depth of `type Node { label: String, kids: List(Node) }`, and
-    /// `kids.label` below the top); else its own name.
+    /// is read from: the entry [`Keys::entry`] finds, else its own name.
     pub(crate) fn key<'k>(&'k self, path: &FieldPath, here: Record, name: &'k str) -> &'k str {
         if self.0.is_empty() {
             return name;
         }
-        if let Some(key) = self.0.get(&joined(&path.text(), name)) {
-            return key;
-        }
+        let mut chain = Vec::new();
         let mut at = path;
-        while let FieldPath::Field(up, _, record) = at {
-            if *record == here
-                && let Some(key) = self.0.get(&joined(&up.text(), name))
-            {
-                return key;
-            }
+        while let FieldPath::Field(up, field, record) = at {
+            chain.push((*field, *record));
             at = up;
         }
-        name
+        chain.reverse();
+        self.entry(&chain, here, name).unwrap_or(name)
     }
 
-    /// As [`Keys::key`], for a record of type `here` at the path `path`
-    /// (`None` where no entry names a field at it), in the records
-    /// `above` (nearest first).
-    fn key_among(
-        &self,
-        path: Option<&str>,
-        here: Record,
-        above: &[Met],
-        name: &str,
-    ) -> std::string::String {
-        let own = path.and_then(|path| self.0.get(&joined(path, name)));
-        let below = || {
-            (above.iter())
-                .filter(|(_, id, args)| (*id, args.as_slice()) == here)
-                .find_map(|(at, _, _)| self.0.get(&joined(at, name)))
-        };
-        own.or_else(below)
-            .cloned()
-            .unwrap_or_else(|| name.to_string())
-    }
-
-    /// Two fields of the record type `info` at its arguments `args` that
-    /// the map reads from one key, there: a runtime error of `caller`.
-    fn read_once(
-        &self,
-        caller: &str,
-        info: &TypeInfo,
-        args: &[FieldType],
-        path: Option<&str>,
-        above: &[Met],
-    ) -> Result<(), VmError> {
-        let here = (info.id, args);
-        let fields = info.fields();
-        let keys: Vec<std::string::String> = (fields.iter())
-            .map(|(field, _)| self.key_among(path, here, above, field))
+    /// The entry for the field `name` of a record of type `here` that
+    /// the fields `chain` lead to from the top (each with the record it
+    /// is a field of): the entry of its own path; else the longest entry
+    /// whose path the field's comes to when the stretches of it that lead
+    /// from a record type back to the same type are left out. So an
+    /// entry holds at every depth below its path where a type comes again
+    /// inside itself: `label` of `type Node { label: String, kids:
+    /// List(Node) }` at `kids.kids.label`, and `val.id` of `type Tree {
+    /// val: User, kids: List(Tree) }` at `kids.val.id`, where the
+    /// record above `val` is the one that comes again.
+    fn entry<'k>(&'k self, chain: &[(&str, Record)], here: Record, name: &str) -> Option<&'k str> {
+        let own: Vec<&str> = chain
+            .iter()
+            .map(|(field, _)| *field)
+            .chain([name])
             .collect();
-        for (k, key) in keys.iter().enumerate() {
-            if let Some(j) = keys[..k].iter().position(|other| other == key) {
-                return Err(VmError::new(format!(
-                    "{caller}: the map reads the fields `{}` and `{}` of {} from one key, `{key}`",
-                    fields[j].0, fields[k].0, info.name
-                )));
+        if let Some(key) = self.0.get(&own.join(".")) {
+            return Some(key);
+        }
+        // Position `p` is the record the first `p` fields lead to.
+        let n = chain.len();
+        let record = |p: usize| chain.get(p).map_or(here, |(_, record)| *record);
+        // From a position, on to every later one of the same type.
+        let close = |reach: &mut [bool]| {
+            for p in 0..=n {
+                if reach[p] {
+                    for (q, at) in reach.iter_mut().enumerate().skip(p + 1) {
+                        if record(q) == record(p) {
+                            *at = true;
+                        }
+                    }
+                }
+            }
+        };
+        let mut best: Option<(usize, &str)> = None;
+        for (path, key) in &self.0 {
+            let mut segments: Vec<&str> = path.split('.').collect();
+            if segments.pop() != Some(name) || best.is_some_and(|(m, _)| m >= segments.len()) {
+                continue;
+            }
+            let mut reach = vec![false; n + 1];
+            reach[0] = true;
+            close(&mut reach);
+            for segment in &segments {
+                let mut next = vec![false; n + 1];
+                for p in 0..n {
+                    if reach[p] && chain[p].0 == *segment {
+                        next[p + 1] = true;
+                    }
+                }
+                close(&mut next);
+                reach = next;
+            }
+            if reach[n] {
+                best = Some((segments.len(), key));
             }
         }
-        Ok(())
+        best.map(|(_, key)| key)
     }
 
-    /// Every record a document of the type can hold, as the map reads
-    /// it: each one at a path the map names a field below, at its path;
-    /// below those, every record type a field reaches once (no entry
-    /// names a field at its path, so what it is read with is fixed by
-    /// the records above).
+    /// Two fields of one record that the map reads from one key, at any
+    /// place a document of the type can hold the record: a runtime
+    /// error of `caller` (up to [`MAP_CHECK_PLACES`] of them). The records are walked from `tops`, the ones
+    /// of the document itself, as [`Keys::entry`] reads them: a record is
+    /// looked at once for each way the entries' paths can have been
+    /// matched on the way to it, so every place that is read alike is
+    /// one, and the walk ends however the types nest.
     fn read_once_everywhere(
         &self,
         walk: &mut Walk,
         caller: &str,
-        path: &str,
-        info: &TypeInfo,
-        args: &[FieldType],
-        above: &[Met],
+        tops: Vec<(Arc<TypeInfo>, Vec<FieldType>)>,
     ) -> Result<(), VmError> {
-        self.read_once(caller, info, args, Some(path), above)?;
-        let named_below = |at: &str| {
-            (self.0.keys()).any(|entry| {
-                let up = entry.rsplit_once('.').map_or("", |(up, _)| up);
-                up == at || up.starts_with(&format!("{at}."))
+        // Each entry: the fields of its path above the field, the field,
+        // and the key.
+        let entries: Vec<(Vec<&str>, &str, &str)> = (self.0.iter())
+            .map(|(path, key)| {
+                let mut up: Vec<&str> = path.split('.').collect();
+                let name = up.pop().unwrap_or_default();
+                (up, name, key.as_str())
             })
+            .collect();
+        // Only the entries of fields that can share a key with another
+        // field of their record are followed: each field is read from its
+        // own name or the key of an entry of it, so two fields whose keys
+        // could never meet are read apart wherever they are, and the
+        // other fields, taken by their own names here, meet no key of
+        // theirs. (So the walk is one look at each record type for a map
+        // whose keys meet nothing, however many entries it has.)
+        let candidates = |name: &str| -> Vec<std::string::String> {
+            let mut keys: Vec<std::string::String> = (entries.iter())
+                .filter(|(_, field, _)| *field == name)
+                .map(|(_, _, key)| key.to_string())
+                .collect();
+            keys.push(name.to_string());
+            keys
         };
-        let mut inside = vec![(path.to_string(), info.id, args.to_vec())];
-        inside.extend(above.iter().cloned());
-        for (field, ty) in info.fields() {
-            let at = joined(path, field);
-            let mut records = Vec::new();
-            walk.records(&ty.instantiated(args), &mut records, &mut Vec::new());
-            if named_below(&at) {
-                for (record, record_args) in records {
-                    self.read_once_everywhere(walk, caller, &at, &record, &record_args, &inside)?;
-                }
+        let mut relevant: std::collections::HashSet<std::string::String> = Default::default();
+        let mut records = tops.clone();
+        let mut met: Vec<(TypeId, Vec<FieldType>)> = Vec::new();
+        while let Some((info, args)) = records.pop() {
+            if met
+                .iter()
+                .any(|(id, known)| *id == info.id && *known == args)
+            {
                 continue;
             }
-            let mut seen: Vec<(TypeId, Vec<FieldType>)> = Vec::new();
-            while let Some((record, record_args)) = records.pop() {
-                if seen.contains(&(record.id, record_args.clone())) {
-                    continue;
+            met.push((info.id, args.clone()));
+            let fields = info.fields();
+            for (j, (one, _)) in fields.iter().enumerate() {
+                let ones = candidates(one);
+                for (other, _) in &fields[j + 1..] {
+                    if candidates(other).iter().any(|key| ones.contains(key)) {
+                        relevant.insert(one.clone());
+                        relevant.insert(other.clone());
+                    }
                 }
-                seen.push((record.id, record_args.clone()));
-                self.read_once(caller, &record, &record_args, None, &inside)?;
-                for (_, ty) in record.fields() {
-                    walk.records(
-                        &ty.instantiated(&record_args),
-                        &mut records,
-                        &mut Vec::new(),
-                    );
+            }
+            for (_, ty) in fields {
+                walk.records(&ty.instantiated(&args), &mut records, &mut Vec::new());
+            }
+        }
+        let entries: Vec<(Vec<&str>, &str, &str)> = (entries.into_iter())
+            .filter(|(_, name, _)| relevant.contains(*name))
+            .collect();
+        // The record types met, each by its place here.
+        let mut types: Vec<(TypeId, Vec<FieldType>)> = Vec::new();
+        let mut type_of = |id: TypeId, args: &[FieldType]| match (types.iter())
+            .position(|(known, known_args)| *known == id && known_args.as_slice() == args)
+        {
+            Some(at) => at,
+            None => {
+                types.push((id, args.to_vec()));
+                types.len() - 1
+            }
+        };
+        // For each entry, the pairs `(t, r)`: its first `t` fields were
+        // matched at a record of type `r` on the way. (An entry holds at
+        // a record of type `r` where `(its length, r)` is among them:
+        // a stretch from a type back to the same type is left out.)
+        type Matched = Vec<Vec<(usize, usize)>>;
+        let mut todo: Vec<(Arc<TypeInfo>, Vec<FieldType>, Matched)> = Vec::new();
+        for (info, args) in tops {
+            let top = type_of(info.id, &args);
+            todo.push((info, args, vec![vec![(0, top)]; entries.len()]));
+        }
+        let mut seen: std::collections::HashSet<(usize, Matched)> = Default::default();
+        while let Some((info, args, matched)) = todo.pop() {
+            let here = type_of(info.id, &args);
+            if !seen.insert((here, matched.clone())) {
+                continue;
+            }
+            // A map whose entries meet the keys of other fields in more
+            // ways than the walk looks at is checked no further here:
+            // each record is checked as it is read (`seed`'s `record`).
+            if seen.len() > MAP_CHECK_PLACES {
+                return Ok(());
+            }
+            let fields = info.fields();
+            let keys: Vec<&str> = (fields.iter())
+                .map(|(field, _)| {
+                    let mut best: Option<(usize, &str)> = None;
+                    for ((up, name, key), pairs) in entries.iter().zip(&matched) {
+                        if name != field || best.is_some_and(|(m, _)| m >= up.len()) {
+                            continue;
+                        }
+                        if pairs.contains(&(up.len(), here)) {
+                            best = Some((up.len(), key));
+                        }
+                    }
+                    best.map_or(field.as_str(), |(_, key)| key)
+                })
+                .collect();
+            for (k, key) in keys.iter().enumerate() {
+                if let Some(j) = keys[..k].iter().position(|other| other == key) {
+                    return Err(VmError::new(format!(
+                        "{caller}: the map reads the fields `{}` and `{}` of {} from one key, `{key}`",
+                        fields[j].0, fields[k].0, info.name
+                    )));
+                }
+            }
+            for (field, ty) in fields {
+                let mut records = Vec::new();
+                walk.records(&ty.instantiated(&args), &mut records, &mut Vec::new());
+                for (record, record_args) in records {
+                    let below = type_of(record.id, &record_args);
+                    let next: Matched = (entries.iter().zip(&matched))
+                        .map(|((up, _, _), pairs)| {
+                            let mut next = pairs.clone();
+                            for &(t, at) in pairs {
+                                if at == here && up.get(t) == Some(&field.as_str()) {
+                                    next.push((t + 1, below));
+                                }
+                            }
+                            next.sort_unstable();
+                            next.dedup();
+                            next
+                        })
+                        .collect();
+                    todo.push((record, record_args, next));
                 }
             }
         }
@@ -655,7 +741,7 @@ impl Keys {
             }
             keys.insert(path.to_string(), key.to_string());
         }
-        let keys = Keys(keys);
+        let keys = Keys(keys, caller.to_string());
         // (Every record of the document, its fields' keys.)
         let mut own = Vec::new();
         let mut walk = Walk {
@@ -665,9 +751,7 @@ impl Keys {
         };
         let mut tops = Vec::new();
         walk.records(expected, &mut tops, &mut Vec::new());
-        for (info, args) in tops {
-            keys.read_once_everywhere(&mut walk, caller, "", &info, &args, &[])?;
-        }
+        keys.read_once_everywhere(&mut walk, caller, tops)?;
         Ok(keys)
     }
 }
