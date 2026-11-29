@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 1
+-- `True`, `False` and `Match` in lower case are a value and a keyword,
+-- not names a field can have: their help writes the name with a `_`
+-- behind it. `Ok` still gets `ok`.
+-- stderr-contains: so 'True' reads as a variant
+-- stderr-contains: help: write `true_: Int`
+-- stderr-contains: record field 'False' starts with a capital
+-- stderr-contains: help: write `false_: Int`
+-- stderr-contains: help: write `match_: Int`
+-- stderr-contains: help: write `ok: Int`
+-- stderr-not-contains: write `true:
+-- stderr-not-contains: write `false:
+-- stderr-not-contains: write `match:
+type A {
+  True: Int,
+}
+
+type B {
+  x: Int,
+  False: Int,
+  Match: Int,
+  Ok: Int,
+}
+
+fn main() {
+  println(1)
+}

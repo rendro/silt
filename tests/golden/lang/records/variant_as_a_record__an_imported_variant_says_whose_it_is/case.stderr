@@ -10,7 +10,7 @@ error[type]: 'Full' is a variant of 'Slot', not a record type
    |
  9 |   let slot = Full { x: 1 }
    |              ^^^^ 'Full' is a variant of 'Slot', not a record type
-  = help: `Full` takes 1 field: write `Full(a)`
+  = help: `Full` takes 1 field: write `Full(1)`
 
 error[type]: 'lights.Stop' is a variant of 'Light', not a record type
  --> main.silt:10:15

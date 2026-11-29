@@ -122,12 +122,18 @@ codes! {
     DuplicateTopLevel = "E0110", Parse;
     NestingTooDeep = "E0112", Parse;
     /// A declaration whose parts are not allowed together (a supertrait
-    /// on an impl, an annotated `type` parameter, a lowercase type
-    /// name, ...).
+    /// on an impl, an annotated `type` parameter, ...).
     InvalidDeclaration = "E0113", Parse;
     /// The count of the lex and parse errors of a file that are not
     /// shown (see `parser::MAX_SYNTAX_ERRORS`), at the first of them.
     TooManyErrors = "E0114", Parse;
+    /// A name whose first letter breaks the naming rule: a function, a
+    /// record field or a type parameter that starts with a capital, a
+    /// type or a variant that starts with a lower-case letter.
+    NameCase = "E0115", Parse;
+    /// `as` behind a name, `_` or another `as`: a name already binds
+    /// the whole value.
+    AsBehindName = "E0116", Parse;
     // ── resolve ──
     /// A name that resolves to nothing where it is used.
     UnresolvedName = "E0201", Resolve;
