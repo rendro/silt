@@ -357,6 +357,36 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_name_or_pattern_is_not_formatted_and_is_shown_at_its_place() {
+        for (source, at, code) in [
+            ("import list as L\n", "L", Code::NameCase),
+            (
+                "trait shape {\n  fn area(self) -> Int\n}\n",
+                "shape",
+                Code::NameCase,
+            ),
+            (
+                "fn f(m) {\n  match m {\n    #{} -> 0\n  }\n}\n",
+                "#{}",
+                Code::EmptyMapPattern,
+            ),
+            (
+                "fn main() {\n  let (_, _) as t = (1, 2)\n}\n",
+                "(_, _)",
+                Code::AsBehindName,
+            ),
+        ] {
+            let error = format(FileId::default(), source).expect_err(source);
+            assert_eq!(error.code, code, "{source:?}");
+            assert_eq!(
+                error.span.start as usize,
+                source.find(at).unwrap(),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_result_is_a_fixed_point() {
         let source = "import b\nimport a\nfn main(){let x=[1,2,]\nprintln(x)}";
         let once = fmt(source);

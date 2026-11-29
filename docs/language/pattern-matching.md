@@ -171,6 +171,12 @@ match config {
 }
 ```
 
+A map pattern is open: `#{ "name": name }` matches a map with more keys
+too. So a map pattern names at least one key: `#{}` would test nothing
+and match every map, not only the empty one, and it is an error ("a map
+pattern without keys tests nothing"). `_` takes every map, and a guard
+tests for the empty one: `m when map.is_empty(m) -> ...`.
+
 A key written twice in one map pattern is an error (`duplicate key "a"
 in map pattern`): the pattern could never match, or would give one value
 two names.
@@ -263,9 +269,12 @@ fn main() {
 }
 ```
 
-`as` stands behind a pattern that tests something. Behind a bare name or
-`_` (`x as y`, `_ as z`), or behind another `as`, a name already binds
-the whole value, and it is an error: write `z`.
+`as` stands behind a pattern that tests or binds something. Behind a bare
+name or `_` (`x as y`, `_ as z`), or behind another `as`, a name already
+binds the whole value, and it is an error: write `z`. So is `as` behind
+a pattern made only of `_` and `..`, which matches every value of its
+type and binds no name: `(_, _) as t`, `[..] as l` and `P { .. } as p`
+are `t`, `l` and `p`. `[_, _] as l` tests the length and stays.
 
 An or-pattern stands in parentheses in front of the `as`, which then
 names the value whichever alternative matched: `(0 | 1) as bit`. Written

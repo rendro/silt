@@ -1,0 +1,73 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: `(_, _)` tests nothing and binds nothing: the name alone binds the whole value
+-- stderr-contains: .silt:35:7
+-- stderr-contains: write `t`
+-- stderr-contains: `[..]` tests nothing and binds nothing
+-- stderr-contains: write `l`
+-- stderr-contains: `P { .. }` tests nothing and binds nothing
+-- stderr-contains: `P { x: _ }` tests nothing and binds nothing
+-- stderr-contains: `(_, (_, _))` tests nothing and binds nothing
+-- stderr-contains: .silt:40:16
+-- stderr-contains: write `pair`
+-- stderr-contains: .silt:43:6
+-- stderr-contains: write `whole`
+-- stderr-contains: write `r: P`
+-- stderr-contains: write `s: P`
+-- stderr-contains: write `u`
+-- stderr-not-contains: write `u: P`
+-- stderr-contains: write `bb: Box(a)`
+-- stderr-contains: write `bx: Box(b)`
+-- stderr-contains: write `b4: Box(b)`
+-- stderr-contains: write `o: Box(b)`
+-- stderr-not-contains: write `b4: Box(a)`
+-- stderr-not-contains: write `o: Box(a)`
+-- `as` stands behind a pattern that tests or binds something. Behind a
+-- pattern made only of `_` and `..` (a tuple, a record, `[..]`), which
+-- matches every value of its type and binds no name, the name alone binds
+-- the same value: (_, _) as t is a second spelling of t. In a parameter
+-- without a type the record pattern gave the type: its help writes it,
+-- with the type's parameters, renamed where a name of the declaration
+-- before it (its header, an impl's `for Box(a)`) has them.
+type P { x: Int }
+
+fn main() {
+  let (_, _) as t = (1, 2)
+  let [..] as l = [1, 2]
+  let P { .. } as p = P { x: 1 }
+  let P { x: _ } as q = P { x: 1 }
+  let (_, (_, _)) as n = (1, (2, 3))
+  let swap = { (_, _) as pair -> pair }
+  println("{t} {l} {p} {q} {n} {swap((3, 4))} {f((5, 6))}")
+}
+fn f((_, _) as whole: (Int, Int)) -> (Int, Int) {
+  whole
+}
+fn e(P { .. } as r) -> Int {
+  r.x
+}
+fn d(P { x: _ } as u: P) -> Int {
+  let k = { P { .. } as s -> s.x }
+  k(u)
+}
+type Box(a) { v: a }
+fn w(Box { .. } as bb) -> Int {
+  0
+}
+fn w2(y: a, Box { .. } as bx) -> a {
+  y
+}
+fn f4(y: a) -> a {
+  let k = { Box { .. } as b4 -> b4.v }
+  let _ = k(Box { v: "s" })
+  y
+}
+trait Show2 {
+  fn show2(self) -> String
+}
+trait Show2 for Box(a) {
+  fn show2(self) -> String {
+    let k = { Box { .. } as o -> "x" }
+    k(Box { v: "other" })
+  }
+}

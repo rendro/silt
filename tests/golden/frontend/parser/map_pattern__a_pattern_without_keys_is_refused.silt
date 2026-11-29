@@ -1,0 +1,32 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: a map pattern without keys tests nothing: it matches every map
+-- stderr-contains: .silt:17:5
+-- stderr-contains: help: write `_`; an empty map is matched with a guard: `m when map.is_empty(m) ->`
+-- stderr-contains: .silt:25:6
+-- stderr-not-contains: non-exhaustive
+-- Map patterns are open: #{ "a": 1 } matches a map with more keys. So
+-- #{}, which reads as "the empty map", tests nothing and matched every
+-- map: the arms after it never ran, and a match without _ was refused as
+-- not exhaustive although #{} took every map. It is refused, nested too;
+-- _ is the one spelling of the arm that takes every map, and a guard
+-- tests for the empty map.
+fn f(m: Map(String, Int)) -> String {
+  match m {
+    #{ "a": 1 } -> "a is 1"
+    #{} -> "empty pattern"
+    #{ "c": 3 } -> "c is 3"
+    _ -> "other"
+  }
+}
+
+fn g(p: (Map(String, Int), Int)) -> Int {
+  match p {
+    (#{}, n) -> n
+  }
+}
+
+fn main() {
+  println(f(#{ "z": 3 }))
+  println(g((#{}, 1)))
+}

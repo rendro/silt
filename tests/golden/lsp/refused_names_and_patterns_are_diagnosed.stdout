@@ -1,0 +1,10 @@
+8:16 error module alias 'L' starts with a capital: a module's name starts with a lower-case letter\nhelp: write `import list as l`
+10:7 error trait name 'shape' must start with an uppercase letter, e.g. `trait Shape`
+16:5 error a map pattern without keys tests nothing: it matches every map\nhelp: write `_`; an empty map is matched with a guard: `m when map.is_empty(m) ->`
+21:7 error `(_, _)` tests nothing and binds nothing: the name alone binds the whole value\nhelp: write `t`
+> format
+(nothing)
+> hover 22:17
+```silt
+Fn(Map(String, Int)) -> Int
+```

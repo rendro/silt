@@ -1,0 +1,23 @@
+-- cmd: lsp
+-- The editor shows a module alias that starts with a capital, a trait
+-- named in lower case, a map pattern without keys and `as` behind a
+-- pattern that tests and binds nothing at their places, and the server
+-- formats nothing and keeps answering.
+-- lsp: format
+-- lsp: hover 22:17
+import list as L
+
+trait shape {
+  fn area(self) -> Int
+}
+
+fn f(m: Map(String, Int)) -> Int {
+  match m {
+    #{} -> 0
+  }
+}
+
+fn main() {
+  let (_, _) as t = (1, 2)
+  println("{t} {f(#{})}")
+}

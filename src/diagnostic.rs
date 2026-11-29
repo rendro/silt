@@ -128,12 +128,17 @@ codes! {
     /// shown (see `parser::MAX_SYNTAX_ERRORS`), at the first of them.
     TooManyErrors = "E0114", Parse;
     /// A name whose first letter breaks the naming rule: a function, a
-    /// record field or a type parameter that starts with a capital, a
-    /// type or a variant that starts with a lower-case letter.
+    /// record field, a type parameter or a module alias that starts with
+    /// a capital, a type, a variant or a trait that starts with a
+    /// lower-case letter.
     NameCase = "E0115", Parse;
-    /// `as` behind a name, `_` or another `as`: a name already binds
-    /// the whole value.
+    /// `as` behind a name, `_`, another `as` or a pattern that tests
+    /// and binds nothing (`(_, _)`, `[..]`): a name already binds the
+    /// whole value.
     AsBehindName = "E0116", Parse;
+    /// A map pattern without keys, `#{}`: it tests nothing and matches
+    /// every map.
+    EmptyMapPattern = "E0117", Parse;
     // ── resolve ──
     /// A name that resolves to nothing where it is used.
     UnresolvedName = "E0201", Resolve;

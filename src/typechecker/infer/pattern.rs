@@ -896,7 +896,13 @@ impl TypeChecker {
                     self.type_pattern(pat, &val_ty, env, cx);
                 }
                 // A key may be missing whatever the value patterns are.
-                Pat::Lit
+                // Without keys (`#{}`, which the parser refuses) the
+                // pattern takes every map: the match is not also called
+                // non-exhaustive.
+                match entries.is_empty() {
+                    true => Pat::Wild,
+                    false => Pat::Lit,
+                }
             }
             PatternKind::Pin(name) => {
                 // A pin binds nothing: it compares with the value a name
