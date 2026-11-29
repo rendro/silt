@@ -1,6 +1,7 @@
 //! `silt test` stopped by a signal (Ctrl-C, SIGTERM): it names the test
 //! it was in, with how long it had run, and the summary so far, and
-//! exits with 1. A test's program that asks for the stop signals
+//! ends by the signal, so that a shell's loop or script that runs it
+//! stops too. A test's program that asks for the stop signals
 //! (`process.stop_signals`) still gets them; the next test is listened
 //! for again.
 //!
@@ -10,8 +11,9 @@
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -105,8 +107,8 @@ impl Run {
         assert_eq!(unsafe { libc::kill(-pid, signal) }, 0, "kill");
     }
 
-    /// The exit code of the run, and every line of its stderr.
-    fn finish(&mut self) -> (Option<i32>, Vec<String>) {
+    /// How the run ended, and every line of its stderr.
+    fn finish(&mut self) -> (ExitStatus, Vec<String>) {
         let end = Instant::now() + LIMIT;
         let status = loop {
             if let Some(status) = self.child.try_wait().unwrap() {
@@ -122,7 +124,7 @@ impl Run {
         while let Ok(line) = self.stderr.recv_timeout(LIMIT) {
             lines.push(line);
         }
-        (status.code(), lines)
+        (status, lines)
     }
 }
 
@@ -163,14 +165,21 @@ fn test_b() {
 }
 ";
 
+/// The run ends by the signal that stopped it. FAILS on the base: it
+/// exited with 1, which a shell takes for a command that handled the
+/// Ctrl-C (a loop over `silt test` went on with the next run).
 #[test]
 fn a_stopped_run_names_the_test_it_was_in_and_fails() {
     for (signal, name) in [(libc::SIGTERM, "term"), (libc::SIGINT, "int")] {
         let mut run = start(name, SPINS);
         run.wait_for("spinning");
         run.signal(signal);
-        let (code, lines) = run.finish();
-        assert_eq!(code, Some(1), "{name}: {lines:?}");
+        let (status, lines) = run.finish();
+        assert_eq!(
+            status.signal(),
+            Some(signal),
+            "{name}: {status:?} {lines:?}"
+        );
         assert!(
             stopped_line(&lines, "test_b").is_some(),
             "{name}: {lines:?}"
@@ -202,8 +211,8 @@ fn test_after() {
     let mut run = start("top", source);
     run.wait_for("spinning");
     run.signal(libc::SIGTERM);
-    let (code, lines) = run.finish();
-    assert_eq!(code, Some(1), "{lines:?}");
+    let (status, lines) = run.finish();
+    assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?} {lines:?}");
     assert!(
         lines.iter().any(|line| line
             .starts_with("  STOPPED h_test.silt (in its top-level code, after ")
@@ -242,8 +251,8 @@ fn test_spins() {
     run.signal(libc::SIGINT);
     run.wait_for("spinning");
     run.signal(libc::SIGINT);
-    let (code, lines) = run.finish();
-    assert_eq!(code, Some(1), "{lines:?}");
+    let (status, lines) = run.finish();
+    assert_eq!(status.signal(), Some(libc::SIGINT), "{status:?} {lines:?}");
     assert_eq!(
         lines[0], "  PASS h_test.silt::test_waits_for_a_stop",
         "{lines:?}"

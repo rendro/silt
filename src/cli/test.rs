@@ -185,7 +185,18 @@ fn check_package_first(dir: &Path) {
     }
     let files = ProgramFiles::new(&files.entry, checked.session.sources());
     crate::diagnostic::eprint_all(&files, &errors);
-    eprintln!("error: silt test: the package has errors (see above), so no test was run");
+    // By its name, where its silt.toml gives one: the paths given can be
+    // in several packages.
+    let name = crate::manifest::Manifest::find(dir)
+        .and_then(|root| {
+            crate::manifest::Manifest::load(&root.join("silt.toml"), &mut SourceMap::new()).ok()
+        })
+        .map(|manifest| {
+            let name = crate::intern::resolve(manifest.package.name);
+            format!(" `{}`", crate::git::escape_for_display(&name))
+        })
+        .unwrap_or_default();
+    eprintln!("error: silt test: the package{name} has errors (see above), so no test was run");
     process::exit(1);
 }
 
@@ -654,9 +665,11 @@ impl Progress {
 
 /// A stop signal (Ctrl-C, SIGTERM) came that no test's program waits
 /// for: say what it stopped (the test, or a file's top-level code, with
-/// how long it had run) and the summary so far, and end the run with 1.
-/// Called on the thread that reads the signals.
-fn stopped(_interrupt: bool) {
+/// how long it had run) and the summary so far, and end the run by the
+/// same signal (`interrupt`: SIGINT), so that a loop or script that
+/// runs `silt test` stops too. Called on the thread that reads the
+/// signals.
+fn stopped(interrupt: bool) {
     let progress = PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).take();
     // What the tests printed and the writers still hold goes first, as
     // long as their readers take it.
@@ -681,7 +694,7 @@ fn stopped(_interrupt: bool) {
         said += &summary(progress.total, tallies, &progress.file_errors);
     }
     say(&said);
-    crate::scheduler::exit_with_status(1);
+    crate::scheduler::exit_by_signal(interrupt);
 }
 
 /// The tallies of a `silt test` run.
