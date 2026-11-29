@@ -892,3 +892,57 @@ fn one_ring_of_four_times_the_lets_takes_at_most_six_times_as_long() {
         );
     }
 }
+
+/// A module whose `match` has `n` Int range arms that overlap (`2i..2i +
+/// 1000000`), then an arm the first one covers and a `_`: every arm is
+/// asked whether those before it leave it a value.
+fn overlapping_ranges_of(n: usize) -> String {
+    let mut source = String::from("fn f(x: Int) -> Int {\n  match x {\n");
+    for i in 0..n {
+        source.push_str(&format!("    {}..{} -> {i}\n", 2 * i, 2 * i + 1_000_000));
+    }
+    source.push_str("    _ -> -1\n  }\n}\n\nfn main() { println(f(3)) }\n");
+    source
+}
+
+/// Twice the overlapping range arms take about twice as long, at most
+/// five times. (Each arm cut its range at the ends of every range before
+/// it and looked at every such range for each piece: cubic in the arms,
+/// 2,000 of them took 17 s in a release build where 1,000 took 2.1 s.)
+#[test]
+fn twice_the_overlapping_range_arms_take_at_most_five_times_as_long() {
+    let (small, large) = (overlapping_ranges_of(1_000), overlapping_ranges_of(2_000));
+    if let Err(over) = grows_within("ranges", small, large, 5.0) {
+        panic!(
+            "`silt check` of a match of 2,000 overlapping range arms took more than five \
+             times as long as that of 1,000 in each of three measurements ({}): the search \
+             for arms that never match is no longer quadratic in them",
+            shown(&over)
+        );
+    }
+}
+
+/// A module with a map literal of `n` string keys.
+fn map_of_keys(n: usize) -> String {
+    let keys: Vec<String> = (0..n).map(|i| format!("\"k{i}\": 0")).collect();
+    format!(
+        "fn main() {{\n  let m = #{{ {} }}\n  println(m)\n}}\n",
+        keys.join(", ")
+    )
+}
+
+/// Four times the keys of a map literal take about four times as long
+/// to check, at most six times. (Each key was looked for in a list of
+/// the keys before it, for the duplicate-key error: 60,000 keys took
+/// 4.9 s in a release build where 20,000 took 0.5 s.)
+#[test]
+fn four_times_the_keys_of_a_map_literal_take_at_most_six_times_as_long() {
+    if let Err(over) = grows_within("map_keys", map_of_keys(15_000), map_of_keys(60_000), 6.0) {
+        panic!(
+            "`silt check` of a map literal of 60,000 keys took more than six times as long \
+             as that of 15,000 in each of three measurements ({}): the duplicate-key check \
+             is no longer linear in the keys",
+            shown(&over)
+        );
+    }
+}
