@@ -1252,6 +1252,150 @@ fn one_repository_at_two_commits_is_said_so() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// A local repository by a `file://` URL with a host (`localhost`, and a
+/// user in front of it), which git does not read, is the repository of
+/// its path: two commits of it are refused, and one commit by the two
+/// URLs is one URL written two ways. FAILS on the base: the program held
+/// two copies of the repository, and the lock pinned both.
+#[test]
+fn a_file_url_with_a_host_names_the_repository_of_its_path() {
+    let ws = fresh_workspace("file_url_host");
+    if !git_installed() || !cfg!(unix) {
+        return;
+    }
+    let first = sibling_repository(&ws, "pub fn v() { 1 }\n");
+    let repo = ws.join("lib");
+    git(&ws, &repo, &["tag", "v0.1.0"]);
+    fs::write(repo.join("src").join("lib.silt"), "pub fn v() { 2 }\n").unwrap();
+    let second = commit_all(&ws, &repo, "two");
+    git(&ws, &repo, &["tag", "v0.2.0"]);
+    let absolute = fs::canonicalize(&repo).unwrap().display().to_string();
+    let app = ws.join("app");
+    for host in ["localhost", "ann@localhost"] {
+        let b = format!("b = {{ git = \"file://{host}{absolute}\", tag = \"v0.1.0\" }}");
+        write_package(
+            &app,
+            "app",
+            &["a = { git = \"../lib\", tag = \"v0.2.0\" }", &b],
+            "main.silt",
+            "fn main() {}\n",
+        );
+        let out = silt(&ws, &app, &["check"]);
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(1), "{host}: {err}");
+        assert!(
+            err.starts_with(&format!(
+                "error[package]: `remote` is required at two commits: {} (dependency `a` of \
+                 `app`, tag `v0.2.0`) and {} (dependency `b` of `app`, tag `v0.1.0`)\n",
+                &second[..7],
+                &first[..7]
+            )),
+            "{host}: {err}"
+        );
+        assert!(!app.join("silt.lock").exists(), "{host}");
+
+        let b = format!("b = {{ git = \"file://{host}{absolute}\", tag = \"v0.2.0\" }}");
+        write_package(
+            &app,
+            "app",
+            &["a = { git = \"../lib\", tag = \"v0.2.0\" }", &b],
+            "main.silt",
+            "fn main() {}\n",
+        );
+        let err = stderr(&silt(&ws, &app, &["check"]));
+        assert!(
+            err.starts_with(
+                "error[package]: `remote` is required from one repository, its URL written in \
+                 different ways\n"
+            ),
+            "{host}: {err}"
+        );
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// One repository at two commits, one of them by two spellings of its
+/// URL: it is required at two commits, and the help asks for one ref.
+/// FAILS on the base: "its URL written in different ways", help "write
+/// its URL one way", which then gave the error of the two commits.
+#[test]
+fn two_commits_with_one_by_two_spellings_are_two_commits() {
+    let ws = fresh_workspace("two_commits_two_spellings");
+    if !git_installed() || !cfg!(unix) {
+        return;
+    }
+    let first = sibling_repository(&ws, "pub fn v() { 1 }\n");
+    let repo = ws.join("lib");
+    git(&ws, &repo, &["tag", "v0.1.0"]);
+    fs::write(repo.join("src").join("lib.silt"), "pub fn v() { 2 }\n").unwrap();
+    let second = commit_all(&ws, &repo, "two");
+    git(&ws, &repo, &["tag", "v0.2.0"]);
+    let url = format!("file://{}", fs::canonicalize(&repo).unwrap().display());
+    let b = format!("b = {{ git = \"{url}\", tag = \"v0.1.0\" }}");
+    let app = ws.join("app");
+    write_package(
+        &app,
+        "app",
+        &[
+            "a = { git = \"../lib\", tag = \"v0.1.0\" }",
+            &b,
+            "c = { git = \"../lib\", tag = \"v0.2.0\" }",
+        ],
+        "main.silt",
+        "fn main() {}\n",
+    );
+    let out = silt(&ws, &app, &["check"]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.starts_with(&format!(
+            "error[package]: `remote` is required at two commits: {} (dependency `a` of `app`, \
+             tag `v0.1.0`), {} (dependency `b` of `app`, tag `v0.1.0`) and {} (dependency \
+             `c` of `app`, tag `v0.2.0`)\n",
+            &first[..7],
+            &first[..7],
+            &second[..7]
+        )) && err.contains(" at the same branch, tag or rev in every dependency on it")
+            && !err.contains("write its URL one way"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// `silt update` over a silt.lock it cannot read says so once, before
+/// the dependencies it writes again. FAILS on the base: each line said
+/// "added", as if there had been no lock.
+#[test]
+fn silt_update_over_a_lock_it_cannot_read_says_so() {
+    let ws = fresh_workspace("update_unreadable_lock");
+    write_package(
+        &ws.join("calc"),
+        "calc",
+        &[],
+        "lib.silt",
+        "pub fn c() { 1 }\n",
+    );
+    let app = ws.join("app");
+    write_package(
+        &app,
+        "app",
+        &["calc = { path = \"../calc\" }"],
+        "main.silt",
+        "fn main() {}\n",
+    );
+    fs::write(app.join("silt.lock"), "<<<<<<< HEAD\nversion = 1\n").unwrap();
+    let out = silt(&ws, &app, &["update"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "silt.lock could not be read (E0607): written again from silt.toml\n\
+         calc: added, path ../calc\n"
+    );
+    let out = silt(&ws, &app, &["update"]);
+    assert_eq!(stderr(&out), "silt.lock is up to date.\n");
+    let _ = fs::remove_dir_all(&ws);
+}
+
 /// One key at two commits, required by two packages: each commit is
 /// named with the package that requires it and the ref it gives. FAILS
 /// on the base: "(via `remote`) and (via `remote`)", the same words twice.

@@ -804,14 +804,14 @@ impl Resolver<'_> {
     /// that it is required at several commits, or at one by URLs written
     /// in different ways.
     fn duplicate_message(&self, name: &str, ids: &[PackageId]) -> String {
-        let count = count_word(ids.len());
         let found: Vec<(String, String)> =
             (ids.iter()).filter_map(|id| self.repository(*id)).collect();
         let mut commits: Vec<&String> = found.iter().map(|(_, commit)| commit).collect();
         commits.sort();
         commits.dedup();
-        if commits.len() < ids.len() {
-            // (The same commit by two URLs that name one repository.)
+        let count = count_word(commits.len());
+        if commits.len() == 1 {
+            // (One commit by two URLs that name one repository.)
             return format!(
                 "`{name}` is required from one repository, its URL written in different ways"
             );
@@ -861,7 +861,7 @@ impl Resolver<'_> {
             .collect();
         commits.sort();
         commits.dedup();
-        if commits.len() < ids.len() {
+        if commits.len() == 1 {
             return "a graph holds one copy of a repository: write its URL one way in every \
                     dependency on it"
                 .to_string();
@@ -1151,23 +1151,48 @@ fn and_list(items: &[String]) -> String {
 
 /// The git URL `url` (a local one made absolute) in one form for each
 /// repository: a local one by its canonical path, whether written as a
-/// path or a `file://` URL, with or without a `/` at its end; any other
-/// without a `/` at its end.
+/// path or a `file://` URL (with a host and a user or not, which git
+/// does not read: [`file_url_path`]), with or without a `/` at its end;
+/// any other without a user and password (`https://ann@host/r.git` is
+/// `https://host/r.git`) and without a `/` at its end.
 pub(crate) fn repository_form(url: &str) -> String {
     if !git::is_local_git_url(url) {
-        return url.trim_end_matches('/').to_string();
+        return git::without_userinfo(url).trim_end_matches('/').to_string();
     }
-    let path = url.strip_prefix("file://").unwrap_or(url);
-    // (`file:///C:/repo` on Windows names `C:/repo`.)
-    let path = match path.strip_prefix('/') {
-        Some(rest) if cfg!(windows) && rest.as_bytes().get(1) == Some(&b':') => rest,
-        _ => path,
+    let path = match url.strip_prefix("file://") {
+        Some(rest) => file_url_path(rest, cfg!(windows)),
+        None => url.to_string(),
     };
-    let canonical = crate::source::canonical_path_lenient(Path::new(path));
+    let canonical = crate::source::canonical_path_lenient(Path::new(&path));
     let shown = canonical.display().to_string();
     match shown.trim_end_matches(['/', '\\']) {
         "" => shown,
         trimmed => trimmed.to_string(),
+    }
+}
+
+/// The path that a `file://` URL names, `rest` the part after its
+/// `//`, as git reads it on Windows (`windows`) or elsewhere: what
+/// follows the host, which git does not read, nor a user and password
+/// in front of it (`file://localhost/srv/r` and
+/// `file://ann@localhost/srv/r` name `/srv/r`, as `file:///srv/r`
+/// does). On Windows a drive comes after the `//` or the `/`
+/// (`file://C:/repo` and `file:///C:/repo` name `C:/repo`), and a host
+/// is the server of a UNC path (`file://server/share/r` names
+/// `//server/share/r`).
+fn file_url_path(rest: &str, windows: bool) -> String {
+    let drive = |path: &str| path.as_bytes().get(1) == Some(&b':');
+    if windows {
+        return match rest.strip_prefix('/') {
+            Some(path) if drive(path) => path.to_string(),
+            Some(_) => rest.to_string(),
+            None if drive(rest) => rest.to_string(),
+            None => format!("//{rest}"),
+        };
+    }
+    match rest.find('/') {
+        Some(slash) => rest[slash..].to_string(),
+        None => rest.to_string(),
     }
 }
 
@@ -1402,17 +1427,49 @@ mod tests {
         ));
     }
 
+    /// The path of a `file://` URL is what git reads: past its host and
+    /// user, and on Windows a drive, or a host as the server of a UNC
+    /// path. FAILS on the base: `file://localhost/srv/r` was the
+    /// relative path `localhost/srv/r`.
+    #[test]
+    fn a_file_url_names_the_path_git_reads() {
+        for (rest, unix, windows) in [
+            ("/srv/r", "/srv/r", "/srv/r"),
+            ("localhost/srv/r", "/srv/r", "//localhost/srv/r"),
+            (
+                "ann:pw@localhost/srv/r",
+                "/srv/r",
+                "//ann:pw@localhost/srv/r",
+            ),
+            ("/C:/repo", "/C:/repo", "C:/repo"),
+            ("C:/repo", "/repo", "C:/repo"),
+        ] {
+            assert_eq!(file_url_path(rest, false), unix, "{rest}");
+            assert_eq!(file_url_path(rest, true), windows, "{rest}");
+        }
+    }
+
     /// One repository has one form, however its URL is written.
     #[cfg(unix)]
     #[test]
     fn a_repository_has_one_form_however_its_url_is_written() {
-        for url in ["/srv/none/repo", "/srv/none/repo/", "file:///srv/none/repo"] {
+        for url in [
+            "/srv/none/repo",
+            "/srv/none/repo/",
+            "file:///srv/none/repo",
+            "file://localhost/srv/none/repo",
+            "file://ann@localhost/srv/none/repo/",
+            "file://ann:pw@other/srv/none/repo",
+        ] {
             assert_eq!(repository_form(url), "/srv/none/repo", "{url}");
         }
-        assert_eq!(
-            repository_form("https://example.com/r.git/"),
-            "https://example.com/r.git"
-        );
+        for url in [
+            "https://example.com/r.git/",
+            "https://ann@example.com/r.git",
+            "https://ann:pw@example.com/r.git",
+        ] {
+            assert_eq!(repository_form(url), "https://example.com/r.git", "{url}");
+        }
         assert_ne!(
             repository_form("/srv/none/a"),
             repository_form("/srv/none/b")
