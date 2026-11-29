@@ -1527,11 +1527,14 @@ impl TypeChecker {
             for error in &mut self.errors[before..] {
                 if error.code == Code::MissingTraitImpl {
                     error.notes.push(note.clone());
-                    if let Some(at) = at
-                        && error.span == origin.span
-                    {
-                        error.span = at;
-                    }
+                }
+                // (So is the bound a generic caller does not declare:
+                // `n` of `Conv.conv(w, [v])` with `v: n`.)
+                if matches!(error.code, Code::MissingTraitImpl | Code::MissingConstraint)
+                    && let Some(at) = at
+                    && error.span == origin.span
+                {
+                    error.span = at;
                 }
             }
         }

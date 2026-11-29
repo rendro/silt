@@ -41,6 +41,10 @@ impl TypeChecker {
         if let Some(written) = &f.return_type {
             self.declared_var_names(written, ret, &mut declared);
         }
+        // (Letters skip the declared names: `fn f(p, x: a) -> a` is
+        // `fn f(p: b, x: a) -> a`.)
+        taken.extend(declared.values().map(|name| resolve(*name)));
+        let mut used: Vec<String> = Vec::new();
         let mut mapping: HashMap<TyVar, Type> = HashMap::new();
         let mut constructors = ["m", "n", "o", "p", "q", "r"].into_iter().map(String::from);
         let mut letters = ('a'..='z').map(|c| c.to_string());
@@ -48,8 +52,10 @@ impl TypeChecker {
             if !quantified.contains(&v) {
                 continue;
             }
+            // (A name the declaration writes is the variable's, even where
+            // it is a parameter's name too; no other variable takes it.)
             let written = (declared.get(&v).map(|name| resolve(*name)))
-                .filter(|name| !taken.contains(name))
+                .filter(|name| !used.contains(name))
                 .or_else(|| {
                     (self.tables.constructor_names.get(&v))
                         .map(|name| resolve(*name))
@@ -62,6 +68,7 @@ impl TypeChecker {
             }
             .unwrap_or_else(|| "_".to_string());
             taken.push(name.clone());
+            used.push(name.clone());
             let id = RigidId {
                 var: v,
                 name: intern(&name),

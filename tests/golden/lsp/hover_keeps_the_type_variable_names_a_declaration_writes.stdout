@@ -1,12 +1,24 @@
-> hover 8:4
+> hover 12:4
 ```silt
 fn mx(a: n, b: n) -> n where n: Number
 ```
-> hover 15:4
+> hover 19:4
 ```silt
 fn apply(x: t, f: Fn(t) -> a) -> a
 ```
-> hover 19:4
+> hover 23:4
 ```silt
 fn keys(m: Map(k, v)) -> List(k) where k: Hash
+```
+> hover 27:4
+```silt
+fn f(p: b, x: a) -> a
+```
+> hover 31:4
+```silt
+fn s(y: a, z: c, x: b) -> b
+```
+> hover 35:4
+```silt
+fn first(a: a, n: Int) -> a
 ```
