@@ -59,6 +59,12 @@ the `each` of a list, a map or a set, it takes a function that returns `()`:
 a value the function would compute is used inside it or discarded there
 (`let _ = ...`).
 
+A `channel.each` that is stopped before the channel ends (its task is
+stopped, for example when its time under `task.deadline` runs out) or
+whose `f` fails leaves the channel as it is: what it did not take stays
+in it for whoever still has it, a stream as a channel (a stream that
+nobody else has is let go of with the call, and stops).
+
 ```silt
 import channel
 import task
@@ -97,7 +103,9 @@ A `Stop` leaves the channel as it is: open, with the messages after the
 one that stopped the fold still in it, for another reader. The fold asks
 for one message at a time, so a stream read with it is not read ahead (to
 stop a stream at `Stop`, use `stream.fold_until`). A stream that fails
-makes the fold raise the failure, as `channel.each` does.
+makes the fold raise the failure, as `channel.each` does. A fold that is
+stopped, or whose `f` fails, leaves the channel as it is too, as
+`channel.each` does.
 
 In the example the message type has a `Stop` of its own, which hides
 the prelude's in its module: there the step is written `Step.Stop(count)`.

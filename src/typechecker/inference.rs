@@ -529,10 +529,18 @@ impl TypeChecker {
                             let covered: Vec<String> = (covered.iter())
                                 .map(|(t, args)| format!("`{}`", self.show_bound(*t, args)))
                                 .collect();
+                            // (`r`'s part of the clause: the bounds of
+                            // the other variables stay as written.)
+                            let now: Vec<String> = (bounds.iter())
+                                .map(|(t, args)| self.show_bound(*t, args))
+                                .collect();
                             format!(
-                                "write `where {}: {}`: `{bound}` brings {} too",
+                                "write `{}: {}` in place of `{}: {}` in the `where` clause: \
+                                 `{bound}` brings {} too",
                                 r.name,
                                 written.join(" + "),
+                                r.name,
+                                now.join(" + "),
                                 covered.join(" and ")
                             )
                         }

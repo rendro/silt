@@ -23,6 +23,9 @@
 //! - A stage or a sink that reads no further (`take`, `first`, an
 //!   error downstream) stops the stage that feeds it, which stops the
 //!   one before it. A channel that no stage feeds is left alone.
+//! - A sink that is stopped before its end (its task is stopped, or an
+//!   error passes through it) leaves its input to whoever has it: the
+//!   stream is its caller's.
 //! - A stage whose output every reader has let go of is stopped the
 //!   same way: the stage holds its output weakly, and so does its wait
 //!   to be asked (`Source::Demand`), so the output is dropped with its
@@ -333,9 +336,9 @@ impl Pipe {
     }
 
     /// The pipe is over: its output closes, with the failure if it
-    /// ends by one, and the stages that feed its inputs are told that
-    /// nobody reads them any more.
-    fn finish(&mut self, vm: &Vm, failure: Option<Arc<VmError>>) {
+    /// ends by one, and, with `stops_inputs`, the stages that feed its
+    /// inputs are told that nobody reads them any more.
+    fn finish(&mut self, vm: &Vm, failure: Option<Arc<VmError>>, stops_inputs: bool) {
         if std::mem::replace(&mut self.finished, true) {
             return;
         }
@@ -355,6 +358,9 @@ impl Pipe {
             {
                 handle.mark_read();
             }
+        }
+        if !stops_inputs {
+            return;
         }
         for (input, open) in self.inputs.iter().zip(&self.open) {
             if *open {
@@ -379,12 +385,16 @@ impl Pipe {
         }
     }
 
-    /// Nobody reads the output any more, and the pipe has a value for
-    /// it: the pipe is over before its end. One on a connection is
-    /// stopped (a source lets go of it, a sink shuts it down), as one
-    /// that is stopped in a wait is (`abandon`), at whatever moment its
-    /// reader went.
-    fn cut_short(&mut self, vm: &Vm) {
+    /// The pipe is over before its end: nobody reads the output of a
+    /// stage any more, its task is stopped (`abandon` too, for one
+    /// stopped in a wait), or an error passes through it. One on a
+    /// connection is stopped on it (a source lets go of it, a sink shuts
+    /// it down), at whatever moment it went. A stage stops the stages
+    /// that feed it. A sink leaves its input as it is, as `channel.each`
+    /// does: a stream is its caller's, and stays whole, less what the
+    /// sink took, for whoever still has it; one that nobody else has is
+    /// let go of with the sink, and stops (`Channel`'s `Drop`).
+    fn cut_short(&mut self, vm: &Vm, failure: Option<Arc<VmError>>) {
         if !self.finished {
             if let Some(stop) = self.stop.take() {
                 let _ = stop();
@@ -393,7 +403,8 @@ impl Pipe {
                 armed.fire();
             }
         }
-        self.finish(vm, None);
+        let stage = self.out.is_some();
+        self.finish(vm, failure, stage);
     }
 
     /// Do `next`, and what the logic says after each step, until the
@@ -406,9 +417,9 @@ impl Pipe {
                 // steps: a stage that was
                 // stopped (nobody reads its output any more: its task
                 // is cancelled) is over, and a sink ends the task that
-                // called it.
+                // called it, and leaves its input to whoever has it.
                 Next::Take(_) | Next::TakeAny if vm.takes_nothing_new() => {
-                    self.cut_short(vm);
+                    self.cut_short(vm, None);
                     return Ok(match self.handle {
                         Some(_) => Step::Done(Value::Unit),
                         None => Step::park(Vm::no_wait()),
@@ -430,7 +441,7 @@ impl Pipe {
                 {
                     // Its readers have let the output go: nobody asks.
                     let Some(out) = self.output() else {
-                        self.cut_short(vm);
+                        self.cut_short(vm, None);
                         return Ok(Step::Done(Value::Unit));
                     };
                     let wait = Wait::new(vec![Arm::Demand(out.out, out.own)]);
@@ -471,7 +482,7 @@ impl Pipe {
                     }
                     // Nobody reads the output: its readers let it go.
                     let Some(out) = self.output() else {
-                        self.cut_short(vm);
+                        self.cut_short(vm, None);
                         return Ok(Step::Done(Value::Unit));
                     };
                     match out.try_send(value, vm.scheduler().wake()) {
@@ -483,7 +494,7 @@ impl Pipe {
                         }
                         // Nobody reads the output.
                         TrySend::Closed(_) => {
-                            self.cut_short(vm);
+                            self.cut_short(vm, None);
                             return Ok(Step::Done(Value::Unit));
                         }
                         // It waits for room as for being asked, which
@@ -503,7 +514,7 @@ impl Pipe {
                     // later than the end of the reader that let it go, which
                     // a stop waits for: `Channel`'s `Drop`.)
                     if self.out.as_ref().is_some_and(|out| out.strong_count() == 0) {
-                        self.cut_short(vm);
+                        self.cut_short(vm, None);
                         return Ok(Step::Done(Value::Unit));
                     }
                     self.state = State::Calling;
@@ -539,7 +550,7 @@ impl Pipe {
                     if let Some(armed) = &self.armed {
                         armed.disarm();
                     }
-                    self.finish(vm, None);
+                    self.finish(vm, None, true);
                     return Ok(Step::Done(value));
                 }
             };
@@ -579,7 +590,7 @@ impl Native for Pipe {
                 Fired::Arm(_, Outcome::Asked) => return self.run(vm, take),
                 // Nobody reads the output.
                 _ => {
-                    self.cut_short(vm);
+                    self.cut_short(vm, None);
                     return Ok(Step::Done(Value::Unit));
                 }
             },
@@ -633,18 +644,9 @@ impl Native for Pipe {
     }
 
     fn abandon(&mut self, vm: &mut Vm) {
-        // A pipe on a connection that is stopped before its end is
-        // stopped on it (a source lets go of it, a sink shuts it down),
-        // whatever it was doing: not only when a read was in flight.
-        if !self.finished {
-            if let Some(stop) = self.stop.take() {
-                let _ = stop();
-            }
-            if let Some(armed) = &self.armed {
-                armed.fire();
-            }
-        }
-        // A stage that failed hands its failure to whoever reads its
+        // It is over before its end (`cut_short`): one on a connection
+        // is stopped on it whatever it was doing, not only when a read was
+        // in flight. A stage that failed hands its failure to whoever reads its
         // output: the first read that raises it handles it. One that no
         // read raises is reported when the program ends, unless the
         // reader stopped reading (that cancels the stage, which
@@ -656,7 +658,7 @@ impl Native for Pipe {
             }
             Some(Arc::new(handle.try_get()?.err()?))
         });
-        self.finish(vm, failure);
+        self.cut_short(vm, failure);
     }
 }
 

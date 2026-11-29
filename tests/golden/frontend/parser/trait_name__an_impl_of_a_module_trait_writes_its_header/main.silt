@@ -1,0 +1,19 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: trait name 'area' must start with an uppercase letter
+-- stderr-contains: main.silt:13:11
+-- stderr-contains: help: write `trait geo.Area for W`
+-- An impl that names a module's trait in lower case is refused at the
+-- name, and the help writes the impl's header as it must be: the module
+-- and the type stay, the trait's name starts with a capital.
+import geo
+
+type W { v: Int }
+
+trait geo.area for W {
+  fn area(self) -> Int { self.v }
+}
+
+fn main() {
+  println(geo.Area.area(W { v: 2 }))
+}

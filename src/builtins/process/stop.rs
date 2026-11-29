@@ -21,7 +21,9 @@
 //!
 //! The command that runs the programs can ask too (`when_untaken`):
 //! `silt test` is told of a stop signal that no channel waits for, and
-//! says which test it stopped in.
+//! says which test it stopped in. Then the handler is put back as soon
+//! as a program has taken a signal, so that a second one reaches the
+//! command too.
 
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
@@ -42,7 +44,8 @@ static UNTAKEN: OnceLock<fn(bool)> = OnceLock::new();
 
 /// A stop signal that no channel of a program waits for calls `action`
 /// (`silt test`'s, which ends the process), instead of ending the
-/// process as the system ends it. The first `action` given stays.
+/// process as the system ends it, also the one after a signal that a
+/// program took. The first `action` given stays.
 /// Called again, it listens again where a signal that a program took
 /// has put the system's way back. Where the signals cannot be listened
 /// for, nothing is done: the system's way stays.
@@ -80,25 +83,36 @@ pub(super) fn send_the_next_into(
 /// A stop signal came (`interrupt`: SIGINT or Ctrl-C; else SIGTERM or
 /// Ctrl-Break): each channel that waits for it gets it, and is closed.
 /// A channel that is full already (the program sent a stop into it
-/// itself) or closed keeps what it has.
+/// itself) or closed keeps what it has. One that no channel waits for
+/// goes to the command's action (`when_untaken`), where it asked.
 #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 fn arrived(interrupt: bool) {
-    let waiting = std::mem::take(&mut *WAITING.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    let taking: Vec<(Arc<Channel>, Arc<Scheduler>)> = std::mem::take(&mut *waiting)
+        .into_iter()
+        .filter_map(|(ch, scheduler)| Some((ch.upgrade()?, scheduler.upgrade()?)))
+        .collect();
+    let untaken = UNTAKEN.get();
+    if let (Some(action), true) = (untaken, taking.is_empty()) {
+        drop(waiting);
+        action(interrupt);
+        return;
+    }
+    // The command listens again before a program sees the signal: the
+    // next one, which no channel waits for then, is its own (the
+    // shutdown of the program that took this one is stuck), not the
+    // system's.
+    if untaken.is_some() {
+        let _ = os::listen();
+    }
+    drop(waiting);
     let signal = match interrupt {
         true => bv::SIGNAL_INTERRUPT,
         false => bv::SIGNAL_TERMINATE,
     };
-    let mut taken = false;
-    for (ch, scheduler) in waiting {
-        let (Some(ch), Some(scheduler)) = (ch.upgrade(), scheduler.upgrade()) else {
-            continue;
-        };
-        taken = true;
+    for (ch, scheduler) in taking {
         let _ = ch.try_send(Value::variant(signal, []), scheduler.wake());
         ch.close(Close::default(), scheduler.wake());
-    }
-    if !taken && let Some(action) = UNTAKEN.get() {
-        action(interrupt);
     }
 }
 

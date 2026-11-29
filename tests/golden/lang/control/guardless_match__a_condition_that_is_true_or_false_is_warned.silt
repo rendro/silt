@@ -1,0 +1,55 @@
+-- In a match without a scrutinee `_` is the one arm that always
+-- matches: a condition that is the literal `true`, in parentheses too,
+-- is `_` written another way, and is warned. A match that ends with it
+-- and has no `_` is refused, as one that ends with any other condition;
+-- the help names the `true`. An arm whose condition is `false` never
+-- runs: a warning too.
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: a `match` without a scrutinee must end with a `_ -> ...` arm for when no condition is true
+-- stderr-contains: .silt:24:3
+-- stderr-contains: help: write `_` in place of the condition `true` at 26:5
+-- stderr-contains: .silt:31:3
+-- stderr-contains: help: write `_` in place of the condition `true` at 33:5
+-- stderr-contains: warning[type]: this arm never runs: its condition is `false`
+-- stderr-contains: .silt:39:5
+-- stderr-contains: .silt:47:5
+-- stderr-contains: warning[type]: this condition is always true: write `_`
+-- stderr-contains: .silt:48:5
+-- stderr-contains: help: `_` is the arm for when no condition before it is true
+-- stderr-contains: warning[type]: this arm never runs: the arm at 48:5 always matches
+-- stderr-contains: .silt:49:5
+-- stderr-not-contains: .silt:40:5
+fn ends(x: Int) -> Int {
+  match {
+    x > 1 -> 1
+    true -> 2
+  }
+}
+
+fn in_parens(x: Int) -> Int {
+  match {
+    x > 1 -> 1
+    (true) -> 2
+  }
+}
+
+fn never(x: Int) -> Int {
+  match {
+    false -> 1
+    x > 1 -> 3
+    _ -> 2
+  }
+}
+
+fn both(x: Int) -> Int {
+  match {
+    (false) -> 1
+    true -> 2
+    _ -> 3
+  }
+}
+
+fn main() {
+  println(ends(0) + in_parens(0) + never(0) + both(0))
+}

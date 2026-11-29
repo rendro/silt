@@ -259,6 +259,46 @@ fn grows_within(
     measured
 }
 
+/// As [`grows_within`], for modules that `silt check` refuses: each
+/// check must exit 1.
+fn refused_grows_within(
+    name: &str,
+    small: String,
+    large: String,
+    cap: f64,
+) -> Result<(), Vec<(Duration, Duration)>> {
+    let dir = std::env::temp_dir().join(format!(
+        "silt_checker_scaling_{name}_{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("a temporary directory");
+    let (small_file, large_file) = (dir.join("small.silt"), dir.join("large.silt"));
+    std::fs::write(&small_file, small).expect("the small module is written");
+    std::fs::write(&large_file, large).expect("the large module is written");
+    let time = |file: &Path| {
+        let started = Instant::now();
+        let output = Command::new(env!("CARGO_BIN_EXE_silt"))
+            .arg("check")
+            .arg(file)
+            .output()
+            .expect("silt runs");
+        let elapsed = started.elapsed();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        elapsed
+    };
+    let measured = within(cap, || {
+        let (mut best_large, mut best_small) = (Duration::MAX, Duration::MAX);
+        for _ in 0..3 {
+            best_large = best_large.min(time(&large_file));
+            best_small = best_small.min(time(&small_file));
+        }
+        (best_large, best_small)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    measured
+}
+
 /// A module of `n` top-level `let`s and a `main` that reads one.
 fn lets_of(n: usize) -> String {
     let mut source = String::new();
@@ -928,6 +968,88 @@ fn twice_the_overlapping_range_arms_take_at_most_five_times_as_long() {
              for arms that never match grows with the arms as fast as when it was cubic",
             shown(&over)
         );
+    }
+}
+
+/// A module of `n` functions, each a `match` with an arm that never
+/// matches: `n` warnings that name the arm before by its line and
+/// column.
+fn dead_arms_of(n: usize) -> String {
+    let mut source = String::new();
+    for i in 0..n {
+        source.push_str(&format!(
+            "fn f{i}(p: (Int, Int)) -> Int {{\n  match p {{\n    (_, {i}) -> 1\n    (_, {i}) -> 2\n    _ -> 3\n  }}\n}}\n\n"
+        ));
+    }
+    source.push_str("fn main() { println(f0((1, 2))) }\n");
+    source
+}
+
+/// Four times the arms that never match take about four times as long:
+/// at most six times. (Each warning counted the lines of the file up to
+/// its arm to name the arm before it, "the arm at 3:5": 20,000 such
+/// functions took 22 s to check in a release build where 5,000 took
+/// 1.9 s.)
+#[test]
+fn four_times_the_arms_that_never_match_take_about_four_times_as_long() {
+    if let Err(over) = grows_within("dead_arms", dead_arms_of(2_000), dead_arms_of(8_000), 6.0) {
+        panic!(
+            "`silt check` of 8,000 arms that never match took more than six times as long \
+             as that of 2,000 in each of three measurements ({}): naming the place of each \
+             is no longer looked up in the line table",
+            shown(&over)
+        );
+    }
+}
+
+/// A module of `n` functions whose parameter is `Box { .. } as bx`, a
+/// pattern before `as` that tests nothing, with `type Box(a)` declared
+/// below them, or (`closures`) of `n` closures of that parameter in one
+/// function: `n` refusals, of which the first 50 are shown.
+fn record_as_parameters_of(n: usize, closures: bool) -> String {
+    let mut source = String::new();
+    match closures {
+        false => {
+            for i in 0..n {
+                source.push_str(&format!("fn f{i}(Box {{ .. }} as bx) -> Int {{ 1 }}\n"));
+            }
+            source.push_str("type Box(a) { v: a }\n");
+        }
+        true => {
+            source.push_str("type Box(a) { v: a }\n\nfn many() {\n");
+            for i in 0..n {
+                source.push_str(&format!("  let k{i} = {{ Box {{ .. }} as b -> 1 }}\n"));
+            }
+            source.push_str("}\n");
+        }
+    }
+    source.push_str("fn main() { println(1) }\n");
+    source
+}
+
+/// Four times the refused `P { .. } as q` parameters take about four
+/// times as long: at most six times. (The help of each refusal, also of
+/// those only counted, looked for the record's type from the first
+/// token of the file and for the names of its declaration from its
+/// start: 20,000 of them took 17 s to check in a release build where
+/// 5,000 took 1.3 s, and 20,000 closures in one function 34 s.)
+#[test]
+fn four_times_the_refused_record_as_parameters_take_about_four_times_as_long() {
+    for closures in [false, true] {
+        let (small, large) = (
+            record_as_parameters_of(2_000, closures),
+            record_as_parameters_of(8_000, closures),
+        );
+        let name = format!("record_as_{closures}");
+        if let Err(over) = refused_grows_within(&name, small, large, 6.0) {
+            panic!(
+                "`silt check` of 8,000 refused `Box {{ .. }} as bx` parameters (closures: \
+                 {closures}) took more than six times as long as that of 2,000 in each of \
+                 three measurements ({}): the help of a refusal is looked for again from \
+                 the start of the file",
+                shown(&over)
+            );
+        }
     }
 }
 

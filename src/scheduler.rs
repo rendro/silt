@@ -1677,6 +1677,13 @@ pub(crate) fn with_report_lock<R>(write: impl FnOnce() -> R) -> R {
 /// where stdout goes elsewhere, where the last text it wrote to stderr
 /// did. Nothing is added to a whole line, nor to stdout.
 pub(crate) fn report_on_stderr(text: &str) {
+    report_on_stderr_within(text, LAST_WORDS);
+}
+
+/// [`report_on_stderr`], waiting for stdout no longer than `wait`: what
+/// is left of [`LAST_WORDS`] to a caller that has waited for the
+/// output already.
+pub(crate) fn report_on_stderr_within(text: &str, wait: Duration) {
     let mut own_line = false;
     if !text.is_empty() {
         use std::io::Write;
@@ -1689,7 +1696,7 @@ pub(crate) fn report_on_stderr(text: &str) {
             .name("silt-report-flush".into())
             .spawn(flushes)
             .is_ok()
-            && flushed.recv_timeout(LAST_WORDS).is_ok();
+            && flushed.recv_timeout(wait).is_ok();
         own_line = match crate::vm::stdout_and_stderr_are_one() {
             true => flushed && !crate::vm::output_ends_a_line(),
             false => !crate::vm::stderr_ends_a_line(),
@@ -3311,8 +3318,8 @@ fn report_unread_failures(inner: &Inner) -> usize {
 /// lets it go, maybe under the lock of another channel or of the
 /// registry of waits, which the stop (a cancel of the stage's task)
 /// takes. They are run after each slice a worker runs, after each slice
-/// of a thread that runs silt code, and before a task is spawned
-/// ([`run_deferred`]).
+/// of a thread that runs silt code and before it waits or sleeps, and
+/// before a task is spawned ([`run_deferred`]).
 static DEFERRED: std::sync::Mutex<Vec<Box<dyn FnOnce() + Send>>> =
     std::sync::Mutex::new(Vec::new());
 

@@ -2,11 +2,15 @@
 -- exit: 1
 -- The help for a missing bound writes the bounds the added trait does
 -- not bring, and it: `Number` brings `Equal`, `Compare`, `Hash` and
--- `Display`, so `where n: Compare + Display` with `+` needed becomes
--- `where n: Number`. A bound it does not bring stays.
--- stderr-contains: help: write `where n: Number`: `Number` brings `Compare` and `Display` too
--- stderr-contains: help: write `where m: Show + Number`: `Number` brings `Hash` too
+-- `Display`, so `n: Compare + Display` with `+` needed becomes
+-- `n: Number`. A bound it does not bring stays, and so do the bounds of
+-- the other variables of the clause: the help writes the part of the
+-- variable at hand.
+-- stderr-contains: help: write `n: Number` in place of `n: Compare + Display` in the `where` clause: `Number` brings `Compare` and `Display` too
+-- stderr-contains: help: write `m: Show + Number` in place of `m: Show + Hash` in the `where` clause: `Number` brings `Hash` too
+-- stderr-contains: help: write `k: Number` in place of `k: Compare` in the `where` clause: `Number` brings `Compare` too
 -- stderr-not-contains: Display + Number`
+-- stderr-not-contains: write `where
 trait Show {
   fn show(self) -> String
 }
@@ -17,6 +21,11 @@ fn twice(a: n) -> n where n: Compare + Display {
 
 fn shown(a: m) -> String where m: Show + Hash {
   "{(a + a).show()}"
+}
+
+fn beside(a: k, b: j) -> k where k: Compare, j: Display {
+  println(b)
+  a + a
 }
 
 fn main() {

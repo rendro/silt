@@ -1,0 +1,66 @@
+-- A stream.from_fn stream that the program's own thread lets go of (its
+-- last name is gone when the function that made it returns) is stopped
+-- before the thread sleeps: its feed, which computes before each value,
+-- makes no further call, or ends the one it is in. The stream is made and
+-- left after a sleep of 2 ms, some computing, or a read of one value; then
+-- main sleeps, and counts the values the feed got to after.
+import channel
+import stream
+import time
+
+fn spin(n: Int) -> Int {
+  match n {
+    0 -> 0
+    _ -> spin(n - 1)
+  }
+}
+
+fn feed(ch: Channel(Int), log: Channel(time.Instant), x: Int) {
+  let _ = spin(20000)
+  channel.send(log, time.now())
+  channel.send(ch, x)
+  feed(ch, log, x + 1)
+}
+
+fn make_and_leave(log: Channel(time.Instant), before: String) {
+  let s = stream.from_fn { ch -> feed(ch, log, 1) }
+  match before {
+    "sleeps" -> time.sleep(time.ms(2))
+    "computes" -> {
+      let _ = spin(100000)
+      ()
+    }
+    _ -> {
+      let _ = channel.receive(s)
+      ()
+    }
+  }
+}
+
+fn count_after(log: Channel(time.Instant), back: time.Instant, n: Int) -> Int {
+  match channel.try_receive(log) {
+    channel.Message(t) -> match time.since(back, t) > time.ms(0) {
+      true -> count_after(log, back, n + 1)
+      false -> count_after(log, back, n)
+    }
+    _ -> n
+  }
+}
+
+fn trial(before: String) -> String {
+  let log = channel.new(100000)
+  make_and_leave(log, before)
+  let back = time.now()
+  time.sleep(time.ms(200))
+  let n = count_after(log, back, 0)
+  match n <= 1 {
+    true -> "stopped"
+    false -> "ran on for {n} values"
+  }
+}
+
+fn main() {
+  println("the maker sleeps: {trial("sleeps")}")
+  println("the maker computes: {trial("computes")}")
+  println("the maker reads one value: {trial("reads")}")
+}

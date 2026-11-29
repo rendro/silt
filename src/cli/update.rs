@@ -104,7 +104,10 @@ fn run_dependency_update(names: &[String]) {
             }
         }
     }
-    let before = read();
+    // (A lock that cannot be read pins nothing, and is said once.)
+    let before = Lockfile::load(&lock_path, &mut SourceMap::new());
+    let unreadable = before.as_ref().err().map(|d| d.code.id());
+    let before = before.ok().flatten();
     let mut sources = SourceMap::new();
     let resolved = match names.is_empty() {
         true => resolve_packages(&root, LockPolicy::Refresh, &mut sources),
@@ -118,8 +121,12 @@ fn run_dependency_update(names: &[String]) {
     }
     let after = read();
     let changes = lock_changes(before.as_ref(), after.as_ref(), &root);
-    if changes.is_empty() {
-        eprintln!("silt.lock is up to date.");
+    match unreadable {
+        Some(code) => {
+            eprintln!("silt.lock could not be read ({code}): written again from silt.toml")
+        }
+        None if changes.is_empty() => eprintln!("silt.lock is up to date."),
+        None => {}
     }
     for change in changes {
         eprintln!("{change}");
@@ -200,8 +207,7 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
 /// repository (at any commit) however its URL is written, a local one
 /// from the directory of the lock (`root`).
 fn same_origin(old: &LockedSource, new: &LockedSource, root: &Path) -> bool {
-    let repository =
-        |url: &str| crate::git::display_url(&crate::lockfile::repository_from(url, root));
+    let repository = |url: &str| crate::lockfile::repository_from(url, root);
     match (old, new) {
         (LockedSource::Git { url: a, .. }, LockedSource::Git { url: b, .. }) => {
             repository(a) == repository(b)

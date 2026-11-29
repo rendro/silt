@@ -993,13 +993,18 @@ impl TypeChecker {
     /// text.
     pub(super) fn line_col(&self, span: Span) -> Option<(usize, usize)> {
         let text = self.source_text.as_deref()?;
-        let before = text.get(..span.start as usize)?;
-        let line = before.matches('\n').count() + 1;
-        let col = before
-            .rsplit('\n')
-            .next()
-            .map_or(0, |last| last.chars().count())
-            + 1;
+        let at = span.start as usize;
+        text.get(..at)?;
+        // (From the line table, built once: counting the lines before
+        // each place made a file of many warned arms check in time
+        // that grew with the square of their number.)
+        let starts = self.source_lines.get_or_init(|| {
+            std::iter::once(0)
+                .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+                .collect()
+        });
+        let line = starts.partition_point(|&start| start <= at);
+        let col = text[starts[line - 1]..at].chars().count() + 1;
         Some((line, col))
     }
 
