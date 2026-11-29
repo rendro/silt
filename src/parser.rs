@@ -2189,7 +2189,8 @@ impl<'src> Parser<'src> {
     }
 
     /// A parameter `P { .. } as q` without a type: the refusal of the `as`
-    /// writes `q: P`, as the record pattern gave the parameter its type.
+    /// writes `q: P`, as the record pattern gave the parameter its type
+    /// (`bx: Box(a)` for a type with parameters).
     fn annotate_record_as_help(&mut self, pattern: &Pattern) {
         let PatternKind::As {
             pattern: inner,
@@ -2206,9 +2207,30 @@ impl<'src> Parser<'src> {
             end: name_span.end,
             ..inner.span
         };
-        let Some(ty) = self.written(head).map(str::to_string) else {
+        let Some(mut ty) = self.written(head).map(str::to_string) else {
             return;
         };
+        // A type with parameters is written with them (`bx: Box(a)`),
+        // renamed where a name of the header has them already.
+        if let PatternKind::Record {
+            module: None,
+            name: record,
+            ..
+        } = &inner.kind
+            && let Some(params) = self.declared_type_params(*record)
+        {
+            let mut taken = self.header_names();
+            let mut written = Vec::new();
+            for param in params {
+                let fresh = match taken.contains(&param) {
+                    false => param,
+                    true => fresh_type_var(&taken),
+                };
+                taken.insert(fresh);
+                written.push(intern::resolve(fresh));
+            }
+            ty = format!("{ty}({})", written.join(", "));
+        }
         let name = intern::resolve(*name);
         if let Some(error) = (self.errors.iter_mut())
             .rev()
@@ -2216,6 +2238,84 @@ impl<'src> Parser<'src> {
         {
             error.help = vec![format!("write `{name}: {ty}`")];
         }
+    }
+
+    /// The parameters of the type `name` as a `type name(a, b)` of this
+    /// file declares them; `None` for a type declared without them or not
+    /// in this file.
+    fn declared_type_params(&self, name: Symbol) -> Option<Vec<Symbol>> {
+        let tokens = &self.tokens;
+        let at = (0..tokens.len().saturating_sub(2)).find(|&i| {
+            tokens[i].kind == Token::Type
+                && tokens[i + 1].kind == Token::Ident(name)
+                && tokens[i + 2].kind == Token::LParen
+        })?;
+        let mut params = Vec::new();
+        for tok in &tokens[at + 3..] {
+            match &tok.kind {
+                Token::Ident(param) => params.push(*param),
+                Token::Comma => {}
+                Token::RParen => break,
+                _ => return None,
+            }
+        }
+        (!params.is_empty()).then_some(params)
+    }
+
+    /// The lower-case names written in the header around the parameter
+    /// at hand: from the bracket that opens its parameter list to the
+    /// `{` of a function's body, or to the `->` of a closure's
+    /// parameters.
+    fn header_names(&self) -> HashSet<Symbol> {
+        let tokens = &self.tokens;
+        let opens = |kind: &Token| {
+            matches!(
+                kind,
+                Token::LParen
+                    | Token::LBrace
+                    | Token::LBracket
+                    | Token::HashBrace
+                    | Token::HashBracket
+            )
+        };
+        let closes = |kind: &Token| matches!(kind, Token::RParen | Token::RBrace | Token::RBracket);
+        let mut depth = 0usize;
+        let mut start = self.pos.min(tokens.len().saturating_sub(1));
+        while start > 0 {
+            start -= 1;
+            let kind = &tokens[start].kind;
+            if closes(kind) {
+                depth += 1;
+            } else if opens(kind) {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+        }
+        let closure = tokens[start].kind == Token::LBrace;
+        let mut names = HashSet::new();
+        let mut depth = 0usize;
+        let mut params_closed = false;
+        for tok in &tokens[start + 1..] {
+            let kind = &tok.kind;
+            match kind {
+                Token::Eof => break,
+                Token::Arrow if closure && depth == 0 => break,
+                Token::LBrace if params_closed && depth == 0 => break,
+                Token::Ident(name) if !is_constructor(*name) => {
+                    names.insert(*name);
+                }
+                _ if opens(kind) => depth += 1,
+                _ if closes(kind) => match depth.checked_sub(1) {
+                    Some(less) => depth = less,
+                    None if closure => break,
+                    None => params_closed = true,
+                },
+                _ => {}
+            }
+        }
+        names
     }
 
     /// A data parameter of a named function, trait method or closure: a
@@ -6149,6 +6249,20 @@ pub(crate) fn continues_after_braces(token: &Token, crossed_newline: bool) -> bo
         }
         _ => false,
     }
+}
+
+/// The first of `a`..`z`, then `a1`.., that `taken` does not hold.
+fn fresh_type_var(taken: &HashSet<Symbol>) -> Symbol {
+    (1..)
+        .flat_map(|n: u32| {
+            ('a'..='z').map(move |c| match n {
+                1 => c.to_string(),
+                _ => format!("{c}{}", n - 1),
+            })
+        })
+        .map(|name| intern::intern(&name))
+        .find(|name| !taken.contains(name))
+        .expect("a fresh name")
 }
 
 fn is_constructor(name: Symbol) -> bool {
