@@ -722,8 +722,8 @@ impl Tables {
 
     /// Whether a value of the type `ty` can hold a function: a function
     /// type in it, a type variable (any type), or a field or variant of
-    /// a declared type that can. A builtin type that declares no fields
-    /// can (a stream holds the functions of its stages).
+    /// a declared type that can. An opaque builtin type cannot; a type
+    /// of no table that is not one can.
     #[cfg(feature = "repl")]
     pub(crate) fn can_hold_fn(&self, ty: &Type) -> bool {
         self.holds_fn(ty, true, &mut std::collections::HashSet::new())
@@ -758,7 +758,15 @@ impl Tables {
                 let fields: Vec<&Type> = match (self.records.get(r), self.enums.get(r)) {
                     (Some(rec), _) => rec.fields.iter().map(|(_, t)| t).collect(),
                     (None, Some(e)) => e.variants.iter().flat_map(|v| &v.field_types).collect(),
-                    (None, None) => return true,
+                    // (An opaque builtin type, `Bytes`, `Regex`, `Url`, a
+                    // TCP or postgres handle, keeps data, no function.)
+                    (None, None) => {
+                        return (crate::types::builtin_type_name(*r))
+                            .and_then(|name| {
+                                crate::builtins::registry::registry().opaque_arity(name)
+                            })
+                            .is_none();
+                    }
                 };
                 seen.insert(*r) && fields.into_iter().any(|t| self.holds_fn(t, false, seen))
             }
