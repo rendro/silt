@@ -273,28 +273,42 @@ impl TypeChecker {
         let mut inside = Vec::new();
         walk(ty, true, &mut inside);
         for var in inside {
-            match var {
-                Type::Rigid(_) => {
-                    // (A use judges the decoded type whole: `Box(Set(Int))`.)
-                    let within = matches!(check, crate::types::BuiltinCheck::Decodes { .. })
-                        .then(|| self.apply(ty));
-                    let around = std::mem::replace(&mut self.owing_within, within);
-                    self.check_builtin_argument(check, &var, (passer, &[]), owner, origin);
-                    self.owing_within = around;
-                }
-                _ => {
-                    let pred = Pred::Builtin {
-                        check,
-                        subject: var,
-                        passer,
-                    };
-                    let around = std::mem::replace(&mut self.instantiating, owner.first().copied());
-                    let also = owner.get(1..).unwrap_or_default().to_vec();
-                    let also_around = std::mem::replace(&mut self.instantiating_also, also);
-                    let _ = self.want(pred, origin);
-                    self.instantiating = around;
-                    self.instantiating_also = also_around;
-                }
+            self.owe_for_variable(check, var, ty, passer, owner, origin);
+        }
+    }
+
+    /// Owe `check` of `var`, a type variable in `ty` (the type given to
+    /// the builtin), as [`Self::owe_for_variables_inside`] does.
+    pub(super) fn owe_for_variable(
+        &mut self,
+        check: crate::types::BuiltinCheck,
+        var: Type,
+        ty: &Type,
+        passer: Option<Symbol>,
+        owner: &[crate::defs::ModuleId],
+        origin: super::solve::Origin,
+    ) {
+        match var {
+            Type::Rigid(_) => {
+                // (A use judges the decoded type whole: `Box(Set(Int))`.)
+                let within = matches!(check, crate::types::BuiltinCheck::Decodes { .. })
+                    .then(|| self.apply(ty));
+                let around = std::mem::replace(&mut self.owing_within, within);
+                self.check_builtin_argument(check, &var, (passer, &[]), owner, origin);
+                self.owing_within = around;
+            }
+            _ => {
+                let pred = Pred::Builtin {
+                    check,
+                    subject: var,
+                    passer,
+                };
+                let around = std::mem::replace(&mut self.instantiating, owner.first().copied());
+                let also = owner.get(1..).unwrap_or_default().to_vec();
+                let also_around = std::mem::replace(&mut self.instantiating_also, also);
+                let _ = self.want(pred, origin);
+                self.instantiating = around;
+                self.instantiating_also = also_around;
             }
         }
     }

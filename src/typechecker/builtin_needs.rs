@@ -365,6 +365,7 @@ impl TypeChecker {
             return false;
         };
         let ty = crate::types::canonical::canonicalize(self.tables.resolver(), &self.apply(ty));
+        let decoding = decoding.of_whole();
         (self.decode_refusal(&resolve(builtin), decoding, None, &ty, owner, Span::BUILTIN))
             .is_some()
     }
@@ -1911,14 +1912,14 @@ impl TypeChecker {
                 let (check, subject) =
                     match self.within_at(use_.given, use_.body, index, &use_.subject) {
                         Some(whole) if self.decodes_whole_refused(check, &whole, &owners) => {
-                            (check.unwritten(), whole)
+                            (of_whole(check), whole)
                         }
                         // (An Option in an Option whatever else is open:
                         // `read(s, Option(u))` where `read` decodes
                         // `Option(t)`.)
                         _ => match self.within_given(use_.given, use_.body, index, &use_.subject) {
                             Some(whole) if super::builtin_checks::nests_option(&whole) => {
-                                (check.unwritten(), whole)
+                                (of_whole(check), whole)
                             }
                             _ => (check, use_.subject.clone()),
                         },
@@ -1965,7 +1966,7 @@ impl TypeChecker {
     /// with impls for some instantiations only (`Box(c)` beside an impl
     /// for `Box(Int)`) is none of them.
     fn refuse_held_at_variable(&mut self, use_: &GivenUse, check: BuiltinCheck, whole: &Type) {
-        let Some(part) = self.held_lacking(whole) else {
+        let Some(part) = self.held_lacking(whole, &mut Vec::new()) else {
             return;
         };
         let Type::Generic(head, _) = &part else {
@@ -2001,8 +2002,9 @@ impl TypeChecker {
 
     /// The type in `ty`, a decoded type, with `json.Decode` impls for
     /// some instantiations only and none at its arguments, which name an
-    /// annotation variable (`held_instance_in` of a caller's variable).
-    fn held_lacking(&self, ty: &Type) -> Option<Type> {
+    /// annotation variable (`held_instance_in` of a caller's variable),
+    /// also in a field: `Box(c)` of `Outer(c)` whose field is `b: Box(a)`.
+    fn held_lacking(&self, ty: &Type, seen: &mut Vec<TypeRef>) -> Option<Type> {
         let tr = TraitKey::builtin("Decode");
         match ty {
             Type::Generic(head, args) => {
@@ -2012,9 +2014,12 @@ impl TypeChecker {
                 {
                     return Some(ty.clone());
                 }
-                args.iter().find_map(|arg| self.held_lacking(arg))
+                (args.iter().find_map(|arg| self.held_lacking(arg, seen))).or_else(|| {
+                    (self.structure_fields(*head, args, seen).iter())
+                        .find_map(|field| self.held_lacking(field, seen))
+                })
             }
-            Type::Container(c) => c.parts().find_map(|part| self.held_lacking(part)),
+            Type::Container(c) => c.parts().find_map(|part| self.held_lacking(part, seen)),
             _ => None,
         }
     }
@@ -2099,6 +2104,22 @@ impl TypeChecker {
 /// Whether `ty` holds a value whose type mentions `TypeOf(subject)` (a
 /// decoder of that type, in a record or a list too), each part read
 /// through `apply`.
+/// `check`, a need of a type variable in a decoded type, as the decoder
+/// judges the type whole (`Decoding::of_whole`), without the name a call
+/// gives the type.
+fn of_whole(check: BuiltinCheck) -> BuiltinCheck {
+    match check {
+        BuiltinCheck::Decodes {
+            builtin, decoding, ..
+        } => BuiltinCheck::Decodes {
+            builtin,
+            decoding: decoding.of_whole(),
+            written: None,
+        },
+        other => other.unwritten(),
+    }
+}
+
 fn mentions_type_of(ty: &Type, subject: &Type, apply: &dyn Fn(&Type) -> Type) -> bool {
     let within = |t: &Type| mentions_type_of(&apply(t), subject, apply);
     match ty {

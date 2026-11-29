@@ -1717,6 +1717,7 @@ impl TypeChecker {
                 // `Option(t)`: each use judges the whole at the type it
                 // gives `t`, which is no Option there.)
                 self.owe_option_around_rigid(&resolved, origin, &owners);
+                self.owe_option_around_variables(&resolved, origin, &owners);
                 // What a type variable in a decoded list, option, map or
                 // tuple stands for is decoded too. (Not of a type written
                 // alone, `Map`: refused as one.)

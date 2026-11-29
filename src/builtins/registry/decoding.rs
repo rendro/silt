@@ -288,6 +288,10 @@ pub struct Decoding {
     /// Whether the type argument may be `Int`, `Float`, `String` or
     /// `Bool`.
     pub primitives: bool,
+    /// Whether the type is decoded in an `Option` (what a type variable
+    /// in `Option(a)` stands for): an `Option` there is an Option in an
+    /// Option.
+    pub in_option: bool,
 }
 
 impl Decoding {
@@ -295,29 +299,65 @@ impl Decoding {
     pub const JSON: Decoding = Decoding {
         family: Family::Json,
         primitives: true,
+        in_option: false,
     };
     /// `toml.parse`: a document is a table, a record or a variant with
     /// fields.
     pub const TOML_RECORD: Decoding = Decoding {
         family: Family::Toml,
         primitives: false,
+        in_option: false,
     };
     /// `toml.parse_list`, `toml.parse_map`.
     pub const TOML: Decoding = Decoding {
         family: Family::Toml,
         primitives: true,
+        in_option: false,
     };
     /// The postgres functions that decode rows: a row is a record of its
     /// columns, or a `json.Value`.
     pub const POSTGRES: Decoding = Decoding {
         family: Family::Postgres,
         primitives: false,
+        in_option: false,
     };
     /// `csv.parse`: a row is a record of its columns.
     pub const CSV: Decoding = Decoding {
         family: Family::Csv,
         primitives: false,
+        in_option: false,
     };
+    /// What a type variable in a field of a CSV row stands for (`a` of
+    /// `Row(a)` whose field is `x: a`): a cell, one leaf or an `Option`
+    /// of one.
+    pub const CSV_CELL: Decoding = Decoding {
+        family: Family::Csv,
+        primitives: true,
+        in_option: false,
+    };
+
+    /// The decoding of a type a need of a type variable in it is judged
+    /// in whole (`Row(List(Int))` of a cell given `List(Int)`): a CSV
+    /// cell's is the row's, and the whole is in no `Option`.
+    pub fn of_whole(self) -> Decoding {
+        let whole = Decoding {
+            in_option: false,
+            ..self
+        };
+        match whole == Decoding::CSV_CELL {
+            true => Decoding::CSV,
+            false => whole,
+        }
+    }
+
+    /// The decoding of what a type variable directly in an `Option`
+    /// stands for.
+    pub fn in_an_option(self) -> Decoding {
+        Decoding {
+            in_option: true,
+            ..self
+        }
+    }
 
     /// Whether the type argument may be `json.Value`.
     pub fn json_value(self) -> bool {

@@ -1,10 +1,8 @@
--- An Option in an Option can reach a decoder through a trait method
--- called through a bound: the call is judged by the trait's signature
--- (`t: json.Decode`), so the check cannot see it. What the decoder does
--- then is what docs/stdlib/json.md and toml.md say: in a field of a
--- record or a variant, or anywhere inside a field's type, it refuses the
--- field when it runs (`Err(Other)`); outside every field a json `null` reads as `None`, any other value as
--- `Some(Some(...))`. Nothing crashes.
+-- exit: 1
+-- An Option in an Option that reaches a decoder through a trait method
+-- called through a bound is refused where the use gives the Option, as
+-- the same call on the known type is: at the top, in a list, in a field
+-- of a record or a variant, inside a field's type, of json and of toml.
 import io
 import json
 import toml

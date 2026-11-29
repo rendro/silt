@@ -1,0 +1,31 @@
+error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> option_in_option_through_an_unannotated_parameter_is_refused.silt:35:20
+    |
+ 35 |   println(top("1", Option(Int)))
+    |                    ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `top` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> option_in_option_through_an_unannotated_parameter_is_refused.silt:36:33
+    |
+ 36 |   println(field("""{"x": 1}""", Option(Int)))
+    |                                 ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `field` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> option_in_option_through_an_unannotated_parameter_is_refused.silt:37:26
+    |
+ 37 |   println(table("x = 1", Option(Int)))
+    |                          ^^^^^^^^^^^ `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `table` passes it to `toml.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `R(Option(Int))`: field `x` has type `Option(Option(Int))`, and an Option in an Option has no decoder
+ --> option_in_option_through_an_unannotated_parameter_is_refused.silt:38:33
+    |
+ 38 |   println(typed("""{"x": 1}""", Option(Int)))
+    |                                 ^^^^^^^^^^^ here
+  = note: `typed` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

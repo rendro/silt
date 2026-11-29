@@ -167,9 +167,16 @@ impl TypeChecker {
     /// Whether `ty`, a decoded type, has in it a type with `json.Decode`
     /// impls for some instantiations only whose arguments are type
     /// variables that parameters holding a type give where the code runs
-    /// (`Box(t)`, `List(Box(t))`): which impl decodes it, if one does, is
-    /// each use's to say (`owe_held_decode`).
+    /// (`Box(t)`, `List(Box(t))`, a field `b: Box(a)` of `Outer(t)`):
+    /// which impl decodes it, if one does, is each use's to say
+    /// (`owe_held_decode`).
     pub(super) fn held_instance_in(&self, ty: &Type) -> bool {
+        self.held_instance_within(ty, &mut Vec::new())
+    }
+
+    /// [`Self::held_instance_in`], the types whose fields were looked
+    /// into in `seen`.
+    fn held_instance_within(&self, ty: &Type, seen: &mut Vec<TypeRef>) -> bool {
         let tr = TraitKey::builtin("Decode");
         match ty {
             Type::Generic(head, args) => {
@@ -177,18 +184,49 @@ impl TypeChecker {
                 (self.has_instances(tr, *head)
                     && !vars.is_empty()
                     && vars.iter().all(|v| self.held_by_param(*v)))
-                    || args.iter().any(|arg| self.held_instance_in(arg))
+                    || args.iter().any(|arg| self.held_instance_within(arg, seen))
+                    || (self.structure_fields(*head, args, seen).iter())
+                        .any(|field| self.held_instance_within(field, seen))
             }
             Type::Container(Container::List(t)) | Type::Container(Container::Set(t)) => {
-                self.held_instance_in(t)
+                self.held_instance_within(t, seen)
             }
             Type::Container(Container::Map(k, v)) => {
-                self.held_instance_in(k) || self.held_instance_in(v)
+                self.held_instance_within(k, seen) || self.held_instance_within(v, seen)
             }
-            Type::Container(Container::Tuple(parts)) => {
-                parts.iter().any(|part| self.held_instance_in(part))
-            }
+            Type::Container(Container::Tuple(parts)) => parts
+                .iter()
+                .any(|part| self.held_instance_within(part, seen)),
             _ => false,
+        }
+    }
+
+    /// The types of the fields a decoder reads of `head` at the type
+    /// arguments `args` by its structure: a record type's fields, the
+    /// fields of each variant of an enum type. None of a builtin type, of
+    /// a type with a written `json.Decode` impl (the impl reads it) or of
+    /// one in `seen` (looked into already: a type may hold itself); else
+    /// `head` joins `seen`.
+    pub(super) fn structure_fields(
+        &self,
+        head: TypeRef,
+        args: &[Type],
+        seen: &mut Vec<TypeRef>,
+    ) -> Vec<Type> {
+        let builtin = crate::defs::builtin_types()
+            .get(head.id.0.0 as usize)
+            .is_some();
+        if builtin || self.has_decode_impl(head) || seen.contains(&head) {
+            return Vec::new();
+        }
+        seen.push(head);
+        match self.tables.is_enum(head) {
+            true => (self.tables.decoded_variant_fields(head, args).into_iter())
+                .flat_map(|(_, types)| types)
+                .collect(),
+            false => (self.tables.decoded_record_fields(head, args).into_iter())
+                .map(|(_, ty)| ty)
+                .collect(),
         }
     }
 
@@ -244,6 +282,33 @@ impl TypeChecker {
             self.check_builtin_argument(check, &rigid, (None, &[]), owners, origin);
         }
         self.owing_within = around;
+    }
+
+    /// Owe, of each type variable directly in an `Option` in `ty`, a type
+    /// the decode at `origin` gives `json.Decode`, or in a field of a type
+    /// in it (`x: Option(a)` of `R(t)`), that it is no `Option` there:
+    /// `t` given `Option(Int)` makes an Option in an Option.
+    pub(super) fn owe_option_around_variables(
+        &mut self,
+        ty: &Type,
+        origin: Origin,
+        owners: &[crate::defs::ModuleId],
+    ) {
+        let mut under = Vec::new();
+        self.vars_in_options(ty, &mut under, &mut Vec::new());
+        let check = crate::types::BuiltinCheck::Decodes {
+            // (The decoder's key in the registry: not a text)
+            builtin: origin.callee.unwrap_or_else(|| intern("json.parse")),
+            decoding: Decoding::JSON.in_an_option(),
+            written: None,
+        };
+        let mut owed: Vec<Type> = Vec::new();
+        for var in under {
+            if !owed.contains(&var) {
+                owed.push(var.clone());
+                self.owe_for_variable(check, var, ty, None, owners, origin);
+            }
+        }
     }
 
     /// Owe, of each use of the definition the decode at `origin` is in,
