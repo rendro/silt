@@ -768,11 +768,21 @@ impl Tables {
                         .and_then(|name| crate::builtins::registry::registry().opaque_arity(name))
                         .is_none();
                 };
-                // (Each type with its arguments is judged once: a type
-                // that several fields reach, `T19 { a: Option(T20), b:
-                // Option(T20) }`, is not walked again for each.)
+                // No argument holds a function: what is left of one that
+                // counts is whether it leaves a variable open, which a field
+                // can put under a `Channel`. So the fields are judged with
+                // each argument an open variable (its parameter) or a type
+                // that holds nothing (`()`), and each type is judged once
+                // for each choice of open arguments: a type that several
+                // fields reach, `T19 { a: Option(T20), b: Option(T20) }`,
+                // also with arguments that grow on the way (`U12(List(a))`,
+                // `U12((a, a))`), is not walked again for each.
+                let open: Vec<bool> = match (vars, params.len() == args.len()) {
+                    (Vars::Params, _) | (_, false) => Vec::new(),
+                    _ => args.iter().map(leaves_open).collect(),
+                };
                 if let Some(&(.., holds)) = (seen.judged.get(r).into_iter().flatten())
-                    .find(|(judged, at, _)| *at == vars && judged == args)
+                    .find(|(judged, at, _)| *at == vars && *judged == open)
                 {
                     return holds;
                 }
@@ -787,16 +797,20 @@ impl Tables {
                 // Channel(a) }`). (Of a parameter with no argument, as
                 // a parameter.)
                 let mut fields = parts.into_iter().flatten();
-                let holds = match params.len() == args.len() {
+                let holds = match params.len() == args.len() && vars != Vars::Params {
                     true => {
-                        let mapping: HashMap<TyVar, Type> =
-                            params.into_iter().zip(args.iter().cloned()).collect();
+                        let mapping: HashMap<TyVar, Type> = (params.iter().zip(&open))
+                            .map(|(param, open)| match open {
+                                true => (*param, Type::Var(*param)),
+                                false => (*param, Type::Unit),
+                            })
+                            .collect();
                         fields.any(|t| self.holds_fn(&substitute_vars(&t, &mapping), vars, seen))
                     }
                     false => fields.any(|t| self.holds_fn(&t, Vars::Params, seen)),
                 };
                 seen.path.remove(r);
-                (seen.judged.entry(*r).or_default()).push((args.clone(), vars, holds));
+                (seen.judged.entry(*r).or_default()).push((open, vars, holds));
                 holds
             }
             _ => true,
@@ -989,7 +1003,26 @@ impl Tables {
 #[derive(Default)]
 struct Judged {
     path: std::collections::HashSet<TypeRef>,
-    judged: HashMap<TypeRef, Vec<(Vec<Type>, Vars, bool)>>,
+    judged: HashMap<TypeRef, Vec<(Vec<bool>, Vars, bool)>>,
+}
+
+/// Whether the type `ty` leaves a type variable open.
+#[cfg(feature = "repl")]
+fn leaves_open(ty: &Type) -> bool {
+    match ty {
+        Type::Var(_) | Type::Rigid(_) => true,
+        Type::Container(c) => c.parts().any(leaves_open),
+        Type::Generic(_, args) | Type::Con(_, args) => args.iter().any(leaves_open),
+        Type::Fun(params, ret) => params.iter().any(leaves_open) || leaves_open(ret),
+        Type::App(head, arg) => leaves_open(head) || leaves_open(arg),
+        Type::Int
+        | Type::Float
+        | Type::Bool
+        | Type::String
+        | Type::Unit
+        | Type::Error
+        | Type::Never => false,
+    }
 }
 
 /// Whether a type variable counts as able to hold a function, in
