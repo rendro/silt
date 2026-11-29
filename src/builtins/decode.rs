@@ -453,15 +453,22 @@ impl<'a> FieldPath<'a> {
 /// The key of the document each field is read from, by the path of the
 /// field: the map `json.parse_with` and `toml.parse_with` are given. A
 /// field the map does not name is read from the key of its own name.
+/// With the builtin it was given to, which a fault of the map names.
 #[derive(Clone, Default)]
-pub(crate) struct Keys(std::collections::BTreeMap<std::string::String, std::string::String>);
+pub(crate) struct Keys(
+    std::collections::BTreeMap<std::string::String, std::string::String>,
+    std::string::String,
+);
 
 /// How many ways of reading a record type the check of a map looks at
 /// before it leaves the rest to the reading ([`Keys::of`]).
 const MAP_CHECK_PLACES: usize = 2_000;
 
 /// The keys of `json.parse` and `toml.parse`: each field its own name.
-pub(crate) static NO_KEYS: Keys = Keys(std::collections::BTreeMap::new());
+pub(crate) static NO_KEYS: Keys = Keys(
+    std::collections::BTreeMap::new(),
+    std::string::String::new(),
+);
 
 impl Keys {
     /// The key the field `name` of a record of type `here` at `path`
@@ -734,7 +741,7 @@ impl Keys {
             }
             keys.insert(path.to_string(), key.to_string());
         }
-        let keys = Keys(keys);
+        let keys = Keys(keys, caller.to_string());
         // (Every record of the document, its fields' keys.)
         let mut own = Vec::new();
         let mut walk = Walk {

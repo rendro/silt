@@ -77,6 +77,10 @@ pub(crate) struct Parts {
     /// but the parts' `json.Value`s, finding the first error all the
     /// same.
     build: bool,
+    /// Two fields of a record that the map of `parse_with` reads from
+    /// one key, met where the record was read: the map's fault, which
+    /// the decoding builtin raises as its runtime error ([`Parts::fault`]).
+    fault: RefCell<Option<std::string::String>>,
 }
 
 /// A part found by the first reading.
@@ -95,7 +99,16 @@ impl Parts {
             given: None,
             keep_fields: Cell::new(false),
             build: true,
+            fault: RefCell::new(None),
         }
+    }
+
+    /// The map's fault the reading met, if it met one: the decoding
+    /// builtin's runtime error, its name first. (The check of
+    /// the map before the document is read gives the same error; this is
+    /// for a map it did not walk to the end.)
+    pub(crate) fn fault(&self) -> Option<std::string::String> {
+        self.fault.borrow_mut().take()
     }
 
     /// The first reading's of a document whose value a second reading
@@ -1405,6 +1418,8 @@ impl<'s> Seed<'s> {
                         "the map reads the fields `{}` and `{}` of {} from one key, `{key}`",
                         fields[j].0, fields[k].0, ty.name
                     );
+                    let fault = format!("{}: {message}", keys.1);
+                    parts.fault.borrow_mut().get_or_insert(fault);
                     return Ok(Err(Error::other(message, self.at)));
                 }
             }
@@ -2532,6 +2547,7 @@ mod tests {
                 .into_iter()
                 .map(|(field, key)| (field.to_string(), key.to_string()))
                 .collect(),
+            "json.parse_with".to_string(),
         );
         let parts = Parts::finding();
         let text = br#"{"k": 1, "z": [1, {"q": 2}]}"#;
@@ -2543,6 +2559,10 @@ mod tests {
             message,
             "the map reads the fields `a` and `b` of U from one key, `k`"
         );
+        // The decoding builtin raises it as its runtime error.
+        let fault = format!("json.parse_with: {message}");
+        assert_eq!(parts.fault().as_deref(), Some(fault.as_str()));
+        assert_eq!(parts.fault(), None);
     }
 
     /// A variant's fields that come before its name are kept once: a
