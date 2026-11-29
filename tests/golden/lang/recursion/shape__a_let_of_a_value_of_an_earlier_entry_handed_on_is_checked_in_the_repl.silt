@@ -1,0 +1,19 @@
+-- cmd: repl
+-- stdin: fn id(g: Fn(Int) -> Int) -> Fn(Int) -> Int { g }\nfn apply(h: Fn(Int) -> Int, n: Int) -> Int { h(n) }\nfn f(n: Int) -> Int { n + 100 }\nlet g = id({ n -> 1 + f(n) })\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> apply(g, n - 1) } }\ng(5)\nfn p(n: Int) -> Int { n + 400 }\nlet r = { n -> 1 + p(n) } as Fn(Int) -> Int\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> apply(r, n - 1) } }\nr(5)\nfn apply_first(hs: List(Fn(Int) -> Int), n: Int) -> Int { match hs { [h, ..] -> h(n)\n [] -> 0 } }\nfn q(n: Int) -> Int { n + 500 }\nlet k = id({ n -> 1 + q(n) })\nfn q(n: Int) -> Int { match n { 0 -> 0\n _ -> apply_first([k], n - 1) } }\nk(5)\ntype R { run: Fn(Int) -> Int }\nfn use_r(rs: R, n: Int) -> Int { rs.run(n) }\nfn s(n: Int) -> Int { n + 100 }\nlet t = R { run: { n -> 1 + s(n) } }\nfn s(n: Int) -> Int { match n { 0 -> 0\n _ -> use_r(t, n - 1) } }\ns(7)\n:quit\n
+-- stderr-contains: `g` is passed to `apply` as a value, so the compiler cannot see how it is called
+-- stderr-contains: `f` and `g` call each other, so they are checked together
+-- stderr-contains: `r` is passed to `apply` as a value, so the compiler cannot see how it is called
+-- stderr-contains: `p` and `r` call each other, so they are checked together
+-- stdout-contains: 106
+-- stdout-contains: 406
+-- stderr-contains: `k` is used here as a value, so the compiler cannot see how it is called
+-- stderr-contains: `q` and `k` call each other, so they are checked together
+-- stdout-contains: 506
+-- stderr-not-contains: `t` is passed to `use_r`
+-- stdout-contains: 7
+-- The `let` of a value of an earlier entry holds a closure now, which
+-- the call it is handed to can call: a function defined again that
+-- hands it on closes a group with it, as a closure of a `let` does,
+-- and the old function stays (g(5) is 106, r(5) 406), also from inside
+-- a list (k(5) is 506). A plain value, a record of a closure (`t`),
+-- is a table, as in a file: handing it on calls nothing, and s(7) runs.

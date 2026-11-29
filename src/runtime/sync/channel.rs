@@ -296,6 +296,99 @@ impl Drop for Channel {
     }
 }
 
+/// The holds that a stream's stage has of its own output, counted
+/// (`Pipe::output`, and its wait to be asked until it is queued: an
+/// [`Own`] for each). The stage holds the output weakly, and strongly
+/// only for a moment, in a look or a send; but a reader that lets go of
+/// it in that moment is not its last holder, and the let-go (`Channel`'s
+/// `Drop`) comes after that reader has ended. A call that waits for the
+/// reader asks here ([`OwnHolds::holders`]) whether the stream is still
+/// held by somebody else, and when the stage holds it at that moment it
+/// waits for the stage to let it go and asks again.
+pub(crate) struct OwnHolds {
+    out: Weak<Channel>,
+    scheduler: Weak<crate::scheduler::Scheduler>,
+    state: Mutex<OwnState>,
+}
+
+#[derive(Default)]
+struct OwnState {
+    /// How many [`Own`]s there are: counted before the stage takes the
+    /// output, uncounted after it has let it go.
+    count: usize,
+    /// Completed when the count comes to 0, for whoever asked while it
+    /// was not.
+    released: Option<Arc<super::Cell<()>>>,
+}
+
+/// What [`OwnHolds::holders`] finds.
+pub(crate) enum Holders {
+    /// Somebody other than the stage holds the output.
+    Held,
+    /// Nobody does: the output is gone, or going.
+    Gone,
+    /// The stage holds it now: ask again when the cell is complete.
+    Busy(Arc<super::Cell<()>>),
+}
+
+impl OwnHolds {
+    pub(crate) fn new(
+        out: &Arc<Channel>,
+        scheduler: &Arc<crate::scheduler::Scheduler>,
+    ) -> Arc<Self> {
+        Arc::new(OwnHolds {
+            out: Arc::downgrade(out),
+            scheduler: Arc::downgrade(scheduler),
+            state: Mutex::default(),
+        })
+    }
+
+    /// The output, held by the stage, while somebody has it; the hold is
+    /// counted until the [`Own`] is dropped, which is after the output.
+    pub(crate) fn hold(self: &Arc<Self>) -> Option<(Arc<Channel>, Own)> {
+        self.state.lock().count += 1;
+        let own = Own(self.clone());
+        let out = self.out.upgrade()?;
+        Some((out, own))
+    }
+
+    /// Who holds the output besides the stage. Exact when the stage holds
+    /// it not at all: every hold of the stage is counted, before it takes
+    /// the output and until after it lets it go.
+    pub(crate) fn holders(&self) -> Holders {
+        let mut state = self.state.lock();
+        if state.count > 0 {
+            let released = state.released.get_or_insert_with(super::Cell::new);
+            return Holders::Busy(released.clone());
+        }
+        match self.out.strong_count() {
+            0 => Holders::Gone,
+            _ => Holders::Held,
+        }
+    }
+}
+
+/// One counted hold of a stage's output ([`OwnHolds::hold`]).
+pub(crate) struct Own(Arc<OwnHolds>);
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        let released = {
+            let mut state = self.0.state.lock();
+            state.count -= 1;
+            match state.count {
+                0 => state.released.take(),
+                _ => None,
+            }
+        };
+        if let Some(released) = released
+            && let Some(scheduler) = self.0.scheduler.upgrade()
+        {
+            let _ = released.complete((), scheduler.wake());
+        }
+    }
+}
+
 impl Channel {
     /// The entry `id` of `timer` closes the channel. Told once, before
     /// anybody else has the channel.
@@ -470,6 +563,18 @@ impl Channel {
     ) {
         let _ = self.on_let_go.set(Box::new(let_go));
         let _ = self.on_abandon.set(Box::new(stop));
+    }
+
+    /// What is done at once where the channel is let go of with the
+    /// stream it feeds (`Channel::let_go_of_feeders`), or dropped, for a
+    /// channel whose feeder has no stop of its own here: the channel that
+    /// the function of `stream.from_fn` sends into. Set once, when the
+    /// channel is made.
+    pub(crate) fn let_go_with(&self, let_go: impl Fn() + Send + Sync + 'static) {
+        let _ = self.on_let_go.set(Box::new(move || {
+            let_go();
+            Vec::new()
+        }));
     }
 
     /// Every reader has let the channel go: what its feeder does at once

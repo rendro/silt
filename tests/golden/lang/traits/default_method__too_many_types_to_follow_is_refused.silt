@@ -1,0 +1,33 @@
+-- cmd: check
+-- exit: 1
+-- A default method with five type parameters that moves them on and
+-- builds pairs of them in four calls of itself: the check follows 1,500
+-- of the types it calls itself at, then refuses the call, as it cannot
+-- say what the rest give the decoder. A second call at the same types
+-- is refused too.
+import json
+import toml
+type B { v: Int }
+type Pair(x, y) { x: x, y: y }
+type M1 { t1: String }
+type M2 { t2: String }
+type M3 { t3: String }
+type M4 { t4: String }
+type M5 { t5: String }
+trait Rot {
+  fn rot(self, text: String, n: Int, type a, type b, type c, type d, type e) -> String where a: json.Decode, b: json.Decode, c: json.Decode, d: json.Decode, e: json.Decode {
+    let here = match toml.parse(text, a) {
+      Ok(_) -> "ok"
+      Err(e) -> "{e}"
+    }
+    match n {
+      0 -> here
+      _ -> "{here} {Rot.rot(self, text, n - 1, b, c, d, e, a)} {Rot.rot(self, text, n - 1, b, a, c, d, e)} {Rot.rot(self, text, n - 1, b, c, d, e, Pair(b, c))} {Rot.rot(self, text, n - 1, Pair(c, d), c, d, e, a)} {Rot.rot(self, text, n - 1, b, Pair(d, e), d, e, a)} {Rot.rot(self, text, n - 1, b, c, Pair(e, a), e, a)}"
+    }
+  }
+}
+trait Rot for B { }
+fn main() {
+  println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 1, M1, M2, M3, M4, M5))
+  println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 1, M1, M2, M3, M4, M5))
+}

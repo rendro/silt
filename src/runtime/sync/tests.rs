@@ -22,7 +22,7 @@ fn send(channel: &Arc<Channel>, value: i64) -> Wait {
 }
 
 fn demand(channel: &Arc<Channel>) -> Wait {
-    Wait::new(vec![Arm::Demand(channel.clone())])
+    Wait::new(vec![Arm::Demand(channel.clone(), None)])
 }
 
 /// The arm and the value of a completed receive.

@@ -1,0 +1,6 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n }\nlet g = { n -> 1 + f(n) }\nlet h = g\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) + h(n - 1) } }\ng(5)\n:quit\n
+-- stdout-contains: 6
+-- `let h = g` of a closure is the closure, as an alias is in a file:
+-- a group through both names is one group of `f` and `g`, with one
+-- error for each call that breaks the rule.

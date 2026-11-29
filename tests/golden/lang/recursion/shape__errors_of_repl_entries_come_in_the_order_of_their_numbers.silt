@@ -1,0 +1,6 @@
+-- cmd: repl
+-- stdin: 0\n1\n2\n3\n4\n5\nfn f(n: Int) -> Int { n }\nfn g(n: Int) -> Int { n }\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> 1 + g(n - 1) } }\nfn g(n: Int) -> Int { match n { 0 -> 0\n _ -> 1 + f(n - 1) } }\nf(4)\n:quit\n
+-- stdout-contains: 4
+-- A group that joins <repl:9> and <repl:10>: the errors are printed
+-- in the order of the entries' numbers (9 before 10), and the first
+-- printed names the group.

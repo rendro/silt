@@ -43,6 +43,7 @@ use super::io::{io_result_err, path_err, write_err};
 use super::typed::TcpStream;
 use super::typed::{Arg, Chan, List, builtins, unsound};
 use crate::runtime::handle::{StageOf, TaskHandle};
+use crate::runtime::sync::channel::{Own, OwnHolds};
 use crate::runtime::sync::{Arm, Channel, Close, Fired, Outcome, TryReceive, TrySend, Wait};
 use crate::typeinfo::bv;
 use crate::value::Value;
@@ -185,6 +186,8 @@ struct Pipe {
     /// dropped, and that stops the stage (`Channel`'s `Drop`); the stage
     /// that finds it gone is over.
     out: Option<Weak<Channel>>,
+    /// The count of the stage's holds of its output (`stage_on`).
+    own: Option<Arc<OwnHolds>>,
     /// The handle of a stage's own task: where its failure is read
     /// when the task ends by one.
     handle: Option<Arc<TaskHandle>>,
@@ -275,6 +278,20 @@ fn internal(what: &str) -> VmError {
     VmError::internal(format_args!("a stream stage {what}"))
 }
 
+/// A stage's hold of its output ([`Pipe::output`]): the output, and the
+/// count of the hold, which is dropped after it.
+struct Hold {
+    out: Arc<Channel>,
+    own: Option<Own>,
+}
+
+impl std::ops::Deref for Hold {
+    type Target = Channel;
+    fn deref(&self) -> &Channel {
+        &self.out
+    }
+}
+
 impl Pipe {
     fn new(
         name: &'static str,
@@ -286,6 +303,7 @@ impl Pipe {
             open: vec![true; inputs.len()],
             inputs,
             out: None,
+            own: None,
             handle: None,
             logic: Box::new(logic),
             state: State::Go(Got::Start),
@@ -345,9 +363,20 @@ impl Pipe {
         }
     }
 
-    /// The output of a stage, while a reader has it.
-    fn output(&self) -> Option<Arc<Channel>> {
-        self.out.as_ref().and_then(Weak::upgrade)
+    /// The output of a stage, while a reader has it: held, and that
+    /// hold counted where the stage counts them (`OwnHolds`).
+    fn output(&self) -> Option<Hold> {
+        match &self.own {
+            Some(own) => own.hold().map(|(out, own)| Hold {
+                out,
+                own: Some(own),
+            }),
+            None => self
+                .out
+                .as_ref()
+                .and_then(Weak::upgrade)
+                .map(|out| Hold { out, own: None }),
+        }
     }
 
     /// Nobody reads the output any more, and the pipe has a value for
@@ -404,7 +433,7 @@ impl Pipe {
                         self.cut_short(vm);
                         return Ok(Step::Done(Value::Unit));
                     };
-                    let wait = Wait::new(vec![Arm::Demand(out)]);
+                    let wait = Wait::new(vec![Arm::Demand(out.out, out.own)]);
                     self.state = State::Asking(take);
                     return Ok(Step::park(wait));
                 }
@@ -460,13 +489,23 @@ impl Pipe {
                         // It waits for room as for being asked, which
                         // does not keep the output, and sends again.
                         TrySend::Full(value) => {
-                            let wait = Wait::new(vec![Arm::Demand(out)]);
+                            let wait = Wait::new(vec![Arm::Demand(out.out, out.own)]);
                             self.state = State::Asking(Next::Emit(value));
                             return Ok(Step::park(wait));
                         }
                     }
                 }
                 Next::Call(callee, args) => {
+                    // A stage whose readers have let its output go calls
+                    // its function no more. (Looked at without holding the
+                    // output: a look that held it could be its last holder,
+                    // and the let-go would come after the call had begun,
+                    // later than the end of the reader that let it go, which
+                    // a stop waits for: `Channel`'s `Drop`.)
+                    if self.out.as_ref().is_some_and(|out| out.strong_count() == 0) {
+                        self.cut_short(vm);
+                        return Ok(Step::Done(Value::Unit));
+                    }
                     self.state = State::Calling;
                     return Ok(vm.call(callee, args));
                 }
@@ -675,7 +714,12 @@ fn stage_on(
         output: out.id(),
         relays: relay.is_some(),
     };
-    let handle = Arc::new(TaskHandle::with_owner(id, owner).of_stage(stage));
+    let holds = OwnHolds::new(&out, vm.scheduler());
+    let handle = Arc::new(
+        TaskHandle::with_owner(id, owner)
+            .of_stage(stage)
+            .holding(holds.clone()),
+    );
     // Whoever reads the output and stops reading stops the stage.
     let scheduler = Arc::downgrade(vm.scheduler());
     let stopped = handle.clone();
@@ -733,6 +777,7 @@ fn stage_on(
     pipe.armed = armed;
     pipe.passing = relay;
     pipe.out = Some(Arc::downgrade(&out));
+    pipe.own = Some(holds);
     pipe.handle = Some(handle.clone());
     if drains {
         // A reader that drains the output drains every input: the
@@ -1470,6 +1515,14 @@ fn fed_by_a_function(vm: &mut Vm, feed: Value) -> Result<Step, VmError> {
         output: into.id(),
         relays: false,
     }));
+    // Let go of with the stream: the source's stop stops the feeder, and
+    // a call that waits for a task that held the stream waits for it.
+    let unheld = Arc::downgrade(&feeder);
+    into.let_go_with(move || {
+        if let Some(feeder) = unheld.upgrade() {
+            feeder.unhold();
+        }
+    });
     let scheduler = Arc::downgrade(vm.scheduler());
     let stopped = feeder.clone();
     // Armed until the feeder has ended, not until the source has: a

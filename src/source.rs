@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// The identity of a file in a [`SourceMap`]. The first file added to a
 /// map gets `FileId::default()`, so a tool that works on one text alone
 /// can lex it without building a map first.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct FileId(u32);
 
 impl FileId {

@@ -31,6 +31,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use parking_lot::Mutex;
 
 use super::handle::TaskHandle;
+use super::sync::Cell;
+use super::sync::channel::{Holders, OwnHolds};
 
 /// The hasher of the keys, which are unique counts: one multiplication.
 #[derive(Default)]
@@ -182,6 +184,89 @@ pub(crate) fn running_below(handle: &TaskHandle) -> Vec<Arc<TaskHandle>> {
     running
 }
 
+/// What a call that waits for the end of a task waits for too
+/// ([`ending_below`]).
+#[derive(Default)]
+pub(crate) struct Ending {
+    /// The tasks below it that have not ended and are to end.
+    pub(crate) tasks: Vec<Arc<TaskHandle>>,
+    /// For each stage below it that held its own output at the look
+    /// (`OwnHolds::holders`): complete when it lets go, to look again.
+    pub(crate) released: Vec<Arc<Cell<()>>>,
+}
+
+/// The tasks below `handle` in its tree that have not ended and that a
+/// call waiting for the end of `handle`'s task waits for too: the
+/// stages of the streams that every reader let go of
+/// ([`TaskHandle::is_unheld`]: their stop is on its way, or done, or the
+/// output is gone), and the tasks that were stopped (one that such a
+/// stage started). Such a stage may be in a call of its function when
+/// its stop comes: the call returns, or comes to its next operation that
+/// takes, before the stage ends. It does not go into a stage that is
+/// held by somebody else: a stream handed on stays whole for whoever has
+/// it, and so does what its stages started. A stage that holds its own
+/// output for a moment at the look cannot be told apart yet: the caller
+/// waits until it lets go ([`Ending::released`]) and looks again.
+pub(crate) fn ending_below(handle: &TaskHandle) -> Ending {
+    let mut ending = Ending::default();
+    let Some((tree, key)) = handle.family().0.get() else {
+        return ending;
+    };
+    // The handles that are not kept, dropped once the lock is released.
+    let mut seen = Vec::new();
+    {
+        let nodes = tree.lock();
+        let mut todo: Vec<u64> = match nodes.get(key) {
+            Some(node) => node.kids.iter().copied().collect(),
+            None => Vec::new(),
+        };
+        while let Some(key) = todo.pop() {
+            let Some(node) = nodes.get(&key) else {
+                continue;
+            };
+            let Some(task) = node.handle.upgrade() else {
+                todo.extend(node.kids.iter().copied());
+                continue;
+            };
+            let mut unheld = task.is_unheld();
+            if task.stage_of().is_some() && !unheld {
+                match task.own_holds().map(OwnHolds::holders) {
+                    Some(Holders::Gone) => unheld = true,
+                    Some(Holders::Busy(released)) => {
+                        ending.released.push(released);
+                        seen.push(task);
+                        continue;
+                    }
+                    Some(Holders::Held) | None => {
+                        seen.push(task);
+                        continue;
+                    }
+                }
+            }
+            todo.extend(node.kids.iter().copied());
+            if !task.has_stopped() && (unheld || task.is_cancelled()) {
+                ending.tasks.push(task);
+            } else {
+                seen.push(task);
+            }
+        }
+    }
+    drop(seen);
+    ending
+}
+
+/// Whether a task below `handle`'s task in its tree is still known
+/// (its handle lives): only then can something of it be below it
+/// ([`ending_below`]).
+pub(crate) fn has_spawned(handle: &TaskHandle) -> bool {
+    let Some((tree, key)) = handle.family().0.get() else {
+        return false;
+    };
+    tree.lock()
+        .get(key)
+        .is_some_and(|node| !node.kids.is_empty())
+}
+
 /// The handle of the node `key` has been dropped: its children go to
 /// its parent.
 fn forget(tree: &Tree, key: u64) {
@@ -249,6 +334,48 @@ mod tests {
         assert!(leaf.is_cancelled());
         assert!(!done.is_cancelled() && !middle.is_cancelled());
         assert!(running_below(&leaf).is_empty());
+    }
+
+    /// What a call that waits for a task waits for too: a stage of a
+    /// stream that its readers let go of, and what it spawned and was
+    /// stopped, until each has ended; not a stage whose stream is still
+    /// held (handed on), nor what that stage spawned.
+    #[test]
+    fn a_stage_let_go_of_is_waited_for_and_a_held_one_is_not() {
+        let scheduler = wake();
+        let wake: &dyn Wake = scheduler.wake();
+        let stage = || {
+            Arc::new(TaskHandle::new(0).of_stage(super::super::handle::StageOf {
+                name: "stream.map",
+                source: false,
+                at: None,
+                inputs: Arc::from([]),
+                output: 0,
+                relays: false,
+            }))
+        };
+        let (root, let_go, below_it, held, below_held) = (task(), stage(), task(), stage(), task());
+        assert!(!spawned(&root, &let_go));
+        assert!(!spawned(&let_go, &below_it));
+        assert!(!spawned(&root, &held));
+        assert!(!spawned(&held, &below_held));
+        below_held.mark_cancelled();
+        assert!(ending_below(&root).tasks.is_empty());
+        let_go.let_go();
+        below_it.mark_cancelled();
+        assert_eq!(
+            ids(&ending_below(&root).tasks),
+            ids(&[let_go.clone(), below_it.clone()])
+        );
+        let_go.stop(wake);
+        assert_eq!(
+            ids(&ending_below(&root).tasks),
+            ids(std::slice::from_ref(&below_it))
+        );
+        below_it.stop(wake);
+        assert!(ending_below(&root).tasks.is_empty());
+        assert!(has_spawned(&root) && has_spawned(&let_go));
+        assert!(!has_spawned(&below_it) && !has_spawned(&task()));
     }
 
     /// A stream's stage, and what it spawned, are not found: a stage ends

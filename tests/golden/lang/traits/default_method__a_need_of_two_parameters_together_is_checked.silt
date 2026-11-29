@@ -1,0 +1,36 @@
+-- cmd: check
+-- exit: 1
+-- A default method calling itself with its two value types swapped
+-- and with the first one twice: only the pair (Y, Y) reaches the impl
+-- Pick(Y) for Y, which decodes the type argument, as the function does.
+import json
+import toml
+
+type X { X }
+type Y { Y }
+trait Pick(t) {
+  fn pick(self, text: String, y: t, type c) -> String where c: json.Decode
+}
+trait Pick(X) for X { fn pick(self, text: String, y: X, type c) -> String where c: json.Decode { "xx" } }
+trait Pick(Y) for X { fn pick(self, text: String, y: Y, type c) -> String where c: json.Decode { "xy" } }
+trait Pick(X) for Y { fn pick(self, text: String, y: X, type c) -> String where c: json.Decode { "yx" } }
+trait Pick(Y) for Y { fn pick(self, text: String, y: Y, type c) -> String where c: json.Decode {
+  match toml.parse(text, c) {
+    Ok(_) -> "yy ok"
+    Err(e) -> "yy {e}"
+  }
+} }
+trait Rot {
+  fn rot(self, text: String, n: Int, x: a, y: b, type c) -> String where a: Pick(b) + Pick(a), b: Pick(a) + Pick(b), c: json.Decode {
+    let here = Pick.pick(x, text, y, c)
+    match n {
+      0 -> here
+      _ -> "{here} [{Rot.rot(self, text, n - 1, y, x, c)}] [{Rot.rot(self, text, n - 1, x, x, c)}]"
+    }
+  }
+}
+type B { v: Int }
+trait Rot for B { }
+fn main() {
+  println(Rot.rot(B { v: 1 }, "title = \"T\"\n", 2, X, Y, Int))
+}

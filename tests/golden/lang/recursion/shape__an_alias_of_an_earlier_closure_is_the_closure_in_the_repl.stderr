@@ -1,0 +1,21 @@
+error[type]: this call of `f` takes a frame for every round
+ --> <repl:2>:1:20
+   |
+ 1 | let g = { n -> 1 + f(n) }
+   |                    ^^^^ this call of `f` takes a frame for every round
+ ::: <repl:4>:2:7
+   |
+ 2 |  _ -> g(n - 1) + h(n - 1) } }
+   |       -------- `f` calls `g` here
+  = note: not the last thing `g` does, and it passes `n` itself, not a part of it
+  = note: `f` and `g` call each other, so they are checked together
+  = help: carry the running value in a parameter, so that the call comes last
+  = help: if its depth is bounded by something the compiler cannot see, write `deep fn g`
+error[type]: this call of `g` takes a frame for every round
+ --> <repl:4>:2:7
+   |
+ 2 |  _ -> g(n - 1) + h(n - 1) } }
+   |       ^^^^^^^^ this call of `g` takes a frame for every round
+  = note: not the last thing `f` does, and `n - 1` is not a part of `n`
+  = help: if its depth is bounded by something the compiler cannot see, write `deep fn f`
+  = help: or carry the running value in a parameter, so that the call comes last

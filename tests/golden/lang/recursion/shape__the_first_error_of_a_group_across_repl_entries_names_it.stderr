@@ -1,0 +1,23 @@
+error[type]: this call of `g` takes a frame for every round
+ --> <repl:3>:2:11
+   |
+ 2 |  _ -> 1 + g(n - 1) } }
+   |           ^^^^^^^^ this call of `g` takes a frame for every round
+ ::: <repl:4>:2:11
+   |
+ 2 |  _ -> 1 + f(n - 1) } }
+   |           -------- `g` calls `f` here
+  = note: not the last thing `f` does, and `n - 1` is not a part of `n`
+  = note: `g` and `f` call each other, so they are checked together
+  = help: count with the library: `list.fold(1..n, start) { acc, i -> ... }`
+  = help: or carry the running value in a parameter, so that the call comes last
+  = help: if its depth is bounded by something the compiler cannot see, write `deep fn f`
+error[type]: this call of `f` takes a frame for every round
+ --> <repl:4>:2:11
+   |
+ 2 |  _ -> 1 + f(n - 1) } }
+   |           ^^^^^^^^ this call of `f` takes a frame for every round
+  = note: not the last thing `g` does, and `n - 1` is not a part of `n`
+  = help: count with the library: `list.fold(1..n, start) { acc, i -> ... }`
+  = help: or carry the running value in a parameter, so that the call comes last
+  = help: if its depth is bounded by something the compiler cannot see, write `deep fn g`

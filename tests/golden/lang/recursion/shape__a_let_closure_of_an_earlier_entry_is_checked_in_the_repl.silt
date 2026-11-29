@@ -1,0 +1,17 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n + 100 }\nlet g = { n -> 1 + f(n) }\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\ng(5)\nfn q(n: Int) -> Int { n + 200 }\nfn r(n: Int) -> Int { 1 + q(n) }\nlet h = r\nfn r(n: Int) -> Int { n }\nfn q(n: Int) -> Int { match n { 0 -> 0\n _ -> h(n - 1) } }\nq(7)\nfn s(n: Int) -> Int { n + 300 }\nlet t = { n -> 1 + s(n) }\nfn u(n: Int) -> Int { t(n) }\nlet t = { n: Int -> n }\nfn s(n: Int) -> Int { match n { 0 -> 0\n _ -> u(n - 1) } }\ns(9)\n:quit\n
+-- stderr-contains: this call of `f` takes a frame for every round
+-- stderr-contains: `f` and `g` call each other, so they are checked together
+-- stderr-contains: this call of `q` takes a frame for every round
+-- stderr-contains: `q` and `r` call each other, so they are checked together
+-- stderr-contains: `s`, `t` and `u` call each other, so they are checked together
+-- stdout-contains: 106
+-- stdout-contains: 207
+-- stdout-contains: 309
+-- A closure a top-level `let` of an earlier entry binds calls the
+-- functions it names when it runs, so a function defined again can
+-- close a group with it: the group is checked whole, as in a file.
+-- `let h = r` is the function `r` was then (the group names it `r`),
+-- and a closure that a later `let` hides is still called by the code
+-- that named it (`u`). Each refused entry leaves the old function in
+-- place: g(5) is 106, q(7) 207 and s(9) 309 with the old bodies.

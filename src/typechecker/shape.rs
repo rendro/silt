@@ -124,13 +124,35 @@ pub(crate) fn check(program: &Program, text: &str, defs: &DefTable) -> Shape {
 /// every caller, so a group can join functions of several entries.
 #[cfg(feature = "repl")]
 pub(crate) struct Earlier<'a> {
-    /// The functions the session binds that the entry does not bind
-    /// again, each with the text of its entry and its global slot.
-    pub(crate) functions: Vec<(&'a FnDecl, &'a str, u16)>,
+    /// What the global slots of the earlier entries run (their
+    /// functions, and closures their top-level `let`s bind), but the
+    /// slots the entry's functions take, each with its slots (a `let` of
+    /// a name shares the node it names).
+    pub(crate) nodes: Vec<(EarlierNode<'a>, Vec<u16>)>,
+    /// The texts of the earlier entries, by file.
+    pub(crate) texts: HashMap<FileId, &'a str>,
     /// The global slot of a definition of an earlier entry.
     pub(crate) slot_of: &'a dyn Fn(crate::defs::DefId) -> Option<u16>,
     /// The slots the entry's functions take, by name.
     pub(crate) takes: HashMap<Symbol, u16>,
+}
+
+/// A function or closure of an earlier REPL entry, as a node of a later
+/// entry's check.
+#[cfg(feature = "repl")]
+pub(crate) struct EarlierNode<'a> {
+    /// The name it is bound to and where.
+    pub(crate) name: Symbol,
+    pub(crate) name_span: Span,
+    pub(crate) deep: Option<Span>,
+    pub(crate) params: &'a [Param],
+    pub(crate) body: &'a Expr,
+    /// The value of a `let` (`params` empty): its own calls ran when
+    /// its entry ran, so only the calls in its closures count.
+    pub(crate) value: bool,
+    /// Of a `value`: its initialiser ran code (it is no plain value), so
+    /// what it holds is a closure that the code it is handed to can call.
+    pub(crate) ran: bool,
 }
 
 /// Check the REPL entry `program` as `check` does, with the functions
@@ -146,23 +168,59 @@ pub(crate) fn check_entry<'a>(
 ) -> Shape {
     let mut walk = Walk::new(program, Some(text), Some(defs));
     walk.slot_of = Some(earlier.slot_of);
-    for &(f, text, slot) in &earlier.functions {
-        walk.earlier_texts.insert(f.name_span.file, text);
-        walk.slot_node.insert(slot, walk.nodes.len());
+    walk.earlier_texts = earlier.texts.clone();
+    for (f, slots) in &earlier.nodes {
+        for slot in slots {
+            walk.slot_node.insert(*slot, walk.nodes.len());
+        }
         walk.nodes.push(Node {
             name: f.name,
             name_span: f.name_span,
             deep: f.deep,
             top: true,
-            value: false,
-            params: &f.params,
-            body: &f.body,
+            value: f.value,
+            params: f.params,
+            body: f.body,
             earlier: true,
+            ran: f.ran,
         });
     }
     for (name, slot) in &earlier.takes {
         if let Some(&n) = walk.top.get(name) {
             walk.slot_node.insert(*slot, n);
+        }
+    }
+    // A plain alias of the entry (`let h = g`) of what an earlier
+    // entry's slot runs is that node, through any chain of them.
+    loop {
+        let mut found = false;
+        for decl in &program.decls {
+            let Decl::Let { pattern, value, .. } = decl else {
+                continue;
+            };
+            let PatternKind::Ident(name) = &pattern.kind else {
+                continue;
+            };
+            let target = unwrapped(value);
+            if walk.top.contains_key(name) || walk.top_alias.contains_key(name) {
+                continue;
+            }
+            let n = match (&target.kind, target.res) {
+                (ExprKind::Ident(_), Some(Res::Def(id)))
+                    if let Some(slot) = (earlier.slot_of)(id) =>
+                {
+                    walk.slot_node.get(&slot).copied()
+                }
+                (ExprKind::Ident(to), _) => walk.top_alias.get(to).map(|&(_, n)| n),
+                _ => None,
+            };
+            if let Some(n) = n {
+                walk.top_alias.insert(*name, (pattern.span, n));
+                found = true;
+            }
+        }
+        if !found {
+            break;
         }
     }
     walk.run(program);
@@ -195,6 +253,9 @@ struct Node<'a> {
     body: &'a Expr,
     /// A function of an earlier REPL entry (or a closure in one).
     earlier: bool,
+    /// A `let` of an earlier REPL entry whose initialiser ran code: a
+    /// value made by a call, which can be a closure.
+    ran: bool,
 }
 
 /// What a local name is bound to, as far as the check cares.
@@ -371,6 +432,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                         params: &f.params,
                         body: &f.body,
                         earlier: false,
+                        ran: false,
                     });
                 }
                 // A top-level `let` is a node whatever its value: `let g = f`
@@ -398,6 +460,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                             params,
                             body,
                             earlier: false,
+                            ran: false,
                         });
                     }
                 }
@@ -866,6 +929,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                                 params,
                                 body,
                                 earlier,
+                                ran: false,
                             });
                             self.scopes.push((*name, Origin::Node(n)));
                             self.function(n);
@@ -1036,7 +1100,20 @@ impl<'a, 'd> Walk<'a, 'd> {
         // A top-level `let` of a value (`let routes = [home, help]`) is
         // reached through a call of its name (`let g = f`, `g(n)`): to
         // read it (a table its handlers read) calls nothing.
-        if matches!(kind, SiteKind::Value { .. }) && self.nodes[to].value {
+        // (One of an earlier REPL entry made by a call, `id({ ... })`,
+        // can hold a closure, which the code it is handed to can call; in
+        // a file the initialisation order refuses it. A plain one,
+        // `R { run: { ... } }`, is a table, as in a file.)
+        if matches!(kind, SiteKind::Value { .. }) && self.nodes[to].value && !self.nodes[to].ran {
+            return;
+        }
+        // (The `let` of a value of an earlier REPL entry made its own
+        // calls when the entry ran: only those in its closures run again.)
+        if let Some(from) = self.node
+            && self.nodes[from].earlier
+            && self.nodes[from].value
+            && self.closure.is_none()
+        {
             return;
         }
         if let Some(from) = self.node {
@@ -1405,7 +1482,9 @@ impl<'a, 'd> Walk<'a, 'd> {
                 SiteKind::Closure { .. } => 1,
                 SiteKind::Call { .. } => 2,
             };
-            (rank, self.sites[s].span.start)
+            // (In a REPL entry's check, the earlier entries' files come
+            // first.)
+            (rank, self.sites[s].span.file, self.sites[s].span.start)
         };
         let mut firsts: Vec<usize> = (members.iter())
             .filter_map(|&m| {
@@ -1452,6 +1531,18 @@ impl<'a, 'd> Walk<'a, 'd> {
         let site = &self.sites[s];
         let (from, to) = (&self.nodes[site.from], &self.nodes[site.to]);
         let (from_name, to_name) = (from.name, to.name);
+        // (An alias of an old version of a function of a REPL entry can
+        // join a group with the new one: the old one is "the earlier".)
+        let named = |m: usize| {
+            let name = self.nodes[m].name;
+            match self.nodes[m].earlier
+                && (members.iter()).any(|&o| o != m && self.nodes[o].name == name)
+            {
+                true => format!("the earlier `{name}`"),
+                false => format!("`{name}`"),
+            }
+        };
+        let (from_shown, to_shown) = (named(site.from), named(site.to));
         let d_from = best[at(site.from)];
         let d_to = best[at(site.to)];
         let arg = d_to.and_then(|i| site.args.get(i)).map(|s| self.shown(*s));
@@ -1476,24 +1567,24 @@ impl<'a, 'd> Walk<'a, 'd> {
             SiteKind::Value { .. } => {
                 let message = match site.passed_to {
                     Some(callee) => format!(
-                        "`{to_name}` is passed to `{}` as a value, so the compiler cannot see \
+                        "{to_shown} is passed to `{}` as a value, so the compiler cannot see \
                          how it is called",
                         self.shown(callee)
                     ),
                     None => format!(
-                        "`{to_name}` is used here as a value, so the compiler cannot see how \
+                        "{to_shown} is used here as a value, so the compiler cannot see how \
                          it is called"
                     ),
                 };
                 Diagnostic::error(Code::RecursionShape, site.span, message)
-                    .with_help(format!("call `{to_name}` where it is named"))
+                    .with_help(format!("call {to_shown} where it is named"))
                     .with_help(deep_help)
             }
             SiteKind::Closure { .. } => Diagnostic::error(
                 Code::RecursionShape,
                 site.span,
                 format!(
-                    "this call of `{to_name}` is inside a closure: it takes a frame for the \
+                    "this call of {to_shown} is inside a closure: it takes a frame for the \
                      closure and one for the call"
                 ),
             )
@@ -1511,8 +1602,8 @@ impl<'a, 'd> Walk<'a, 'd> {
                     Code::RecursionShape,
                     site.span,
                     format!(
-                        "this call of `{to_name}` passes `{arg}`, which is no part of a \
-                         parameter of `{from_name}`"
+                        "this call of {to_shown} passes `{arg}`, which is no part of a \
+                         parameter of {from_shown}"
                     ),
                 )
                 .with_note(
@@ -1531,7 +1622,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                 // only one (said when it descends on none).
                 let made_from = (d_to.and_then(|i| site.made_from.get(i).copied().flatten()))
                     .or_else(|| (from.params.len() == 1).then_some(0));
-                let not_last = format!("not the last thing `{from_name}` does");
+                let not_last = format!("not the last thing {from_shown} does");
                 // (The parameter itself only when it is the one descended on;
                 // anything else is said against that one.)
                 let label = match (&arg, measure, d_from) {
@@ -1570,14 +1661,19 @@ impl<'a, 'd> Walk<'a, 'd> {
                         ),
                         None => format!("{not_last}, and `{arg}` is not a part of a parameter"),
                     },
+                    // (A `let` of a value is a closure whose parameters
+                    // the check does not see.)
+                    (None, _, _) if to.value => format!(
+                        "{not_last}, and {to_shown} is the value of a `let`, whose parameters the check does not see"
+                    ),
                     (None, _, _) => {
-                        format!("{not_last}, and `{to_name}` takes no argument that gets smaller")
+                        format!("{not_last}, and {to_shown} takes no argument that gets smaller")
                     }
                 };
                 let d = Diagnostic::error(
                     Code::RecursionShape,
                     site.span,
-                    format!("this call of `{to_name}` takes a frame for every round"),
+                    format!("this call of {to_shown} takes a frame for every round"),
                 )
                 .with_note(label);
                 let counted = d_to
@@ -1612,14 +1708,11 @@ impl<'a, 'd> Walk<'a, 'd> {
         let written = self.shown(site.named_at);
         if !written.is_empty() && written != to_name.to_string() {
             d = d.with_note(format!(
-                "`{written}` is `{to_name}`: an alias is the function it names"
+                "`{written}` is {to_shown}: an alias is the function it names"
             ));
         }
         if names_group && members.len() > 1 {
-            let names: Vec<String> = members
-                .iter()
-                .map(|&m| format!("`{}`", self.nodes[m].name))
-                .collect();
+            let names: Vec<String> = members.iter().map(|&m| named(m)).collect();
             let names = match names.split_last() {
                 Some((last, front)) if !front.is_empty() => {
                     format!("{} and {last}", front.join(", "))
@@ -1636,12 +1729,12 @@ impl<'a, 'd> Walk<'a, 'd> {
                     .iter()
                     .find(|s| s.from == m && members.contains(&s.to))
                 {
-                    let (a, b) = (self.nodes[m].name, self.nodes[other.to].name);
+                    let (a, b) = (named(m), named(other.to));
                     let does = match other.kind {
                         SiteKind::Value { .. } => "passes",
                         _ => "calls",
                     };
-                    d = d.with_label(other.span, format!("`{a}` {does} `{b}` here"));
+                    d = d.with_label(other.span, format!("{a} {does} {b} here"));
                 }
             }
         }
@@ -1703,7 +1796,7 @@ impl<'a, 'd> Walk<'a, 'd> {
 }
 
 /// `n` as a message writes it: `20,000`.
-fn thousands(n: usize) -> String {
+pub(super) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
