@@ -1,0 +1,27 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `csv.parse` cannot decode `R(R(Int))`: field `v` has type `R(Int)`, and a generic type has no decoder
+-- stderr-contains: note: `rot` passes it to `X.sh`, which passes it to `csv.parse`
+-- A function hands three type parameters to a trait method's impl, which gives the
+-- first to csv.parse, and calls itself with them moved round and one wrapped in a
+-- record: the record reaches the first parameter wrapped in another at the fourth
+-- round, a record in a cell, which csv.parse cannot decode.
+import csv
+type X { X }
+type R(a) { v: a }
+trait Sh { fn sh(self, text: String, type t, type u, type w) -> String }
+trait Sh for X {
+  fn sh(self, text: String, type t, type u, type w) -> String {
+    match csv.parse(text, t) {
+    Ok(_) -> "ok"
+    Err(e) -> "err {e}"
+    }
+  }
+}
+fn rot(n: Int, x: a, text: String, type t, type u, type w) -> String where a: Sh {
+  match n {
+    0 -> Sh.sh(x, text, t, u, w)
+    _ -> rot(n - 1, x, text, R(u), w, t)
+  }
+}
+fn main() { println(rot(3, X, "v\n1\n", R(Int), Int, Int)) }

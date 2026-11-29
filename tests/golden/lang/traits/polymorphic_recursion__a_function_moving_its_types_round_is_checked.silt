@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `csv.parse` cannot decode `R(R(Int))`: field `v` has type `R(Int)`, and a generic type has no decoder
+-- The same rotation in a function that gives its first type parameter to
+-- csv.parse itself.
+import csv
+type R(a) { v: a }
+fn rot(n: Int, text: String, type t, type u, type w) -> String {
+  match n {
+    0 -> match csv.parse(text, t) {
+    Ok(_) -> "ok"
+    Err(e) -> "err {e}"
+    }
+    _ -> rot(n - 1, text, R(u), w, t)
+  }
+}
+fn main() { println(rot(3, "v\n1\n", R(Int), Int, Int)) }

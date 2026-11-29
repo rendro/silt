@@ -267,20 +267,20 @@ impl TypeChecker {
         .collect()
     }
 
-    /// How often (`add_via_need`) the need `held`, at `index` of the
-    /// variable `var` of `body`, grew, and once more where a use hands
-    /// it on as `handed`, at larger types.
+    /// How often (`add_via_need`) each part of the need `held`, at
+    /// `index` of the variable `var` of `body`, grew, and once more
+    /// for each part a use that hands it on as `handed` gives a larger
+    /// type than `held` has there.
     fn handed_growth(
         &self,
         (var, body, index): (TyVar, Option<Symbol>, usize),
         held: &ViaNeed,
         handed: &ViaNeed,
-    ) -> u8 {
+    ) -> Rc<[u8]> {
         let grown = (self.via_growth.get(&(self.rigid_rep_var(var), body)))
             .and_then(|growth| growth.get(index))
-            .copied()
-            .unwrap_or(0);
-        grown + u8::from(need_size(handed) > need_size(held))
+            .cloned();
+        grown_parts(grown.as_deref().unwrap_or(&[]), held, handed)
     }
 
     /// `via_needs_of`, kept while the needs do not grow (`via_cache`).
@@ -309,7 +309,7 @@ impl TypeChecker {
     ) -> bool {
         match self.apply(&need.receiver) {
             Type::Var(_) | Type::Error | Type::Never => false,
-            Type::Rigid(r) => self.add_via_need(r, need, in_body, 0),
+            Type::Rigid(r) => self.add_via_need(r, need, in_body, Rc::from([])),
             _ => {
                 self.via_waiting.push(ViaUse {
                     need,
@@ -327,42 +327,60 @@ impl TypeChecker {
     /// The body `in_body` calls a trait method on a value of the type of
     /// its annotation variable `r`. Whether that is news.
     ///
-    /// `grown` is how often the need grew on its way: each use that
-    /// handed it on at larger types than it was given (`handed_growth`;
-    /// 0 for a call the body makes itself). A function that calls itself
-    /// at a growing type (`rot(n - 1, x, [y])` of a `rot` that calls
+    /// `grown` is how often each part of the need (the receiver, each
+    /// parameter of the method's type, its result: `need_parts`) grew on
+    /// its way: a use that hands it on with a larger type in a part than
+    /// it was given there counts for that part (`handed_growth`; none for
+    /// a call the body makes itself). A function that calls itself at a
+    /// growing type (`rot(n - 1, x, [y])` of a `rot` that calls
     /// `Pick.pick(x, y)`) hands its need on one level deeper each time
-    /// round, without end: a need is gathered while it grew at most
-    /// `GROWTH_STEPS` times. That ends: a use hands a need on at types
-    /// at most as large, or larger by a bound of the program, so every
-    /// need gathered is of bounded size, over the finitely many type names
-    /// and variables of the module. And it misses no check: a check of
-    /// what a builtin is given reads each part of the type in the context
-    /// its parent gives it (the top, an Option, a list, a row's family),
-    /// so a part wrapped by growth is read as it is at the second step,
-    /// whatever the step before it; deeper steps ask the same again.
+    /// round, without end: a need is gathered while no part of it grew
+    /// more than `GROWTH_STEPS` times. A part that only takes another
+    /// part's type (`rot(n - 1, x, R(u), w, t)` moves `w` and `t` on)
+    /// grows when that type is larger, and not otherwise, so a type that
+    /// moves round the parts is followed to every part, each part up to
+    /// two levels of growth past the types the body's own calls give,
+    /// whatever the other parts did meanwhile. That ends: each part's
+    /// type grows at most twice, by at most a type a use writes, so every
+    /// need gathered is of bounded size over the finitely many type names
+    /// and variables of the module. A need found again with less growth
+    /// keeps the lesser count, part by part, and is handed on again.
     fn add_via_need(
         &mut self,
         r: RigidId,
         need: ViaNeed,
         in_body: Option<Symbol>,
-        grown: u8,
+        grown: Rc<[u8]>,
     ) -> bool {
-        if grown > GROWTH_STEPS {
+        if grown.iter().any(|&g| g > GROWTH_STEPS) {
             return false;
         }
+        let grown = match grown.is_empty() {
+            true => vec![0; need_parts(&need).len()].into(),
+            false => grown,
+        };
         let key = (self.rigid_rep_var(r.var), in_body);
         let needs = self.via_needs.entry(key).or_default();
+        let growth = self.via_growth.entry(key).or_default();
+        growth.resize(needs.len(), Rc::from([]));
         let hash = shape_hash(&[&need.receiver, &need.method_ty]);
         let bucket = (self.via_index.entry(key).or_default())
             .entry(hash)
             .or_default();
-        if bucket.iter().any(|&at| needs[at] == need) {
-            return false;
+        if let Some(&at) = bucket.iter().find(|&&at| needs[at] == need) {
+            let held = &growth[at];
+            let least: Rc<[u8]> = (held.iter().zip(grown.iter()))
+                .map(|(a, b)| *a.min(b))
+                .collect();
+            if held.len() != grown.len() || least == *held {
+                return false;
+            }
+            growth[at] = least;
+            self.via_cache.remove(&key);
+            self.grown_needs.push(key);
+            return true;
         }
         bucket.push(needs.len());
-        let growth = self.via_growth.entry(key).or_default();
-        growth.resize(needs.len(), 0);
         growth.push(grown);
         needs.push(need);
         self.via_cache.remove(&key);
@@ -408,7 +426,7 @@ impl TypeChecker {
         need: &ViaNeed,
         in_body: Option<Symbol>,
         placing: Option<&Placing>,
-        grown: u8,
+        grown: Rc<[u8]>,
     ) -> bool {
         match self.apply(&need.receiver) {
             Type::Var(_) | Type::Error | Type::Never => false,
@@ -432,16 +450,33 @@ impl TypeChecker {
                                 )
                             }
                             Type::Var(_) | Type::Error | Type::Never => {}
-                            ty => {
-                                if let Some(placing) = placing {
-                                    self.check_placed(*check, &ty, *param, placing, link);
+                            ty => match placing {
+                                Some(placing) => {
+                                    self.check_placed(*check, &ty, *param, placing, link)
                                 }
-                            }
+                                // (What the parts of a type made of the body's
+                                // own variables owe: `R(u)` of a method that
+                                // calls itself with it.)
+                                None => {
+                                    let origin = Origin {
+                                        span: Span::BUILTIN,
+                                        callee: None,
+                                        op: None,
+                                        header: None,
+                                    };
+                                    added |= self.owe_parts_quietly(
+                                        *check,
+                                        &ty,
+                                        (in_body, None, &[]),
+                                        origin,
+                                    );
+                                }
+                            },
                         },
                         Leaf::Via(via) => {
                             if let Type::Rigid(r) = self.apply(&via.receiver) {
-                                let step = u8::from(need_size(via) > need_size(need));
-                                added |= self.add_via_need(r, via.clone(), in_body, grown + step);
+                                let grown = grown_parts(&grown, need, via);
+                                added |= self.add_via_need(r, via.clone(), in_body, grown);
                             }
                         }
                     }
@@ -449,6 +484,46 @@ impl TypeChecker {
                 added
             }
         }
+    }
+
+    /// What the annotation variables of the body `in_body` in `ty`, a type
+    /// a use gives a builtin's check `check` (through `passer`, of the
+    /// modules `owners`), owe as its parts (`check_builtin_argument`,
+    /// `owe_for_variables_inside`): `u` in a cell of `R(u)` given to
+    /// `csv.parse`. Gathered without the errors, which the use's own
+    /// check gives once the needs are known. Whether a need grew.
+    fn owe_parts_quietly(
+        &mut self,
+        check: BuiltinCheck,
+        ty: &Type,
+        (in_body, passer, owners): (Option<Symbol>, Option<Symbol>, &[crate::defs::ModuleId]),
+        origin: Origin,
+    ) -> bool {
+        let rigid = super::inference::rigid_vars(ty);
+        if rigid.is_empty() || !free_vars_in(ty).is_empty() {
+            return false;
+        }
+        let keys: Vec<(TyVar, Option<Symbol>)> = (rigid.iter())
+            .map(|r| (self.rigid_rep_var(r.var), in_body))
+            .collect();
+        let count = |checker: &Self| {
+            (keys.iter())
+                .map(|key| checker.builtin_needs.get(key).map_or(0, Vec::len))
+                .sum::<usize>()
+        };
+        let before = count(self);
+        let errors = self.errors.len();
+        let lacking = self.lacking.clone();
+        let body = std::mem::replace(&mut self.body_owner, in_body);
+        self.check_builtin_argument(check, ty, (passer, &[]), owners, origin);
+        self.body_owner = body;
+        self.errors.truncate(errors);
+        self.lacking = lacking;
+        if count(self) == before {
+            return false;
+        }
+        self.grown_needs.extend(keys);
+        true
     }
 
     /// Check `check` of the type `ty`, where the use `placing` gave it,
@@ -1062,7 +1137,18 @@ impl TypeChecker {
                 if use_.taken {
                     continue;
                 }
-                if let Type::Rigid(r) = self.apply(&use_.subject) {
+                let subject = self.apply(&use_.subject);
+                if !matches!(subject, Type::Rigid(_)) {
+                    // (A type made of the caller's own variables, `R(u)` of
+                    // `rot(n - 1, text, R(u), w, t)`: what its parts owe.)
+                    let mut owners: Vec<crate::defs::ModuleId> = use_.owner.into_iter().collect();
+                    owners.extend(use_.also.iter().copied());
+                    for check in self.builtin_needs_of(use_.given, use_.body) {
+                        let at = (use_.in_body, Some(use_.passer), owners.as_slice());
+                        self.owe_parts_quietly(check, &subject, at, use_.origin);
+                    }
+                }
+                if let Type::Rigid(r) = subject {
                     let needs = self.builtin_needs_of(use_.given, use_.body);
                     for (index, check) in needs.into_iter().enumerate() {
                         let mut path = vec![use_.passer];
@@ -1103,7 +1189,7 @@ impl TypeChecker {
             for k in 0..self.via_waiting.len() {
                 let use_ = self.via_waiting[k].clone();
                 if self.names_a_variable(&use_.need) {
-                    grown |= self.apply_via(&use_.need, use_.in_body, None, 0);
+                    grown |= self.apply_via(&use_.need, use_.in_body, None, Rc::from([]));
                 }
             }
             for key in std::mem::take(&mut self.grown_needs) {
@@ -1129,7 +1215,7 @@ impl TypeChecker {
                 arguments: Vec::new(),
             };
             for via in vias {
-                self.apply_via(&via, use_.in_body, Some(&placing), 0);
+                self.apply_via(&via, use_.in_body, Some(&placing), Rc::from([]));
             }
         }
         // (The traits an impl's method of which asks something of what it
@@ -1196,7 +1282,7 @@ impl TypeChecker {
                 places,
                 arguments: use_.arguments,
             };
-            self.apply_via(&use_.need, use_.in_body, Some(&placing), 0);
+            self.apply_via(&use_.need, use_.in_body, Some(&placing), Rc::from([]));
         }
         // What another module, or a later REPL entry, reads of this
         // module's impls and traits: the needs, decided.
@@ -1531,10 +1617,35 @@ fn shape_hash(types: &[&Type]) -> u64 {
 /// (`TypeChecker::add_via_need`).
 const GROWTH_STEPS: u8 = 2;
 
-/// The size of the types of the call `need`: how many types it is
-/// made of.
-fn need_size(need: &ViaNeed) -> usize {
-    type_size(&need.receiver) + type_size(&need.method_ty)
+/// The parts of the call `need` whose growth `TypeChecker::add_via_need`
+/// counts: the receiver, and each parameter of the method's type and its
+/// result.
+fn need_parts(need: &ViaNeed) -> Vec<&Type> {
+    let mut parts = vec![&need.receiver];
+    match &need.method_ty {
+        Type::Fun(params, ret) => parts.extend(params.iter().chain([&**ret])),
+        other => parts.push(other),
+    }
+    parts
+}
+
+/// The growth (`TypeChecker::add_via_need`) of each part of `handed`,
+/// handed on from `held`, whose parts grew `grown` times: one more for
+/// each part with a larger type than `held` has there. Of calls of two
+/// shapes (a method a method calls), each part takes the most any part
+/// of `held` grew, and one more where `handed` is the larger.
+fn grown_parts(grown: &[u8], held: &ViaNeed, handed: &ViaNeed) -> Rc<[u8]> {
+    let (from, to) = (need_parts(held), need_parts(handed));
+    let at = |k: usize| grown.get(k).copied().unwrap_or(0);
+    if from.len() == to.len() {
+        return (from.iter().zip(&to).enumerate())
+            .map(|(k, (a, b))| at(k) + u8::from(type_size(b) > type_size(a)))
+            .collect();
+    }
+    let most = grown.iter().copied().max().unwrap_or(0);
+    let size = |parts: &[&Type]| parts.iter().map(|t| type_size(t)).sum::<usize>();
+    let step = u8::from(size(&to) > size(&from));
+    vec![most + step; to.len()].into()
 }
 
 /// How many types `ty` is made of, itself included.

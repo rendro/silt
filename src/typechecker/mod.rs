@@ -378,7 +378,7 @@ pub(crate) struct TypeChecker {
     /// Beside each of `via_needs`, how often it grew on its way
     /// (`TypeChecker::add_via_need`), and where each is, by a hash of
     /// its types.
-    pub(super) via_growth: HashMap<(TyVar, Option<Symbol>), Vec<u8>>,
+    pub(super) via_growth: HashMap<(TyVar, Option<Symbol>), Vec<Rc<[u8]>>>,
     pub(super) via_index: HashMap<(TyVar, Option<Symbol>), HashMap<u64, Vec<usize>>>,
     /// The method body being checked, by `builtin_needs::body_key`: the
     /// needs it finds on a variable its trait's or impl's methods share
