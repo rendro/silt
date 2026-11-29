@@ -1164,7 +1164,9 @@ impl TypeChecker {
                 }
                 // This field gives a type ever deeper arguments: the type
                 // that declares it, the field as it declares it.
-                if super::decodable::too_deep(&nested_args) {
+                if super::decodable::too_deep(&nested_args)
+                    || super::decodable::too_many(nested_record.id, seen.iter().map(|(id, ..)| *id))
+                {
                     return Some(UndecodableField {
                         record: resolve(record.name),
                         field: resolve(field),

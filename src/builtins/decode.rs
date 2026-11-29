@@ -1018,8 +1018,39 @@ type Seen = Vec<(TypeId, Vec<FieldType>, Family)>;
 /// (The decoding itself meets a field no decoder fills there: its error.)
 const ARGUMENT_DEPTH_LIMIT: usize = 32;
 
+/// How many types the type arguments of such an instance may hold: past
+/// it, too, the type grows with every level (`p: Option(T(Pair(a, a)))`
+/// doubles them), as the checker's `ARGUMENT_SIZE_LIMIT` says.
+const ARGUMENT_SIZE_LIMIT: usize = 4096;
+
+/// How many instances of one type one such walk may look into, as the
+/// checker's `INSTANCE_LIMIT` says: two fields that each grow make twice
+/// as many instances with every level.
+const INSTANCE_LIMIT: usize = 128;
+
+/// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
+fn size_of(args: &[FieldType]) -> usize {
+    fn count(ty: &FieldType, left: &mut usize) {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        match ty {
+            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => count(t, left),
+            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
+                ts.iter().for_each(|t| count(t, left))
+            }
+            _ => {}
+        }
+    }
+    let mut left = ARGUMENT_SIZE_LIMIT + 1;
+    args.iter().for_each(|arg| count(arg, &mut left));
+    ARGUMENT_SIZE_LIMIT + 1 - left
+}
+
 /// Whether the type arguments `args` are deeper than
-/// [`ARGUMENT_DEPTH_LIMIT`].
+/// [`ARGUMENT_DEPTH_LIMIT`] or hold more types than
+/// [`ARGUMENT_SIZE_LIMIT`].
 fn too_deep(args: &[FieldType]) -> bool {
     fn depth(ty: &FieldType) -> usize {
         1 + match ty {
@@ -1030,7 +1061,7 @@ fn too_deep(args: &[FieldType]) -> bool {
             _ => 0,
         }
     }
-    args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
+    size_of(args) > ARGUMENT_SIZE_LIMIT || args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
 /// The first field of a field of type `field_type` that `family` has no
@@ -1071,7 +1102,11 @@ fn lacking_in(
     seen: &mut Seen,
 ) -> Option<(Place, std::string::String)> {
     let instance = (ty.id, args.to_vec(), family);
-    if seen.contains(&instance) || too_deep(args) || rt.written(ty.id, args) {
+    if seen.contains(&instance)
+        || too_deep(args)
+        || (seen.iter()).filter(|(id, ..)| *id == ty.id).count() >= INSTANCE_LIMIT
+        || rt.written(ty.id, args)
+    {
         return None;
     }
     seen.push(instance);

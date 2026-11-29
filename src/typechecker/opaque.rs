@@ -129,7 +129,10 @@ impl TypeChecker {
         let instance = (head.id, args.to_vec());
         // (A type that grows with every level is refused as one no
         // decoder has: `undecodable_field`.)
-        if seen.contains(&instance) || super::decodable::too_deep(args) {
+        if seen.contains(&instance)
+            || super::decodable::too_deep(args)
+            || super::decodable::too_many(head.id, seen.iter().map(|(id, _)| *id))
+        {
             return None;
         }
         seen.push(instance);

@@ -1,0 +1,26 @@
+error[type]: `json.parse` cannot decode `T(Int)`: field `p` of `T`, a record type nested in it, has type `Option(T(Pair(a, a)))`, which grows with every level
+ --> a_type_whose_argument_doubles_with_every_level_is_refused.silt:15:47
+    |
+ 15 |   match json.parse("""{"v": 1, "p": null}""", T(Int)) {
+    |                                               ^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `toml.parse` cannot decode `U(Int)`: field `kids` of `U`, a record type nested in it, has type `List(U(List(a)))`, which grows with every level
+ --> a_type_whose_argument_doubles_with_every_level_is_refused.silt:19:40
+    |
+ 19 |   match toml.parse("v = 1\nkids = []", U(Int)) {
+    |                                        ^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `E(Int)`: variant `Two` of `E`, an enum type nested in it, has a field of type `E(Pair(a, a))`, which grows with every level
+ --> a_type_whose_argument_doubles_with_every_level_is_refused.silt:23:25
+    |
+ 23 |   match json.parse("1", E(Int)) {
+    |                         ^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: type 'T(Int)' cannot be shown to implement trait 'Display': it is nested too deeply, or its definition recurs at ever larger types
+ --> a_type_whose_argument_doubles_with_every_level_is_refused.silt:27:11
+    |
+ 27 |   println(T { v: 1, p: None })
+    |           ^^^^^^^^^^^^^^^^^^^ here

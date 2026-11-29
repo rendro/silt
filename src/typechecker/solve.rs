@@ -2046,6 +2046,14 @@ impl TypeChecker {
                 if walk.seen.iter().any(|(h, a)| *h == head && *a == args) {
                     return None;
                 }
+                // (Arguments that grew past a size no type the program
+                // writes has, `T(Pair(a, a))` round after round: as one
+                // past the depth.)
+                if super::decodable::too_large(&args)
+                    || super::decodable::too_many(head.id, walk.seen.iter().map(|(h, _)| h.id))
+                {
+                    return leaf(self, Some(TOO_DEEP));
+                }
                 walk.seen.push((head, args.clone()));
                 // The type's parts, at its arguments.
                 let parts: Vec<(String, Type)> = if let Some(info) = self.tables.records.get(name) {
