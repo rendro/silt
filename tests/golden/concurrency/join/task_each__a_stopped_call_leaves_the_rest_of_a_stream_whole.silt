@@ -1,0 +1,72 @@
+-- A task.each that fails (its function panics on 3) or is stopped (its
+-- time under task.deadline runs out) leaves the stream it reads as it
+-- leaves a channel: what the workers did not take stays in it for the
+-- caller, who still holds it. Every value is taken once, by a worker or
+-- by the caller afterwards. A stream that nobody else holds is let go of
+-- with the workers: the call returns and nothing of it runs on.
+import channel
+import list
+import stream
+import task
+import time
+
+fn every_value_once(name: String, work: Channel(Int), done: Channel(Int)) {
+  channel.close(done)
+  let taken = stream.collect(done)
+  let rest = stream.collect(work)
+  let all = list.sort(list.concat(taken, rest))
+  println("{name}: every value once {all == list.map(1..100) { i -> i }}")
+}
+
+fn fails_on_three(name: String, work: Channel(Int)) {
+  let done: Channel(Int) = channel.new(100)
+  let r = task.guard { ->
+    task.each(work, 2) { x ->
+      channel.send(done, x)
+      match x {
+        3 -> panic("three")
+        _ -> time.sleep(time.ms(1))
+      }
+    }
+  }
+  match r {
+    Ok(_) -> println("{name}: no failure")
+    Err(_) -> every_value_once(name, work, done)
+  }
+}
+
+fn stopped_by_time(name: String, work: Channel(Int)) {
+  let done: Channel(Int) = channel.new(100)
+  let _ = task.deadline(time.ms(15)) { ->
+    task.each(work, 2) { x ->
+      channel.send(done, x)
+      time.sleep(time.ms(5))
+    }
+  }
+  every_value_once(name, work, done)
+}
+
+fn plain() -> Channel(Int) {
+  let ch: Channel(Int) = channel.new(100)
+  list.each(1..100) { i -> channel.send(ch, i) }
+  channel.close(ch)
+  ch
+}
+
+fn by_fn() -> Channel(Int) {
+  stream.from_fn { ch -> list.each(1..100) { i -> channel.send(ch, i) } }
+}
+
+fn main() {
+  fails_on_three("plain channel, a failure", plain())
+  fails_on_three("from_list, a failure", stream.from_list(list.map(1..100) { i -> i }))
+  fails_on_three("from_list |> map, a failure", stream.from_list(list.map(1..100) { i -> i }) |> stream.map { x -> x })
+  fails_on_three("from_fn, a failure", by_fn())
+  stopped_by_time("plain channel, a deadline", plain())
+  stopped_by_time("from_list, a deadline", stream.from_list(list.map(1..100) { i -> i }))
+  stopped_by_time("from_fn, a deadline", by_fn())
+  let left = task.deadline(time.ms(20)) { ->
+    task.each(stream.repeat(1) |> stream.map { x -> x + 1 }, 2) { _ -> time.sleep(time.ms(1)) }
+  }
+  println("an endless stream nobody else holds: {left}")
+}

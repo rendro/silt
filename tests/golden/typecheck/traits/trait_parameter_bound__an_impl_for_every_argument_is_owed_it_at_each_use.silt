@@ -1,7 +1,7 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: type 'Float' does not implement trait 'Key'
--- stderr-contains: note: the impl of 'Tbl' for 'W' asks `a: Key`
+-- stderr-contains: note: the impl of 'Tbl(a)' for 'W' asks `a: Key`
 -- stderr-not-contains: impl-level where clause
 -- The bound an impl for every trait argument repeats from its trait is
 -- asked of the argument at each use.

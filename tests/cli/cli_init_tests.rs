@@ -428,7 +428,7 @@ fn test_silt_test_checks_the_package_first() {
         assert!(stderr.contains(&format!(" --> {file}:2:3\n")), "{stderr}");
         assert!(
             stderr.ends_with(
-                "error: silt test: the package has errors (see above), so no test was run\n"
+                "error: silt test: the package `broken_pkg` has errors (see above), so no test was run\n"
             ),
             "{stderr}"
         );

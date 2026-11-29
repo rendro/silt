@@ -152,11 +152,33 @@ fn the_test_command_given_a_path_in_a_package_checks_the_package_first() {
         );
         assert!(
             err.ends_with(
-                "error: silt test: the package has errors (see above), so no test was run\n"
+                "error: silt test: the package `pk` has errors (see above), so no test was run\n"
             ),
             "{path}: {err}"
         );
     }
+    // With paths in two packages, the one with errors is named. FAILS on
+    // the base: "the package has errors", not which.
+    fs::create_dir_all(dir.join("ok/src")).unwrap();
+    fs::write(
+        dir.join("ok/silt.toml"),
+        "[package]\nname = \"ok\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("ok/src/lib.silt"), "pub fn v() -> Int {\n  1\n}\n").unwrap();
+    fs::write(
+        dir.join("ok/src/lib_test.silt"),
+        "import test\n\nfn test_one() {\n  test.assert_eq(1, 1)\n}\n",
+    )
+    .unwrap();
+    let out = silt(&dir, &["test", "ok", "pk"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr(&out).ends_with(
+            "error: silt test: the package `pk` has errors (see above), so no test was run\n"
+        ),
+        "{out:?}"
+    );
     // Outside a package there is no package to check; no test file is
     // found there, which fails the run.
     let out = silt(&dir, &["test", "plain"]);
@@ -357,7 +379,7 @@ fn a_test_file_reached_through_a_link_checks_its_own_package_first() {
         assert!(err.contains("pk/src/util.silt:2:16\n"), "{path}: {err}");
         assert!(
             err.ends_with(
-                "error: silt test: the package has errors (see above), so no test was run\n"
+                "error: silt test: the package `pk` has errors (see above), so no test was run\n"
             ),
             "{path}: {err}"
         );

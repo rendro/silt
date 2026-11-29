@@ -1919,6 +1919,13 @@ impl Resolver<'_> {
         }
     }
 
+    /// The text at `span`, where it is on one line.
+    fn written_text(&self, span: Span) -> Option<String> {
+        (self.text.get(span.start as usize..span.end as usize))
+            .filter(|text| !text.contains('\n'))
+            .map(str::to_string)
+    }
+
     // ── Scopes ──
 
     fn push(&mut self) {
@@ -2433,7 +2440,13 @@ impl Resolver<'_> {
                     self.type_expr(ty);
                 }
                 // A REPL cell's `let` that binds a name an earlier cell
-                // bound reads the earlier value in its initializer.
+                // bound reads the earlier value in its initializer, but
+                // in the closure it binds, written right there, the name
+                // is that closure, as in a file's top-level `let`.
+                let own = match (&pattern.kind, &value.kind) {
+                    (PatternKind::Ident(name), ExprKind::Lambda { .. }) => Some(*name),
+                    _ => None,
+                };
                 if self.kind == ModuleKind::Cell {
                     // (A shorthand field `{ x }` at the span of its record
                     // pattern.)
@@ -2441,7 +2454,9 @@ impl Resolver<'_> {
                     pattern
                         .for_each_binder(&mut |name, _, binder| binders.push((name, binder.span)));
                     for (name, at) in binders {
-                        if let Some(binding) = self.earlier_cell_value(name) {
+                        if own != Some(name)
+                            && let Some(binding) = self.earlier_cell_value(name)
+                        {
                             self.previous.insert(name, binding);
                         }
                         // It replaces an import of an earlier entry, as
@@ -2767,7 +2782,14 @@ impl Resolver<'_> {
                         self.pattern(sub);
                     }
                 }
-                pattern.res = self.record_name(module, name, name_span, span, true);
+                let written: Vec<String> = (fields.iter())
+                    .map(|(_, field_span, sub)| match sub {
+                        Some(sub) => self.written_text(sub.span),
+                        None => self.written_text(*field_span),
+                    })
+                    .collect::<Option<_>>()
+                    .unwrap_or_default();
+                pattern.res = self.record_name(module, name, (name_span, span), true, &written);
             }
             PatternKind::Tuple(parts) | PatternKind::Or(parts) => {
                 for p in parts {
@@ -3155,14 +3177,15 @@ impl Resolver<'_> {
         Some(Res::Error)
     }
 
-    /// The record type of a record literal or pattern.
+    /// The record type of a record literal or pattern; `fields` are its
+    /// fields' values or patterns as written, in their order.
     fn record_name(
         &mut self,
         module: Option<Qualifier>,
         name: Symbol,
-        name_span: Span,
-        span: Span,
+        (name_span, span): (Span, Span),
         in_pattern: bool,
+        fields: &[String],
     ) -> Option<Res> {
         match module {
             None => match self.lookup_type(name) {
@@ -3178,7 +3201,7 @@ impl Resolver<'_> {
                     if !self.is_local(name)
                         && let Some(binding) = self.lookup_global_value(name)
                         && let Some(d) =
-                            self.variant_not_record(&binding, &resolve(name), name_span)
+                            self.variant_not_record(&binding, &resolve(name), name_span, fields)
                     {
                         self.error(d);
                         return Some(Res::Error);
@@ -3249,8 +3272,9 @@ impl Resolver<'_> {
                     }
                     None => {
                         let written = format!("{}.{name}", q.name);
-                        let variant = (exports.values.get(&name))
-                            .and_then(|binding| self.variant_not_record(binding, &written, span));
+                        let variant = (exports.values.get(&name)).and_then(|binding| {
+                            self.variant_not_record(binding, &written, span, fields)
+                        });
                         let d = if let Some(d) = variant {
                             d
                         } else if exports.private.contains_key(&name) {
@@ -3378,12 +3402,15 @@ impl Resolver<'_> {
 
     /// The error for a record literal or pattern whose name, written
     /// `written`, is a variant (`binding`): it names no record type,
-    /// and a variant is written alone or called with its fields.
+    /// and a variant is written alone or called with its fields. The help
+    /// calls it with `fields`, the record's fields as written, where
+    /// they are as many as the variant's.
     fn variant_not_record(
         &self,
         binding: &Binding,
         written: &str,
         span: Span,
+        fields: &[String],
     ) -> Option<Diagnostic> {
         let Binding::Def(id) = binding else {
             return None;
@@ -3395,9 +3422,12 @@ impl Resolver<'_> {
         let help = match arity {
             0 => format!("`{written}` has no fields: write `{written}`"),
             n => {
-                let fields: Vec<String> = (0..n)
-                    .map(|i| char::from(b'a' + (i % 26) as u8).to_string())
-                    .collect();
+                let fields: Vec<String> = match fields.len() == usize::from(n) {
+                    true => fields.to_vec(),
+                    false => (0..n)
+                        .map(|i| char::from(b'a' + (i % 26) as u8).to_string())
+                        .collect(),
+                };
                 let count = if n == 1 {
                     "1 field".to_string()
                 } else {
@@ -3583,7 +3613,11 @@ impl Resolver<'_> {
                 for (_, e) in fields.iter_mut() {
                     self.expr(e);
                 }
-                expr.res = self.record_name(module, name, name_span, span, false);
+                let written: Vec<String> = (fields.iter())
+                    .map(|(_, e)| self.written_text(e.span))
+                    .collect::<Option<_>>()
+                    .unwrap_or_default();
+                expr.res = self.record_name(module, name, (name_span, span), false, &written);
             }
             ExprKind::RecordUpdate {
                 expr: base, fields, ..

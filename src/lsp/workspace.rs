@@ -736,13 +736,22 @@ impl Server {
         let def = session.defs().get(def_of_key(session, record)?);
         let graph = session.graph();
         let home = graph.module(def.module);
-        (home.package != graph.module(module.id).package).then(|| {
-            format!(
-                "is a field of `{}`, a type of the package `{}`: rename it in a file of that \
-                 package",
-                resolve_sym(def.name),
-                resolve_sym(home.package_name)
-            )
+        if home.package == graph.module(module.id).package {
+            return None;
+        }
+        let (ty, package) = (resolve_sym(def.name), resolve_sym(home.package_name));
+        // A fetched git dependency is kept as it was fetched: no file of
+        // it is renamed in.
+        let home_path = crate::source::canonical_path_lenient(&home.path);
+        Some(match crate::git::is_in_cache(&home_path) {
+            true => format!(
+                "is a field of `{ty}`, a type of `{package}`, a git dependency that silt \
+                 fetched and keeps as it was fetched: rename it in its repository"
+            ),
+            false => format!(
+                "is a field of `{ty}`, a type of the package `{package}`: rename it in a file \
+                 of that package"
+            ),
         })
     }
 

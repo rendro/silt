@@ -103,7 +103,7 @@ rendered string.
 | `Tls(msg)` | `String` | TLS handshake / cert failure |
 | `Timeout` | — | one of the request's times passed (10 s to connect, 60 s in all), or `SILT_IO_TIMEOUT` |
 | `InvalidUrl(url)` | `String` | the URL has a scheme other than `http` and `https`, is longer than 65,534 bytes (the transport's limit), or has a user with a `:` in it once decoded; no connection is made. Also the location of a redirect that is no URL or has such a scheme, or that leads from `https` to `http`, which is not followed. The URL is shown with its user and password hidden |
-| `InvalidResponse(msg)` | `String` | what the server sent is no HTTP (a status line that is none, a chunk length that is no number, `content-length` headers that disagree or a length that is no number, a head that is too large, a body that says it is packed and, though all of it arrived, does not unpack: no bytes at all among them), or its body is larger than 10,000,000 bytes. Also a proxy (see [Proxies](#proxies)) that answers no HTTP |
+| `InvalidResponse(msg)` | `String` | what the server sent is no HTTP (a status line that is none, a chunk length that is no number, `content-length` headers that disagree or a length that is no number, a redirect with two locations, a head that is too large, a body that says it is packed and, though all of it arrived, does not unpack: no bytes at all among them), or its body is larger than 10,000,000 bytes. Also a proxy (see [Proxies](#proxies)) that answers no HTTP |
 | `ClosedEarly` | — | the server went away before the response was complete, head or body, packed or not |
 | `TooManyRedirects` | — | `http.get` or `http.request` was redirected more than ten times |
 | `Other(msg)` | `String` | any other failure: a header name or value of the request that is none, a header given twice (in two cases of its name), a `Host` or `Authorization` that is no ASCII text |
@@ -190,9 +190,11 @@ to ten of them: the `Response` is the last one's, and nothing in it says
 where it came from.
 The names of the response's headers are in lower case
 (`map.get(resp.headers, "content-type")`); a header that came more than
-once is one entry, its values joined with `", "` in the order they came
-(two `Set-Cookie` headers give `"a=1, b=2"`, which is hard to split
-again, since a cookie's date has a comma in it). Its body is the bytes
+once is one entry, its values joined with `", "` in the order they came.
+`Set-Cookie` is the one header whose values cannot be one list (a
+cookie's date has a comma in it): its values are joined with a line end
+instead, so two `Set-Cookie` headers give `"a=1\nb=2"`, and
+`string.split(cookies, "\n")` gives each cookie. Its body is the bytes
 the server sent, with one exception:
 
 - A body with the header `Content-Encoding: gzip`, written exactly so, is
@@ -327,7 +329,9 @@ empty location, or one that is a fragment alone (`#top`), is the URL that
 answered itself, as RFC 3986 reads it: after a 303 that is a `GET` of the
 same URL, and a server that answers it so every time ends in
 `Err(TooManyRedirects)`. A response without a location is
-handed back as it is, its status 3xx. A byte of a location that a URL
+handed back as it is, its status 3xx; one with two `Location` headers
+is `Err(InvalidResponse("a redirect with two locations"))`, not followed
+to either. A byte of a location that a URL
 cannot hold (a space, the bytes of `é`) is escaped first (`%20`,
 `%C3%A9`), as browsers send it. A location that does not resolve to a URL
 (`url.resolve` refuses it: escapes that are no UTF-8 text, a host that is
@@ -487,7 +491,7 @@ The handler receives a `Request` and must return a `Response` whose
 
 | What happens | What the client gets |
 |---|---|
-| The handler fails, or returns a status that is none | `500`. The failure is written to stderr as one line (a line end in its text shown as `\n`) and nothing of it is sent. The connection stays usable. |
+| The handler fails, or returns a status that is none, or headers that give one header twice (two keys that differ in case alone, `X-A` and `x-a`) | `500`. The failure is written to stderr as one line (a line end in its text shown as `\n`) and nothing of it is sent. The connection stays usable. |
 | 128 handlers are being called already | The request waits for one to return, in the server's queue, first come first served: a short burst is answered as the handlers free up. A request that has waited 5 s, or one that finds 1,024 waiting already, is answered `503`. A request that would release the handlers that wait is queued like any other: a server whose handlers wait for each other needs a second server, or a timeout in the handler. |
 | The method is none of `Method`'s (e.g. `TRACE`) | `405`, with an `Allow` header that names the seven |
 | The target or the `Host` makes no URL, or one that two readers could take differently (see `req.url` below): a `Host` that is more than a host and a port, or whose port is empty (`h.test:`); a fragment in the target (`/x#top`); an escape that is none or no UTF-8 text; a target in absolute form of another scheme than `http`, with a user or password, or whose host and port are not the `Host` header's | `400`; the handler is not called. The connection stays usable. |
@@ -548,6 +552,13 @@ connection ends with it, `Connection: close`. Those three, and
 `Transfer-Encoding`, are the server's: headers of these names in
 `Response.headers` are left out (the body is sent whole, with its length), and
 so is a header whose name or value could not stand in one header line.
+A response sets one cookie for now: `Response.headers` has one
+`Set-Cookie` value, and a value with a line end is left out whole, as any
+value that could not stand in one header line (a line end would start a
+cookie, or a header, of its own).
+A `204` and a `304` are sent with no body and no length, and a `205`
+(Reset Content, which has no content) with a length of 0 and no body,
+whatever `Response.body` holds.
 The body is the bytes of `Response.body`, as they are, and what they are
 is the handler's to say: a response has the `Content-Type` that
 `Response.headers` gives it, and none if the handler sets none. (The
@@ -567,13 +578,14 @@ say `text/plain; charset=UTF-8`.) There is no `Server` header.
 | A line of a chunked body: a chunk's size and its extensions | 4 KiB | `400`, connection closed |
 | What of a chunked body is not the body: chunk sizes, extensions, line ends | 1 MiB | `400`, connection closed. (A body of 10,000,000 bytes in chunks of 100 bytes is within it; a body cut into single bytes is not.) |
 | The trailers of a chunked body | 64 KiB | `431`, connection closed |
-| Connections open at once | 1,024 | the connection that has waited longest for its next request, and has sent nothing of it, is closed without a word to make room for the new one; if none waits so, no connection more is accepted until one ends (clients wait in the listener's queue) |
+| Connections open at once, of all the servers of the program together | 1,024 | the connection, of any server, that has waited longest for its next request, and has sent nothing of it, is closed without a word to make room for the new one; if none waits so, the one that has waited longest for a request whose head has been coming for more than 5 s is answered `408` and closed (a client sends its head in one round trip: one that trickles it holds no connection for long); if there is neither, no connection more is accepted until one ends (clients wait in the listener's queue) |
 | Handlers being called | 128 | the request waits in the queue |
 | Requests that wait for a handler | 1,024 | `503` at once |
 | Time a request waits for a handler | 5 s | `503` |
 | Time for the head of a request, from when the server starts to wait for it. This is also how long a kept connection that sends nothing stays open. | 30 s | `408` if part of the request has come, and the connection closed; a connection that sent nothing, or only an empty line, is closed without a word |
 | Time for the body of a request to arrive after its head | 5 min | `408`, connection closed |
 | Time for a response to be taken by the client | 5 min | connection closed |
+| The responses, together, of all the servers of the program, that clients have yet to take: each response of which the system did not take all at once, counted whole | 256 MiB | the connection whose client has taken the least of its response since it began to wait is closed (of those that took as little, the one that has waited longest), until the new one fits (a response larger than that waits alone): a client that reads its answer, however slowly, keeps it while clients that read nothing come. So 1,024 clients that ask for a large answer and read none of it make the server hold 256 MiB of answers, not 1,024 of them. |
 | Time the server goes on reading (and dropping) what a client still sends after a refusal or a `408`, so that the answer reaches it | 5 s | connection closed |
 
 A request that two readers could take differently is refused with `400`,
@@ -599,7 +611,8 @@ An `Expect` header that asks for anything but `100-continue` is answered
   it: a header's name is not case-sensitive, and a lookup asks for one
   spelling, `map.get(req.headers, "content-type")`. A header sent more
   than once is one entry, its values joined with `", "` in the order
-  they came (`x-a: 1` and `x-a: 2` give `"1, 2"`). A header's value is
+  they came (`x-a: 1` and `x-a: 2` give `"1, 2"`; `set-cookie`'s with a
+  line end, as in a response). A header's value is
   text: bytes in it that are no UTF-8 reach the handler as U+FFFD, unlike
   the body, which is exact. (The headers of a `Response` that `http.get`
   or `http.request` returns are the same: names in lower case, values
@@ -657,8 +670,9 @@ serves does: the listener stays bound and can be served again.
 Every connection that waits for a request has one I/O operation in
 flight, of the 4,096 a program can have (see
 [concurrency](../concurrency.md)). With at most 1,024 connections open,
-a server leaves the rest of the program 3,072 of them, however many
-clients connect.
+of all its servers together, a program's servers leave the rest of it
+3,072 of them, however many clients connect and however many servers it
+has.
 
 ### The listener while it is served
 

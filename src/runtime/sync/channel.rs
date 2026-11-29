@@ -13,6 +13,8 @@
 
 use parking_lot::Mutex;
 use std::collections::VecDeque;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -214,6 +216,24 @@ impl State {
         self.buf.is_empty() && self.closed.is_none()
     }
 
+    /// A receive that does not wait, of a channel whose feeder relays
+    /// the one of `fed` ([`Channel::relay_from`]), under the locks of
+    /// both: when this one is empty and open while the feeder holds no
+    /// value it took (`passing`), from `fed`, as the feeder would.
+    pub(super) fn receive_relayed(
+        &mut self,
+        fed: &mut State,
+        passing: &AtomicBool,
+        wakes: &mut Wakes,
+    ) -> TryReceive {
+        // (Set before the feeder takes, under no lock: read under both,
+        // a take of the feeder's comes after this one, or is seen here.)
+        if self.is_empty_and_open() && !passing.load(Ordering::SeqCst) {
+            return fed.take(wakes).unwrap_or(TryReceive::Empty);
+        }
+        self.receive(wakes)
+    }
+
     /// What a feeder that waits to be asked for a value finds:
     /// [`Outcome::Asked`] when a reader asks, or the buffer has room
     /// that the feeder may fill unasked (its reader drains the channel,
@@ -309,6 +329,9 @@ pub(crate) struct OwnHolds {
     out: Weak<Channel>,
     scheduler: Weak<crate::scheduler::Scheduler>,
     state: Mutex<OwnState>,
+    /// How many holds were taken ([`OwnHolds::hold`]), for the tests.
+    #[cfg(test)]
+    taken: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -340,16 +363,26 @@ impl OwnHolds {
             out: Arc::downgrade(out),
             scheduler: Arc::downgrade(scheduler),
             state: Mutex::default(),
+            #[cfg(test)]
+            taken: AtomicUsize::new(0),
         })
     }
 
     /// The output, held by the stage, while somebody has it; the hold is
     /// counted until the [`Own`] is dropped, which is after the output.
     pub(crate) fn hold(self: &Arc<Self>) -> Option<(Arc<Channel>, Own)> {
+        #[cfg(test)]
+        self.taken.fetch_add(1, Ordering::SeqCst);
         self.state.lock().count += 1;
         let own = Own(self.clone());
         let out = self.out.upgrade()?;
         Some((out, own))
+    }
+
+    /// How many holds were taken.
+    #[cfg(test)]
+    pub(crate) fn taken(&self) -> usize {
+        self.taken.load(Ordering::SeqCst)
     }
 
     /// Who holds the output besides the stage. Exact when the stage holds
@@ -370,6 +403,19 @@ impl OwnHolds {
 
 /// One counted hold of a stage's output ([`OwnHolds::hold`]).
 pub(crate) struct Own(Arc<OwnHolds>);
+
+impl Own {
+    /// Another count of the same hold, dropped on its own.
+    pub(crate) fn again(&self) -> Own {
+        self.0.state.lock().count += 1;
+        Own(self.0.clone())
+    }
+
+    /// Where the stage counts its holds.
+    pub(crate) fn holds(&self) -> Arc<OwnHolds> {
+        self.0.clone()
+    }
+}
 
 impl Drop for Own {
     fn drop(&mut self) {
@@ -506,6 +552,14 @@ impl Channel {
         result
     }
 
+    /// The channel the feeder of this one relays, and whether the feeder
+    /// holds a value it took from there ([`Channel::relay_from`]): what
+    /// a wait on several channels locks and takes from as
+    /// [`Channel::try_receive`] does ([`State::receive_relayed`]).
+    pub(super) fn relay(&self) -> Option<(&Arc<Channel>, &AtomicBool)> {
+        self.relay.get().map(|(from, passing)| (from, &**passing))
+    }
+
     /// [`Channel::try_receive`] of a channel whose feeder relays `from`.
     /// Under the locks of both, so the feeder takes nothing from `from`
     /// meanwhile: what it passes on and what is taken here come in the
@@ -530,13 +584,7 @@ impl Channel {
             let fed = from.state.lock();
             (self.state.lock(), fed)
         };
-        // (Set before the feeder takes, under no lock: read under both,
-        // a take of the feeder's comes after this one, or is seen here.)
-        if state.is_empty_and_open() && !passing.load(Ordering::SeqCst) {
-            return fed.take(wakes).unwrap_or(TryReceive::Empty);
-        }
-        drop(fed);
-        state.receive(wakes)
+        state.receive_relayed(&mut fed, passing, wakes)
     }
 
     /// Close the channel. Every parked sender and receiver is woken

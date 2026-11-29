@@ -1,0 +1,14 @@
+-- cmd: check
+-- exit: 1
+-- A method that takes no value of the type, called on the trait, is told
+-- the function's type variable that has the bound, by its name.
+-- stderr-contains: method 'from_int' of trait 'Number' takes no value of the type, so it is called on a type
+-- stderr-contains: help: call it on `n`, the type variable with the bound: `n.from_int(..)`
+-- stderr-not-contains: `a.from_int
+fn is_zero(x: n) -> Bool where n: Number {
+  x == Number.from_int(0)
+}
+
+fn main() {
+  println(is_zero(0))
+}

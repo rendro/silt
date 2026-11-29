@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import list\ntype T { v: Int, kids: List(T) }\nlet fold = list.fold\nfn f(t: T) -> Int { fold(t.kids, t.v) { acc, k -> acc + f(k) } }\nf(T { v: 1, kids: [T { v: 2, kids: [] }] })\nfn f(t: T) -> Int { fold(t.kids, t.v * 10) { acc, k -> acc + f(k) } }\nf(T { v: 1, kids: [T { v: 2, kids: [] }] })\n:quit\n
+-- `let fold = list.fold` of an earlier entry is `list.fold` in a later
+-- one, also in a function defined again: both descents are accepted.

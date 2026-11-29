@@ -546,15 +546,15 @@ fn main() {
 
 ```text
 error[runtime]: panic: 3 is too big
- --> main.silt:5:13
+ --> main.silt:6:13
    |
- 5 |     true -> panic("{n} is too big")
+ 6 |     true -> panic("{n} is too big")
    |             ^^^^^^^^^^^^^^^^^^^^^^^ panic: 3 is too big
 
 call stack:
-  -> check  at main.silt:5:13
-  -> closure in main  at main.silt:11:36
-  -> main  at main.silt:11:3
+  -> check  at main.silt:6:13
+  -> closure in main  at main.silt:12:36
+  -> main  at main.silt:12:3
 ```
 
 `after` is never printed: `task.join` raised the failure, as a call that
@@ -1291,11 +1291,11 @@ fn main() {
 ```text
 other
 error[runtime]: deadlock on main thread: task.join with no progress possible
- --> main.silt:6:3
+ --> main.silt:7:3
    |
- 6 |   task.join([{ -> println(channel.receive(ch)) }, { -> println("other") }])
+ 7 |   task.join([{ -> println(channel.receive(ch)) }, { -> println("other") }])
    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ deadlock on main thread: task.join with no progress possible
-  = help: a piece of `task.join` at main.silt:6:14 waits to receive from <channel:0>
+  = help: a piece of `task.join` at main.silt:7:14 waits to receive from <channel:0>
 ```
 
 A deadlock is no runtime error of the program: `task.guard` does not
@@ -1439,7 +1439,8 @@ operation that waited for a thread might be the very one that would have
 released the others. A server that holds more connections than that open
 in blocking reads has to refuse some. (`http.serve` has one operation in
 flight for its accept, and one for each connection that waits for a
-request or sends a response; it keeps at most 1,024 connections open.)
+request or sends a response; the servers of a program keep at most 1,024
+connections open, together.)
 
 A task stops waiting for its operation when `SILT_IO_TIMEOUT` passes,
 when it is stopped (see [What stops a task](#what-stops-a-task)), or when the program ends.

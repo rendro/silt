@@ -822,10 +822,16 @@ impl Scheduler {
         }
         // A task spawned in the slice of another is that one's: a cancel
         // of the spawner reaches it. One spawned by a task that has been
-        // cancelled is cancelled at once, and never runs.
+        // cancelled is cancelled at once, and never runs. Not a stream's
+        // stage: as a cancel of the spawner does not go into one
+        // (`family::running_below`), the stage is its stream's, and ends
+        // when the stream's readers let it go. The spawner may still hand
+        // the stream on in its last steps, and whoever has it then reads
+        // it whole.
         let spawner = RUNNING_HANDLE.with(|running| running.borrow().clone());
         if let Some(spawner) = spawner
             && crate::runtime::family::spawned(&spawner, &handle)
+            && handle.stage_of().is_none()
         {
             handle.cancel_spawned(self.wake());
         }
@@ -1504,6 +1510,49 @@ fn end_as(how: u8) {
 pub(crate) fn exit_with_status(status: i32) -> ! {
     end_as(WITH_STATUS);
     std::process::exit(status)
+}
+
+/// End the process by the stop signal that came (`interrupt`: SIGINT,
+/// else SIGTERM) as the system ends a process that does not listen for
+/// it, once the command has said what it stopped: the parent sees it die
+/// of the signal, so a shell's loop or script that ran it stops too
+/// (`src/watch.rs` ends the same way). On Windows, with the status the
+/// system ends a process with on a Ctrl-C.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn exit_by_signal(interrupt: bool) -> ! {
+    end_as(WITH_STATUS);
+    #[cfg(unix)]
+    {
+        let signal = if interrupt {
+            libc::SIGINT
+        } else {
+            libc::SIGTERM
+        };
+        // SAFETY: signal(2), the signal set calls, pthread_sigmask(3) and
+        // raise(3) are given a valid signal number and a set of their own.
+        unsafe {
+            libc::signal(signal, libc::SIG_DFL);
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            libc::sigaddset(&mut set, signal);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+            libc::raise(signal);
+        }
+        // (Only if the signal did not end the process: the status a shell
+        // gives a process that it did.)
+        std::process::exit(128 + signal)
+    }
+    #[cfg(windows)]
+    {
+        let _ = interrupt;
+        // STATUS_CONTROL_C_EXIT.
+        std::process::exit(0xC000_013A_u32 as i32)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = interrupt;
+        std::process::exit(1)
+    }
 }
 
 /// Which of two ends of a program run by the `silt` command came first:
@@ -2791,7 +2840,7 @@ fn waits_of_the_others(own: &[&Waiting<'_, Sleeper>], main: TaskId) -> Vec<(Stri
                     }
                     // (Only what feeds a channel waits to be asked: a
                     // stage, on its output.)
-                    Source::Demand(_) => "for its output to be read".to_string(),
+                    Source::Demand(..) => "for its output to be read".to_string(),
                     Source::Send(channel) => format!("to send to <channel:{}>", channel.id()),
                     Source::Cell(cell) => match cell.label() {
                         Some(label) => format!("for {label} to end"),

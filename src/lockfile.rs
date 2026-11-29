@@ -159,7 +159,8 @@ impl Lockfile {
             SourceName::Manifest(display_path(path)),
             text.as_str().into(),
         );
-        parse_lockfile(&text).map(Some).map_err(|e| {
+        let base = path.parent().unwrap_or(Path::new("."));
+        parse_lockfile(&text, base).map(Some).map_err(|e| {
             let span = Span {
                 file,
                 start: e.span.0 as u32,
@@ -537,7 +538,22 @@ pub(crate) struct LockParseError {
     pub(crate) span: (usize, usize),
 }
 
-pub(crate) fn parse_lockfile(text: &str) -> Result<Lockfile, LockParseError> {
+/// The repository of the git URL `url` of a lockfile in the directory
+/// `base`, in one form however the URL is written
+/// ([`repository_form`](crate::package_graph::repository_form)): a
+/// relative local URL is taken from `base`, as the lock writes it, not
+/// from the working directory.
+pub(crate) fn repository_from(url: &str, base: &Path) -> String {
+    let relative = !url.starts_with("file:") && Path::new(url).is_relative();
+    match git::is_local_git_url(url) && relative {
+        true => crate::package_graph::repository_form(&base.join(url).to_string_lossy()),
+        false => crate::package_graph::repository_form(url),
+    }
+}
+
+/// The lockfile `text`, of a lockfile in the directory `base` (which its
+/// relative local git URLs are relative to).
+pub(crate) fn parse_lockfile(text: &str, base: &Path) -> Result<Lockfile, LockParseError> {
     // We use the toml crate's untyped Value API rather than a typed
     // serde derive because the serde + toml combination requires
     // pulling in additional features. The schema is small enough that
@@ -595,6 +611,9 @@ pub(crate) fn parse_lockfile(text: &str) -> Result<Lockfile, LockParseError> {
     }
 
     let mut packages = Vec::new();
+    // Each repository a git entry pins, however its URL is written, with
+    // the commit and the place of the first entry that pins it.
+    let mut pinned: Vec<(String, String)> = Vec::new();
     if let Some(arr) = table.get("package") {
         let arr = arr
             .as_array()
@@ -694,6 +713,32 @@ pub(crate) fn parse_lockfile(text: &str) -> Result<Lockfile, LockParseError> {
                 LockedSource::Git { .. } => checksum()?,
                 LockedSource::Local | LockedSource::Path { .. } => String::new(),
             };
+            // A program holds one copy of a repository, so a lock pins it
+            // at one commit. Two (a merge of two branches' locks, an
+            // edit by hand) leave which one runs to chance. (An entry
+            // written twice is one pin.)
+            if let LockedSource::Git {
+                url, resolved_sha, ..
+            } = &source
+            {
+                let repository = repository_from(url, base);
+                match pinned.iter().find(|(seen, _)| *seen == repository) {
+                    Some((_, first)) if first != resolved_sha => {
+                        let mut commits = [first.as_str(), resolved_sha.as_str()]
+                            .map(|sha| sha[..sha.len().min(7)].to_string());
+                        commits.sort();
+                        return Err(bad(format!(
+                            "it pins the repository {} at two commits, {} and {}: a program \
+                             holds one copy of a repository",
+                            git::hide_userinfo(url),
+                            commits[0],
+                            commits[1]
+                        )));
+                    }
+                    Some(_) => {}
+                    None => pinned.push((repository, resolved_sha.clone())),
+                }
+            }
             packages.push(LockedPackage {
                 name,
                 version: version_str,
@@ -733,7 +778,7 @@ mod tests {
             entry("../util"),
             entry("../u@`til")
         );
-        let lock = parse_lockfile(&text).unwrap();
+        let lock = parse_lockfile(&text, Path::new(".")).unwrap();
         let paths: Vec<String> = (lock.packages.iter())
             .map(|p| match &p.source {
                 LockedSource::Path { path } => path.to_string_lossy().into_owned(),
@@ -742,7 +787,7 @@ mod tests {
             .collect();
         assert_eq!(paths, ["../u@`til", "../util"]);
         let written = render_lockfile(&lock);
-        let again = parse_lockfile(&written).unwrap();
+        let again = parse_lockfile(&written, Path::new(".")).unwrap();
         assert_eq!(again, lock);
         assert_eq!(render_lockfile(&again), written);
         assert!(lock.same_pins(&again) && again.same_pins(&lock));
@@ -773,7 +818,7 @@ mod tests {
         let text = render_lockfile(&lock);
         assert!(text.starts_with(LOCKFILE_HEADER));
         assert!(text.contains("[[package]]"));
-        let parsed = parse_lockfile(&text).unwrap();
+        let parsed = parse_lockfile(&text, Path::new(".")).unwrap();
         assert_eq!(parsed, lock);
     }
 
@@ -794,7 +839,7 @@ mod tests {
             packages: vec![path_entry],
         });
         assert!(!text.contains("checksum"), "{text}");
-        let git = parse_lockfile(&lockfile_with_git_rev(&"a".repeat(40))).unwrap();
+        let git = parse_lockfile(&lockfile_with_git_rev(&"a".repeat(40)), Path::new(".")).unwrap();
         assert!(render_lockfile(&git).contains("checksum = \"sha256:deadbeef\""));
     }
 
@@ -828,7 +873,7 @@ mod tests {
     #[test]
     fn rejects_unknown_version() {
         let bad = "version = 999\n";
-        let err = parse_lockfile(bad).unwrap_err();
+        let err = parse_lockfile(bad, Path::new(".")).unwrap_err();
         assert!(
             err.message.contains("unsupported lockfile version"),
             "{err:?}"
@@ -859,7 +904,7 @@ mod tests {
             "abc1234",
         ] {
             let text = lockfile_with_git_rev(rev);
-            match parse_lockfile(&text) {
+            match parse_lockfile(&text, Path::new(".")) {
                 Err(LockParseError { message, span }) => {
                     assert!(
                         message.contains("`remote`") && message.contains("invalid `rev`"),
@@ -871,6 +916,86 @@ mod tests {
                 other => panic!("rev {rev:?} must be a parse error, got {other:?}"),
             }
         }
+    }
+
+    /// A lock that pins one repository at two commits (a merge of two
+    /// branches' locks, an edit by hand) is refused at the second entry,
+    /// also where the URL is written another way; an entry written twice
+    /// is one pin, and two repositories are two. FAILS on the base: the
+    /// lock was read, and the commit whose id sorts first ran.
+    #[test]
+    fn a_lock_that_pins_one_repository_at_two_commits_is_refused() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let entry = |url: &str, rev: &str| {
+            format!(
+                "[[package]]\nname = \"utils\"\nversion = \"0.1.0\"\n\
+                 source = {{ git = \"{url}\", tag = \"v1\", rev = \"{rev}\" }}\n\
+                 checksum = \"sha256:00\"\n\n"
+            )
+        };
+        let lock = |entries: &[String]| format!("version = 1\n\n{}", entries.concat());
+        let url = "https://example.com/u.git";
+        for second in [url, "https://example.com/u.git/"] {
+            let text = lock(&[entry(url, &b), entry(second, &a)]);
+            let err =
+                parse_lockfile(&text, Path::new(".")).expect_err("two commits of one repository");
+            assert_eq!(
+                err.message,
+                format!(
+                    "it pins the repository {second} at two commits, aaaaaaa and bbbbbbb: a \
+                     program holds one copy of a repository"
+                )
+            );
+            // The second entry.
+            assert!(text[err.span.0..err.span.1].contains(&a), "{:?}", err.span);
+        }
+        let twice = lock(&[entry(url, &a), entry(url, &a)]);
+        assert!(parse_lockfile(&twice, Path::new(".")).is_ok());
+        let two = lock(&[entry(url, &a), entry("https://example.com/v.git", &b)]);
+        assert!(parse_lockfile(&two, Path::new(".")).is_ok());
+    }
+
+    /// One local repository written two ways (relative to the lock's
+    /// directory, and by its absolute path or a `file://` URL) at two
+    /// commits is refused whatever the working directory: a relative URL
+    /// is the lock's. FAILS before the review fix: the relative URL was
+    /// taken from the working directory, so from another directory the
+    /// two were two repositories and the lock was settled silently.
+    #[test]
+    fn one_local_repository_written_two_ways_is_one_from_the_lock_directory() {
+        let dir = std::env::temp_dir().join(format!("silt_lock_two_ways_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("app")).unwrap();
+        fs::create_dir_all(dir.join("ua")).unwrap();
+        let repo = crate::source::canonical_path(&dir.join("ua"));
+        let absolute = repo.display().to_string().replace('\\', "/");
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let entry = |url: &str, rev: &str| {
+            format!(
+                "[[package]]\nname = \"utils\"\nversion = \"0.1.0\"\n\
+                 source = {{ git = \"{url}\", tag = \"v1\", rev = \"{rev}\" }}\n\
+                 checksum = \"sha256:00\"\n\n"
+            )
+        };
+        let mut others = vec![absolute.clone()];
+        if cfg!(unix) {
+            others.push(format!("file://{absolute}/"));
+        }
+        let lock = dir.join("app").join("silt.lock");
+        for other in others {
+            let text = format!("version = 1\n\n{}{}", entry("../ua", &a), entry(&other, &b));
+            fs::write(&lock, &text).unwrap();
+            // (The working directory of the tests is not `app`.)
+            let d = Lockfile::load(&lock, &mut SourceMap::new())
+                .expect_err("one repository at two commits");
+            assert_eq!(d.code, Code::LockfileInvalid);
+            assert!(
+                d.message.contains("at two commits, aaaaaaa and bbbbbbb"),
+                "{other}: {}",
+                d.message
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     const HOSTILE_ESCAPED: &str = "x\\nerror: FORGED\\u{1b}[2K\\u{202e}";
@@ -907,7 +1032,7 @@ mod tests {
         // parser's own rendering would quote it. The file holds no
         // escape sequence, so the parser's lines are kept.
         let text = "version = 1\n\n[[package]]\nname = oops\u{1b}[2K\u{202e} error: FORGED\n";
-        let err = parse_lockfile(text).unwrap_err();
+        let err = parse_lockfile(text, Path::new(".")).unwrap_err();
         assert!(err.message.lines().count() >= 2, "{err:?}");
         assert!(!err.message.contains("FORGED"), "{err:?}");
         // On the fourth line, at `oops`.
@@ -957,7 +1082,7 @@ mod tests {
     fn accepts_git_rev_of_either_hash_width() {
         for rev in ["a".repeat(40), "b".repeat(64)] {
             let text = lockfile_with_git_rev(&rev);
-            let lock = parse_lockfile(&text).expect("valid rev parses");
+            let lock = parse_lockfile(&text, Path::new(".")).expect("valid rev parses");
             assert_eq!(
                 lock.packages[0].source,
                 LockedSource::Git {

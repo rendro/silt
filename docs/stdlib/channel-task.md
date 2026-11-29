@@ -613,7 +613,10 @@ raised in the caller; a stop from outside (the time of a `task.deadline`
 around the call, a stop of the task that waits in it, an enclosing
 `task.join` or `task.background` that stops) stops every worker, and
 nothing of the call runs on after it. A stopped worker takes no further
-value. When no worker can go on and the program's own thread waits in
+value, and a stopped or failed call leaves `work` as it is: what the
+workers did not take stays in it for whoever still has it, a stream as
+a channel (a stream that nobody else has is let go of with the workers,
+and stops). When no worker can go on and the program's own thread waits in
 the call, the deadlock report reads `task.each with no progress
 possible`, with a line for each worker that waits (``a worker of
 `task.each` at main.silt:9:3 waits to receive from <channel:0>``).

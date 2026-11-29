@@ -30,6 +30,21 @@ impl TypeChecker {
                 _ => None,
             })
             .collect();
+        // The names the declaration's annotations give its variables
+        // (`n` of `fn mx(a: n, b: n) -> n`): a variable is shown so.
+        let mut declared: HashMap<TyVar, Symbol> = HashMap::new();
+        for (param, ty) in f.params.iter().zip(params) {
+            if let (ParamKind::Data, Some(written)) = (&param.kind, &param.ty) {
+                self.declared_var_names(written, ty, &mut declared);
+            }
+        }
+        if let Some(written) = &f.return_type {
+            self.declared_var_names(written, ret, &mut declared);
+        }
+        // (Letters skip the declared names: `fn f(p, x: a) -> a` is
+        // `fn f(p: b, x: a) -> a`.)
+        taken.extend(declared.values().map(|name| resolve(*name)));
+        let mut used: Vec<String> = Vec::new();
         let mut mapping: HashMap<TyVar, Type> = HashMap::new();
         let mut constructors = ["m", "n", "o", "p", "q", "r"].into_iter().map(String::from);
         let mut letters = ('a'..='z').map(|c| c.to_string());
@@ -37,9 +52,15 @@ impl TypeChecker {
             if !quantified.contains(&v) {
                 continue;
             }
-            let written = (self.tables.constructor_names.get(&v))
-                .map(|name| resolve(*name))
-                .filter(|name| heads.contains(&v) && !taken.contains(name));
+            // (A name the declaration writes is the variable's, even where
+            // it is a parameter's name too; no other variable takes it.)
+            let written = (declared.get(&v).map(|name| resolve(*name)))
+                .filter(|name| !used.contains(name))
+                .or_else(|| {
+                    (self.tables.constructor_names.get(&v))
+                        .map(|name| resolve(*name))
+                        .filter(|name| heads.contains(&v) && !taken.contains(name))
+                });
             let name = match written {
                 Some(name) => Some(name),
                 None if heads.contains(&v) => constructors.find(|n| !taken.contains(n)),
@@ -47,6 +68,7 @@ impl TypeChecker {
             }
             .unwrap_or_else(|| "_".to_string());
             taken.push(name.clone());
+            used.push(name.clone());
             let id = RigidId {
                 var: v,
                 name: intern(&name),
@@ -122,6 +144,56 @@ impl TypeChecker {
                 bounds: parts,
             }),
         })
+    }
+
+    /// The names the annotation `written` gives the type variables of
+    /// `ty`, the type it stands for, into `out` (the first name of each).
+    fn declared_var_names(&self, written: &TypeExpr, ty: &Type, out: &mut HashMap<TyVar, Symbol>) {
+        let ty = self.apply(ty);
+        match (&written.kind, &ty) {
+            (TypeExprKind::Named { name, .. }, Type::Var(v))
+                if written.res == Some(crate::defs::Res::Local) =>
+            {
+                out.entry(*v).or_insert(*name);
+            }
+            (TypeExprKind::Generic { name, args, .. }, _) => {
+                let parts: Vec<&Type> = match &ty {
+                    Type::Generic(_, parts) => parts.iter().collect(),
+                    Type::Container(container) => container.parts().collect(),
+                    // `m(a)` of a constructor variable `m`.
+                    Type::App(head, part) => {
+                        if let Type::Var(v) = **head
+                            && written.res == Some(crate::defs::Res::Local)
+                        {
+                            out.entry(v).or_insert(*name);
+                        }
+                        vec![&**part]
+                    }
+                    _ => return,
+                };
+                if parts.len() == args.len() {
+                    for (arg, part) in args.iter().zip(parts) {
+                        self.declared_var_names(arg, part, out);
+                    }
+                }
+            }
+            (TypeExprKind::Tuple(elems), Type::Container(Container::Tuple(parts)))
+                if elems.len() == parts.len() =>
+            {
+                for (elem, part) in elems.iter().zip(parts) {
+                    self.declared_var_names(elem, part, out);
+                }
+            }
+            (TypeExprKind::Function(params, ret), Type::Fun(parts, ret_ty))
+                if params.len() == parts.len() =>
+            {
+                for (param, part) in params.iter().zip(parts) {
+                    self.declared_var_names(param, part, out);
+                }
+                self.declared_var_names(ret, ret_ty, out);
+            }
+            _ => {}
+        }
     }
 
     // ── Error reporting ─────────────────────────────────────────────

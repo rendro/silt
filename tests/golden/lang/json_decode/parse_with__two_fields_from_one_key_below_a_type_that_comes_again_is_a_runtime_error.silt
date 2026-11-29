@@ -1,0 +1,14 @@
+-- exit: 1
+-- stderr-contains: error[runtime]
+-- stderr-contains: json.parse_with: the map reads the fields `a` and `b` of U from one key, `k`
+-- The entry val.a holds in the U of every node below the top too, where
+-- the entry of kids.val.b gives b the same key: refused before the
+-- document is read.
+import json
+
+type U { a: Int, b: Int }
+type Tree { val: U, kids: List(Tree) }
+
+fn main() {
+  println(json.parse_with("\{}", #{"val.a": "k", "kids.val.b": "k"}, Tree))
+}

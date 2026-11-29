@@ -1,0 +1,68 @@
+-- timeout: 30
+-- requires-feature: http
+-- Set-Cookie is the one header whose values cannot be one list (a
+-- cookie's date has a comma in it): several of them that arrive are
+-- joined by a line end, here in what a handler gets. A response sets one
+-- cookie: a value with a comma is sent as it is, and one with a line end
+-- is left out whole, so that text a handler took from a request cannot
+-- start a cookie of its own.
+import bytes
+import http
+import list
+import map
+import option
+import result
+import string
+import task
+import tcp
+import url
+
+fn answer(req: http.Request) -> http.Response {
+  match url.segments(req.url) {
+    ["echo"] -> {
+      let cookies = map.get(req.headers, "set-cookie") |> option.unwrap_or("none")
+      http.Response { status: 200, body: bytes.from_string("{string.split(cookies, "\n")}"), headers: #{} }
+    }
+    ["two"] -> http.Response { status: 200, body: bytes.empty(), headers: #{ "Set-Cookie": "lang=en\nsession=x; Path=/", "X-A": "1" } }
+    _ -> http.Response { status: 200, body: bytes.empty(), headers: #{ "Set-Cookie": "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "X-A": "1" } }
+  }
+}
+
+-- What the server answers a GET of `path` with the extra head lines
+-- `lines`: its Set-Cookie and X-A lines, and its body.
+fn ask(port: Int, path: String, lines: List(String)) -> List(String) {
+  let cr = string.from_char_code(13) |> option.unwrap_or("")
+  when let Ok(conn) = tcp.connect("127.0.0.1:{port}") else {
+    return ["cannot connect"]
+  }
+  let head = list.concat(list.concat(["GET {path} HTTP/1.1", "Host: h", "Connection: close"], lines), ["", ""])
+  let _ = tcp.write(conn, bytes.from_string(string.join(head, "{cr}\n")))
+  let answer = bytes.to_string(read_all(conn, bytes.empty())) |> result.unwrap_or("(no text)")
+  tcp.close(conn)
+  let parts = string.split(answer, "{cr}\n{cr}\n")
+  let shown = (list.get(parts, 0) |> option.unwrap_or(""))
+    |> string.split("{cr}\n")
+    |> list.filter { line -> string.starts_with(line, "Set-Cookie") || string.starts_with(line, "X-A") }
+  list.concat(shown, ["body: {list.get(parts, 1) |> option.unwrap_or("")}"])
+}
+
+fn read_all(conn: tcp.TcpStream, got: Bytes) -> Bytes {
+  match tcp.read(conn, 65536) {
+    Ok(more) when bytes.length(more) > 0 -> read_all(conn, bytes.concat(got, more))
+    _ -> got
+  }
+}
+
+fn main() {
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else {
+    panic("cannot listen")
+  }
+  let port = tcp.local_port(listener)
+  let server = { -> http.serve(listener, answer) }
+  task.background([server]) { ->
+    let sent = ["Set-Cookie: a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "set-cookie: b=2"]
+    list.each(ask(port, "/echo", sent)) { line -> println(line) }
+    list.each(ask(port, "/", [])) { line -> println(line) }
+    list.each(ask(port, "/two", [])) { line -> println(line) }
+  }
+}

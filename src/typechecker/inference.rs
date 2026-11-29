@@ -56,6 +56,8 @@ struct CallAt {
     receiver_taken_by_callee: bool,
     owed_before: usize,
     given_before: usize,
+    /// The place of the receiver of a call through a trait.
+    receiver: Option<Span>,
 }
 
 /// What the parts of `check_call` read of a call whose callee is a
@@ -75,6 +77,8 @@ struct CallSite<'a> {
     implicit_self: usize,
     written_params: usize,
     receiver_taken_by_callee: bool,
+    /// The place of the receiver of a call through a trait.
+    receiver: Option<Span>,
 }
 
 /// What the arguments of a call of a function have shown so far, as
@@ -123,6 +127,24 @@ pub(super) fn uncallable_builtin_written(
 /// The call of the method `method`, of the type `method_ty`, on the type
 /// `on`, as a message writes it: `` `Int.empty()` ``, or with `..` for
 /// the method's parameters, `` `Int.make(..)` ``.
+impl TypeChecker {
+    /// The name of the type variable in scope that has the bound `tr`,
+    /// when one has it: the first by name.
+    fn bounded_var_name(&self, tr: TraitKey) -> Option<String> {
+        let mut names: Vec<String> = (self.rigid_of.values())
+            .filter_map(|ty| match ty {
+                Type::Rigid(r) => Some(r),
+                _ => None,
+            })
+            .filter(|r| (self.bounds.get(&r.var).into_iter().flatten()).any(|(t, _)| *t == tr))
+            .map(|r| resolve(r.name))
+            .collect();
+        names.sort();
+        names.dedup();
+        names.into_iter().next()
+    }
+}
+
 pub(super) fn on_type_call(on: &str, method: Symbol, method_ty: &Type) -> String {
     let args = match method_ty {
         Type::Fun(params, _) if !params.is_empty() => "..",
@@ -486,17 +508,35 @@ impl TypeChecker {
             _ => match (self.written_bounds.get(&r.var)).filter(|bounds| !bounds.is_empty()) {
                 Some(bounds) => {
                     // The bounds the clause writes, every one of them, and
-                    // not the supertraits they bring.
-                    let mut written: Vec<String> = (bounds.iter())
+                    // not the supertraits they bring; nor those the added
+                    // trait brings (`Number` brings `Compare`).
+                    let brought = self.supertraits_of(trait_name);
+                    let (covered, kept): (Vec<_>, Vec<_>) = (bounds.iter())
+                        .partition(|(t, args)| args.is_empty() && brought.contains(t));
+                    let mut written: Vec<String> = kept
+                        .iter()
                         .map(|(t, args)| self.show_bound(*t, args))
                         .collect();
                     written.push(bound.clone());
-                    format!(
-                        "add `+ {bound}` to the bounds of `{}`: `where {}: {}`",
-                        r.name,
-                        r.name,
-                        written.join(" + ")
-                    )
+                    match covered.is_empty() {
+                        true => format!(
+                            "add `+ {bound}` to the bounds of `{}`: `where {}: {}`",
+                            r.name,
+                            r.name,
+                            written.join(" + ")
+                        ),
+                        false => {
+                            let covered: Vec<String> = (covered.iter())
+                                .map(|(t, args)| format!("`{}`", self.show_bound(*t, args)))
+                                .collect();
+                            format!(
+                                "write `where {}: {}`: `{bound}` brings {} too",
+                                r.name,
+                                written.join(" + "),
+                                covered.join(" and ")
+                            )
+                        }
+                    }
                 }
                 None => format!("add `where {}: {bound}`", r.name),
             },
@@ -1240,6 +1280,34 @@ impl TypeChecker {
         Some(self.show_type(&substitute_vars(&target, &named)))
     }
 
+    /// The error for the alias `alias` of `target` given for the type
+    /// constructor `m` of a `type m` parameter: it renames none.
+    fn alias_not_a_constructor(&mut self, alias: TypeRef, target: &str, m: &Type, at: Span) {
+        let message = format!(
+            "'{}' is an alias of `{target}`, which no type constructor stands for: an \
+             alias given for a type constructor renames one, its first parameter the \
+             constructor's first type argument (`type Opt(a) = Option(a)`)",
+            alias.name
+        );
+        self.error(Code::KindMismatch, message, at);
+        // (The constructor is unknown: what the call gives is too.)
+        self.unify(m, &Type::Error, at);
+    }
+
+    /// The type constructor `m` of a parameter `type m`, `None` for a
+    /// parameter of another type.
+    fn constructor_param(&self, param: &Type) -> Option<Type> {
+        let Type::Generic(name, of) = self.apply(param) else {
+            return None;
+        };
+        let [m] = of.as_slice() else {
+            return None;
+        };
+        (name.is_builtin(crate::defs::TYPE_OF)
+            && (self.of_constructors(m) || matches!(m, Type::Con(..))))
+        .then(|| m.clone())
+    }
+
     /// The type of an argument of the type `arg_ty` for the parameter
     /// `param`: a type given to a `type m` that the callee's signature
     /// applies is the type constructor of the type (`Option(_)` for
@@ -1250,7 +1318,7 @@ impl TypeChecker {
     fn constructor_argument(
         &mut self,
         param: &Type,
-        (arg_ty, full, alias): (Type, bool, Option<TypeRef>),
+        (arg_ty, full, alias, written): (Type, bool, Option<TypeRef>, Option<TypeRef>),
         callee: &Expr,
         shown: (&[String], usize),
         at: Span,
@@ -1285,15 +1353,7 @@ impl TypeChecker {
             && let Some(alias) = alias
             && let Some(target) = self.alias_no_constructor(alias)
         {
-            let message = format!(
-                "'{}' is an alias of `{target}`, which no type constructor stands for: an \
-                 alias given for a type constructor renames one, its first parameter the \
-                 constructor's first type argument (`type Opt(a) = Option(a)`)",
-                alias.name
-            );
-            self.error(Code::KindMismatch, message, at);
-            // (The constructor is unknown: what the call gives is too.)
-            self.unify(m, &Type::Error, at);
+            self.alias_not_a_constructor(alias, &target, m, at);
             return Type::Error;
         }
         match given.split_constructor().filter(|_| !full) {
@@ -1310,10 +1370,13 @@ impl TypeChecker {
                 };
                 let named = (var.and_then(|var| self.tables.constructor_names.get(&var)))
                     .map_or_else(|| "m".to_string(), |name| resolve(*name));
-                let message = format!(
-                    "'{}' is a type, but '{named}' is a type constructor",
-                    self.show_type(&given)
-                );
+                // (An alias as the program wrote it: `IntA` of `type IntA
+                // = Int`.)
+                let given = match written {
+                    Some(alias) => resolve(alias.name),
+                    None => self.show_type(&given),
+                };
+                let message = format!("'{given}' is a type, but '{named}' is a type constructor");
                 let (args, place) = shown;
                 let mut args = args.to_vec();
                 let help = super::names::shown_path(callee).map(|callee| {
@@ -1422,11 +1485,19 @@ impl TypeChecker {
                              variable with the bound, `m.{field}({args})`"
                         )
                     }
-                    false => format!(
-                        "call it on a type, {}, or on a type variable with the bound, {}",
-                        on_type_call("T", field, method_ty),
-                        on_type_call("a", field, method_ty)
-                    ),
+                    // (A type variable of the function with the bound is
+                    // the one to name.)
+                    false => match self.bounded_var_name(tr) {
+                        Some(var) => format!(
+                            "call it on `{var}`, the type variable with the bound: {}",
+                            on_type_call(&var, field, method_ty)
+                        ),
+                        None => format!(
+                            "call it on a type, {}, or on a type variable with the bound, {}",
+                            on_type_call("T", field, method_ty),
+                            on_type_call("a", field, method_ty)
+                        ),
+                    },
                 }),
             );
             return Type::Error;
@@ -1561,6 +1632,19 @@ impl TypeChecker {
             })
             .collect();
         let ty = substitute_vars(method_ty, &mapping);
+        if let (Some(at), Type::Fun(method_params, _)) = (receiver, &ty)
+            && !params.is_empty()
+        {
+            let of_arg: Vec<Option<usize>> = (params.iter())
+                .map(|arg| {
+                    let Type::Var(v) = arg else {
+                        return None;
+                    };
+                    (method_params.iter()).position(|p| free_vars_in(p).contains(v))
+                })
+                .collect();
+            self.trait_arg_params.insert(at, of_arg);
+        }
         let preds: Vec<Pred> = (bounds.iter())
             .map(|pred| pred.substitute(&mapping))
             .chain([Pred::Via {
@@ -3788,12 +3872,14 @@ impl TypeChecker {
                 .is_some_and(|tr| self.self_param(tr, *field) == Some(0)),
             _ => false,
         };
+        let mut receiver_at = None;
         if through_trait {
             let receiver = args.remove(0);
             self.callee_position = false;
             let recv_ty = self.infer_expr(receiver, env);
             self.callee_position = true;
             self.trait_receiver = Some((recv_ty, receiver.span));
+            receiver_at = Some(receiver.span);
         }
         // (The arguments as written, for a help that writes the call.)
         self.method_call_args = matches!(callee.kind, ExprKind::FieldAccess(..)).then(|| {
@@ -3843,6 +3929,7 @@ impl TypeChecker {
                     receiver_taken_by_callee,
                     owed_before,
                     given_before,
+                    receiver: receiver_at,
                 };
                 match self.call_of_function(callee, &mut args, &callee_ty, at, env) {
                     ControlFlow::Continue(ty) => ty,
@@ -3868,6 +3955,7 @@ impl TypeChecker {
                     receiver_taken_by_callee,
                     owed_before,
                     given_before,
+                    receiver: receiver_at,
                 };
                 match self.call_of_value(callee, &mut args, other, at, env) {
                     ControlFlow::Continue(ty) => ty,
@@ -3904,6 +3992,7 @@ impl TypeChecker {
             receiver_taken_by_callee,
             owed_before,
             given_before,
+            receiver: receiver_at,
         } = at;
         // A method call supplies `self` implicitly
         // (`dispatch_method_entry` has unified it with the
@@ -3928,6 +4017,7 @@ impl TypeChecker {
             implicit_self,
             written_params,
             receiver_taken_by_callee,
+            receiver: receiver_at,
         };
         self.place_owed_at_arguments(call, args);
         // Each argument's place, the alias it names a type by,
@@ -4030,6 +4120,19 @@ impl TypeChecker {
             named_args,
             mismatches,
         } = so_far;
+        // (The argument that gives a trait argument of a call through the
+        // trait: `trait_arg_spans`.)
+        if let Some(receiver) = call.receiver
+            && let Some(of_arg) = self.trait_arg_params.get(&receiver)
+        {
+            let given: Vec<usize> = (of_arg.iter().enumerate())
+                .filter(|(_, param)| **param == Some(i + implicit_self))
+                .map(|(j, _)| j)
+                .collect();
+            for j in given {
+                self.trait_arg_spans.insert((receiver, j), args[i].span);
+            }
+        }
         let arg = &mut args[i];
         let param = params.get(i + implicit_self);
         if let (ExprKind::Lambda { .. }, Some(param)) = (&arg.kind, param)
@@ -4075,9 +4178,29 @@ impl TypeChecker {
             self.open_type_arguments.insert(arg.span);
         }
         let before_arg = self.errors.len();
-        let arg_ty = match spelled {
-            Some(ty) => Type::type_of(ty),
-            None => self.infer_expr(arg, env),
+        // An alias with parameters given for a `type m` that renames no
+        // type constructor (`type Id(a) = a`): what it is, before it is
+        // taken for a value.
+        let alias_of_arg = (self.res_def(arg.res))
+            .filter(|def| def.kind == crate::defs::DefKind::TypeAlias)
+            .and(self.res_type(arg.res));
+        let no_constructor = match (spelled.is_none(), param, alias_of_arg) {
+            (true, Some(param), Some(alias))
+                if self.type_arity(alias).is_some_and(|arity| arity > 0) =>
+            {
+                (self.constructor_param(param))
+                    .and_then(|m| Some((m, self.alias_no_constructor(alias)?)))
+                    .map(|(m, target)| {
+                        self.alias_not_a_constructor(alias, &target, &m, arg.span);
+                        Type::Error
+                    })
+            }
+            _ => None,
+        };
+        let arg_ty = match (no_constructor, spelled) {
+            (Some(ty), _) => ty,
+            (None, Some(ty)) => Type::type_of(ty),
+            (None, None) => self.infer_expr(arg, env),
         };
         if alone {
             self.note_bare_written(arg, arg.span);
@@ -4088,13 +4211,10 @@ impl TypeChecker {
         let reported = self.errors.len();
         let arg_ty = match param {
             Some(param) => {
-                let alias = (self.res_def(arg.res))
-                    .filter(|def| def.kind == crate::defs::DefKind::TypeAlias)
-                    .and(self.res_type(arg.res))
-                    .filter(|_| alone);
+                let alias = alias_of_arg.filter(|_| alone);
                 self.constructor_argument(
                     param,
-                    (arg_ty, full, alias),
+                    (arg_ty, full, alias, alias_of_arg),
                     callee,
                     (shown_args, i),
                     arg.span,

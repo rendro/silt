@@ -1,0 +1,3 @@
+Ok(Tree { val: User { user_id: 1 }, kids: [Tree { val: User { user_id: 2 }, kids: [Tree { val: User { user_id: 3 }, kids: [] }] }] })
+Ok(Plain { val: User { user_id: 1 }, kids: [Plain { val: User { user_id: 2 }, kids: [Plain { val: User { user_id: 3 }, kids: [] }] }] })
+Ok(Two { label: "a", name: "b", kids: [Two { label: "c", name: "d", kids: [Two { label: "e", name: "f", kids: [] }] }] })

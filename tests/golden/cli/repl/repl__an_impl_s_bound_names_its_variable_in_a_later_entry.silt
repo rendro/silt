@@ -1,0 +1,10 @@
+-- cmd: repl
+-- stderr-contains: type 'String' does not implement trait 'Number'
+-- stderr-contains: note: the impl of 'Conv(List(a))' for 'W' asks `a: Number`
+-- stderr-contains: <repl:5>:1:27
+-- stderr-not-contains: `_: Number`
+-- stdout-contains: t [1, 2]
+-- stdin: trait Conv(t) {\n  fn conv(self, x: t) -> String\n}\ntype W { tag: String }\ntrait Conv(List(a)) for W where a: Number {\n  fn conv(self, x: List(a)) -> String { "{self.tag} {x}" }\n}\nConv.conv(W { tag: "t" }, [1, 2])\nConv.conv(W { tag: "t" }, ["s"])\n:quit\n
+-- An entry that misses the bound of an impl an earlier entry declared is
+-- told the impl's variable by its name, as a file is, at the argument
+-- that gives the trait argument.

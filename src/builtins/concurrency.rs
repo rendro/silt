@@ -357,6 +357,7 @@ pub(crate) mod channel {
                 callback: f.clone(),
                 state: EachState::Start,
                 fold: None,
+                worker: false,
             }))
         }
 
@@ -369,6 +370,7 @@ pub(crate) mod channel {
                     state: init.clone(),
                     taking: crate::builtins::common::Taking::of(vm),
                 }),
+                worker: false,
             }))
         }
     }
@@ -385,6 +387,9 @@ struct Each {
     state: EachState,
     /// For `channel.fold_until`: the state, between two calls.
     fold: Option<Fold>,
+    /// A worker of `task.each`: the channel is its caller's, who may
+    /// still hold it ([`Native::abandon`]).
+    worker: bool,
 }
 
 /// The state of a `channel.fold_until`, and what it takes the next
@@ -500,9 +505,15 @@ impl Native for Each {
     /// It reads no further (its task is cancelled, its time is over,
     /// or an error passes through it): as a sink of `stream.*` does,
     /// it stops the stage that feeds the channel, if one does. A
-    /// channel the program made is left to its other readers.
+    /// channel the program made is left to its other readers. A worker
+    /// of `task.each` leaves a stream as a channel the program made:
+    /// the stream is its caller's, and stays whole, less what the
+    /// workers took, for whoever still has it. It is let go of with
+    /// the worker, and stops when nobody has it any more.
     fn abandon(&mut self, vm: &mut Vm) {
-        self.ch.abandon(vm.scheduler().wake());
+        if !self.worker {
+            self.ch.abandon(vm.scheduler().wake());
+        }
     }
 
     /// A fold's call returned: it reads the step, and when the next
@@ -522,6 +533,7 @@ impl Native for Each {
             callback,
             state,
             fold,
+            worker: _,
         } = self;
         let (Some(fold), Value::VmClosure(callback), EachState::Called) =
             (fold, &*callback, &state)
@@ -1303,6 +1315,7 @@ pub(crate) mod task {
                         callback: f.clone(),
                         state: EachState::Start,
                         fold: None,
+                        worker: true,
                     };
                     (Work::Frame(Box::new(worker)), Role::EachWorker, None)
                 })

@@ -2470,3 +2470,24 @@ fn test_a_trait_named_like_a_prelude_variant_is_refused() {
         assert_eq!(errors[0].help, ["choose a different name"]);
     }
 }
+
+/// A REPL session's reach over what earlier cells left waiting follows
+/// each declaration once, however long the chain of calls is: a chain of
+/// functions each calling the one before, all in reach from its last.
+#[test]
+fn the_reach_of_a_cell_follows_a_long_chain_in_one_pass() {
+    use crate::defs::DefId;
+    let n = 2000;
+    let decls: Vec<CellDecl> = (0..n)
+        .map(|i| CellDecl {
+            span: Span::point(crate::source::FileId::BUILTIN, 0),
+            defs: vec![DefId(i)],
+            refers: if i == 0 { vec![] } else { vec![DefId(i - 1)] },
+        })
+        .collect();
+    let decls: Vec<&CellDecl> = decls.iter().collect();
+    let mut live: std::collections::HashSet<DefId> = [DefId(n - 1)].into_iter().collect();
+    let followed = in_reach(&mut live, &decls);
+    assert_eq!(live.len(), n as usize);
+    assert_eq!(followed, n as usize);
+}

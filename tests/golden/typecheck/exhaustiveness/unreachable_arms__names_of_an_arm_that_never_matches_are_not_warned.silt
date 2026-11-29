@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 0
+-- stderr-contains: warning[type]: this arm never matches: the arm at 14:5 takes every value it would
+-- stderr-contains: unreachable_arms__names_of_an_arm_that_never_matches_are_not_warned.silt:15:5
+-- stderr-contains: 'unused' is never used
+-- stderr-not-contains: 'rest' is never used
+-- stderr-not-contains: 'x' is never used
+-- The names of an arm that never matches get no "never used" warning:
+-- its own warning says to remove it, not to rename them. A name of an
+-- arm that does run still does.
+fn g(xs: List(Int)) -> String {
+  match xs {
+    [] -> "empty"
+    [_, ..] -> "some"
+    [x, ..rest] -> "never"
+  }
+}
+
+fn h(o: Option(Int)) -> Int {
+  match o {
+    Some(unused) -> 1
+    None -> 0
+  }
+}
+
+fn main() {
+  println("{g([1])} {h(None)}")
+}

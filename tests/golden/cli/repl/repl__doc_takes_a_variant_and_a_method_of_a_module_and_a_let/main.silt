@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: import shapes\n:doc shapes.Shape.Circle\n:doc shapes.Describe.describe\n:doc json.Encode.encode\n-- The count.\nlet k = 3\n:doc k\n:quit\n
+-- `:doc` takes a variant and a trait method of an imported module as
+-- code writes them, a method of a trait of a builtin module, and a
+-- `let` of an input, whose name and type it shows with its doc comment.

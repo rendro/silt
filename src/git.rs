@@ -843,7 +843,7 @@ pub(crate) fn display_url(url: &str) -> String {
 /// `url` with its user and password ([`userinfo_place`]) given as `***`,
 /// and nothing escaped: one value, whatever it holds (a space in a
 /// password of a `file://` URL included).
-fn hide_userinfo(url: &str) -> String {
+pub(crate) fn hide_userinfo(url: &str) -> String {
     match userinfo_place(url) {
         Some(place) => format!("{}***{}", &url[..place.start], &url[place.end..]),
         None => url.to_string(),

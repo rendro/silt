@@ -458,8 +458,8 @@ pub(crate) struct Tables {
     pub(super) trait_impl_set:
         Table<std::collections::HashSet<(TraitKey, TypeRef)>, (TraitKey, TypeRef)>,
     /// The impls the session's modules write, by their keys: the rows of
-    /// `trait_impl_spans`, `impl_preds`, `impl_trait_args` and
-    /// `impl_self_types`.
+    /// `trait_impl_spans`, `impl_preds`, `impl_trait_args`,
+    /// `impl_self_types` and `impl_var_names`.
     pub(super) impl_keys: Table<std::collections::HashSet<ImplKey>, ImplKey>,
     /// For a trait and the head of a type, the trait arguments of the
     /// impls written (`impl_keys`).
@@ -526,6 +526,10 @@ pub(crate) struct Tables {
     /// never pass through `register_trait_impl` (the stamps of the
     /// structural traits) — the check silently skips those.
     pub(super) impl_self_types: HashMap<ImplKey, Type>,
+    /// The names each impl's header gives its type variables (`a` of
+    /// `trait Conv(List(a)) for W`): a message about a bound of the
+    /// header, in a later module or REPL entry, writes them so.
+    pub(super) impl_var_names: HashMap<ImplKey, Vec<(TyVar, Symbol)>>,
     /// Maps record type names to their type parameter TyVar ids.
     pub(super) record_param_var_ids: HashMap<TypeRef, Vec<TyVar>>,
     /// Phase D: declared type aliases. Tracks every alias the
@@ -720,6 +724,60 @@ impl Tables {
         }
     }
 
+    /// Whether a value of the type `ty` can hold a function: a function
+    /// type in it, a type variable (any type), or a field or variant of
+    /// a declared type that can. An opaque builtin type cannot; a type
+    /// of no table that is not one can.
+    #[cfg(feature = "repl")]
+    pub(crate) fn can_hold_fn(&self, ty: &Type) -> bool {
+        self.holds_fn(ty, true, &mut std::collections::HashSet::new())
+    }
+
+    /// See `can_hold_fn`; a type variable counts when `vars` (in a
+    /// declaration's fields it is a parameter, whose argument is seen
+    /// where the type is named).
+    #[cfg(feature = "repl")]
+    fn holds_fn(
+        &self,
+        ty: &Type,
+        vars: bool,
+        seen: &mut std::collections::HashSet<TypeRef>,
+    ) -> bool {
+        match ty {
+            Type::Int | Type::Float | Type::Bool | Type::String | Type::Unit | Type::Never => false,
+            Type::Var(_) | Type::Rigid(_) => vars,
+            Type::Container(c) => match c {
+                Container::List(t) | Container::Set(t) | Container::Channel(t) => {
+                    self.holds_fn(t, vars, seen)
+                }
+                Container::Map(k, v) => {
+                    self.holds_fn(k, vars, seen) || self.holds_fn(v, vars, seen)
+                }
+                Container::Tuple(ts) => ts.iter().any(|t| self.holds_fn(t, vars, seen)),
+            },
+            Type::Generic(r, args) => {
+                if args.iter().any(|t| self.holds_fn(t, vars, seen)) {
+                    return true;
+                }
+                let fields: Vec<&Type> = match (self.records.get(r), self.enums.get(r)) {
+                    (Some(rec), _) => rec.fields.iter().map(|(_, t)| t).collect(),
+                    (None, Some(e)) => e.variants.iter().flat_map(|v| &v.field_types).collect(),
+                    // (An opaque builtin type, `Bytes`, `Regex`, `Url`, a
+                    // TCP or postgres handle, keeps data, no function.)
+                    (None, None) => {
+                        return (crate::types::builtin_type_name(*r))
+                            .and_then(|name| {
+                                crate::builtins::registry::registry().opaque_arity(name)
+                            })
+                            .is_none();
+                    }
+                };
+                seen.insert(*r) && fields.into_iter().any(|t| self.holds_fn(t, false, seen))
+            }
+            _ => true,
+        }
+    }
+
     /// Whether a value of the type `ty` has the method of the structural
     /// trait `tr` as a name: a builtin type when it is stamped with the
     /// trait, a type a program declares always (whether it has the
@@ -753,6 +811,7 @@ impl Tables {
         rows.extend(keys("impl-preds", self.impl_preds.keys()));
         rows.extend(keys("impl-trait-args", self.impl_trait_args.keys()));
         rows.extend(keys("impl-self", self.impl_self_types.keys()));
+        rows.extend(keys("impl-var-names", self.impl_var_names.keys()));
         rows.extend(keys("method", self.impl_methods.keys()));
         rows.extend(keys(
             "method-index",
@@ -872,6 +931,7 @@ impl Tables {
             self.impl_preds.remove(&key);
             self.impl_trait_args.remove(&key);
             self.impl_self_types.remove(&key);
+            self.impl_var_names.remove(&key);
             if let Some(args) = self.impl_args.get_mut(&(key.0, key.1)) {
                 args.retain(|args| *args != key.2);
                 if args.is_empty() {

@@ -1,4 +1,4 @@
-use super::super::exhaustiveness::{CtorId, Pat, Unverified};
+use super::super::exhaustiveness::{CtorId, Pat, Unverified, float_key};
 use super::super::inference::*;
 use super::super::*;
 
@@ -603,17 +603,18 @@ impl TypeChecker {
                 self.unify_pattern(&Type::Int, expected, pattern_span);
                 Pat::IntRange(*n, *n)
             }
-            PatternKind::Float(_) => {
+            PatternKind::Float(x) => {
                 self.unify_pattern(&Type::Float, expected, pattern_span);
-                Pat::Lit
+                let key = float_key(*x);
+                Pat::FloatRange(key, key)
             }
             PatternKind::Bool(b) => {
                 self.unify_pattern(&Type::Bool, expected, pattern_span);
                 Pat::Ctor(CtorId::Bool(*b), Vec::new())
             }
-            PatternKind::StringLit(..) => {
+            PatternKind::StringLit(text) => {
                 self.unify_pattern(&Type::String, expected, pattern_span);
-                Pat::Lit
+                Pat::Str(text.clone())
             }
             PatternKind::Range(lo, hi) => {
                 self.unify_pattern(&Type::Int, expected, pattern_span);
@@ -634,7 +635,7 @@ impl TypeChecker {
                     };
                     self.empty_range_pattern(&shown(*lo), &shown(*hi), pattern_span);
                 }
-                Pat::Lit
+                Pat::FloatRange(float_key(*lo), float_key(*hi))
             }
             PatternKind::Tuple(pats) => {
                 // `()` is the unit pattern: the type of the empty tuple

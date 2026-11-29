@@ -1,0 +1,24 @@
+-- cmd: check
+-- exit: 1
+-- An alias given for a type constructor that renames none says so, as the
+-- alias of another shape does: `type Id(a) = a` is an alias of a type
+-- variable, not "not a value". An alias without parameters is a type, by
+-- its own name. An alias that renames a constructor is one.
+-- stderr-contains: 'Id' is an alias of `a`, which no type constructor stands for
+-- stderr-contains: 'IntA' is a type, but 'm' is a type constructor
+-- stderr-not-contains: is not a value
+-- stderr-not-contains: 'Int' is a type
+-- stderr-not-contains: .silt:23:
+type IntA = Int
+type Id(a) = a
+type L(a) = List(a)
+
+fn wrap(x: a, type m) -> m(a) where m: Applicative {
+  m.pure(x)
+}
+
+fn main() {
+  println(wrap(1, IntA))
+  println(wrap(1, Id))
+  println(wrap(1, L))
+}

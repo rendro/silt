@@ -217,7 +217,9 @@ returns the code), and let `main` pass it to `process.exit`.
 
 A run that is stopped, by Ctrl-C or by a SIGTERM (a CI job's time limit, say),
 names the test it was in and how long that test had run, then gives the
-summary so far, and exits with code 1:
+summary so far, and ends by the signal, as a command that does not listen for
+it does: a shell shows status 130 for Ctrl-C and 143 for SIGTERM, a loop or
+script that runs `silt test` stops with it, and CI sees a failure:
 
 ```text
   PASS ./math_test.silt::test_addition

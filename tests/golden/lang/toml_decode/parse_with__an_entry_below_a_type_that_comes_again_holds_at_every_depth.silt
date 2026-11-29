@@ -1,0 +1,20 @@
+-- As for json.parse_with: an entry holds at every depth below its path
+-- where a type above the field comes again inside itself.
+import toml
+
+type User { user_id: Int }
+type Tree(a) { val: a, kids: List(Tree(a)) }
+
+fn main() {
+  let doc = """
+[val]
+uid = 1
+
+[[kids]]
+kids = []
+
+[kids.val]
+uid = 2
+"""
+  println(toml.parse_with(doc, #{"val.user_id": "uid"}, Tree(User)))
+}
