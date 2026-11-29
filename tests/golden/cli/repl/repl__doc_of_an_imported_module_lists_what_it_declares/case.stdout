@@ -1,0 +1,13 @@
+Silt REPL (type :quit to exit, :help for commands)
+pub type Shape { Circle(Float), Square(Float) }
+pub trait Describe {
+  -- Describe it.
+  fn describe(self) -> String
+}
+shapes.area(s: shapes.Shape) -> Float
+pub type Shape { Circle(Float), Square(Float) }
+pub trait Describe {
+  -- Describe it.
+  fn describe(self) -> String
+}
+sh.area(s: shapes.Shape) -> Float
