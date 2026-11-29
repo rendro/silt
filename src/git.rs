@@ -850,6 +850,15 @@ pub(crate) fn hide_userinfo(url: &str) -> String {
     }
 }
 
+/// `url` without its user and password ([`userinfo_place`]) and the `@`
+/// after them: `https://host/repo.git` for `https://ann:pw@host/repo.git`.
+pub(crate) fn without_userinfo(url: &str) -> String {
+    match userinfo_place(url) {
+        Some(place) => format!("{}{}", &url[..place.start], &url[place.end + 1..]),
+        None => url.to_string(),
+    }
+}
+
 /// `text` (a git command line, git's output, a message that quotes a
 /// URL) with the user and password of each git URL in it hidden: each
 /// word of it (a URL in a text ends at a space, a tab or a line break)

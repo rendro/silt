@@ -52,16 +52,32 @@ fn analysis_failed_diagnostic() -> Diagnostic {
     }
 }
 
+/// Where the package errors of a project are: the file a note on its
+/// open documents names.
+enum Broken {
+    /// The project's own `silt.toml`.
+    Manifest,
+    /// The project's `silt.lock`, when its `silt.toml` has none.
+    Lock,
+    /// The manifest of a dependency, as a note names it, when the
+    /// project's own files have none.
+    Dependency(String),
+}
+
 /// The note published on an open document of a project whose packages
-/// cannot be resolved: the errors are in a `silt.toml`, and the
-/// document's imports cannot be resolved until they are fixed. `elsewhere`
-/// is the manifest of a dependency that has them, when the project's own
-/// has none.
-fn broken_manifest_note(elsewhere: Option<String>) -> Diagnostic {
-    let message = match elsewhere {
-        None => "this file is not checked: the project's silt.toml has errors (see silt.toml)"
-            .to_string(),
-        Some(manifest) => format!(
+/// cannot be resolved: the errors are in a `silt.toml` or the project's
+/// `silt.lock` (`broken`), and the document's imports cannot be resolved
+/// until they are fixed.
+fn broken_manifest_note(broken: &Broken) -> Diagnostic {
+    let message = match broken {
+        Broken::Manifest => {
+            "this file is not checked: the project's silt.toml has errors (see silt.toml)"
+                .to_string()
+        }
+        Broken::Lock => {
+            "this file is not checked: silt.lock has errors (see silt.lock)".to_string()
+        }
+        Broken::Dependency(manifest) => format!(
             "this file is not checked: the silt.toml of a dependency has errors (see {manifest})"
         ),
     };
@@ -74,26 +90,35 @@ fn broken_manifest_note(elsewhere: Option<String>) -> Diagnostic {
     }
 }
 
-/// The manifest of a dependency that has the package errors `found` of
-/// the project in `dir`, when the project's own `silt.toml` has none of
-/// them: inside the project as a path relative to it, written with `/`.
-fn dependency_manifest_with_errors(
+/// Where the package errors `found` of the project in `dir` are: its own
+/// `silt.toml`, else its `silt.lock`, else the manifest of a dependency
+/// (inside the project as a path relative to it, written with `/`).
+fn where_broken(
     dir: &std::path::Path,
     sources: &SourceMap,
     found: &[crate::diagnostic::Diagnostic],
-) -> Option<String> {
-    let own = path_key(&dir.join("silt.toml"));
+) -> Broken {
+    let (own, lock) = (
+        path_key(&dir.join("silt.toml")),
+        path_key(&dir.join("silt.lock")),
+    );
     let mut manifests = found
         .iter()
         .filter_map(|d| match &sources.get(d.span.file)?.path {
             SourceName::Manifest(path) | SourceName::Path(path) => Some(path.clone()),
             _ => None,
         });
-    let in_own = |path: &PathBuf| path_key(path) == own;
-    if manifests.clone().any(|path| in_own(&path)) {
-        return None;
+    let has = |key: &PathBuf| manifests.clone().any(|path| path_key(&path) == *key);
+    if has(&own) {
+        return Broken::Manifest;
     }
-    Some(shown_manifest(dir, &manifests.next()?))
+    if has(&lock) {
+        return Broken::Lock;
+    }
+    match manifests.next() {
+        Some(manifest) => Broken::Dependency(shown_manifest(dir, &manifest)),
+        None => Broken::Manifest,
+    }
 }
 
 /// The manifest at `path` as a note names it: inside the project in
@@ -420,9 +445,9 @@ impl Server {
                     // shown; its errors are in the manifest.
                     found.retain(|d| d.phase() == Phase::Package);
                     let sources = project.session.sources();
-                    let elsewhere = dependency_manifest_with_errors(dir, sources, &found);
+                    let broken = where_broken(dir, sources, &found);
                     // The project's own lines that lead to that manifest.
-                    if elsewhere.is_some() {
+                    if let Broken::Dependency(_) = broken {
                         let own = dir.join("silt.toml");
                         let own_uri = (uris_by_key.get(&path_key(&own)).cloned())
                             .or_else(|| super::path_to_file_uri(&own));
@@ -447,7 +472,7 @@ impl Server {
                     diagnostics
                         .entry(uri.clone())
                         .or_default()
-                        .push(broken_manifest_note(elsewhere));
+                        .push(broken_manifest_note(&broken));
                 }
                 let sources = project.session.sources();
                 let uri_of = |f: FileId| uri_of(&uris_by_key, sources, f);
