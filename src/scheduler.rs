@@ -3311,8 +3311,8 @@ fn report_unread_failures(inner: &Inner) -> usize {
 /// lets it go, maybe under the lock of another channel or of the
 /// registry of waits, which the stop (a cancel of the stage's task)
 /// takes. They are run after each slice a worker runs, after each slice
-/// of a thread that runs silt code, and before a task is spawned
-/// ([`run_deferred`]).
+/// of a thread that runs silt code and before it waits or sleeps, and
+/// before a task is spawned ([`run_deferred`]).
 static DEFERRED: std::sync::Mutex<Vec<Box<dyn FnOnce() + Send>>> =
     std::sync::Mutex::new(Vec::new());
 
