@@ -1,0 +1,28 @@
+-- A json or jsonb array read as json.Value whose document holds a number
+-- beyond Float is the column's type mismatch, as a plain json column is:
+-- no panic.
+import env
+import json
+import postgres
+
+type R { v: json.Value }
+
+fn url() -> String {
+  match env.get("SILT_TEST_POSTGRES_URL") {
+    Some(url) -> url
+    None -> ""
+  }
+}
+
+fn main() {
+  match postgres.connect(url()) {
+    Ok(db) -> {
+      println(postgres.query(db, """SELECT ARRAY['{"n": 1}'::jsonb] AS v""", (), R))
+      println(postgres.query(db, """SELECT ARRAY['{"n": 1e400}'::jsonb] AS v""", (), R))
+      println(postgres.query(db, """SELECT ARRAY['{"n": 1e400, "n": 1}'::json] AS v""", (), R))
+      println(postgres.query(db, """SELECT '{"n": 1e400}'::jsonb AS v""", (), R))
+      postgres.close(db)
+    }
+    Err(e) -> println("connect: {e}")
+  }
+}
