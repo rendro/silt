@@ -349,17 +349,21 @@ fn main() {
   no stage feeds (one you made with `channel.new`) is left open, and what
   is left in it stays there: a stage took only what was asked for, so
   `ch |> stream.map(f) |> stream.take(2)` takes exactly two values from
-  `ch`, and a `filter` stops where its reader stops. Three things take
+  `ch`, and a `filter` stops where its reader stops. Two things take
   more.
   `stream.buffered(n)` took up to `n` values ahead, which are gone when
-  the pipeline is cut short. A sink that reads to the end but is stopped
-  first (its task is stopped, for example when its time under
-  `task.deadline` runs out) loses up to 16 values for each stage before it.
-  (The workers of a `task.each` are no such sink: a stream they read is
-  their caller's, and stays whole, less what they took.) And a `merge`, a
+  the pipeline is cut short. And a `merge`, a
   `zip` or a `channel.select` over several streams asks each of them, so
   each stage that feeds it may hold one value for a later read; when
   nothing reads it any more, that value is gone: at most one per input.
+- **A sink that is stopped leaves its stream whole.** A sink that is
+  stopped before its end (its task is stopped, for example when its time
+  under `task.deadline` runs out, or a call of its function fails) cuts
+  nothing: the stream is its caller's, and stays whole, less what the
+  sink took, for whoever still has it. A stream that nobody else has is
+  let go of with the sink, and stops. `channel.each`,
+  `channel.fold_until` and the workers of a `task.each` leave a stream
+  they read in the same way.
 - **A TCP source holds its connection as any other name does.**
   `stream.tcp_lines(conn)` and `stream.tcp_chunks(conn, n)` keep the
   connection while their stream is read. When the stream is stopped

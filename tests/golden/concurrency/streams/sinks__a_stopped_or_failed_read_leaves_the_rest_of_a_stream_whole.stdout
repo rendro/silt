@@ -1,0 +1,27 @@
+channel.each, plain channel, a failure: every value once true
+channel.each, from_list |> map, a failure: every value once true
+channel.each, from_fn, a failure: every value once true
+channel.each, plain channel, a deadline: every value once true
+channel.each, from_list |> map, a deadline: every value once true
+channel.each, from_fn, a deadline: every value once true
+channel.fold_until, plain channel, a failure: every value once true
+channel.fold_until, from_list |> map, a failure: every value once true
+channel.fold_until, from_fn, a failure: every value once true
+channel.fold_until, plain channel, a deadline: every value once true
+channel.fold_until, from_list |> map, a deadline: every value once true
+channel.fold_until, from_fn, a deadline: every value once true
+stream.fold, plain channel, a failure: every value once true
+stream.fold, from_list |> map, a failure: every value once true
+stream.fold, from_fn, a failure: every value once true
+stream.fold, plain channel, a deadline: every value once true
+stream.fold, from_list |> map, a deadline: every value once true
+stream.fold, from_fn, a deadline: every value once true
+stream.fold_until, plain channel, a failure: every value once true
+stream.fold_until, from_list |> map, a failure: every value once true
+stream.fold_until, from_fn, a failure: every value once true
+stream.fold_until, plain channel, a deadline: every value once true
+stream.fold_until, from_list |> map, a deadline: every value once true
+stream.fold_until, from_fn, a deadline: every value once true
+stream.collect, a deadline: the rest goes on to the end true
+channel.each, an endless stream nobody else holds: None
+stream.fold, an endless stream nobody else holds: None
