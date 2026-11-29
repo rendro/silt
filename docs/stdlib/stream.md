@@ -354,7 +354,9 @@ fn main() {
   `stream.buffered(n)` took up to `n` values ahead, which are gone when
   the pipeline is cut short. A sink that reads to the end but is stopped
   first (its task is stopped, for example when its time under
-  `task.deadline` runs out) loses up to 16 values for each stage before it. And a `merge`, a
+  `task.deadline` runs out) loses up to 16 values for each stage before it.
+  (The workers of a `task.each` are no such sink: a stream they read is
+  their caller's, and stays whole, less what they took.) And a `merge`, a
   `zip` or a `channel.select` over several streams asks each of them, so
   each stage that feeds it may hold one value for a later read; when
   nothing reads it any more, that value is gone: at most one per input.
