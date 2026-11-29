@@ -4554,8 +4554,10 @@ mod conns_max_tests {
     /// within `wire::SEND_SLOW`, from the start: it is never the one
     /// closed for a place. (Before, the system held megabytes of the
     /// answer and let the next piece go only once half of them were
-    /// taken: 10 s at this rate.)
+    /// taken: 10 s at this rate.) Linux only: on macOS and Windows the
+    /// pace of a client is not measured.
     #[test]
+    #[cfg(target_os = "linux")]
     fn a_client_that_reads_steadily_with_its_default_buffers_is_seen_taking() {
         use std::io::Read;
         let mut vm = Vm::new(crate::HostIo::process());
