@@ -375,6 +375,11 @@ pub(crate) struct TypeChecker {
     /// annotation variable of their signature (`Pred::Via`), each by the
     /// variable's representative.
     pub(super) via_needs: HashMap<(TyVar, Option<Symbol>), Vec<builtin_needs::ViaNeed>>,
+    /// Beside each of `via_needs`, how often it grew on its way
+    /// (`TypeChecker::add_via_need`), and where each is, by a hash of
+    /// its types.
+    pub(super) via_growth: HashMap<(TyVar, Option<Symbol>), Vec<Rc<[u8]>>>,
+    pub(super) via_index: HashMap<(TyVar, Option<Symbol>), HashMap<u64, Vec<usize>>>,
     /// The method body being checked, by `builtin_needs::body_key`: the
     /// needs it finds on a variable its trait's or impl's methods share
     /// are its own.
@@ -962,6 +967,8 @@ impl TypeChecker {
             owing_within: None,
             given_waiting: Vec::new(),
             via_needs: HashMap::new(),
+            via_growth: HashMap::new(),
+            via_index: HashMap::new(),
             body_owner: None,
             default_body_of: None,
             via_waiting: Vec::new(),

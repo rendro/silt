@@ -106,6 +106,9 @@ struct Placing {
     origin: Origin,
     places: Places,
     arguments: Arguments,
+    /// Whether `origin` is the call of a method (the place of the type
+    /// it gives `Self`), not an argument of a function's call.
+    at_call: bool,
 }
 
 /// How many rounds of a method calling itself at other types one call of
@@ -389,6 +392,22 @@ impl TypeChecker {
         .collect()
     }
 
+    /// How often (`add_via_need`) each part of the need `held`, at
+    /// `index` of the variable `var` of `body`, grew, and once more
+    /// for each part a use that hands it on as `handed` gives a larger
+    /// type than `held` has there.
+    fn handed_growth(
+        &self,
+        (var, body, index): (TyVar, Option<Symbol>, usize),
+        held: &ViaNeed,
+        handed: &ViaNeed,
+    ) -> Rc<[u8]> {
+        let grown = (self.via_growth.get(&(self.rigid_rep_var(var), body)))
+            .and_then(|growth| growth.get(index))
+            .cloned();
+        grown_parts(grown.as_deref().unwrap_or(&[]), held, handed)
+    }
+
     /// `via_needs_of`, kept while the needs do not grow (`via_cache`).
     fn vias_of(&mut self, var: TyVar, body: Option<Symbol>) -> Rc<Vec<ViaNeed>> {
         let key = (self.rigid_rep_var(var), body);
@@ -415,7 +434,7 @@ impl TypeChecker {
     ) -> bool {
         match self.apply(&need.receiver) {
             Type::Var(_) | Type::Error | Type::Never => false,
-            Type::Rigid(r) => self.add_via_need(r, need, in_body),
+            Type::Rigid(r) => self.add_via_need(r, need, in_body, Rc::from([])),
             _ => {
                 self.via_waiting.push(ViaUse {
                     need,
@@ -432,14 +451,64 @@ impl TypeChecker {
 
     /// The body `in_body` calls a trait method on a value of the type of
     /// its annotation variable `r`. Whether that is news.
-    fn add_via_need(&mut self, r: RigidId, need: ViaNeed, in_body: Option<Symbol>) -> bool {
-        let key = (self.rigid_rep_var(r.var), in_body);
-        let needs = self.via_needs.entry(key).or_default();
-        if needs.contains(&need) {
+    ///
+    /// `grown` is how often each part of the need (the receiver, each
+    /// parameter of the method's type, its result: `need_parts`) grew on
+    /// its way: a use that hands it on with a larger type in a part than
+    /// it was given there counts for that part (`handed_growth`; none for
+    /// a call the body makes itself). A function that calls itself at a
+    /// growing type (`rot(n - 1, x, [y])` of a `rot` that calls
+    /// `Pick.pick(x, y)`) hands its need on one level deeper each time
+    /// round, without end: a need is gathered while no part of it grew
+    /// more than `GROWTH_STEPS` times. A part that only takes another
+    /// part's type (`rot(n - 1, x, R(u), w, t)` moves `w` and `t` on)
+    /// grows when that type is larger, and not otherwise. The count only
+    /// bounds the via needs; what their checks ask of the body's variables
+    /// is gathered as those variables' own needs, at every depth
+    /// (`owe_parts_quietly`). That ends: each part's
+    /// type grows at most twice, by at most a type a use writes, so every
+    /// need gathered is of bounded size over the finitely many type names
+    /// and variables of the module. A need found again with less growth
+    /// keeps the lesser count, part by part, and is handed on again.
+    fn add_via_need(
+        &mut self,
+        r: RigidId,
+        need: ViaNeed,
+        in_body: Option<Symbol>,
+        grown: Rc<[u8]>,
+    ) -> bool {
+        if grown.iter().any(|&g| g > GROWTH_STEPS) {
             return false;
         }
+        let grown = match grown.is_empty() {
+            true => vec![0; need_parts(&need).len()].into(),
+            false => grown,
+        };
+        let key = (self.rigid_rep_var(r.var), in_body);
+        let needs = self.via_needs.entry(key).or_default();
+        let growth = self.via_growth.entry(key).or_default();
+        growth.resize(needs.len(), Rc::from([]));
+        let hash = shape_hash(&[&need.receiver, &need.method_ty]);
+        let bucket = (self.via_index.entry(key).or_default())
+            .entry(hash)
+            .or_default();
+        if let Some(&at) = bucket.iter().find(|&&at| needs[at] == need) {
+            let held = &growth[at];
+            let least: Rc<[u8]> = (held.iter().zip(grown.iter()))
+                .map(|(a, b)| *a.min(b))
+                .collect();
+            if held.len() != grown.len() || least == *held {
+                return false;
+            }
+            growth[at] = least;
+            self.via_cache.remove(&key);
+            self.grown_needs.push(key);
+            return true;
+        }
+        bucket.push(needs.len());
+        growth.push(grown);
         needs.push(need);
-        self.via_cache.clear();
+        self.via_cache.remove(&key);
         self.grown_needs.push(key);
         true
     }
@@ -482,10 +551,11 @@ impl TypeChecker {
         need: &ViaNeed,
         in_body: Option<Symbol>,
         placing: Option<&Placing>,
+        grown: Rc<[u8]>,
     ) -> bool {
         match self.apply(&need.receiver) {
             Type::Var(_) | Type::Error | Type::Never => false,
-            Type::Rigid(r) => self.add_via_need(r, need.clone(), in_body),
+            Type::Rigid(r) => self.add_via_need(r, need.clone(), in_body, grown),
             receiver => {
                 let leaves = self.leaves(need.tr, need.method, &receiver, &need.method_ty);
                 // (The method of the type's impl a note names, `H.again`.)
@@ -494,7 +564,7 @@ impl TypeChecker {
                 if let Some(placing) = placing {
                     self.gave_up_at(placing.origin, link.unwrap_or(need.method));
                 }
-                let mut grown = false;
+                let mut added = false;
                 // (One refusal of a check at one place of types of one head,
                 // `via_refused`: of a method calling itself at types that
                 // grow, the shallowest.)
@@ -507,7 +577,7 @@ impl TypeChecker {
                     match leaf {
                         Leaf::Check(check, ty, param) => match self.apply(ty) {
                             Type::Rigid(r) => {
-                                grown |= self.add_builtin_need(
+                                added |= self.add_builtin_need(
                                     r,
                                     *check,
                                     in_body,
@@ -516,8 +586,8 @@ impl TypeChecker {
                                 )
                             }
                             Type::Var(_) | Type::Error | Type::Never => {}
-                            ty => {
-                                if let Some(placing) = placing {
+                            ty => match placing {
+                                Some(placing) => {
                                     let at = (
                                         check.builtin(),
                                         self.placed_at(&ty, *param, placing).0.span,
@@ -532,18 +602,76 @@ impl TypeChecker {
                                         self.via_refused.push(at);
                                     }
                                 }
-                            }
+                                // (What the parts of a type made of the body's
+                                // own variables owe: `R(u)` of a method that
+                                // calls itself with it.)
+                                None => {
+                                    let origin = Origin {
+                                        span: Span::BUILTIN,
+                                        callee: None,
+                                        op: None,
+                                        header: None,
+                                    };
+                                    added |= self.owe_parts_quietly(
+                                        *check,
+                                        &ty,
+                                        (in_body, None, &[]),
+                                        origin,
+                                    );
+                                }
+                            },
                         },
                         Leaf::Via(via) => {
                             if let Type::Rigid(r) = self.apply(&via.receiver) {
-                                grown |= self.add_via_need(r, via.clone(), in_body);
+                                let grown = grown_parts(&grown, need, via);
+                                added |= self.add_via_need(r, via.clone(), in_body, grown);
                             }
                         }
                     }
                 }
-                grown
+                added
             }
         }
+    }
+
+    /// What the annotation variables of the body `in_body` in `ty`, a type
+    /// a use gives a builtin's check `check` (through `passer`, of the
+    /// modules `owners`), owe as its parts (`check_builtin_argument`,
+    /// `owe_for_variables_inside`): `u` in a cell of `R(u)` given to
+    /// `csv.parse`. Gathered without the errors, which the use's own
+    /// check gives once the needs are known. Whether a need grew.
+    fn owe_parts_quietly(
+        &mut self,
+        check: BuiltinCheck,
+        ty: &Type,
+        (in_body, passer, owners): (Option<Symbol>, Option<Symbol>, &[crate::defs::ModuleId]),
+        origin: Origin,
+    ) -> bool {
+        let rigid = super::inference::rigid_vars(ty);
+        if rigid.is_empty() || !free_vars_in(ty).is_empty() {
+            return false;
+        }
+        let keys: Vec<(TyVar, Option<Symbol>)> = (rigid.iter())
+            .map(|r| (self.rigid_rep_var(r.var), in_body))
+            .collect();
+        let count = |checker: &Self| {
+            (keys.iter())
+                .map(|key| checker.builtin_needs.get(key).map_or(0, Vec::len))
+                .sum::<usize>()
+        };
+        let before = count(self);
+        let errors = self.errors.len();
+        let lacking = self.lacking.clone();
+        let body = std::mem::replace(&mut self.body_owner, in_body);
+        self.check_builtin_argument(check, ty, (passer, &[]), owners, origin);
+        self.body_owner = body;
+        self.errors.truncate(errors);
+        self.lacking = lacking;
+        if count(self) == before {
+            return false;
+        }
+        self.grown_needs.extend(keys);
+        true
     }
 
     /// Refuse the use at `origin` of the method `link` if `leaves` gave
@@ -603,14 +731,42 @@ impl TypeChecker {
         param: Option<usize>,
         placing: &Placing,
     ) -> (Origin, Option<Symbol>) {
+        // (At the argument of the method's parameter whose type it is,
+        // if the call is the method's own; else where a type argument
+        // gives it.)
         let argument = param.and_then(|param| placing.arguments.get(param).copied().flatten());
-        argument.unwrap_or_else(|| {
-            (placing.places.iter())
-                .find(|(given, ..)| self.apply(given) == *ty)
-                .map_or((placing.origin, None), |(_, origin, written)| {
-                    (*origin, *written)
-                })
-        })
+        // (A type made of one the call gives, `List(Meta)` of a function
+        // that wraps the `Meta` it is given: where that one is given.)
+        // (A type whose head no argument gives, a list the body makes of
+        // what it is given: at the call of the method itself, where the
+        // use is one, once.)
+        let headed = matches!(ty, Type::Generic(..) | Type::Container(_));
+        let given_head =
+            (placing.places.iter()).any(|(given, ..)| same_head(&self.apply(given), ty));
+        if argument.is_none() && headed && !given_head && placing.at_call {
+            return (placing.origin, None);
+        }
+        let argument = argument.or_else(|| {
+            // (Of two arguments that give it, the first: `Int, Int`.)
+            let exact = (placing.places.iter())
+                .filter(|(given, ..)| self.apply(given) == *ty)
+                .min_by_key(|(_, origin, _)| origin.span.start);
+            let within = || {
+                (placing.places.iter())
+                    .filter(|(given, ..)| {
+                        let given = self.apply(given);
+                        !matches!(given, Type::Var(_)) && part_of(&given, ty)
+                    })
+                    .max_by_key(|(given, origin, _)| {
+                        (
+                            type_size(&self.apply(given)),
+                            std::cmp::Reverse(origin.span.start),
+                        )
+                    })
+            };
+            (exact.or_else(within)).map(|(_, origin, written)| (*origin, *written))
+        });
+        argument.unwrap_or((placing.origin, None))
     }
 
     /// The method `method` of the impl of `tr` for the type `receiver`
@@ -1488,6 +1644,8 @@ impl TypeChecker {
         }
         let given_by_use = self.given_by_use();
         self.grown_needs.clear();
+        // (Kept by variable from here on: each new need drops its own.)
+        self.via_cache.clear();
         let mut queue: std::collections::VecDeque<usize> = (0..self.given_waiting.len()).collect();
         let mut queued = vec![true; self.given_waiting.len()];
         loop {
@@ -1497,7 +1655,18 @@ impl TypeChecker {
                 if use_.taken {
                     continue;
                 }
-                if let Type::Rigid(r) = self.apply(&use_.subject) {
+                let subject = self.apply(&use_.subject);
+                if !matches!(subject, Type::Rigid(_)) {
+                    // (A type made of the caller's own variables, `R(u)` of
+                    // `rot(n - 1, text, R(u), w, t)`: what its parts owe.)
+                    let mut owners: Vec<crate::defs::ModuleId> = use_.owner.into_iter().collect();
+                    owners.extend(use_.also.iter().copied());
+                    for check in self.builtin_needs_of(use_.given, use_.body) {
+                        let at = (use_.in_body, Some(use_.passer), owners.as_slice());
+                        self.owe_parts_quietly(check, &subject, at, use_.origin);
+                    }
+                }
+                if let Type::Rigid(r) = subject {
                     let needs = self.builtin_needs_of(use_.given, use_.body);
                     for (index, check) in needs.into_iter().enumerate() {
                         let mut path = vec![use_.passer];
@@ -1518,10 +1687,11 @@ impl TypeChecker {
                 // (A call on types that name no annotation variable owes
                 // none of a body's: its checks are made below.)
                 let vias = self.vias_of(use_.given, use_.body);
-                for via in vias.iter() {
-                    let via = self.at_use(via, &given_by_use[&use_.use_id]);
+                for (index, held) in vias.iter().enumerate() {
+                    let via = self.at_use(held, &given_by_use[&use_.use_id]);
                     if self.names_a_variable(&via) {
-                        self.apply_via(&via, use_.in_body, None);
+                        let grown = self.handed_growth((use_.given, use_.body, index), held, &via);
+                        self.apply_via(&via, use_.in_body, None, grown);
                         self.gave_up_at(use_.origin, use_.passer);
                     }
                 }
@@ -1542,7 +1712,7 @@ impl TypeChecker {
             for k in 0..self.via_waiting.len() {
                 let use_ = self.via_waiting[k].clone();
                 if self.names_a_variable(&use_.need) {
-                    grown |= self.apply_via(&use_.need, use_.in_body, None);
+                    grown |= self.apply_via(&use_.need, use_.in_body, None, Rc::from([]));
                     let link = use_.passer.unwrap_or(use_.need.method);
                     self.gave_up_at(use_.origin, link);
                 }
@@ -1571,9 +1741,10 @@ impl TypeChecker {
                 origin: use_.origin,
                 places,
                 arguments: Vec::new(),
+                at_call: use_.body.is_some(),
             };
             for via in vias {
-                self.apply_via(&via, use_.in_body, Some(&placing));
+                self.apply_via(&via, use_.in_body, Some(&placing), Rc::from([]));
             }
         }
         // (The traits an impl's method of which asks something of what it
@@ -1644,8 +1815,9 @@ impl TypeChecker {
                 origin: use_.origin,
                 places,
                 arguments: use_.arguments,
+                at_call: true,
             };
-            self.apply_via(&use_.need, use_.in_body, Some(&placing));
+            self.apply_via(&use_.need, use_.in_body, Some(&placing), Rc::from([]));
         }
         // What another module, or a later REPL entry, reads of this
         // module's impls and traits: the needs, decided.
@@ -1697,11 +1869,18 @@ impl TypeChecker {
         // (`unplaced` holds places in `given_waiting`.)
         self.unplaced.clear();
         for use_ in std::mem::take(&mut self.given_waiting) {
-            if use_.taken || matches!(self.apply(&use_.subject), Type::Rigid(_)) {
+            if use_.taken {
                 continue;
             }
+            // (A decoded type with impls for some instantiations only is
+            // judged at the type the use gives, an annotation variable of
+            // the caller too: `Box(c)` is no instantiation with an impl,
+            // as where the caller decodes it itself.)
             if self.tables.held_needs.contains_key(&use_.given) {
                 self.judge_held_decode(&use_);
+                continue;
+            }
+            if matches!(self.apply(&use_.subject), Type::Rigid(_)) {
                 continue;
             }
             let needs = self.builtin_needs_of(use_.given, use_.body);
@@ -1762,6 +1941,13 @@ impl TypeChecker {
         if !free_vars_in(&whole).is_empty() {
             return;
         }
+        // (An annotation variable of the caller gives it, `wrap(text: String,
+        // type c)` of `boxed(text, c)`: no instantiation the impls are for
+        // is `Box(c)`, as where the caller decodes it itself.)
+        if !super::inference::rigid_vars(&whole).is_empty() {
+            self.refuse_held_at_variable(use_, check, &whole);
+            return;
+        }
         let builtin = check.builtin();
         // (A note names a decoder of a module, `json.parse`; a type's
         // `decode` method, `Box(t).decode(v)`, is no link a note writes.)
@@ -1771,6 +1957,65 @@ impl TypeChecker {
         if self.decodes_whole_refused(check, &whole, &owners) {
             let passer = (note.then_some(use_.passer), &use_.through[..]);
             self.check_builtin_argument(check, &whole, passer, &owners, use_.origin);
+        }
+    }
+
+    /// Refuse, at the use `use_`, the decoded type `whole` of a held need
+    /// where it names an annotation variable of the caller: a type in it
+    /// with impls for some instantiations only (`Box(c)` beside an impl
+    /// for `Box(Int)`) is none of them.
+    fn refuse_held_at_variable(&mut self, use_: &GivenUse, check: BuiltinCheck, whole: &Type) {
+        let Some(part) = self.held_lacking(whole) else {
+            return;
+        };
+        let Type::Generic(head, _) = &part else {
+            return;
+        };
+        let decode = self.written_builtin("json.Decode");
+        let message = match self.only_decode_impl(*head) {
+            Some(only) => format!(
+                "type `{}` does not implement trait `{decode}`: the only impl is for `{}`",
+                self.show_type(&part),
+                self.show_type(&only)
+            ),
+            None => format!(
+                "type '{}' does not implement trait '{decode}'",
+                self.show_type(&part)
+            ),
+        };
+        let span = use_.origin.span;
+        if !self.lacking.insert(self.refused_argument(span, &part)) {
+            return;
+        }
+        let mut diagnostic = Diagnostic::error(Code::MissingTraitImpl, span, message);
+        let builtin = check.builtin();
+        if use_.passer != builtin && resolve(builtin).contains('.') {
+            let (passer, links) =
+                self.through_let(use_.origin.callee, use_.passer, use_.through.clone());
+            let builtin = intern(&self.written_builtin(&resolve(builtin)));
+            diagnostic =
+                diagnostic.with_note(super::builtin_checks::passes_note(passer, &links, builtin));
+        }
+        self.errors.push(diagnostic);
+    }
+
+    /// The type in `ty`, a decoded type, with `json.Decode` impls for
+    /// some instantiations only and none at its arguments, which name an
+    /// annotation variable (`held_instance_in` of a caller's variable).
+    fn held_lacking(&self, ty: &Type) -> Option<Type> {
+        let tr = TraitKey::builtin("Decode");
+        match ty {
+            Type::Generic(head, args) => {
+                if self.has_instances(tr, *head)
+                    && !super::inference::rigid_vars(ty).is_empty()
+                    && !self.has_decode_impl_at(*head, args)
+                {
+                    return Some(ty.clone());
+                }
+                args.iter().find_map(|arg| self.held_lacking(arg))
+            }
+            Type::Container(c) => c.parts().find_map(|part| self.held_lacking(part)),
+            _ => None,
         }
     }
 
@@ -1903,6 +2148,52 @@ fn shape_hash(types: &[&Type]) -> u64 {
     h.finish()
 }
 
+/// How often a need a use hands on may have grown on its way
+/// (`TypeChecker::add_via_need`).
+const GROWTH_STEPS: u8 = 2;
+
+/// The parts of the call `need` whose growth `TypeChecker::add_via_need`
+/// counts: the receiver, and each parameter of the method's type and its
+/// result.
+fn need_parts(need: &ViaNeed) -> Vec<&Type> {
+    let mut parts = vec![&need.receiver];
+    match &need.method_ty {
+        Type::Fun(params, ret) => parts.extend(params.iter().chain([&**ret])),
+        other => parts.push(other),
+    }
+    parts
+}
+
+/// The growth (`TypeChecker::add_via_need`) of each part of `handed`,
+/// handed on from `held`, whose parts grew `grown` times: one more for
+/// each part with a larger type than `held` has there. Of calls of two
+/// shapes (a method a method calls), each part takes the most any part
+/// of `held` grew, and one more where `handed` is the larger.
+fn grown_parts(grown: &[u8], held: &ViaNeed, handed: &ViaNeed) -> Rc<[u8]> {
+    let (from, to) = (need_parts(held), need_parts(handed));
+    let at = |k: usize| grown.get(k).copied().unwrap_or(0);
+    if from.len() == to.len() {
+        return (from.iter().zip(&to).enumerate())
+            .map(|(k, (a, b))| at(k) + u8::from(type_size(b) > type_size(a)))
+            .collect();
+    }
+    let most = grown.iter().copied().max().unwrap_or(0);
+    let size = |parts: &[&Type]| parts.iter().map(|t| type_size(t)).sum::<usize>();
+    let step = u8::from(size(&to) > size(&from));
+    vec![most + step; to.len()].into()
+}
+
+/// How many types `ty` is made of, itself included.
+fn type_size(ty: &Type) -> usize {
+    1 + match ty {
+        Type::Generic(_, parts) | Type::Con(_, parts) => parts.iter().map(type_size).sum(),
+        Type::Fun(params, ret) => params.iter().map(type_size).sum::<usize>() + type_size(ret),
+        Type::Container(c) => c.parts().map(type_size).sum(),
+        Type::App(head, arg) => type_size(head) + type_size(arg),
+        _ => 0,
+    }
+}
+
 /// The parts of a method's type: its parameters and its result.
 fn parts(ty: &Type) -> Vec<Type> {
     match ty {
@@ -1924,6 +2215,30 @@ fn type_depth(ty: &Type) -> usize {
         Type::App(head, arg) => type_depth(head).max(type_depth(arg)),
         _ => 0,
     }
+}
+
+/// Whether `a` and `b` are types of one head: `List(Int)` and
+/// `List(Meta)`, `Box(a)` and `Box(Int)`.
+fn same_head(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Generic(x, _), Type::Generic(y, _)) => x == y,
+        (Type::Container(x), Type::Container(y)) => {
+            std::mem::discriminant(x) == std::mem::discriminant(y)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `part` is `ty` or a type `ty` is made of.
+fn part_of(part: &Type, ty: &Type) -> bool {
+    part == ty
+        || match ty {
+            Type::Generic(_, parts) | Type::Con(_, parts) => parts.iter().any(|t| part_of(part, t)),
+            Type::Fun(params, ret) => params.iter().any(|t| part_of(part, t)) || part_of(part, ret),
+            Type::Container(c) => c.parts().any(|t| part_of(part, t)),
+            Type::App(head, arg) => part_of(part, head) || part_of(part, arg),
+            _ => false,
+        }
 }
 
 /// Whether `a` and `b` have one shape: equal, with their type variables

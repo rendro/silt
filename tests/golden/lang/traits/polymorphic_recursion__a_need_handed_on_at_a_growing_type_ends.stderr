@@ -1,0 +1,11 @@
+error[type]: type variable `a` is declared to implement 'Pick(b)' and 'Pick(List(b))', not 'Pick(List(List(b)))'
+ --> polymorphic_recursion__a_need_handed_on_at_a_growing_type_ends.silt:15:21
+    |
+ 15 |     _ -> rot(n - 1, x, [y])
+    |                     ^ type variable `a` is declared to implement 'Pick(b)' and 'Pick(List(b))', not 'Pick(List(List(b)))'
+
+error[type]: type 'X' does not implement trait 'Pick(List(Int))': the matched impl is 'Pick(Int)'
+ --> polymorphic_recursion__a_need_handed_on_at_a_growing_type_ends.silt:20:18
+    |
+ 20 |   println(rot(1, X, 1))
+    |                  ^ type 'X' does not implement trait 'Pick(List(Int))': the matched impl is 'Pick(Int)'

@@ -1,0 +1,62 @@
+-- A function, an impl's method and a default method that call a trait
+-- method of one parameter on another parameter, and call themselves (or
+-- each other) with that one at a growing type, check and run.
+type X { X }
+
+trait Sh {
+  fn sh(self, y: t) -> Int
+}
+
+trait Sh for X {
+  fn sh(self, y: t) -> Int { 1 }
+}
+
+fn rot(n: Int, x: a, y: b) -> Int where a: Sh {
+  match n {
+    0 -> Sh.sh(x, y)
+    _ -> rot(n - 1, x, [y])
+  }
+}
+
+fn f(n: Int, x: a, y: b) -> Int where a: Sh {
+  match n {
+    0 -> Sh.sh(x, y)
+    _ -> g(n - 1, x, Some(y))
+  }
+}
+
+fn g(n: Int, x: a, y: b) -> Int where a: Sh {
+  match n {
+    0 -> Sh.sh(x, y)
+    _ -> f(n - 1, x, [y])
+  }
+}
+
+trait Rot {
+  fn rot(self, n: Int, x: a, y: b) -> Int where a: Sh {
+    match n {
+      0 -> Sh.sh(x, y)
+      _ -> Rot.rot(self, n - 1, x, (y, y))
+    }
+  }
+
+  fn again(self, n: Int, x: a, y: b) -> Int where a: Sh
+}
+
+type B { v: Int }
+
+trait Rot for B {
+  fn again(self, n: Int, x: a, y: b) -> Int where a: Sh {
+    match n {
+      0 -> Sh.sh(x, y)
+      _ -> Rot.again(self, n - 1, x, [y])
+    }
+  }
+}
+
+fn main() {
+  println(rot(5, X, 1))
+  println(f(5, X, 1))
+  println(Rot.rot(B { v: 1 }, 5, X, 1))
+  println(Rot.again(B { v: 1 }, 5, X, 1))
+}

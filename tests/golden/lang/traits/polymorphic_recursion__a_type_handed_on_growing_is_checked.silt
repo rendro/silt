@@ -1,0 +1,37 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `toml.parse` cannot decode `List(Meta)`
+-- stderr-contains: note: `rot` passes it to `X.sh`, which passes it to `toml.parse`
+-- A function that hands its type argument to a trait method, and calls
+-- itself with a list of it, gives the method of the impl a list in the
+-- second round: toml.parse cannot decode it, and the call is refused.
+import json
+import toml
+
+type X { X }
+
+type Meta { title: String }
+
+trait Sh {
+  fn sh(self, text: String, type c) -> String where c: json.Decode
+}
+
+trait Sh for X {
+  fn sh(self, text: String, type c) -> String where c: json.Decode {
+    match toml.parse(text, c) {
+      Ok(_) -> "ok"
+      Err(e) -> "err {e}"
+    }
+  }
+}
+
+fn rot(n: Int, x: a, text: String, type c) -> String where a: Sh, c: json.Decode {
+  match n {
+    0 -> Sh.sh(x, text, c)
+    _ -> rot(n - 1, x, text, List(c))
+  }
+}
+
+fn main() {
+  println(rot(1, X, "title = \"T\"\n", Meta))
+}

@@ -1,0 +1,15 @@
+error[type]: `csv.parse` cannot decode `Int`: its type argument must be a record type
+ --> polymorphic_recursion__of_two_arguments_giving_the_refused_type_the_first_is_named.silt:25:41
+    |
+ 25 | fn main() { println(rot(2, X, "v\n1\n", Int, Int)) }
+    |                                         ^^^ `csv.parse` cannot decode `Int`: its type argument must be a record type
+  = note: `rot` passes it to `X.sh`, which passes it to `csv.parse`
+  = help: declare a record type with a field for each column
+
+error[type]: `csv.parse` cannot decode `R(R(Int))`: field `v` has type `R(Int)`, and a generic type has no decoder
+ --> polymorphic_recursion__of_two_arguments_giving_the_refused_type_the_first_is_named.silt:25:41
+    |
+ 25 | fn main() { println(rot(2, X, "v\n1\n", Int, Int)) }
+    |                                         ^^^ `csv.parse` cannot decode `R(R(Int))`: field `v` has type `R(Int)`, and a generic type has no decoder
+  = note: `rot` passes it to `X.sh`, which passes it to `csv.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, Option(T) of these (an empty cell is None), and aliases of these

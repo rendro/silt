@@ -1,0 +1,20 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `csv.parse` cannot decode `R(R(Int))`: field `v` has type `R(Int)`, and a generic type has no decoder
+-- The same rotation in an impl's method that calls itself through its trait.
+import csv
+type X { X }
+type R(a) { v: a }
+trait Rot { fn rot(self, n: Int, text: String, type t, type u, type w) -> String }
+trait Rot for X {
+  fn rot(self, n: Int, text: String, type t, type u, type w) -> String {
+    match n {
+      0 -> match csv.parse(text, t) {
+      Ok(_) -> "ok"
+    Err(e) -> "err {e}"
+      }
+      _ -> Rot.rot(self, n - 1, text, R(u), w, t)
+    }
+  }
+}
+fn main() { println(Rot.rot(X, 3, "v\n1\n", R(Int), Int, Int)) }
