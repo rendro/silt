@@ -193,6 +193,9 @@ fn a_stopped_run_names_the_test_it_was_in_and_fails() {
     }
 }
 
+/// A run stopped in a file's top-level code names the file, and counts
+/// the file's tests as stopped (a skipped one as skipped). FAILS on the
+/// base: "0 tests", the file's tests not counted.
 #[test]
 fn a_run_stopped_in_the_top_level_code_names_the_file() {
     let source = "import test
@@ -205,6 +208,10 @@ let k = {
 }
 
 fn test_after() {
+  test.assert(true)
+}
+
+fn skip_test_later() {
   test.assert(true)
 }
 ";
@@ -221,9 +228,84 @@ fn test_after() {
     );
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("0 tests: 0 passed, 0 failed, 0 skipped"),
+        Some("2 tests: 0 passed, 0 failed, 1 skipped, 1 stopped"),
         "{lines:?}"
     );
+}
+
+/// A test that takes a stop signal and then is stuck (its shutdown
+/// hangs): the second signal, which no channel waits for, stops the run,
+/// which names the test. FAILS on the base: the second signal ended the
+/// process as the system does, with no STOPPED line and no summary.
+#[test]
+fn a_second_signal_while_the_test_that_took_one_is_stuck_names_it() {
+    for (signal, name) in [(libc::SIGTERM, "stuck_term"), (libc::SIGINT, "stuck_int")] {
+        let source = "import channel
+import process
+import test
+
+fn spin(n: Int) -> Int { spin(n) }
+
+fn test_first() {
+  test.assert(true)
+}
+
+fn test_takes_then_is_stuck() {
+  let stop = process.stop_signals()
+  println(\"ready\")
+  let _ = channel.receive(stop)
+  println(\"took it\")
+  let _ = spin(1)
+}
+";
+        let mut run = start(name, source);
+        run.wait_for("ready");
+        run.signal(signal);
+        run.wait_for("took it");
+        run.signal(signal);
+        let (status, lines) = run.finish();
+        assert_eq!(
+            status.signal(),
+            Some(signal),
+            "{name}: {status:?} {lines:?}"
+        );
+        assert_eq!(
+            lines[0], "  PASS h_test.silt::test_first",
+            "{name}: {lines:?}"
+        );
+        assert!(
+            stopped_line(&lines, "test_takes_then_is_stuck").is_some(),
+            "{name}: {lines:?}"
+        );
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("2 tests: 1 passed, 0 failed, 0 skipped, 1 stopped"),
+            "{name}: {lines:?}"
+        );
+    }
+}
+
+/// The STOPPED line starts a line of its own where what the test wrote
+/// left one open. FAILS on the base: `partial  STOPPED ...` on one line.
+#[test]
+fn the_stopped_line_starts_a_line_of_its_own() {
+    let source = "import io
+
+fn spin(n: Int) -> Int { spin(n) }
+
+fn test_partial() {
+  io.eprint(\"partial\")
+  println(\"spinning\")
+  let _ = spin(1)
+}
+";
+    let mut run = start("partial", source);
+    run.wait_for("spinning");
+    run.signal(libc::SIGTERM);
+    let (status, lines) = run.finish();
+    assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?} {lines:?}");
+    assert_eq!(lines[0], "partial", "{lines:?}");
+    assert!(stopped_line(&lines, "test_partial").is_some(), "{lines:?}");
 }
 
 #[test]

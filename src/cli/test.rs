@@ -444,10 +444,14 @@ fn run_tests(given: &[String], filter: Option<String>) {
         #[cfg(feature = "test-hooks")]
         crate::cli::run::panic_where_a_test_says(&vm);
         vm.set_task_owner(setup_owner);
+        let to_skip = (tests.iter()).filter(|t| t.kind == TestKind::Skip).count();
         Progress::now(
             &counts,
             (total, skipped),
-            Some(Running::TopLevel(written.clone())),
+            Some(Running::TopLevel(
+                written.clone(),
+                (tests.len() - to_skip, to_skip),
+            )),
         );
         let setup = vm.run_program(&program);
         // The top-level code has ended when its tasks can do no more.
@@ -632,8 +636,8 @@ struct Progress {
 /// What of a test file runs.
 enum Running {
     /// The file's top-level code, of the file as its result lines name
-    /// it.
-    TopLevel(String),
+    /// it, with the number of its tests to run and to skip.
+    TopLevel(String, (usize, usize)),
     /// A test, as its result line names it (`a_test.silt::test_x`).
     Test(String),
 }
@@ -676,24 +680,29 @@ fn stopped(interrupt: bool) {
     crate::vm::drain_process_output(crate::scheduler::LAST_WORDS);
     let mut said = String::new();
     if let Some(progress) = progress {
-        let mut stopped = 0;
+        let (mut total, mut skipped, mut stopped) = (progress.total, progress.skipped, 0);
         match &progress.running {
             Some((Running::Test(test), since)) => {
+                // (A test that is stopped is counted in `total` already.)
                 stopped = 1;
                 let after = since.elapsed().as_secs_f64();
                 said += &format!("  STOPPED {test} (after {after:.1} s)\n");
             }
-            Some((Running::TopLevel(file), since)) => {
+            Some((Running::TopLevel(file, (to_run, to_skip)), since)) => {
+                // The file's tests were stopped before they ran.
+                total += to_run + to_skip;
+                skipped += to_skip;
+                stopped = *to_run;
                 let after = since.elapsed().as_secs_f64();
                 said += &format!("  STOPPED {file} (in its top-level code, after {after:.1} s)\n");
             }
             None => {}
         }
-        // (A test that is stopped is counted in `total` already.)
-        let tallies = (progress.passed, progress.failed, progress.skipped, stopped);
-        said += &summary(progress.total, tallies, &progress.file_errors);
+        let tallies = (progress.passed, progress.failed, skipped, stopped);
+        said += &summary(total, tallies, &progress.file_errors);
     }
-    say(&said);
+    // On a line of its own where the tests' output left one open.
+    crate::scheduler::report_on_stderr(&said);
     crate::scheduler::exit_by_signal(interrupt);
 }
 
