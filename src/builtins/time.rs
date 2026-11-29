@@ -1064,7 +1064,10 @@ builtins! {
         };
         let duration = std::time::Duration::from_nanos(nanos);
         // The program's own thread asks the clock to sleep (`Clock::sleep`).
+        // What its code let go of is stopped first, as before any wait of
+        // a task (a stream it left, whose source still runs).
         if !vm.spawned {
+            crate::scheduler::run_deferred();
             vm.runtime.io.sleep(duration);
             return Ok(Step::Done(Value::Unit));
         }

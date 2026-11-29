@@ -357,7 +357,6 @@ pub(crate) mod channel {
                 callback: f.clone(),
                 state: EachState::Start,
                 fold: None,
-                worker: false,
             }))
         }
 
@@ -370,7 +369,6 @@ pub(crate) mod channel {
                     state: init.clone(),
                     taking: crate::builtins::common::Taking::of(vm),
                 }),
-                worker: false,
             }))
         }
     }
@@ -381,15 +379,18 @@ pub(crate) mod channel {
 /// called with the state and each message until it gives `Stop(value)`
 /// (the fold's value) or the channel is closed (the state then is). A
 /// `Stop` leaves the channel as it is, open, with its unread messages.
+/// So does a call that reads no further because its task is stopped, its
+/// time is over or an error passes through it, and a stream as a channel
+/// the program made: the stream is its caller's, and stays whole, less
+/// what was taken, for whoever still has it. One that nobody else has is
+/// let go of with the frame, and stops (`Channel`'s `Drop`), as for a
+/// sink of `stream.*`. The workers of `task.each` are such calls.
 struct Each {
     ch: Arc<Channel>,
     callback: Value,
     state: EachState,
     /// For `channel.fold_until`: the state, between two calls.
     fold: Option<Fold>,
-    /// A worker of `task.each`: the channel is its caller's, who may
-    /// still hold it ([`Native::abandon`]).
-    worker: bool,
 }
 
 /// The state of a `channel.fold_until`, and what it takes the next
@@ -502,20 +503,6 @@ impl Native for Each {
         }
     }
 
-    /// It reads no further (its task is cancelled, its time is over,
-    /// or an error passes through it): as a sink of `stream.*` does,
-    /// it stops the stage that feeds the channel, if one does. A
-    /// channel the program made is left to its other readers. A worker
-    /// of `task.each` leaves a stream as a channel the program made:
-    /// the stream is its caller's, and stays whole, less what the
-    /// workers took, for whoever still has it. It is let go of with
-    /// the worker, and stops when nobody has it any more.
-    fn abandon(&mut self, vm: &mut Vm) {
-        if !self.worker {
-            self.ch.abandon(vm.scheduler().wake());
-        }
-    }
-
     /// A fold's call returned: it reads the step, and when the next
     /// message is there it calls the function again in the frame of the
     /// call that returned (`Native::again`). Otherwise it is resumed
@@ -533,7 +520,6 @@ impl Native for Each {
             callback,
             state,
             fold,
-            worker: _,
         } = self;
         let (Some(fold), Value::VmClosure(callback), EachState::Called) =
             (fold, &*callback, &state)
@@ -1315,7 +1301,6 @@ pub(crate) mod task {
                         callback: f.clone(),
                         state: EachState::Start,
                         fold: None,
-                        worker: true,
                     };
                     (Work::Frame(Box::new(worker)), Role::EachWorker, None)
                 })

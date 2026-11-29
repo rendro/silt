@@ -1,0 +1,126 @@
+-- A read of a channel in the caller's own task that fails (its function
+-- panics on 3) or is stopped (its time under task.deadline runs out)
+-- leaves the stream it reads as it leaves a channel, as the workers of a
+-- task.each do: what it did not take stays in it for the caller, who
+-- still holds it. Every value is taken once, by the read or by the caller
+-- afterwards. So for channel.each, channel.fold_until and the sinks of
+-- stream.*. A stream that nobody else holds is let go of with the read:
+-- the call returns and nothing of it runs on.
+import channel
+import list
+import stream
+import task
+import time
+
+type Read = Fn(Channel(Int), Fn(Int) -> ()) -> ()
+
+fn reads() -> List((String, Read)) {
+  [
+    ("channel.each", { work, f -> channel.each(work, f) }),
+    ("channel.fold_until", { work, f ->
+      let _ = channel.fold_until(work, 0) { acc, x ->
+        f(x)
+        Continue(acc)
+      }
+      ()
+    }),
+    ("stream.fold", { work, f ->
+      let _ = stream.fold(work, 0) { acc, x ->
+        f(x)
+        acc
+      }
+      ()
+    }),
+    ("stream.fold_until", { work, f ->
+      let _ = stream.fold_until(work, 0) { acc, x ->
+        f(x)
+        Continue(acc)
+      }
+      ()
+    }),
+  ]
+}
+
+fn every_value_once(name: String, work: Channel(Int), done: Channel(Int)) {
+  channel.close(done)
+  let taken = stream.collect(done)
+  let rest = stream.collect(work)
+  let all = list.sort(list.concat(taken, rest))
+  println("{name}: every value once {all == list.map(1..100) { i -> i }}")
+}
+
+fn fails_on_three(name: String, read: Read, work: Channel(Int)) {
+  let done: Channel(Int) = channel.new(100)
+  let r = task.guard { ->
+    read(work) { x ->
+      channel.send(done, x)
+      match x {
+        3 -> panic("three")
+        _ -> ()
+      }
+    }
+  }
+  match r {
+    Ok(_) -> println("{name}: no failure")
+    Err(_) -> every_value_once(name, work, done)
+  }
+}
+
+fn stopped_by_time(name: String, read: Read, work: Channel(Int)) {
+  let done: Channel(Int) = channel.new(100)
+  let _ = task.deadline(time.ms(15)) { ->
+    read(work) { x ->
+      channel.send(done, x)
+      time.sleep(time.ms(5))
+    }
+  }
+  every_value_once(name, work, done)
+}
+
+fn plain() -> Channel(Int) {
+  let ch: Channel(Int) = channel.new(100)
+  list.each(1..100) { i -> channel.send(ch, i) }
+  channel.close(ch)
+  ch
+}
+
+fn by_list() -> Channel(Int) {
+  stream.from_list(list.map(1..100) { i -> i }) |> stream.map { x -> x }
+}
+
+fn by_fn() -> Channel(Int) {
+  stream.from_fn { ch -> list.each(1..100) { i -> channel.send(ch, i) } }
+}
+
+fn slowly() -> Channel(Int) {
+  stream.from_fn { ch ->
+    list.each(1..100) { i ->
+      time.sleep(time.ms(1))
+      channel.send(ch, i)
+    }
+  }
+}
+
+fn main() {
+  list.each(reads()) { (name, read) ->
+    fails_on_three("{name}, plain channel, a failure", read, plain())
+    fails_on_three("{name}, from_list |> map, a failure", read, by_list())
+    fails_on_three("{name}, from_fn, a failure", read, by_fn())
+    stopped_by_time("{name}, plain channel, a deadline", read, plain())
+    stopped_by_time("{name}, from_list |> map, a deadline", read, by_list())
+    stopped_by_time("{name}, from_fn, a deadline", read, by_fn())
+  }
+  -- A sink that takes what it reads: the rest goes on to the end.
+  let work = slowly()
+  let _ = task.deadline(time.ms(15)) { -> stream.collect(work) }
+  let rest = stream.collect(work)
+  println("stream.collect, a deadline: the rest goes on to the end {list.last(rest) == Some(100)}")
+  let left = task.deadline(time.ms(20)) { ->
+    channel.each(stream.repeat(1) |> stream.map { x -> x + 1 }) { _ -> time.sleep(time.ms(1)) }
+  }
+  println("channel.each, an endless stream nobody else holds: {left}")
+  let folded = task.deadline(time.ms(20)) { ->
+    stream.repeat(1) |> stream.map { x -> x + 1 } |> stream.fold(0) { acc, x -> acc + x }
+  }
+  println("stream.fold, an endless stream nobody else holds: {folded}")
+}
