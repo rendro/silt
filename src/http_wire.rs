@@ -111,8 +111,10 @@ pub const REFUSAL_TIME: Duration = Duration::from_secs(5);
 /// together. A client beyond it closes the connection, of any server,
 /// that has waited longest for its next request, one that sent nothing
 /// of it; else the one that has waited longest for a request whose head
-/// has been coming for more than [`HEAD_SLOW`] (with a 408); if there is
-/// neither, it is not accepted until a connection ends. Each open
+/// has been coming for more than [`HEAD_SLOW`] (with a 408); else the
+/// one whose client has taken nothing of its response for the longest,
+/// if that is more than [`SEND_SLOW`]; if there is none of these, it is
+/// not accepted until a connection ends. Each open
 /// connection may have one I/O operation in flight, of the program's
 /// 4,096 (`IO_POOL_THREADS_MAX`): the rest of the program keeps 3,072
 /// of them, whoever connects and however many servers it has.
@@ -124,13 +126,19 @@ pub(crate) const CONNS_MAX: usize = 1024;
 /// takes longer holds a connection by trickling its head.
 pub(crate) const HEAD_SLOW: Duration = Duration::from_secs(5);
 
+/// How long the client of a response that waits for it may go without
+/// taking a piece of it (16 KiB) before its connection may be closed to
+/// make room for another, at [`CONNS_MAX`]. A client that reads its
+/// answer at more than about 3 KB/s takes a piece of it within the time:
+/// one that takes none holds a connection by not reading.
+pub(crate) const SEND_SLOW: Duration = Duration::from_secs(5);
+
 /// The most bytes of responses that the servers of a program hold for
 /// clients that have yet to take them, together: each response of which
 /// the system did not take all at once, counted whole (the server holds
 /// it whole until the client has taken the rest). A response that does
-/// not fit closes the connections whose clients have taken the least of
-/// their responses since they began to wait (the one that has waited
-/// longest of those that took as little), until it does.
+/// not fit closes the connections whose clients have taken nothing of
+/// their responses for the longest, until it does.
 pub(crate) const UNSENT_MAX: usize = 256 * 1024 * 1024;
 
 /// How long the server waits before it accepts again after an accept
