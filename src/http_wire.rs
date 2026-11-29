@@ -107,14 +107,30 @@ pub const TRANSFER_TIME: Duration = Duration::from_secs(5 * 60);
 /// is still sending before the answer does.
 pub const REFUSAL_TIME: Duration = Duration::from_secs(5);
 
-/// The most connections a server keeps open at a time. A client
-/// beyond it closes the connection that has waited longest for its
-/// next request, one that sent nothing of it; if none waits, it is
-/// not accepted until a connection ends. Each open connection may
-/// have one I/O operation in flight, of the program's 4,096
-/// (`IO_POOL_THREADS_MAX`): the rest of the program keeps 3,072 of
-/// them, whoever connects.
+/// The most connections the servers of a program keep open at a time,
+/// together. A client beyond it closes the connection, of any server,
+/// that has waited longest for its next request, one that sent nothing
+/// of it; else the one that has waited longest for a request whose head
+/// has been coming for more than [`HEAD_SLOW`] (with a 408); if there is
+/// neither, it is not accepted until a connection ends. Each open
+/// connection may have one I/O operation in flight, of the program's
+/// 4,096 (`IO_POOL_THREADS_MAX`): the rest of the program keeps 3,072
+/// of them, whoever connects and however many servers it has.
 pub(crate) const CONNS_MAX: usize = 1024;
+
+/// How long the head of a request may have been coming before its
+/// connection may be closed to make room for another, at
+/// [`CONNS_MAX`]. A client sends its head in one round trip: one that
+/// takes longer holds a connection by trickling its head.
+pub(crate) const HEAD_SLOW: Duration = Duration::from_secs(5);
+
+/// The most bytes of responses that the servers of a program hold for
+/// clients that have yet to take them, together: each response of which
+/// the system did not take all at once, counted whole (the server holds
+/// it whole until the client has taken the rest). A response that does
+/// not fit closes the connections whose responses have waited longest
+/// for their clients, until it does.
+pub(crate) const UNSENT_MAX: usize = 256 * 1024 * 1024;
 
 /// How long the server waits before it accepts again after an accept
 /// that failed (the process has no descriptor left, the I/O pool no
