@@ -1,0 +1,8 @@
+plain channel, a failure: every value once true
+from_list, a failure: every value once true
+from_list |> map, a failure: every value once true
+from_fn, a failure: every value once true
+plain channel, a deadline: every value once true
+from_list, a deadline: every value once true
+from_fn, a deadline: every value once true
+an endless stream nobody else holds: None

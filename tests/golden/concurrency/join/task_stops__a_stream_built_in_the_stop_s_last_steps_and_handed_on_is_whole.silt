@@ -1,0 +1,56 @@
+-- repeat: 3
+-- A task that is stopped may still build a stream in its last steps and
+-- hand it on (send it on a channel): whoever has it then reads it whole.
+-- The stop of a task.background helper comes when its body returns, that
+-- of a task.join piece when the other piece fails; each round either
+-- sends nothing or sends a whole stream, never an empty one.
+import channel
+import list
+import stream
+import task
+
+fn got(out: Channel(Channel(Int))) -> String {
+  match channel.try_receive(out) {
+    channel.Message(s) -> "{stream.collect(s)}"
+    _ -> "nothing sent"
+  }
+}
+
+fn tally(name: String, round: Fn() -> String) {
+  let rs = list.map(1..300) { _ -> round() }
+  let broken = list.filter(rs) { r -> r != "[1, 2, 3]" && r != "nothing sent" }
+  println("{name}: not whole {list.length(broken)}")
+}
+
+fn main() {
+  tally("background helper, from_list") { ->
+    let out = channel.new(1)
+    task.background([{ -> channel.send(out, stream.from_list([1, 2, 3])) }]) { -> () }
+    got(out)
+  }
+  tally("background helper, from_fn") { ->
+    let out = channel.new(1)
+    task.background([{ ->
+      channel.send(out, stream.from_fn { ch -> list.each([1, 2, 3]) { x -> channel.send(ch, x) } })
+    }]) { -> () }
+    got(out)
+  }
+  tally("join piece, from_list |> map") { ->
+    let out = channel.new(1)
+    let _ = task.guard { ->
+      task.join([{ -> channel.send(out, stream.from_list([1, 2, 3]) |> stream.map { x -> x }) }, { ->
+        panic("boom")
+      }])
+    }
+    got(out)
+  }
+  tally("join piece, from_fn") { ->
+    let out = channel.new(1)
+    let _ = task.guard { ->
+      task.join([{ ->
+        channel.send(out, stream.from_fn { ch -> list.each([1, 2, 3]) { x -> channel.send(ch, x) } })
+      }, { -> panic("boom") }])
+    }
+    got(out)
+  }
+}

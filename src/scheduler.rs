@@ -822,10 +822,16 @@ impl Scheduler {
         }
         // A task spawned in the slice of another is that one's: a cancel
         // of the spawner reaches it. One spawned by a task that has been
-        // cancelled is cancelled at once, and never runs.
+        // cancelled is cancelled at once, and never runs. Not a stream's
+        // stage: as a cancel of the spawner does not go into one
+        // (`family::running_below`), the stage is its stream's, and ends
+        // when the stream's readers let it go. The spawner may still hand
+        // the stream on in its last steps, and whoever has it then reads
+        // it whole.
         let spawner = RUNNING_HANDLE.with(|running| running.borrow().clone());
         if let Some(spawner) = spawner
             && crate::runtime::family::spawned(&spawner, &handle)
+            && handle.stage_of().is_none()
         {
             handle.cancel_spawned(self.wake());
         }

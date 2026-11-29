@@ -1,0 +1,34 @@
+-- A channel.select over a stream.from_fn stream that begins before the
+-- function has sent anything parks: beside a channel nobody sends on,
+-- with and without a timeout arm. The function sends after 20 ms, and
+-- the select gets that value, not its timeout, and does not wait for
+-- ever.
+import channel
+import list
+import stream
+import time
+
+fn main() {
+  let picks = list.map(1..5) { _ ->
+    let s = stream.from_fn { ch ->
+      time.sleep(time.ms(20))
+      channel.send(ch, 1)
+    }
+    let quiet: Channel(Int) = channel.new(0)
+    match channel.select([channel.Recv(s), channel.Recv(quiet), channel.Recv(channel.timeout(time.seconds(2)))]) {
+      channel.Received(^s, Some(v)) -> "{v}"
+      channel.Received(^s, None) -> "end"
+      _ -> "timeout"
+    }
+  }
+  println("with a timeout arm: {picks}")
+  let s2 = stream.from_fn { ch ->
+    time.sleep(time.ms(20))
+    channel.send(ch, 7)
+  }
+  let quiet2: Channel(Int) = channel.new(0)
+  match channel.select([channel.Recv(s2), channel.Recv(quiet2)]) {
+    channel.Received(^s2, Some(v)) -> println("without one: {v}")
+    _ -> println("without one: other")
+  }
+}

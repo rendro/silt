@@ -1550,6 +1550,12 @@ fn fed_by_a_function(vm: &mut Vm, feed: Value) -> Result<Step, VmError> {
             _ => return unexpected(),
         })
     })?;
+    // The source has a check of its own: a task whose stop came after
+    // the one above is ended there, and starts no feeder, which would
+    // run with no stream to let it go.
+    if !matches!(source, Step::Done(_)) {
+        return Ok(source);
+    }
     let mut given = Some(into.clone());
     let mut pipe = Pipe::new(NAME, vec![], move |got| {
         Ok(match (got, given.take()) {
