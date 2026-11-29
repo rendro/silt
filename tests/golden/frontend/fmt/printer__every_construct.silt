@@ -12,7 +12,7 @@ pub let ( a , b ) : ( Int , ) = ( 1 , )
 type A { B , C ( Int , ) , }
 type R ( a ) { x : a , }
 pub type F = Fn ( ) -> Fn ( Int , ) -> R ( Int , )
-fn g ( Q { x , y : P { z , .. } , .. } : R ( a ) , [ ] , [ a , .. b ] , ( ) , ( ( c ) , ) , #{ } , #{ "k" : ^ v , } , - 1 .. - 2 , 1.5 .. 2.5 , m.E.V , m.P { } , type t , ) -> Self where t : D , u : E { }
+fn g ( Q { x , y : P { z , .. } , .. } : R ( a ) , [ ] , [ a , .. b ] , ( ) , ( ( c ) , ) , #{ "k" : ^ v , } , - 1 .. - 2 , 1.5 .. 2.5 , m.E.V , m.P { } , type t , ) -> Self where t : D , u : E { }
 fn h ( ) {
   let f = { x -> { x } }
   let g = { x -> { } }

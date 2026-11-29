@@ -1,0 +1,33 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: module alias 'Float' starts with a capital: a module's name starts with a lower-case letter
+-- stderr-contains: .silt:22:16
+-- stderr-contains: write `import math as float_`
+-- stderr-contains: module alias 'L' starts with a capital
+-- stderr-contains: .silt:23:16
+-- stderr-contains: write `import list as l`
+-- stderr-contains: module alias 'Some' starts with a capital
+-- stderr-contains: write `import option as some`
+-- stderr-contains: module alias 'String' starts with a capital
+-- stderr-contains: write `import string`
+-- stderr-not-contains: has no member
+-- stderr-not-contains: undefined constructor
+-- A capital starts a type, a trait or a variant, and a module's name
+-- starts with a lower-case letter: so does the name an import gives a
+-- module. An alias named like a type or a variant hid it: Float.from_int
+-- was a member of math, and Some(x) as a pattern was no variant. The
+-- import is refused whole, so the names keep their meaning in the rest of
+-- the file. The help writes a name that is free: no keyword, no builtin
+-- module (float is one), no second spelling of the module's own name.
+import math as Float
+import list as L
+import option as Some
+import string as String
+
+fn main() {
+  let x: Float = Float.from_int(2)
+  match Some(x) {
+    Some(y) -> println(y)
+    None -> ()
+  }
+}

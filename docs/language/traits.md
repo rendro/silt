@@ -37,6 +37,11 @@ fn main() {
 }
 ```
 
+A trait's name starts with a capital letter, as a type's does: `trait
+greet` is an error, "trait name 'greet' must start with an uppercase
+letter, e.g. `trait Greet`", and so is an impl that names a trait in
+lower case.
+
 A trait's methods are called through the trait's name, `Greet.greet(x)`,
 so a trait may not take the name of a variant its module sees: in an
 expression that name is the variant, and no method of the trait could be

@@ -1,0 +1,30 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: trait name 'shape' must start with an uppercase letter, e.g. `trait Shape`
+-- stderr-contains: .silt:14:7
+-- stderr-contains: .silt:20:7
+-- stderr-contains: trait name 'area' must start with an uppercase letter, e.g. `trait Area`
+-- stderr-contains: .silt:24:7
+-- stderr-not-contains: is not declared
+-- A trait's name starts with a capital, as a type's does. A trait named
+-- in lower case was declared without a word, and then every impl of it
+-- was told the trait is not declared: such a trait could never be
+-- implemented. The declaration is refused, and so is an impl that names
+-- a trait in lower case, which no trait can have.
+trait shape {
+  fn area(self) -> Int
+}
+
+type Sq { s: Int }
+
+trait shape for Sq {
+  fn area(self) -> Int { self.s * self.s }
+}
+
+trait area for Sq {
+  fn area(self) -> Int { self.s }
+}
+
+fn main() {
+  println(Sq { s: 2 })
+}

@@ -1,0 +1,25 @@
+-- cmd: fmt
+-- exit: 2
+-- stderr-contains: error[parse]: module alias 'L' starts with a capital
+-- stderr-contains: .silt:10:16
+-- The formatter does not format a file with a module alias that starts
+-- with a capital, a trait named in lower case, a map pattern without
+-- keys or `as` behind a pattern that tests and binds nothing: it shows
+-- the first error at its place and leaves the file as it is (the format
+-- module's tests show each of them at its place).
+import list as L
+
+trait shape {
+  fn area(self) -> Int
+}
+
+fn f(m: Map(String, Int)) -> Int {
+  match m {
+    #{} -> 0
+  }
+}
+
+fn main() {
+  let (_, _) as t = (1, 2)
+  println("{t} {f(#{})}")
+}

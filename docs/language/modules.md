@@ -163,6 +163,12 @@ import geometry as g -- aliased:    g.add(1, 2)
 import geometry.{ add, Point } -- direct:     add(1, 2)
 ```
 
+An alias is the module's name in the file, and starts with a lower-case
+letter as a module's name does: a capital starts a type, a trait or a
+variant. `import math as Float` is an error, "module alias 'Float' starts
+with a capital", with the help `import math as float_` (`float` is the
+name of a builtin module).
+
 `import geometry` binds one name, `geometry`, and every member of the
 module is reached through it, in every position:
 

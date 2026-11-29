@@ -2746,6 +2746,19 @@ impl<'src> Parser<'src> {
             // trait's type parameters; they must be lowercase idents.
             // Reported once the declaration is parsed, so that parsing
             // resumes after it.
+            // A trait's name starts with a capital, as a type's does: a
+            // lower-case one could never be implemented or called.
+            let text = intern::resolve(name);
+            if trait_module.is_none() && !self.cut_short && text.starts_with(char::is_lowercase) {
+                self.keep_or_count(Diagnostic::error(
+                    Code::NameCase,
+                    name_span,
+                    format!(
+                        "trait name '{text}' must start with an uppercase letter, e.g. `trait {}`",
+                        capitalized(&text)
+                    ),
+                ));
+            }
             let qualified_name_error = trait_module.map(|module| {
                 Diagnostic::error(
                     Code::InvalidDeclaration,
@@ -2851,6 +2864,20 @@ impl<'src> Parser<'src> {
                 ));
             }
             self.expect(&Token::Ident(intern::intern("for")))?;
+            // No trait has a lower-case name (see the declaration above):
+            // the impl is refused at the name, not as an impl of a trait
+            // that is not declared.
+            let text = intern::resolve(name);
+            if text.starts_with(char::is_lowercase) {
+                return Err(Diagnostic::error(
+                    Code::NameCase,
+                    name_span,
+                    format!(
+                        "trait name '{text}' must start with an uppercase letter, e.g. `trait {}`",
+                        capitalized(&text)
+                    ),
+                ));
+            }
             let target_span = self.span();
             let target_te = self.parse_type_expr()?;
             let header_span = Span {
@@ -3020,6 +3047,32 @@ impl<'src> Parser<'src> {
         } else if self.at(&Token::As) {
             self.advance();
             let (alias, alias_span) = self.expect_ident()?;
+            // A capital starts a type, a trait or a variant, never a
+            // module: an alias named like a type or a variant would hide
+            // it (`import math as Float` made `Float.from_int` a member
+            // of math). The import is refused whole, so the alias hides
+            // nothing in the rest of the file.
+            let text = intern::resolve(alias);
+            if text.starts_with(char::is_uppercase) {
+                let module = intern::resolve(name);
+                let lower = lower_name(&text);
+                let fix = if lower == module {
+                    format!("import {module}")
+                } else if crate::module::is_builtin_module(&lower) {
+                    format!("import {module} as {lower}_")
+                } else {
+                    format!("import {module} as {lower}")
+                };
+                return Err(Diagnostic::error(
+                    Code::NameCase,
+                    alias_span,
+                    format!(
+                        "module alias '{text}' starts with a capital: a module's name starts with \
+                         a lower-case letter"
+                    ),
+                )
+                .with_help(format!("write `{fix}`")));
+            }
             Ok(Decl::Import(
                 ImportTarget::Alias(name, alias, alias_span),
                 self.close(import_span),
@@ -5420,9 +5473,10 @@ impl<'src> Parser<'src> {
                     ));
                 }
             };
-            // `as` stands behind a pattern that tests something: behind
-            // a name or `_`, or behind another `as`, a name already
-            // binds the whole value.
+            // `as` stands behind a pattern that tests or binds something:
+            // behind a name or `_`, or behind another `as`, a name already
+            // binds the whole value; behind `(_, _)`, `[..]` or `P { .. }`
+            // the name alone binds the same value.
             let named = match &pattern.kind {
                 PatternKind::Ident(_) | PatternKind::Wildcard => {
                     Some(Some(intern::resolve(name).to_string()))
@@ -5430,6 +5484,22 @@ impl<'src> Parser<'src> {
                 PatternKind::As { .. } => Some(self.written(pattern.span).map(str::to_string)),
                 _ => None,
             };
+            if named.is_none() && !self.cut_short && tests_and_binds_nothing(&pattern) {
+                let written = self.written(pattern.span).filter(|w| !w.contains('\n'));
+                let message = match written {
+                    Some(written) => format!(
+                        "`{written}` tests nothing and binds nothing: the name alone binds the \
+                         whole value"
+                    ),
+                    None => "the pattern before `as` tests nothing and binds nothing: the name \
+                             alone binds the whole value"
+                        .to_string(),
+                };
+                self.keep_or_count(
+                    Diagnostic::error(Code::AsBehindName, pattern.span.to(name_span), message)
+                        .with_help(format!("write `{}`", intern::resolve(name))),
+                );
+            }
             if let Some(named) = named.filter(|_| !self.cut_short) {
                 let d = Diagnostic::error(
                     Code::AsBehindName,
@@ -5890,7 +5960,25 @@ impl<'src> Parser<'src> {
                         p.expect(&Token::Colon)?;
                         Ok((key, key_span, p.parse_pattern()?))
                     })?;
-                Ok(mk(PatternKind::Map(entries)))
+                let pattern = mk(PatternKind::Map(entries));
+                // Map patterns are open (`#{ "a": 1 }` matches a map with
+                // more keys), so one without keys tests nothing: it is `_`
+                // written as "the empty map", which it does not test.
+                if !self.cut_short && matches!(&pattern.kind, PatternKind::Map(e) if e.is_empty()) {
+                    let span = self.close(start);
+                    self.keep_or_count(
+                        Diagnostic::error(
+                            Code::EmptyMapPattern,
+                            span,
+                            "a map pattern without keys tests nothing: it matches every map",
+                        )
+                        .with_help(
+                            "write `_`; an empty map is matched with a guard: \
+                             `m when map.is_empty(m) ->`",
+                        ),
+                    );
+                }
+                Ok(pattern)
             }
             Token::Minus => {
                 // Negative number pattern: the digits stand on the
@@ -6109,6 +6197,24 @@ fn head_binders(te: &TypeExpr, out: &mut Vec<Symbol>) {
             head_binders(ret, out);
         }
         _ => {}
+    }
+}
+
+/// Whether `pattern` matches every value of its type and binds no name:
+/// `_`, `[..]`, and tuples and records made only of such patterns. (A
+/// list pattern of elements tests the length; `#{}` is refused of its
+/// own.)
+fn tests_and_binds_nothing(pattern: &Pattern) -> bool {
+    match &pattern.kind {
+        PatternKind::Wildcard => true,
+        PatternKind::Tuple(parts) => parts.iter().all(tests_and_binds_nothing),
+        PatternKind::Record { fields, .. } => fields
+            .iter()
+            .all(|(_, _, part)| part.as_ref().is_some_and(tests_and_binds_nothing)),
+        PatternKind::List(elements, Some(rest)) => {
+            elements.is_empty() && matches!(rest.kind, PatternKind::Wildcard)
+        }
+        _ => false,
     }
 }
 
@@ -7911,9 +8017,49 @@ fn main() {
             ("type point { x: Int }", Code::NameCase),
             ("type Box(A) { v: A }", Code::NameCase),
             ("fn main() { let x as y = 1 }", Code::AsBehindName),
+            ("import math as Float", Code::NameCase),
+            ("trait shape { fn area(self) -> Int }", Code::NameCase),
+            ("trait shape for Int { }", Code::NameCase),
+            (
+                "fn main() { let (_, [..]) as t = (1, [2]) }",
+                Code::AsBehindName,
+            ),
+            ("fn f(m) { match m { #{} -> 1 } }", Code::EmptyMapPattern),
         ] {
             let codes: Vec<Code> = diagnosed(input).into_iter().map(|(c, ..)| c).collect();
             assert_eq!(codes, vec![code], "{input}");
+        }
+    }
+
+    #[test]
+    fn as_behind_a_pattern_that_tests_or_binds_is_kept() {
+        for pattern in [
+            "(a, _) as t",
+            "[_, _] as t",
+            "[_, ..] as t",
+            "[] as t",
+            "[..rest] as t",
+            "P { x } as t",
+            "P { x: 1, .. } as t",
+            "(Some(_), _) as t",
+            "#{ \"k\": _ } as t",
+        ] {
+            let input = format!("fn f(v) {{\n  match v {{\n    {pattern} -> t\n  }}\n}}\n");
+            assert_eq!(diagnosed(&input), vec![], "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_capital_alias_is_lowered_to_a_name_that_parses() {
+        for (input, help) in [
+            ("import list as L", "write `import list as l`"),
+            ("import list as List", "write `import list`"),
+            ("import math as Float", "write `import math as float_`"),
+            ("import list as Match", "write `import list as match_`"),
+            ("import list as MyList", "write `import list as my_list`"),
+        ] {
+            let helps: Vec<String> = diagnosed(input).into_iter().flat_map(|(.., h)| h).collect();
+            assert_eq!(helps, vec![help.to_string()], "{input}");
         }
     }
 

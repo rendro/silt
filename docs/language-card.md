@@ -47,9 +47,10 @@ ends the program with status 1. `silt run main.silt
 - Comments: `-- to the end of the line`, `{- a block, {- nested -} -}`.
 - Keywords: `as else fn import let match opaque pub return trait type when
   where`. `true` and `false` are literals.
-- Names: values, functions and record fields `snake_case` (a function,
-  a trait method or a field starting with a capital is an error); types,
-  traits and variants `CamelCase`; a type variable is a lowercase name
+- Names: values, functions, record fields and modules `snake_case` (a
+  function, a trait method, a field or a module alias starting with a
+  capital is an error); types, traits and variants `CamelCase` (one
+  starting in lower case is an error); a type variable is a lowercase name
   (`a`, `e`, `item`).
 - Each statement and declaration starts on a line of its own.
   Indentation never changes meaning. A statement goes on in the next
@@ -165,12 +166,12 @@ fn main() {
 
 - Patterns: literals, `_`, names, variants `Some(x)` and `m.Variant(x)`,
   tuples, records `User { name, .. }`, lists `[a, b]`, `[h, ..t]`,
-  maps `#{ "k": v }`, ranges `1..9`, or-patterns `a | b`, guards
+  maps `#{ "k": v }` (with a key: `#{}` is an error), ranges `1..9`, or-patterns `a | b`, guards
   `p when cond`, pins `^x` (equal to the existing `x`), and
   `p as name` (matches `p` and binds the whole value to `name`:
   `[Token { tok: TEof, .. } as t, ..]`; an or-pattern before `as` is in
-  parentheses, `(0 | 1) as bit`; behind a bare name or `_` it is an
-  error). An arm the arms before it leave no value for is a warning.
+  parentheses, `(0 | 1) as bit`; behind a bare name, `_` or a
+  pattern of only `_` and `..`, `(_, _)`, it is an error). An arm the arms before it leave no value for is a warning.
 - A `match` without a subject has conditions for patterns (`x > 0 ->
   ...`): it takes the first arm whose condition is true, and ends with a
   `_ -> ...` arm.

@@ -1,0 +1,32 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: `(_, _)` tests nothing and binds nothing: the name alone binds the whole value
+-- stderr-contains: .silt:22:7
+-- stderr-contains: write `t`
+-- stderr-contains: `[..]` tests nothing and binds nothing
+-- stderr-contains: write `l`
+-- stderr-contains: `P { .. }` tests nothing and binds nothing
+-- stderr-contains: `P { x: _ }` tests nothing and binds nothing
+-- stderr-contains: `(_, (_, _))` tests nothing and binds nothing
+-- stderr-contains: .silt:27:16
+-- stderr-contains: write `pair`
+-- stderr-contains: .silt:30:6
+-- stderr-contains: write `whole`
+-- `as` stands behind a pattern that tests or binds something. Behind a
+-- pattern made only of `_` and `..` (a tuple, a record, `[..]`), which
+-- matches every value of its type and binds no name, the name alone binds
+-- the same value: (_, _) as t is a second spelling of t.
+type P { x: Int }
+
+fn main() {
+  let (_, _) as t = (1, 2)
+  let [..] as l = [1, 2]
+  let P { .. } as p = P { x: 1 }
+  let P { x: _ } as q = P { x: 1 }
+  let (_, (_, _)) as n = (1, (2, 3))
+  let swap = { (_, _) as pair -> pair }
+  println("{t} {l} {p} {q} {n} {swap((3, 4))} {f((5, 6))}")
+}
+fn f((_, _) as whole: (Int, Int)) -> (Int, Int) {
+  whole
+}

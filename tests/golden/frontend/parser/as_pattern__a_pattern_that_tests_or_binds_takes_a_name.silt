@@ -1,0 +1,27 @@
+-- The patterns in front of `as` that test or bind something keep it: a
+-- tuple with a name in it, a list of a length, a non-empty list, a record
+-- that binds a field, a variant, a map pattern with a key.
+type P { x: Int }
+
+fn main() {
+  let (a, _) as pair = (1, 2)
+  println("{a} {pair}")
+  match [1, 2] {
+    [_, _] as two -> println("two {two}")
+    _ -> ()
+  }
+  match [3] {
+    [_, ..] as some -> println("some {some}")
+    [] -> ()
+  }
+  let P { x } as p = P { x: 4 }
+  println("{x} {p}")
+  match (Some(5), 6) {
+    (Some(_), _) as t -> println("{t}")
+    _ -> ()
+  }
+  match #{ "k": 7 } {
+    #{ "k": _ } as m -> println("{m}")
+    _ -> ()
+  }
+}
