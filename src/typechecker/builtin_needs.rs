@@ -435,6 +435,7 @@ impl TypeChecker {
     ) -> bool {
         match self.apply(&need.receiver) {
             Type::Var(_) | Type::Error | Type::Never => false,
+            Type::Rigid(r) if self.hands_on_to_itself(r, &need, in_body, origin) => false,
             Type::Rigid(r) => self.add_via_need(r, need, in_body, Rc::from([])),
             _ => {
                 self.via_waiting.push(ViaUse {
@@ -448,6 +449,70 @@ impl TypeChecker {
                 false
             }
         }
+    }
+
+    /// Whether the call `need`, in the body `in_body` on a value of the
+    /// type of its annotation variable `r`, is a trait's default method
+    /// calling itself on `self` (`Rot.rot(self, n - 1, b, a)`, a trait
+    /// without parameters): it runs the same body at the same `Self`, so
+    /// what it asks is what the body's own variables owe at the types it
+    /// gives them, handed on as a function's call of itself hands them (a
+    /// `Pred::Given` of each variable, `add_via_need`'s growth cut per
+    /// part), once for the method, not in a round for each type each use
+    /// gives (`leaves`). Owed so here.
+    fn hands_on_to_itself(
+        &mut self,
+        r: RigidId,
+        need: &ViaNeed,
+        in_body: Option<Symbol>,
+        origin: Origin,
+    ) -> bool {
+        let Some(info) = self.tables.traits.get(&need.tr) else {
+            return false;
+        };
+        if !info.param_var_ids.is_empty()
+            || in_body != Some(body_key(need.tr, "", need.method))
+            || self.rigid_rep_var(r.var) != info.self_var
+        {
+            return false;
+        }
+        let Some((_, declared)) = info.methods.iter().find(|(name, _)| *name == need.method) else {
+            return false;
+        };
+        let (declared, self_var) = (declared.clone(), info.self_var);
+        let own = free_vars_in(&declared);
+        let mut vars = own.clone();
+        vars.push(self_var);
+        let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+        match_type(&declared, &self.apply(&need.method_ty), &vars, &mut mapping);
+        let itself = |checker: &Self, var: TyVar, ty: Option<&Type>| matches!(ty, Some(Type::Rigid(at)) if checker.rigid_rep_var(at.var) == var);
+        // (On `self` itself, at a type for each of the method's variables.)
+        if !itself(self, self_var, mapping.get(&self_var))
+            || own.iter().any(|var| !mapping.contains_key(var))
+        {
+            return false;
+        }
+        // (One use: the types it gives the variables are read together.)
+        self.uses += 1;
+        let around = std::mem::replace(&mut self.use_id, self.uses);
+        let body = std::mem::replace(&mut self.body_owner, in_body);
+        for var in own {
+            // (At itself too: what the body calls on it at the others is
+            // handed on with them, `Dec.dec(d, b)` of `Dec.dec(d, a)`.)
+            let subject = self.apply(&mapping[&var]);
+            let given = Pred::Given {
+                subject,
+                given: var,
+                written: None,
+                passer: need.method,
+                body: in_body,
+                group: None,
+            };
+            let _ = self.want(given, origin);
+        }
+        self.body_owner = body;
+        self.use_id = around;
+        true
     }
 
     /// The body `in_body` calls a trait method on a value of the type of

@@ -30,10 +30,10 @@ error[type]: `csv.parse` cannot decode `Option(Option(Int))`: an Option in an Op
   = note: `opts` passes it to `csv.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, Option(T) of these (an empty cell is None), and aliases of these
 
-error[type]: `csv.parse` cannot decode `List(Int)` in a field of a row: a list has no decoder
+error[type]: `csv.parse` cannot decode `Row(List(Int))`: field `x` has type `List(Int)`, and a list has no decoder
  --> parse__a_type_handed_on_into_a_field_must_fit_a_cell.silt:46:49
     |
  46 |   println(Rot.rot(B { v: 1 }, "x\n1\n", 2, Int, List(Int)))
-    |                                                 ^^^^^^^^^ `csv.parse` cannot decode `List(Int)` in a field of a row: a list has no decoder
-  = note: `B.rot` passes it to `csv.parse`
+    |                                                 ^^^^^^^^^ `csv.parse` cannot decode `Row(List(Int))`: field `x` has type `List(Int)`, and a list has no decoder
+  = note: `B.rot` passes it to `rot`, which passes it to `csv.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, Option(T) of these (an empty cell is None), and aliases of these

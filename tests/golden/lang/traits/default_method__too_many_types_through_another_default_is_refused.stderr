@@ -1,0 +1,13 @@
+error[type]: the check of what `B.hop` gives builtins gave up after 1,500 of the types it calls itself at
+ --> default_method__too_many_types_through_another_default_is_refused.silt:39:11
+    |
+ 39 |   println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 1, M1, M2, M3, M4, M5))
+    |           ^^^^^^^ the check of what `B.hop` gives builtins gave up after 1,500 of the types it calls itself at
+  = help: call it at fewer types: each type it hands on to another parameter, or builds from its parameters' types, counts as one more
+
+error[type]: the check of what `B.hop` gives builtins gave up after 1,500 of the types it calls itself at
+ --> default_method__too_many_types_through_another_default_is_refused.silt:40:11
+    |
+ 40 |   println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 1, M1, M2, M3, M4, M5))
+    |           ^^^^^^^ the check of what `B.hop` gives builtins gave up after 1,500 of the types it calls itself at
+  = help: call it at fewer types: each type it hands on to another parameter, or builds from its parameters' types, counts as one more
