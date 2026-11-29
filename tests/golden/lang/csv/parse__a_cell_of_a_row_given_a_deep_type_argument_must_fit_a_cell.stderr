@@ -1,0 +1,7 @@
+error[type]: `csv.parse` cannot decode `List(Int)` in a field of a row: a list has no decoder
+ --> parse__a_cell_of_a_row_given_a_deep_type_argument_must_fit_a_cell.silt:17:26
+    |
+ 17 |   println(rows("x\n1\n", List(Int)))
+    |                          ^^^^^^^^^ `csv.parse` cannot decode `List(Int)` in a field of a row: a list has no decoder
+  = note: `rows` passes it to `csv.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, Option(T) of these (an empty cell is None), and aliases of these

@@ -1,0 +1,46 @@
+-- exit: 1
+-- What a type parameter stands for is refused at the use where a field
+-- holds it itself, or in a list, a tuple or a map's values, and it is a
+-- type whose own type arguments are deeper than a decoder reads: `W` 33
+-- times around `Int` there, as the written `Page(W(...))` is. Through
+-- an unannotated function (json, toml) and an annotated one.
+import json
+import toml
+
+type W(a) { v: a }
+
+type Page(c) { k: Int, x: c }
+
+type Listed(c) { k: Int, x: List(c) }
+
+type Paired(c) { k: Int, x: (c, Int) }
+
+type Mapped(c) { k: Int, x: Map(String, c) }
+
+fn page(text, t) {
+  json.parse(text, Page(t))
+}
+
+fn page_toml(text, t) {
+  toml.parse(text, Page(t))
+}
+
+fn listed(text: String, type t) -> Result(Listed(t), json.JsonError) where t: json.Decode {
+  json.parse(text, Listed(t))
+}
+
+fn paired(text, t) {
+  json.parse(text, Paired(t))
+}
+
+fn mapped(text: String, type t) -> Result(Mapped(t), json.JsonError) where t: json.Decode {
+  json.parse(text, Mapped(t))
+}
+
+fn main() {
+  println(page("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(page_toml("k = 1", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(listed("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(paired("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(mapped("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+}

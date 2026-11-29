@@ -1,0 +1,18 @@
+-- exit: 1
+-- A type written with its type arguments nested deeper than a decoder
+-- reads is refused as nested too deeply, not as one that grows: it
+-- grows nowhere. One level less is decoded.
+import json
+
+type W(a) { v: a }
+
+fn main() {
+  match json.parse("""{"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))) {
+    Ok(_) -> println("read")
+    Err(e) -> println("err {e}")
+  }
+  match json.parse("""{"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))) {
+    Ok(_) -> println("read")
+    Err(e) -> println("err {e}")
+  }
+}

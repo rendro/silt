@@ -1,0 +1,39 @@
+-- exit: 1
+-- An Option in an Option in a field of a record given a deep type
+-- argument is refused at the use, however deep the argument is
+-- written: only a type that grows with every level ends the look into
+-- its fields. The decoded type deep itself, a field holding it, json
+-- and toml.
+import json
+import toml
+
+type Page(a, c) { rows: a, next: Option(c) }
+
+type Outer(t) { x: Page(List(Map(String, List(Map(String, List(Map(String, List(Int))))))), t) }
+
+fn page(text, t) {
+  match json.parse(text, Page(List(List(List(List(List(List(List(List(List(Int))))))))), t)) {
+    Ok(p) -> "ok {p.next}"
+    Err(e) -> "err {e}"
+  }
+}
+
+fn outer(text, t) {
+  match json.parse(text, Outer(t)) {
+    Ok(o) -> "ok {o.x.next}"
+    Err(e) -> "err {e}"
+  }
+}
+
+fn outer_toml(text, t) {
+  match toml.parse(text, Outer(t)) {
+    Ok(o) -> "ok {o.x.next}"
+    Err(e) -> "err {e}"
+  }
+}
+
+fn main() {
+  println(page("""{"rows": [], "next": 1}""", Option(Int)))
+  println(outer("""{"x": {"rows": [], "next": 1}}""", Option(Int)))
+  println(outer_toml("x.rows = []\nx.next = 1\n", Option(Int)))
+}

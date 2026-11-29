@@ -104,12 +104,28 @@ either: `None` and `Some(None)` are both written as `null`, so `Some(None)`
 would never read back. `Option(json.Value)` is decoded: there a `null`
 reads as `None`, not as `Some(json.Null)`.
 
+A type whose fields give a generic type ever larger type arguments made
+of its own (`type T(a) { kids: List(T(List(a))) }`) has no decoder: it
+grows with every level. Fields that hold it at larger arguments it
+writes out (`f: Option(T(W(Int)))`) do not make it grow. Nor is a type
+decoded that has, in a field (its own, or one of a type nested in it), a
+record or enum type whose type arguments are nested more than 32 levels
+deep or hold more than 4,096 types: `W` written 34 times around `Int`
+is refused, 33 times is decoded (its field holds `W` 32 times). The
+type given to the decoder is not counted itself; a type given for a type
+parameter is counted where the decoded type puts it (`Page(t)` with a
+field `next: N(t)`, given `W` 32 times, is refused as the written
+`Page(W(...))` is). A field of type
+`json.Value` can hold such a part, to be decoded on its own. The decoder
+at run time keeps the same limits.
+
 The check follows a type into a trait method also where the call goes
 through a bound (`where a: Reader`, then `Reader.get(r, s, t)`): an impl
 that decodes its type parameter inside an `Option` (`json.parse(s,
 Option(t))`, a field `v: Option(t)`), given an `Option` that way, is
 refused where the use gives that `Option`, as the same call on the known
-type, `Reader.get(R { tag: 1 }, "null", Option(Int))`, is.
+type, `Reader.get(R { tag: 1 }, "null", Option(Int))`, is: the error
+names the decoded type and the field the Option in an Option is in.
 
 A number of the document goes into an `Int` when it is a whole number in
 `Int`'s range (`1`, `1.0`, `1e3`). A number with a fraction (`1.5`), or one out of

@@ -1,0 +1,7 @@
+error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))`: field `v` has type `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_type_written_past_the_depth_a_decoder_reads_is_nested_too_deeply.silt:14:267
+    |
+ 14 | …: {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))…
+    |                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |                                                              here
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own

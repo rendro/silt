@@ -1,0 +1,7 @@
+error[type]: `json.parse` cannot decode `Outer(Bool)`: field `b` of `B(W(W(W(W(W(W(W(W(W(W(Int)))))))))), Bool)`, a record type nested in it, has type `Box(Bool)`, which has no decoder
+ --> a_held_instance_in_a_field_of_a_deeply_written_type_is_refused.silt:28:128
+    |
+ 28 |   println(outer("""{"x": {"d": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}, "b": {"v": true}}}""", Bool))
+    |                                                                                                                                ^^^^ here
+  = note: `outer` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

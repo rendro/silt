@@ -1,0 +1,20 @@
+error[type]: `json.parse` cannot decode `Outer`: field `p` of `T`, a record type nested in it, has type `Option(T(Pair(a, a)))`, which grows with every level
+ --> a_type_with_many_fields_that_grow_is_refused_at_once.silt:25:26
+    |
+ 25 |   match json.parse(text, Outer(t)) {
+    |                          ^^^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `T(Int)`: field `p` of `T`, a record type nested in it, has type `Option(T(Pair(a, a)))`, which grows with every level
+ --> a_type_with_many_fields_that_grow_is_refused_at_once.silt:32:27
+    |
+ 32 |   match json.parse("\{}", T(Int)) {
+    |                           ^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `toml.parse` cannot decode `T(Int)`: field `p` of `T`, a record type nested in it, has type `Option(T(Pair(a, a)))`, which grows with every level
+ --> a_type_with_many_fields_that_grow_is_refused_at_once.silt:36:24
+    |
+ 36 |   match toml.parse("", T(Int)) {
+    |                        ^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

@@ -1,0 +1,18 @@
+-- exit: 1
+-- A type parameter that is a field of a row is a cell, however deep the
+-- row's other type argument is written.
+import csv
+import list
+
+type Row(a, p) { x: a }
+
+fn rows(text, t) {
+  match csv.parse(text, Row(t, List(List(List(List(List(List(List(List(List(Int))))))))))) {
+    Ok(r) -> "ok {list.length(r)}"
+    Err(e) -> "err {e}"
+  }
+}
+
+fn main() {
+  println(rows("x\n1\n", List(Int)))
+}

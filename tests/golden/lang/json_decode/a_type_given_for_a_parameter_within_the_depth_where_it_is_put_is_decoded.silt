@@ -1,0 +1,33 @@
+-- What a type parameter stands for is decoded where the decoded type
+-- puts it within the levels a decoder reads: `W` 31 times in `next:
+-- N(c)`, 30 times in `N(List(c))` around a list field.
+import json
+
+type W(a) { v: a }
+
+type N(c) { o: c }
+
+type Page(c) { x: Int, next: N(c) }
+
+type L(c) { o: List(c) }
+
+type Listed(c) { x: Int, next: L(List(c)) }
+
+fn page(text, t) {
+  json.parse(text, Page(t))
+}
+
+fn listed(text, t) {
+  json.parse(text, Listed(t))
+}
+
+fn main() {
+  match page("""{"x": 1, "next": {"o": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))) {
+    Ok(p) -> println("page {p.x}")
+    Err(e) -> println("err {e}")
+  }
+  match listed("""{"x": 2, "next": {"o": [[{"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}]]}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))) {
+    Ok(p) -> println("listed {p.x}")
+    Err(e) -> println("err {e}")
+  }
+}

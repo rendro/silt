@@ -14,45 +14,45 @@ error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an O
   = note: `top` passes it to `R.top`, which passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+error[type]: `json.parse` cannot decode `List(Option(Option(Int)))`: an Option in an Option has no decoder
  --> option_in_option_through_a_bound_is_refused.silt:91:34
     |
  91 |   println(listed(r, "[null, 7]", Option(Int)))
-    |                                  ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+    |                                  ^^^^^^^^^^^ `json.parse` cannot decode `List(Option(Option(Int)))`: an Option in an Option has no decoder
   = note: `listed` passes it to `R.listed`, which passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+error[type]: `json.parse` cannot decode `W(Option(Int))`: field `v` has type `Option(Option(Int))`, and an Option in an Option has no decoder
  --> option_in_option_through_a_bound_is_refused.silt:92:50
     |
  92 |   println(io.inspect(field(r, """{"v": null}""", Option(Int))))
-    |                                                  ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+    |                                                  ^^^^^^^^^^^ here
   = note: `field` passes it to `R.field`, which passes it to `json.parse`
-  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
 
-error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+error[type]: `json.parse` cannot decode `E(Option(Int))`: variant `Has` has a field of type `Option(Option(Int))`, and an Option in an Option has no decoder
  --> option_in_option_through_a_bound_is_refused.silt:93:74
     |
  93 |   println(io.inspect(variant(r, """{"variant": "Has", "fields": [7]}""", Option(Int))))
-    |                                                                          ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+    |                                                                          ^^^^^^^^^^^ here
   = note: `variant` passes it to `R.variant`, which passes it to `json.parse`
-  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
 
-error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+error[type]: `json.parse` cannot decode `L(Option(Int))`: field `v` has type `List(Option(Option(Int)))`, and an Option in an Option has no decoder
  --> option_in_option_through_a_bound_is_refused.silt:94:58
     |
  94 |   println(io.inspect(in_field(r, """{"v": [null, 7]}""", Option(Int))))
-    |                                                          ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+    |                                                          ^^^^^^^^^^^ here
   = note: `in_field` passes it to `R.in_field`, which passes it to `json.parse`
-  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
 
-error[type]: `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+error[type]: `toml.parse` cannot decode `W(Option(Int))`: field `v` has type `Option(Option(Int))`, and an Option in an Option has no decoder
  --> option_in_option_through_a_bound_is_refused.silt:95:45
     |
  95 |   println(io.inspect(toml_field(r, "v = 7", Option(Int))))
-    |                                             ^^^^^^^^^^^ `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+    |                                             ^^^^^^^^^^^ here
   = note: `toml_field` passes it to `R.toml_field`, which passes it to `toml.parse`
-  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
 
 error[type]: `toml.parse_list` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
  --> option_in_option_through_a_bound_is_refused.silt:96:36

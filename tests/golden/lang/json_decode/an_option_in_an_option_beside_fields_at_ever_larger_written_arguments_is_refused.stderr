@@ -1,0 +1,7 @@
+error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> an_option_in_an_option_beside_fields_at_ever_larger_written_arguments_is_refused.silt:16:61
+    |
+ 16 |   match page("""{"rows": {"x": 1}, "next": {"o": null}}""", Option(Int)) {
+    |                                                             ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `page` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

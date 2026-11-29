@@ -94,9 +94,43 @@ pub(crate) struct ViaUse {
 #[derive(Clone, Debug)]
 pub(crate) enum Leaf {
     /// The check, the type, and the parameter of the method whose type
-    /// it is, if one is (not for a method the method calls in turn).
-    Check(BuiltinCheck, Type, Option<usize>),
+    /// it is, if one is (not for a method the method calls in turn); with
+    /// the methods the method passes the type through to the builtin, the
+    /// first first (`B.hop` of a `B.rot` that calls it), which a note
+    /// names.
+    Check(BuiltinCheck, Type, Option<usize>, Option<Rc<Path>>),
     Via(ViaNeed),
+}
+
+/// The methods a check of a [`Leaf`] is passed through, the first first.
+#[derive(Debug)]
+pub(crate) struct Path {
+    link: Symbol,
+    len: usize,
+    rest: Option<Rc<Path>>,
+}
+
+impl Path {
+    /// `link`, then `rest`.
+    fn before(link: Symbol, rest: Option<Rc<Path>>) -> Rc<Path> {
+        let len = 1 + rest.as_ref().map_or(0, |rest| rest.len);
+        Rc::new(Path { link, len, rest })
+    }
+
+    /// The methods of `path` in turn.
+    fn links(mut path: Option<&Rc<Path>>) -> Vec<Symbol> {
+        let mut out = Vec::new();
+        while let Some(step) = path {
+            out.push(step.link);
+            path = step.rest.as_ref();
+        }
+        out
+    }
+}
+
+/// How many methods `path` holds.
+fn path_len(path: &Option<Rc<Path>>) -> usize {
+    path.as_ref().map_or(0, |path| path.len)
 }
 
 /// Where a use's checks go: the types it gives, at their places, and the
@@ -351,6 +385,76 @@ impl TypeChecker {
         Some(self.apply(&whole))
     }
 
+    /// The check of the need `index` of `var` of `body`, `check`, at a
+    /// use that gives `var` the type `subject`, and the type it judges:
+    /// the type the body gives the decoder, judged whole where it refuses
+    /// it (the decoder's own refusal of it, which names the field); also
+    /// where the type given alone has a decoder and the whole has none:
+    /// `Option(t)` of `Option(Int)` is an Option in an Option. Else
+    /// `check` of `subject`.
+    fn judged_whole(
+        &self,
+        (var, body, index): (TyVar, Option<Symbol>, usize),
+        check: BuiltinCheck,
+        subject: Type,
+        owners: &[crate::defs::ModuleId],
+    ) -> (BuiltinCheck, Type) {
+        // (A check of where the type is put judges the whole for that
+        // alone: the decoder's other refusals of it are another need's,
+        // with its own note.)
+        if matches!(check, BuiltinCheck::Decodes { decoding, .. } if decoding.place_only) {
+            return match self.within_at(var, body, index, &subject) {
+                Some(whole) if self.decodes_whole_too_deep(check, &whole, owners) => {
+                    (of_whole(check), whole)
+                }
+                _ => (check, subject),
+            };
+        }
+        match self.within_at(var, body, index, &subject) {
+            Some(whole) if self.decodes_whole_refused(check, &whole, owners) => {
+                (of_whole(check), whole)
+            }
+            // (An Option in an Option whatever else is open: `read(s,
+            // Option(u))` where `read` decodes `Option(t)`.)
+            _ => match self.within_given(var, body, index, &subject) {
+                Some(whole) if super::builtin_checks::nests_option(&whole) => {
+                    (of_whole(check), whole)
+                }
+                _ => (check, subject),
+            },
+        }
+    }
+
+    /// Whether the decoder of `check` refuses `ty`, given whole, as
+    /// nested too deeply.
+    fn decodes_whole_too_deep(
+        &self,
+        check: BuiltinCheck,
+        ty: &Type,
+        owner: &[crate::defs::ModuleId],
+    ) -> bool {
+        let BuiltinCheck::Decodes {
+            builtin, decoding, ..
+        } = check
+        else {
+            return false;
+        };
+        let ty = crate::types::canonical::canonicalize(self.tables.resolver(), &self.apply(ty));
+        (self.decode_refusal(
+            &resolve(builtin),
+            decoding.of_whole(),
+            None,
+            &ty,
+            owner,
+            Span::BUILTIN,
+        ))
+        .is_some_and(|refusal| {
+            refusal
+                .message
+                .contains(super::builtin_checks::NESTED_TOO_DEEPLY)
+        })
+    }
+
     /// Whether the decoder of `check` refuses `ty`, given whole.
     fn decodes_whole_refused(
         &self,
@@ -594,7 +698,8 @@ impl TypeChecker {
     ) -> bool {
         let key = (self.rigid_rep_var(r.var), in_body);
         let needs = self.builtin_needs.entry(key).or_default();
-        if needs.contains(&check.unwritten()) {
+        let unplaced = super::builtin_checks::unplaced;
+        if (needs.iter()).any(|held| unplaced(*held) == unplaced(check.unwritten())) {
             return false;
         }
         needs.push(check.unwritten());
@@ -636,12 +741,12 @@ impl TypeChecker {
                 // grow, the shallowest.)
                 let mut order: Vec<&Leaf> = leaves.iter().collect();
                 order.sort_by_key(|leaf| match leaf {
-                    Leaf::Check(_, ty, _) => type_depth(&self.apply(ty)),
+                    Leaf::Check(_, ty, ..) => type_depth(&self.apply(ty)),
                     Leaf::Via(_) => 0,
                 });
                 for leaf in order {
                     match leaf {
-                        Leaf::Check(check, ty, param) => match self.apply(ty) {
+                        Leaf::Check(check, ty, param, path) => match self.apply(ty) {
                             Type::Rigid(r) => {
                                 added |= self.add_builtin_need(
                                     r,
@@ -663,7 +768,8 @@ impl TypeChecker {
                                         continue;
                                     }
                                     let errors = (self.errors.len(), self.lacking.len());
-                                    self.check_placed(*check, &ty, *param, placing, link);
+                                    let path = Path::links(path.as_ref());
+                                    self.check_placed(*check, &ty, *param, placing, (link, &path));
                                     // (Refused, also where the error of the place
                                     // said it already.)
                                     if (self.errors.len(), self.lacking.len()) != errors {
@@ -760,15 +866,16 @@ impl TypeChecker {
     }
 
     /// Check `check` of the type `ty`, where the use `placing` gave it,
-    /// naming the function the caller called and `link`, the method of the
-    /// impl the call reaches.
+    /// naming the function the caller called, `link`, the method of the
+    /// impl the call reaches, and `path`, the methods that one passes the
+    /// type through.
     fn check_placed(
         &mut self,
         check: BuiltinCheck,
         ty: &Type,
         param: Option<usize>,
         placing: &Placing,
-        link: Option<Symbol>,
+        (link, path): (Option<Symbol>, &[Symbol]),
     ) {
         let (origin, written) = self.placed_at(ty, param, placing);
         let check = match check {
@@ -782,10 +889,16 @@ impl TypeChecker {
             other => other,
         };
         // (The call of the method itself names it already.)
-        let through: Vec<Symbol> = link
-            .filter(|link| placing.passer != Some(*link))
-            .into_iter()
-            .collect();
+        // (A round of methods that call each other, met again, is named
+        // once: `B.hop`, `B.rot` of `B.hop`, `B.rot`, `B.hop`, `B.rot`.)
+        let mut through: Vec<Symbol> = Vec::new();
+        let steps = link.filter(|link| placing.passer != Some(*link));
+        for step in steps.into_iter().chain(path.iter().copied()) {
+            match through.iter().position(|seen| *seen == step) {
+                Some(at) => through.truncate(at + 1),
+                None => through.push(step),
+            }
+        }
         self.check_builtin_argument(check, ty, (placing.passer, &through), &[], origin);
     }
 
@@ -1051,7 +1164,7 @@ impl TypeChecker {
                 match pred {
                     Pred::Builtin { check, subject, .. } => {
                         let param = param_of(written.subject());
-                        out.push(Leaf::Check(*check, self.apply(subject), param));
+                        out.push(Leaf::Check(*check, self.apply(subject), param, None));
                     }
                     Pred::Given {
                         subject,
@@ -1060,8 +1173,24 @@ impl TypeChecker {
                         ..
                     } => {
                         let param = param_of(written.subject());
-                        for check in self.builtin_needs_of(*var, *body) {
-                            out.push(Leaf::Check(check, self.apply(subject), param));
+                        for (index, check) in
+                            self.builtin_needs_of(*var, *body).into_iter().enumerate()
+                        {
+                            let subject = self.apply(subject);
+                            // (An Option in an Option the type makes in the
+                            // decoded type, `Box(t)` of a field `List(Option(a))`:
+                            // judged whole, which names the field.)
+                            let in_option = matches!(check, BuiltinCheck::Decodes { decoding, .. } if decoding.in_option || decoding.place_only);
+                            let (check, subject) = match subject {
+                                Type::Rigid(_) | Type::Var(_) => (check, subject),
+                                _ if !in_option => (check, subject),
+                                _ => {
+                                    let owners = self.need_owners_of(*var, *body, index);
+                                    let need = (*var, *body, index);
+                                    self.judged_whole(need, check, subject, &owners)
+                                }
+                            };
+                            out.push(Leaf::Check(check, subject, param, None));
                         }
                         for via in self.vias_of(*var, *body).iter() {
                             let via = self.at_use(via, &given);
@@ -1110,15 +1239,24 @@ impl TypeChecker {
         }
         // (Each once: methods that call each other give the same checks
         // many times over.)
+        // (Of a check met on two ways, the shorter is the one a note
+        // names: the rounds of methods that call each other meet it again
+        // further in.)
         let mut leaves: Vec<Leaf> = Vec::with_capacity(out.len());
         for leaf in out {
-            let known = leaves.iter().any(|seen| match (seen, &leaf) {
-                (Leaf::Check(a, x, p), Leaf::Check(b, y, q)) => a == b && x == y && p == q,
+            let known = leaves.iter_mut().find(|seen| match (&**seen, &leaf) {
+                (Leaf::Check(a, x, p, _), Leaf::Check(b, y, q, _)) => a == b && x == y && p == q,
                 (Leaf::Via(a), Leaf::Via(b)) => a == b,
                 _ => false,
             });
-            if !known {
-                leaves.push(leaf);
+            match (known, leaf) {
+                (Some(Leaf::Check(.., held)), Leaf::Check(.., path))
+                    if path_len(&path) < path_len(held) =>
+                {
+                    *held = path
+                }
+                (Some(_), _) => {}
+                (None, leaf) => leaves.push(leaf),
             }
         }
         if let Some(outer) = round_of
@@ -1332,8 +1470,18 @@ impl TypeChecker {
                 // (A method the method calls: its parameters are none of
                 // the call's.)
                 let leaves = self.leaves(via.tr, via.method, &receiver, &via.method_ty);
+                // (The method of the type's impl, or its trait's default, a
+                // note names on the way: `B.hop`.)
+                let link = (self.type_name_for_impl(&receiver))
+                    .map(|head| intern(&format!("{head}.{}", via.method)));
                 out.extend(leaves.iter().map(|leaf| match leaf {
-                    Leaf::Check(check, ty, _) => Leaf::Check(*check, ty.clone(), None),
+                    Leaf::Check(check, ty, _, path) => {
+                        let path = match link {
+                            Some(link) => Some(Path::before(link, path.clone())),
+                            None => path.clone(),
+                        };
+                        Leaf::Check(*check, ty.clone(), None, path)
+                    }
                     via => via.clone(),
                 }));
             }
@@ -1971,26 +2119,12 @@ impl TypeChecker {
                 let mut owners: Vec<crate::defs::ModuleId> = use_.owner.into_iter().collect();
                 owners.extend(use_.also.iter().copied());
                 owners.extend(self.need_owners_of(use_.given, use_.body, index));
-                // (The type the body gives the decoder, judged whole where
-                // it refuses it: the decoder's own refusal of it. Also
-                // where the type given alone has a decoder and the whole
-                // has none: `Option(t)` of `Option(Int)` is an Option in
-                // an Option.)
-                let (check, subject) =
-                    match self.within_at(use_.given, use_.body, index, &use_.subject) {
-                        Some(whole) if self.decodes_whole_refused(check, &whole, &owners) => {
-                            (of_whole(check), whole)
-                        }
-                        // (An Option in an Option whatever else is open:
-                        // `read(s, Option(u))` where `read` decodes
-                        // `Option(t)`.)
-                        _ => match self.within_given(use_.given, use_.body, index, &use_.subject) {
-                            Some(whole) if super::builtin_checks::nests_option(&whole) => {
-                                (of_whole(check), whole)
-                            }
-                            _ => (check, use_.subject.clone()),
-                        },
-                    };
+                let (check, subject) = self.judged_whole(
+                    (use_.given, use_.body, index),
+                    check,
+                    use_.subject.clone(),
+                    &owners,
+                );
                 self.check_builtin_argument(check, &subject, passer, &owners, use_.origin);
             }
         }
@@ -2033,7 +2167,7 @@ impl TypeChecker {
     /// with impls for some instantiations only (`Box(c)` beside an impl
     /// for `Box(Int)`) is none of them.
     fn refuse_held_at_variable(&mut self, use_: &GivenUse, check: BuiltinCheck, whole: &Type) {
-        let Some(part) = self.held_lacking(whole, &mut Vec::new()) else {
+        let Some(part) = self.held_lacking(whole, &mut Default::default()) else {
             return;
         };
         let Type::Generic(head, _) = &part else {
@@ -2075,7 +2209,7 @@ impl TypeChecker {
     /// some instantiations only and none at its arguments, which name an
     /// annotation variable (`held_instance_in` of a caller's variable),
     /// also in a field: `Box(c)` of `Outer(c)` whose field is `b: Box(a)`.
-    fn held_lacking(&self, ty: &Type, seen: &mut Vec<Type>) -> Option<Type> {
+    fn held_lacking(&self, ty: &Type, seen: &mut super::json_decode::FieldWalk) -> Option<Type> {
         let tr = TraitKey::builtin("Decode");
         match ty {
             Type::Generic(head, args) => {
@@ -2085,9 +2219,15 @@ impl TypeChecker {
                 {
                     return Some(ty.clone());
                 }
-                (args.iter().find_map(|arg| self.held_lacking(arg, seen))).or_else(|| {
-                    (self.structure_fields(*head, args, seen).iter())
-                        .find_map(|field| self.held_lacking(field, seen))
+                let top = seen.at_top();
+                let in_arg = |arg: &Type, seen: &mut super::json_decode::FieldWalk| match top {
+                    true => self.held_lacking(arg, &mut Default::default()),
+                    false => self.held_lacking(arg, seen),
+                };
+                (args.iter().find_map(|arg| in_arg(arg, seen))).or_else(|| {
+                    self.through_structure(*head, args, seen, |field, seen| {
+                        self.held_lacking(field, seen)
+                    })
                 })
             }
             Type::Container(c) => c.parts().find_map(|part| self.held_lacking(part, seen)),
@@ -2207,7 +2347,7 @@ fn mentions_type_of(ty: &Type, subject: &Type, apply: &dyn Fn(&Type) -> Type) ->
 /// A hash of the shape of `types`: each type variable by the place it
 /// first comes at (what a call leaves general is new at each call; two
 /// variables that are one stay one).
-fn shape_hash(types: &[&Type]) -> u64 {
+pub(super) fn shape_hash(types: &[&Type]) -> u64 {
     use std::hash::{Hash, Hasher};
     fn walk(ty: &Type, h: &mut std::collections::hash_map::DefaultHasher, vars: &mut Vec<TyVar>) {
         std::mem::discriminant(ty).hash(h);

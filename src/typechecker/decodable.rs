@@ -9,34 +9,49 @@ use super::*;
 use crate::typeinfo::FieldType;
 use crate::types::canonical::canonicalize;
 
-/// How deep the type arguments of an instance of a generic type that a
-/// walk through the fields of a decoded type meets may be: past it, the
-/// type grows with every level (`n: Option(T(List(a)))` in `type T(a)`
-/// gives `T` ever deeper arguments), and has no end of instances.
-pub(crate) const ARGUMENT_DEPTH_LIMIT: usize = 32;
-
-/// How many types (`Pair(Int, Int)` is three) the type arguments of such
-/// an instance may hold: past it, too, the type grows with every level.
-/// A type that doubles its argument (`p: Option(T(Pair(a, a)))`) reaches
-/// it in a dozen levels, long before the depth, whose instance would hold
-/// some four billion types.
-pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
-
-/// How often a walk through the fields of a type may, on one way down,
-/// meet a type inside an instance of itself at larger arguments
-/// (`T(Pair(a, a))` in `T(a)`): past it, too, the type grows with every
-/// level. Two fields that each grow (`kids: List(T(List(a)))`, `p:
-/// Option(T(Pair(a, a)))`) make an instance of `T` for every way of
-/// taking them, twice as many with every level, though each stays small:
-/// this ends them in a few levels. A type that does not grow meets itself
-/// at larger arguments once at most (`T(List(Int))` in `T(a)`); its
-/// fields of one type at many arguments (`f0: Box(R0)`, ...) are beside
-/// each other, not inside each other, and do not count.
-pub(crate) const GROWTH_LIMIT: usize = 8;
+// (The one set of limits every walk of a decoded type's fields uses,
+// the checker's and the run-time decoder's.)
+pub(crate) use crate::builtins::registry::decoding::{
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT,
+};
 
 /// The instances a walk through the fields of a type is inside, the
 /// outermost first: each type with the size of its arguments.
 pub(crate) type Way = Vec<(crate::defs::TypeId, usize)>;
+
+/// The types a walk through the fields of decoded types looked into,
+/// each found by its shape (`builtin_needs::shape_hash`): a wide type
+/// has thousands.
+/// (The first few are looked through in turn: most walks meet a handful.)
+#[derive(Default)]
+pub(crate) struct TypeSet {
+    few: Vec<Type>,
+    by_shape: HashMap<u64, Vec<Type>>,
+}
+
+/// How many types a [`TypeSet`] looks through in turn.
+const FEW_TYPES: usize = 32;
+
+impl TypeSet {
+    /// Add `ty`: whether it is new.
+    pub(crate) fn insert(&mut self, ty: Type) -> bool {
+        if self.few.contains(&ty) {
+            return false;
+        }
+        if self.few.len() < FEW_TYPES {
+            self.few.push(ty);
+            return true;
+        }
+        let bucket = (self.by_shape)
+            .entry(super::builtin_needs::shape_hash(&[&ty]))
+            .or_default();
+        if bucket.contains(&ty) {
+            return false;
+        }
+        bucket.push(ty);
+        true
+    }
+}
 
 /// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
 pub(crate) fn size_of(args: &[Type]) -> usize {
@@ -88,6 +103,76 @@ pub(crate) fn too_deep(args: &[Type]) -> bool {
         }
     }
     too_large(args) || args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
+}
+
+/// How deep `ty` is: 1 for a type of no parts, one more than its
+/// deepest part for another (as [`too_deep`] counts).
+pub(crate) fn depth(ty: &Type) -> usize {
+    1 + match ty {
+        Type::Generic(_, ts) => ts.iter().map(depth).max().unwrap_or(0),
+        Type::Container(c) => c.parts().map(depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Each type variable in `ty` with the level it is at, `level` being
+/// `ty`'s own: one more inside each type's arguments, into `out`.
+pub(crate) fn var_levels(ty: &Type, level: usize, out: &mut Vec<(Type, usize)>) {
+    match ty {
+        Type::Var(_) | Type::Rigid(_) => out.push((ty.clone(), level)),
+        Type::Generic(_, ts) => ts.iter().for_each(|t| var_levels(t, level + 1, out)),
+        Type::Container(c) => c.parts().for_each(|t| var_levels(t, level + 1, out)),
+        _ => {}
+    }
+}
+
+/// Whether `t` is a builtin type (`Option`, `List`, ...), no record or
+/// enum type of the program.
+fn builtin_head(t: crate::types::TypeRef) -> bool {
+    crate::defs::builtin_types()
+        .get(t.id.0.0 as usize)
+        .is_some()
+}
+
+/// Each type variable in `ty`, a field's type, with where the field
+/// puts it (`Decoding::with_place`): 0 where only builtin types hold it
+/// (`c` of `x: c`, `x: List(c)`, `x: (c, Int)`), else how many levels
+/// into the type arguments of the outermost record or enum type it is
+/// in (`1` of `N(c)`, `2` of `N(List(c))`), into `out`.
+pub(crate) fn var_places(ty: &Type, out: &mut Vec<(Type, usize)>) {
+    match ty {
+        Type::Var(_) | Type::Rigid(_) => out.push((ty.clone(), 0)),
+        Type::Generic(t, ts) if !builtin_head(*t) => {
+            ts.iter().for_each(|arg| var_levels(arg, 1, out))
+        }
+        Type::Generic(_, ts) => ts.iter().for_each(|t| var_places(t, out)),
+        Type::Container(c) => c.parts().for_each(|t| var_places(t, out)),
+        _ => {}
+    }
+}
+
+/// Whether a record or enum type that `ty` holds through builtin types
+/// only (`ty` itself, `List(W(...))`) has type arguments past the limits
+/// (`too_deep`): what a type given for a variable that a field holds so
+/// makes (`Decoding::own_args_limited`).
+pub(crate) fn holds_too_deep(ty: &Type) -> bool {
+    match ty {
+        Type::Generic(t, ts) if !builtin_head(*t) => too_deep(ts),
+        Type::Generic(_, ts) => ts.iter().any(holds_too_deep),
+        Type::Container(c) => c.parts().any(holds_too_deep),
+        _ => false,
+    }
+}
+
+/// The deepest level `var` is at in `ty` (0 for `ty` itself).
+pub(crate) fn level_of(ty: &Type, var: &Type) -> usize {
+    let mut out = Vec::new();
+    var_levels(ty, 0, &mut out);
+    (out.into_iter())
+        .filter(|(v, _)| v == var)
+        .map(|(_, level)| level)
+        .max()
+        .unwrap_or(0)
 }
 
 /// Whether the type arguments `args` hold more types than
@@ -143,6 +228,42 @@ impl Tables {
         (self.record_fields_of(ty).iter())
             .map(|(name, field)| (*name, self.at_args(ty, args, field)))
             .collect()
+    }
+
+    /// The types of the fields of the record type `ty`, or of the fields
+    /// of each variant of the enum type `ty`, at its type arguments
+    /// `args`, each with whether it is constant: its declared type names
+    /// no parameter of `ty` (`f: Option(T(W(Int)))`), so the instances in
+    /// it are the same at every argument, and do not grow.
+    pub(crate) fn decoded_fields(&self, ty: TypeRef, args: &[Type]) -> Vec<(Type, bool)> {
+        let at_args: Vec<Type> = match self.is_enum(ty) {
+            true => (self.decoded_variant_fields(ty, args).into_iter())
+                .flat_map(|(_, types)| types)
+                .collect(),
+            false => (self.decoded_record_fields(ty, args).into_iter())
+                .map(|(_, ty)| ty)
+                .collect(),
+        };
+        let declared: Vec<Type> = match self.is_enum(ty) {
+            true => (self.decoded_variant_fields(ty, &[]).into_iter())
+                .flat_map(|(_, types)| types)
+                .collect(),
+            false => (self.decoded_record_fields(ty, &[]).into_iter())
+                .map(|(_, ty)| ty)
+                .collect(),
+        };
+        let params = self.type_params(ty);
+        (at_args.into_iter().zip(declared))
+            .map(|(field, declared)| (field, self.names_no_param(&declared, &params)))
+            .collect()
+    }
+
+    /// Whether `declared`, the declared type of a field, names none of
+    /// the type parameters `params` of its type.
+    pub(crate) fn names_no_param(&self, declared: &Type, params: &[TyVar]) -> bool {
+        !crate::types::free_vars_in(declared)
+            .iter()
+            .any(|var| params.contains(var))
     }
 
     /// The variants of the enum type `ty` at its type arguments `args`

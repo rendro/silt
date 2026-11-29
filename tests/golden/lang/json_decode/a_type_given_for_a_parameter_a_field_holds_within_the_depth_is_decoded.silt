@@ -1,0 +1,39 @@
+-- What a type parameter stands for is decoded where a field holds it
+-- itself, or in a list or a tuple, when its own type arguments are
+-- within the levels a decoder reads: `W` 32 times around `Int`.
+import json
+
+type W(a) { v: a }
+
+type Page(c) { k: Int, x: c }
+
+type Listed(c) { k: Int, x: List(c) }
+
+type Paired(c) { k: Int, x: (c, Int) }
+
+fn page(text, t) {
+  json.parse(text, Page(t))
+}
+
+fn listed(text: String, type t) -> Result(Listed(t), json.JsonError) where t: json.Decode {
+  json.parse(text, Listed(t))
+}
+
+fn paired(text, t) {
+  json.parse(text, Paired(t))
+}
+
+fn main() {
+  match page("""{"k": 1, "x": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))) {
+    Ok(p) -> println("page {p.k}")
+    Err(e) -> println("err {e}")
+  }
+  match listed("""{"k": 2, "x": [{"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}]}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))) {
+    Ok(p) -> println("listed {p.k}")
+    Err(e) -> println("err {e}")
+  }
+  match paired("""{"k": 3, "x": [{"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}, 4]}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))) {
+    Ok(p) -> println("paired {p.k}")
+    Err(e) -> println("err {e}")
+  }
+}

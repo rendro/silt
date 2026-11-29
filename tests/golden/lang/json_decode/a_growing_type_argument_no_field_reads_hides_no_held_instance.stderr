@@ -1,0 +1,7 @@
+error[type]: `json.parse` cannot decode `B(G(Int), Bool)`: field `b` of `N(Bool)`, a record type nested in it, has type `Box(Bool)`, which has no decoder
+ --> a_growing_type_argument_no_field_reads_hides_no_held_instance.silt:28:58
+    |
+ 28 |   println(outer("""{"d": 1, "n": {"b": {"v": true}}}""", Bool))
+    |                                                          ^^^^ here
+  = note: `outer` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

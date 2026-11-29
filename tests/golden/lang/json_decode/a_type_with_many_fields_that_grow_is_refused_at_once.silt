@@ -1,0 +1,41 @@
+-- exit: 1
+-- A type with five fields that each grow with every level is refused at
+-- the first way down that meets one, not after every way of taking them
+-- (which took minutes): by json and toml, directly and through a
+-- function.
+import json
+import toml
+
+type W(a) { v: a }
+
+type Pair(x, y) { x: x, y: y }
+
+type T(a) {
+  v: a,
+  p: Option(T(Pair(a, a))),
+  l: List(T(List(a))),
+  m: Option(T(W(a))),
+  q: Option(T((a, Int))),
+  r: Option(T(Option(a))),
+}
+
+type Outer(t) { x: T(t) }
+
+fn outer(text, t) {
+  match json.parse(text, Outer(t)) {
+    Ok(_) -> "ok"
+    Err(e) -> "err {e}"
+  }
+}
+
+fn main() {
+  match json.parse("\{}", T(Int)) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+  match toml.parse("", T(Int)) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+  println(outer("\{}", Int))
+}

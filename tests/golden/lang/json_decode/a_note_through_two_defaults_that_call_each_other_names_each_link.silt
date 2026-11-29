@@ -1,0 +1,29 @@
+-- exit: 1
+-- The note of a refusal through two default methods that call each
+-- other names each method the type goes through, as the same two
+-- methods written in the impl do: rot passes it to hop, which passes it
+-- back to rot, which gives it to toml.parse.
+import json
+import toml
+type B { v: Int }
+type Meta { title: String }
+type Pair(x, y) { x: x, y: y }
+trait Rot {
+  fn rot(self, text: String, n: Int, type a, type b) -> String where a: json.Decode, b: json.Decode {
+    let here = match toml.parse(text, a) {
+      Ok(_) -> "ok"
+      Err(e) -> "{e}"
+    }
+    match n {
+      0 -> here
+      _ -> "{here} {Rot.hop(self, text, n - 1, Pair(a, b), b)} {Rot.hop(self, text, n - 1, a, Pair(b, a))} {Rot.hop(self, text, n - 1, b, a)} {Rot.hop(self, text, n - 1, Pair(b, b), Pair(a, a))}"
+    }
+  }
+  fn hop(self, text: String, n: Int, type a, type b) -> String where a: json.Decode, b: json.Decode {
+    Rot.rot(self, text, n, a, b)
+  }
+}
+trait Rot for B { }
+fn main() {
+  println(Rot.rot(B { v: 1 }, "title = \"T\"\n", 1, Meta, Int))
+}

@@ -1,0 +1,17 @@
+-- exit: 1
+-- An opaque type of another module deep in the type arguments of a
+-- decoded or encoded type is refused as one written shallow is: past 32
+-- levels too, and inside one wrapper type met twice (W(W(Email))).
+import json
+import ops
+
+type W(a) { v: a }
+
+fn main() {
+  match json.parse("""{"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"addr": "evil"}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(ops.Email))))))))))))))))))))))))))))))))))) {
+    Ok(_) -> println("decoded")
+    Err(e) -> println("err {e}")
+  }
+  println(json.stringify(W { v: W { v: ops.make("secret") } }))
+  println(json.stringify(W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: W { v: ops.make("secret") } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }))
+}

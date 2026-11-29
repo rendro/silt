@@ -1,0 +1,7 @@
+error[type]: `toml.parse` cannot decode `Int`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
+ --> a_note_through_two_defaults_that_call_each_other_names_each_link.silt:28:59
+    |
+ 28 |   println(Rot.rot(B { v: 1 }, "title = \"T\"\n", 1, Meta, Int))
+    |                                                           ^^^ here
+  = note: `B.rot` passes it to `B.hop`, which passes it to `B.rot`, which passes it to `toml.parse`
+  = help: declare a record type with a field of the type you want, and decode into the record

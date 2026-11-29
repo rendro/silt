@@ -1,0 +1,15 @@
+error[type]: `json.parse` cannot decode `Box(Option(Int))`: field `items` has type `List(Option(Option(Int)))`, and an Option in an Option has no decoder
+ --> option_in_option_in_a_field_through_a_trait_method_names_the_field.silt:32:40
+    |
+ 32 |   match boxed(r, """{"items": [7]}""", Option(Int)) {
+    |                                        ^^^^^^^^^^^ here
+  = note: `boxed` passes it to `R.boxed`, which passes it to `json.parse`
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
+
+error[type]: `json.parse` cannot decode `Box(Option(Int))`: field `items` has type `List(Option(Option(Int)))`, and an Option in an Option has no decoder
+ --> option_in_option_in_a_field_through_a_trait_method_names_the_field.silt:36:38
+    |
+ 36 |   match direct("""{"items": [7]}""", Option(Int)) {
+    |                                      ^^^^^^^^^^^ here
+  = note: `direct` passes it to `json.parse`
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
