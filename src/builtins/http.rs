@@ -3781,9 +3781,19 @@ mod serve_tests {
     /// A connection of server A on the server's side, and the client's
     /// end of it.
     pub(super) fn connection_of(vm: &mut Vm, server: &Arc<Server>) -> (Conn, std::net::TcpStream) {
+        connection_with(vm, server, |addr| {
+            std::net::TcpStream::connect(addr).expect("a connection")
+        })
+    }
+
+    /// [`connection_of`], the client's end connected by `client`.
+    pub(super) fn connection_with(
+        vm: &mut Vm,
+        server: &Arc<Server>,
+        client: impl FnOnce(std::net::SocketAddr) -> std::net::TcpStream,
+    ) -> (Conn, std::net::TcpStream) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
-        let client =
-            std::net::TcpStream::connect(listener.local_addr().unwrap()).expect("a connection");
+        let client = client(listener.local_addr().unwrap());
         let (accepted, _) = listener.accept().expect("accepted");
         let stream = TcpStreamHandle::plain(vm.next_tcp_id(), accepted);
         let pending = Arc::new(AtomicUsize::new(0));
@@ -4519,15 +4529,41 @@ mod conns_max_tests {
         use std::io::Read;
         let mut vm = Vm::new(crate::HostIo::process());
         let server = keeping(&vm, 2);
-        let (mut stalled, _stalled_client) = connection_of(&mut vm, &server);
+        // A client that reads nothing, with a small window: the system
+        // holds little for it.
+        let (mut stalled, _stalled_client) =
+            super::serve_tests::connection_with(&mut vm, &server, |addr| {
+                let socket =
+                    socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)
+                        .expect("a socket");
+                socket.set_recv_buffer_size(4096).expect("a small window");
+                socket.connect(&addr.into()).expect("a connection");
+                socket.into()
+            });
         let (mut reading, mut reading_client) = connection_of(&mut vm, &server);
         opened(&server, &mut stalled);
         opened(&server, &mut reading);
-        // More than the system takes at once: the rest waits.
-        let answer = vec![b'a'; 64 * 1024 * 1024];
+        // What the system holds of each connection is full (a system
+        // may take a large write whole, once): the answers wait.
+        for conn in [&stalled, &reading] {
+            let chunk = vec![b'f'; 64 * 1024];
+            let mut filled = 0;
+            loop {
+                let took = conn.stream.write_in_turn(&chunk);
+                if took == 0 {
+                    break;
+                }
+                filled += took;
+                assert!(filled < 1 << 30, "the system takes all that is written");
+            }
+        }
+        let answer = vec![b'a'; 1024 * 1024];
         for conn in [&mut stalled, &mut reading] {
-            let go = conn.send(&mut vm, answer.clone(), Then::Close);
-            assert!(matches!(go, Go::Step(_)), "the answer did not wait");
+            let _ = conn.send(&mut vm, answer.clone(), Then::Close);
+            assert!(
+                matches!(conn.state, ConnState::Sending { .. }),
+                "the answer did not wait"
+            );
         }
         let waiting = || server.budget.unsent.lock().responses.len();
         assert_eq!(waiting(), 2);
@@ -4535,27 +4571,19 @@ mod conns_max_tests {
             server.room_for_one_more(Instant::now()).is_err(),
             "a client that has taken nothing for a moment was closed"
         );
-        // The reader takes pieces of its answer, after the other's last.
+        // The reader takes pieces of its answer; the other cannot.
         let progress = |conn: &Conn| match &conn.state {
             ConnState::Sending { unsent, .. } => unsent.progress(),
             _ => panic!("the answer does not wait"),
         };
-        let (taking, still) = (progress(&reading), progress(&stalled));
-        // (Once the system's buffers are full, the other takes nothing.)
-        let limit = Instant::now() + Duration::from_secs(20);
-        loop {
-            let before = still.last();
-            std::thread::sleep(Duration::from_millis(200));
-            if still.last() == before {
-                break;
-            }
-            assert!(Instant::now() < limit, "the system takes all of it");
-        }
-        let read_at = Instant::now();
+        let taking = progress(&reading);
+        reading_client
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .expect("a read timeout");
         let mut piece = vec![0; SEND_PIECE];
-        while taking.last() <= read_at {
-            assert!(Instant::now() < limit, "the reader's taking was not seen");
-            reading_client.read_exact(&mut piece).expect("a piece");
+        while taking.last() == taking.began {
+            let read = reading_client.read(&mut piece).expect("a piece");
+            assert!(read > 0, "the answer ended unseen");
         }
         let late = Instant::now() + wire::SEND_SLOW + Duration::from_secs(1);
         let made = server.room_for_one_more(late);
