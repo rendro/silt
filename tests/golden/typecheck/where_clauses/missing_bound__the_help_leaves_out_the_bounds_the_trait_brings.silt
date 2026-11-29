@@ -6,7 +6,7 @@
 -- `where n: Number`. A bound it does not bring stays.
 -- stderr-contains: help: write `where n: Number`: `Number` brings `Compare` and `Display` too
 -- stderr-contains: help: write `where m: Show + Number`: `Number` brings `Hash` too
--- stderr-not-contains: + Number`
+-- stderr-not-contains: Display + Number`
 trait Show {
   fn show(self) -> String
 }

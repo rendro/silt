@@ -505,11 +505,6 @@ impl<'a> Search<'a> {
             _ => false,
         };
         for (from, to) in intervals {
-            // (As in `useful_in_range`: each interval looks at every row.)
-            self.cells += rows.len();
-            if self.cells > MAX_CELLS {
-                return Err(Unverified);
-            }
             let kept = rows
                 .iter()
                 .filter(|row| matches!(row[0], Pat::Wild) || holds(row, from, to))
