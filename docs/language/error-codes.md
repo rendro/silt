@@ -77,7 +77,6 @@ missing belong to codes that are gone.
 | `E0318` | A type that would have to contain itself. |
 | `E0319` | A type that cannot be determined. |
 | `E0320` | A `match` that does not cover every value. |
-| `E0321` | In a `match` without a scrutinee, a `_` arm before other arms, or a second `_` arm: the arms after it never run. |
 | `E0322` | A pattern that cannot stand where it is (a refutable `let`, an or-pattern whose alternatives bind different names, ...). |
 | `E0323` | A name bound twice in one pattern. |
 | `E0324` | `?` where it cannot propagate. |
@@ -162,4 +161,4 @@ line names the fix, which is the one way to silence it.
 | `W0204` | A private function that nothing in its module calls: not `main`, a test, a `pub` function, an impl's or a trait's method, a top-level `let`, nor a function they call (one that only calls itself counts as unused). |
 | `W0301` | A `deep fn` the recursion check would accept without `deep`. |
 | `W0302` | A `let`-bound `_name` in scope at a tail call that ends its block: the call lets it go before it runs. |
-| `W0303` | An arm of a `match`, or an alternative of an arm's or-pattern, that never matches: the arms before it take every value it would. |
+| `W0303` | An arm of a `match`, or an alternative of an arm's or-pattern, that never matches: the arms before it take every value it would. In a `match` without a scrutinee, an arm after one that always matches (`_` or the condition `true`). |

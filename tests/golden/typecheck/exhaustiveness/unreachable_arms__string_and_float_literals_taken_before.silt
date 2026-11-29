@@ -1,0 +1,61 @@
+-- cmd: check --deny-warnings
+-- exit: 1
+-- stderr-contains: unreachable_arms__string_and_float_literals_taken_before.silt:19:5
+-- stderr-contains: unreachable_arms__string_and_float_literals_taken_before.silt:27:5
+-- stderr-contains: unreachable_arms__string_and_float_literals_taken_before.silt:35:5
+-- stderr-contains: unreachable_arms__string_and_float_literals_taken_before.silt:43:5
+-- stderr-contains: unreachable_arms__string_and_float_literals_taken_before.silt:44:5
+-- stderr-contains: this alternative never matches: the alternative at 51:5 takes every value it would
+-- stderr-contains: unreachable_arms__string_and_float_literals_taken_before.silt:51:29
+-- stderr-not-contains: .silt:52:
+-- stderr-not-contains: .silt:53:
+-- stderr-not-contains: .silt:54:
+-- A string or float literal the arms before it take never matches: a
+-- string an or-pattern took, a tuple whose string arm took it, -0.0
+-- after 0.0 (one value to ==), a float a range before holds.
+fn f(t: (String, Int)) -> String {
+  match t {
+    ("a", _) -> "a any"
+    ("a", 1) -> "a one"
+    _ -> "other"
+  }
+}
+
+fn g(s: String) -> String {
+  match s {
+    "a" | "b" -> "ab"
+    "b" -> "b"
+    _ -> "other"
+  }
+}
+
+fn z(x: Float) -> String {
+  match x {
+    0.0 -> "zero"
+    -0.0 -> "minus zero"
+    _ -> "other"
+  }
+}
+
+fn h(x: Float) -> String {
+  match x {
+    0.0..1.0 -> "unit"
+    1.0 -> "one"
+    -0.0 -> "minus zero"
+    _ -> "other"
+  }
+}
+
+fn k(s: String, x: Float) -> String {
+  match (s, x) {
+    ("x", _) | ("y", 2.0) | ("x", 1.0) -> "xy"
+    ("b", 1.0) -> "b"
+    ("y", 1.0) -> "y one"
+    (_, 1.5) -> "one and a half"
+    _ -> "other"
+  }
+}
+
+fn main() {
+  println("{f(("a", 1))} {g("b")} {z(-0.0)} {h(1.0)} {k("y", 1.0)}")
+}

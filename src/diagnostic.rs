@@ -174,7 +174,6 @@ codes! {
     /// A type that cannot be determined.
     AmbiguousType = "E0319", Type;
     NonExhaustive = "E0320", Type;
-    UnreachablePattern = "E0321", Type;
     /// A pattern that cannot stand where it is (a refutable `let`, an
     /// or-pattern whose alternatives bind different names, ...).
     InvalidPatternUse = "E0322", Type;
@@ -1673,7 +1672,7 @@ mod tests {
         let map = sources("let x = 1");
         let d = Diagnostic {
             severity: Severity::Warning,
-            ..Diagnostic::error(Code::UnreachablePattern, span(4, 5), "unused")
+            ..Diagnostic::error(Code::NonExhaustive, span(4, 5), "unused")
         };
         assert!(render_human(&map, &d).starts_with("warning[type]: unused"));
     }
