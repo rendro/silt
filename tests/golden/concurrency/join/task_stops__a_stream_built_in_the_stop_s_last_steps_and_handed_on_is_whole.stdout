@@ -1,0 +1,4 @@
+background helper, from_list: not whole 0
+background helper, from_fn: not whole 0
+join piece, from_list |> map: not whole 0
+join piece, from_fn: not whole 0
