@@ -108,6 +108,11 @@ struct Placing {
     arguments: Arguments,
 }
 
+/// How many rounds of a method calling itself at other types one call of
+/// it looks into: past them the call is refused (`gave_up_at`), as what
+/// the rounds past them ask is not known.
+const MAX_ROUNDS: usize = 1_500;
+
 /// The keys `TypeChecker::leaves` keeps what it found by.
 pub(crate) type LeafMemo = HashMap<(Symbol, u64), Vec<(TraitKey, Type, Type, Rc<Vec<Leaf>>)>>;
 
@@ -134,6 +139,12 @@ pub(crate) struct LeafRounds {
     /// Each site's types as rounds gave them (by method, site, and the
     /// numbers of the types), with the least growth of the rounds there.
     tuples: HashMap<(usize, usize, Vec<usize>), usize>,
+    /// Each round looked into (gathered, or its builds expanded), by the
+    /// shape of its method type, with the least growth there: a round
+    /// at one of them with as much growth or more asks nothing new.
+    reached: HashMap<u64, Vec<(Type, usize)>>,
+    /// How many rounds were looked into (`MAX_ROUNDS`).
+    work: usize,
     looked: HashMap<(Symbol, u64), Vec<(TraitKey, Type, Type, usize)>>,
 }
 
@@ -160,6 +171,7 @@ impl LeafRounds {
         };
         let ids = rounds.ids(first);
         rounds.way.push((0, ids.into_iter().collect()));
+        (rounds.reached.entry(shape_hash(&[first])).or_default()).push((first.clone(), 0));
         rounds
     }
 
@@ -479,6 +491,9 @@ impl TypeChecker {
                 // (The method of the type's impl a note names, `H.again`.)
                 let link = (self.type_name_for_impl(&receiver))
                     .map(|head| intern(&format!("{head}.{}", need.method)));
+                if let Some(placing) = placing {
+                    self.gave_up_at(placing.origin, link.unwrap_or(need.method));
+                }
                 let mut grown = false;
                 // (One refusal of a check at one place of types of one head,
                 // `via_refused`: of a method calling itself at types that
@@ -529,6 +544,23 @@ impl TypeChecker {
                 grown
             }
         }
+    }
+
+    /// Refuse the use at `origin` of the method `link` if `leaves` gave
+    /// up on the rounds of a method calling itself since it was last
+    /// asked: what the rounds past `MAX_ROUNDS` ask is not known.
+    pub(super) fn gave_up_at(&mut self, origin: Origin, link: Symbol) {
+        if !std::mem::take(&mut self.leaf_gave_up) || self.gave_up_spans.contains(&origin.span) {
+            return;
+        }
+        self.gave_up_spans.push(origin.span);
+        let message = format!(
+            "the check of what `{link}` gives builtins gave up after {} of the types it calls itself at",
+            thousands(MAX_ROUNDS)
+        );
+        let help = "call it at fewer types: each type it moves between its parameters or builds of them is one more";
+        self.errors
+            .push(Diagnostic::error(Code::Undecodable, origin.span, message).with_help(help));
     }
 
     /// Check `check` of the type `ty`, where the use `placing` gave it,
@@ -637,6 +669,13 @@ impl TypeChecker {
         {
             return found.3.clone();
         }
+        // (A call whose rounds the check gave up on gives up again.)
+        if (self.leaf_given_up.iter())
+            .any(|(t, r, ty)| *t == tr && same_shape(&[r, ty], &[&receiver, &method_ty]))
+        {
+            self.leaf_gave_up = true;
+            return Rc::new(Vec::new());
+        }
         // A method that calls itself on the same types: what it asks is
         // what the outer call gathers. One that calls itself at other
         // types asks at new types each round: a default method's
@@ -652,14 +691,17 @@ impl TypeChecker {
         // (`growth`): past them, what it asks is what the rounds before
         // it gather. Another method the rounds call is looked into once
         // (`looked_into`).
-        let mut outer = None;
-        for (i, (t, m, r, ty)) in self.leaf_busy.iter().enumerate() {
-            if *t == tr && *m == method && same_shape(&[r], &[&receiver]) {
-                if same_shape(&[ty], &[&method_ty]) {
-                    return Rc::new(Vec::new());
-                }
-                outer.get_or_insert(i);
-            }
+        let outer = (self.leaf_busy.iter())
+            .position(|(t, m, r, _)| *t == tr && *m == method && same_shape(&[r], &[&receiver]));
+        // (Below the outer round, `reached` holds each round on the way.)
+        let followed =
+            outer.is_some_and(|outer| self.leaf_seen.iter().any(|rounds| rounds.outer == outer));
+        if !followed
+            && (self.leaf_busy.iter()).any(|(t, m, r, ty)| {
+                *t == tr && *m == method && same_shape(&[r, ty], &[&receiver, &method_ty])
+            })
+        {
+            return Rc::new(Vec::new());
         }
         let mut round_of = None;
         if let Some(outer) = outer {
@@ -669,14 +711,11 @@ impl TypeChecker {
             }
             // (Each round the outer one calls is looked into, as each
             // was before the rounds were followed further.)
-            let first_round = (self.leaf_busy[outer..].iter())
-                .filter(|(t, m, r, _)| *t == tr && *m == method && same_shape(&[r], &[&receiver]))
-                .count()
-                == 1;
             let reached = self.reached_entry(outer, tr, &receiver, method, &method_ty);
             let rounds = (self.leaf_seen.iter_mut())
                 .find(|rounds| rounds.outer == outer)
                 .expect("made above");
+            let first_round = rounds.way.len() == 1;
             let ids = rounds.ids(&method_ty);
             let growth = rounds.growth_of(&ids);
             let new = (reached.as_ref())
@@ -686,6 +725,23 @@ impl TypeChecker {
             seen.extend(ids);
             if !first_round && growth > 2 {
                 self.leaf_low = self.leaf_low.min(outer);
+                return Rc::new(Vec::new());
+            }
+            // (A round at a type looked into already, with as much growth
+            // or more: what it asks is in what the outer round gathers.)
+            let reached_at = rounds.reached.entry(shape_hash(&[&method_ty])).or_default();
+            match (reached_at.iter_mut()).find(|(ty, _)| same_shape(&[ty], &[&method_ty])) {
+                Some((_, least)) if *least <= growth => {
+                    self.leaf_low = self.leaf_low.min(outer);
+                    return Rc::new(Vec::new());
+                }
+                Some((_, least)) => *least = growth,
+                None => reached_at.push((method_ty.clone(), growth)),
+            }
+            rounds.work += 1;
+            if rounds.work > MAX_ROUNDS {
+                self.leaf_low = self.leaf_low.min(outer);
+                self.leaf_gave_up = true;
                 return Rc::new(Vec::new());
             }
             if !first_round && !new {
@@ -808,6 +864,12 @@ impl TypeChecker {
             }
             self.leaf_busy.pop();
             let depth = self.leaf_busy.len();
+            for rounds in &self.leaf_seen {
+                if rounds.outer >= depth && rounds.work > MAX_ROUNDS {
+                    self.leaf_given_up
+                        .push((tr, receiver.clone(), method_ty.clone()));
+                }
+            }
             self.leaf_seen.retain(|rounds| rounds.outer < depth);
             if outer.is_none() {
                 let at = (method, shape_hash(&[&receiver, &method_ty]));
@@ -1460,6 +1522,7 @@ impl TypeChecker {
                     let via = self.at_use(via, &given_by_use[&use_.use_id]);
                     if self.names_a_variable(&via) {
                         self.apply_via(&via, use_.in_body, None);
+                        self.gave_up_at(use_.origin, use_.passer);
                     }
                 }
                 // (What a method asks grew: what `leaves` kept is old.)
@@ -1480,6 +1543,8 @@ impl TypeChecker {
                 let use_ = self.via_waiting[k].clone();
                 if self.names_a_variable(&use_.need) {
                     grown |= self.apply_via(&use_.need, use_.in_body, None);
+                    let link = use_.passer.unwrap_or(use_.need.method);
+                    self.gave_up_at(use_.origin, link);
                 }
             }
             if !self.grown_needs.is_empty() {
@@ -1839,6 +1904,19 @@ fn parts(ty: &Type) -> Vec<Type> {
         Type::Fun(params, ret) => params.iter().chain([&**ret]).cloned().collect(),
         ty => vec![ty.clone()],
     }
+}
+
+/// `n` with a comma between each three digits (`1,500`).
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// How deep a type is: 1 for a type of no parts, one more than its
