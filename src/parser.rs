@@ -1718,6 +1718,9 @@ impl<'src> Parser<'src> {
         let mut open = self.tokens[start..self.pos]
             .iter()
             .fold(0, |open, tok| behind(open, &tok.kind));
+        // A member that failed where the next one starts on its line
+        // (`fn f() fn g() { ... }`, `f` has no body) ends there.
+        let failed_at = self.pos;
         loop {
             match self.peek() {
                 Token::Eof => return false,
@@ -1733,7 +1736,9 @@ impl<'src> Parser<'src> {
                     return false;
                 }
                 Token::RBrace if open == 0 => return true,
-                Token::Fn if open == 0 && self.nl_before() => return true,
+                Token::Fn if open == 0 && (self.nl_before() || self.pos == failed_at) => {
+                    return true;
+                }
                 kind => open = behind(open, kind),
             }
             self.advance();
@@ -2085,14 +2090,21 @@ impl<'src> Parser<'src> {
             self.bodies -= 1;
             Ok((where_clauses, body?, false))
         } else if body_rule == FnBody::Optional
-            || !(self.nl_before() || self.at(&Token::RBrace) || self.at(&Token::Eof))
+            || !(self.nl_before()
+                || self.at(&Token::RBrace)
+                || self.at(&Token::Eof)
+                || body_rule == FnBody::NeededInImpl && self.at(&Token::Fn))
         {
             // A method of a trait declaration, or a signature: no body.
             // The Unit placeholder keeps the AST shape uniform; the
             // is_signature_only flag is the authoritative signal. (A
             // token on the header's line that starts no body, `fn f() =
             // 1` or `fn f(): Int`, is a mistake in the header, which the
-            // parse of what follows reports.)
+            // parse of what follows reports. A `fn` there is not: at the
+            // top level the rule that each declaration starts on its own
+            // line reports it, but the methods of an impl may share a
+            // line, so the next method would hide that this one has no
+            // body.)
             Ok((where_clauses, self.mk_expr(ExprKind::Unit, decl.span), true))
         } else {
             // Said at the header: what follows it may be lines below.
@@ -6787,6 +6799,31 @@ fn main() {
         assert_eq!(errs.len(), 1, "{errs:?}");
         assert_eq!(fn_names(&prog), ["a?", "b"]);
         assert_eq!(prog.decls.len(), 2);
+    }
+
+    #[test]
+    fn test_an_impl_method_with_no_body_before_the_next_on_its_line_is_refused() {
+        // The fuzz input of nightly run 46232087999: `a` was read as a
+        // method with no body, which the formatter put on a line of its
+        // own, where it no longer parsed.
+        let (prog, errs) = parse_recovering(
+            "type S {\n  A,\n}\n\ntrait T for S {\n  fn a(self)fn b(self) -> Int {\n    1\n  }\n}\n",
+        );
+        let messages: Vec<&str> = errs.iter().map(|e| e.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            ["`a` has no body: a function needs a body in braces, `{ ... }`"]
+        );
+        let Decl::TraitImpl(ti) = &prog.decls[1] else {
+            panic!("an impl");
+        };
+        // The method behind it is read on.
+        let methods: Vec<(String, bool)> = ti
+            .methods
+            .iter()
+            .map(|m| (m.name.to_string(), m.is_recovery_stub))
+            .collect();
+        assert_eq!(methods, [("a".to_string(), true), ("b".to_string(), false)]);
     }
 
     #[test]

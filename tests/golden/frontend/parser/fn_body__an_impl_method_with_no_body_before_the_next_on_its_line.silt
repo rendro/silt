@@ -1,0 +1,22 @@
+-- cmd: check
+-- exit: 1
+-- A method of an impl needs a body when the next method follows it on
+-- its line, too: the next one does not stand in for its body.
+trait Measure {
+  fn name(self) -> String
+  fn size(self) -> Int
+}
+
+type Box {
+  side: Int,
+}
+
+trait Measure for Box {
+  fn name(self)fn size(self) -> Int {
+    self.side * self.side
+  }
+}
+
+fn main() {
+  println(Measure.size(Box { side: 2 }))
+}

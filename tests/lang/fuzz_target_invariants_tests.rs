@@ -206,6 +206,40 @@ fn formatter_invariants_ignore_what_is_not_a_program() {
     check_formatter_invariants("fn f() { \"open }").expect("no input");
 }
 
+/// What `fuzz_roundtrip` asks of an input: whatever lexes and parses
+/// is formatted, the result parses, and the formatter's invariants hold.
+fn holds_for_the_roundtrip_target(text: &str) {
+    let file = silt::testing::source::FileId::default();
+    let Ok(tokens) = Lexer::new(file, text).tokenize().checked() else {
+        return;
+    };
+    if Parser::new(tokens, text).parse_program().is_err() {
+        return;
+    }
+    let formatted = silt::testing::format::format(file, text).expect("a program is formatted");
+    let tokens = Lexer::new(file, &formatted)
+        .tokenize()
+        .checked()
+        .expect("the formatted text lexes");
+    Parser::new(tokens, &formatted)
+        .parse_program()
+        .expect("the formatted text parses");
+    check_formatter_invariants(text).expect("the formatter's invariants hold");
+}
+
+/// The input of nightly fuzz run 46232087999: an impl method with no
+/// body, and the next method on its line, parsed; formatted, the first
+/// stood alone and did not.
+#[test]
+fn the_roundtrip_target_holds_on_an_impl_method_with_no_body() {
+    let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fuzz/corpus/fuzz_roundtrip/impl_method_without_a_body_before_the_next.silt");
+    holds_for_the_roundtrip_target(&std::fs::read_to_string(seed).expect("the seed"));
+    holds_for_the_roundtrip_target(
+        "type S {\n  A,\n}\n\ntrait T for S {\n  fn a(self)fn b(self) -> Int {\n    1\n  }\n}\n",
+    );
+}
+
 #[test]
 #[cfg(debug_assertions)]
 fn formatter_invariants_reject_a_result_that_does_not_parse() {
