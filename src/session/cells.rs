@@ -196,6 +196,14 @@ pub(super) struct EarlierNode {
     /// of its initialiser ran when its cell did, which the value holds
     /// still when the name is defined again (as an alias holds it).
     pub(crate) made_of: Vec<(DefId, Arc<EarlierNode>)>,
+    /// Of a value: each function or closure that the functions and
+    /// closures its initialiser ran named then (`f2` in the body of
+    /// `mk2`, of `let g = mk2()`), with where and in what it was
+    /// named. The value can hold one, also once it is defined again.
+    pub(crate) reaches: Vec<(Span, Symbol, Arc<EarlierNode>)>,
+    /// Of a value: its type is no function (`let a = Some(id(f2))`, a
+    /// record, a list): what it holds is said of it, not to call it.
+    pub(crate) data: bool,
 }
 
 /// What an [`EarlierNode`] runs.
@@ -458,73 +466,173 @@ impl Cells {
                         span: f.name_span,
                         body: NodeBody::Fn(Arc::new(f.clone())),
                         made_of: Vec::new(),
+                        reaches: Vec::new(),
+                        data: false,
                     };
                     self.nodes.insert(slot, Arc::new(node));
                 }
             }
         }
         for decl in own {
-            let Decl::Let { pattern, value, .. } = decl else {
-                continue;
-            };
-            let ast::PatternKind::Ident(name) = pattern.kind else {
-                continue;
-            };
-            let Some(def) = lets.def(name, pattern.span) else {
-                continue;
-            };
-            let Some(slot) = self.globals.def(def) else {
-                continue;
-            };
-            let mut target = value;
-            while let ast::ExprKind::Ascription(inner, _) = &target.kind {
-                target = inner;
+            if let Decl::Let { pattern, value, .. } = decl {
+                self.note_let_nodes(n, pattern, value, lets);
             }
-            let body = match (&target.kind, target.res) {
-                // (A closure under `as` too.)
-                (ast::ExprKind::Lambda { .. }, _) => NodeBody::Closure(Arc::new(target.clone())),
-                // A name of a function or closure is what it names now:
-                // its node, which a later definition of the name leaves
-                // to the alias.
-                (ast::ExprKind::Ident(_), Some(Res::Def(def))) => {
-                    match (self.globals.def(def)).and_then(|slot| self.nodes.get(&slot)) {
-                        Some(node) => {
-                            let node = node.clone();
-                            self.nodes.insert(slot, node);
-                            continue;
-                        }
-                        None => continue,
-                    }
+        }
+    }
+
+    /// Keep what the global slots of the names that a top-level `let`
+    /// of the committed cell number `n` binds (`pattern`, initialised
+    /// with `value`) run: of a tuple written as one (`let (g, x) =
+    /// (id(f2), 1)`), what each part binds, as a `let` of its own; of
+    /// a name, its closure, what the name it is names, or its value; of
+    /// any other pattern (`let R { run } = R { run: id(f2) }`), the
+    /// value, for each name it binds that can hold a function.
+    fn note_let_nodes(
+        &mut self,
+        n: usize,
+        pattern: &ast::Pattern,
+        value: &ast::Expr,
+        lets: &LetFns,
+    ) {
+        if let (ast::PatternKind::Tuple(parts), ast::ExprKind::Tuple(values)) =
+            (&pattern.kind, &value.kind)
+            && parts.len() == values.len()
+        {
+            for (part, value) in parts.iter().zip(values) {
+                self.note_let_nodes(n, part, value, lets);
+            }
+            return;
+        }
+        if let ast::PatternKind::Ident(name) = pattern.kind {
+            self.note_let_node(n, name, pattern.span, value, true, lets);
+            return;
+        }
+        let mut binders = Vec::new();
+        pattern.for_each_binder(&mut |name, span, _| binders.push((name, span)));
+        for (name, span) in binders {
+            self.note_let_node(n, name, span, value, false, lets);
+        }
+    }
+
+    /// See `note_let_nodes`: the name `name` bound at `span` to
+    /// `value`, which is all of what it binds (`whole`) or a value it
+    /// takes a part of.
+    fn note_let_node(
+        &mut self,
+        n: usize,
+        name: Symbol,
+        span: Span,
+        value: &ast::Expr,
+        whole: bool,
+        lets: &LetFns,
+    ) {
+        let Some(def) = lets.def(name, span) else {
+            return;
+        };
+        let Some(slot) = self.globals.def(def) else {
+            return;
+        };
+        let mut target = value;
+        while let ast::ExprKind::Ascription(inner, _) = &target.kind {
+            target = inner;
+        }
+        let body = match (&target.kind, target.res) {
+            // (A closure under `as` too.)
+            (ast::ExprKind::Lambda { .. }, _) if whole => {
+                NodeBody::Closure(Arc::new(target.clone()))
+            }
+            // A name of a function or closure is what it names now:
+            // its node, which a later definition of the name leaves
+            // to the alias.
+            (ast::ExprKind::Ident(_), Some(Res::Def(def))) if whole => {
+                if let Some(node) = (self.globals.def(def)).and_then(|slot| self.nodes.get(&slot)) {
+                    let node = node.clone();
+                    self.nodes.insert(slot, node);
                 }
-                // A value that can hold a function: its closures, and
-                // what its initialiser made it of (`let g = id(f2)`,
-                // `let g = mk()`), run when it is called or handed on.
-                // One that holds none made its calls when its cell ran.
-                _ if (lets.holds)(def) => {
-                    NodeBody::Value(Arc::new(value.clone()), !plain_value(value, lets.defs))
+                return;
+            }
+            // A value that can hold a function: its closures, and
+            // what its initialiser made it of (`let g = id(f2)`,
+            // `let g = mk()`), run when it is called or handed on.
+            // One that holds none made its calls when its cell ran.
+            _ if (lets.holds)(def) => {
+                NodeBody::Value(Arc::new(value.clone()), !plain_value(value, lets.defs))
+            }
+            _ => return,
+        };
+        let mut made_of: Vec<(DefId, Arc<EarlierNode>)> = Vec::new();
+        let mut reaches: Vec<(Span, Symbol, Arc<EarlierNode>)> = Vec::new();
+        if let NodeBody::Value(..) = body {
+            value.for_each_expr(&mut |e| {
+                if let (ast::ExprKind::Ident(_), Some(Res::Def(def))) = (&e.kind, e.res)
+                    && !made_of.iter().any(|(known, _)| *known == def)
+                    && let Some(node) = (self.globals.def(def)).and_then(|s| self.nodes.get(&s))
+                {
+                    made_of.push((def, node.clone()));
                 }
-                _ => continue,
-            };
-            let mut made_of: Vec<(DefId, Arc<EarlierNode>)> = Vec::new();
-            if let NodeBody::Value(..) = body {
-                value.for_each_expr(&mut |e| {
-                    if let (ast::ExprKind::Ident(_), Some(Res::Def(def))) = (&e.kind, e.res)
-                        && !made_of.iter().any(|(known, _)| *known == def)
-                        && let Some(node) = (self.globals.def(def)).and_then(|s| self.nodes.get(&s))
+            });
+            // What the functions and closures it ran named then, through
+            // the functions they ran (`let g = mk2()`, whose body names
+            // `f2`): a function the value holds can be one of those, also
+            // once it is defined again.
+            // A name only called (`f2(1)`) is no value it can hold: a call
+            // by name runs the newest version. What the call ran is
+            // followed still.
+            let mut followed: HashSet<*const EarlierNode> =
+                made_of.iter().map(|(_, node)| Arc::as_ptr(node)).collect();
+            let mut held = followed.clone();
+            let mut queue: Vec<Arc<EarlierNode>> =
+                made_of.iter().map(|(_, node)| node.clone()).collect();
+            while let Some(node) = queue.pop() {
+                let body: &ast::Expr = match &node.body {
+                    NodeBody::Fn(f) => &f.body,
+                    NodeBody::Closure(e) => e,
+                    // (A value has what it was made of with it.)
+                    NodeBody::Value(..) => continue,
+                };
+                let mut callees: HashSet<(u32, u32)> = HashSet::new();
+                body.for_each_expr(&mut |e| {
+                    let callee = match &e.kind {
+                        ast::ExprKind::Call(callee, _) => Some(&**callee),
+                        ast::ExprKind::Pipe(_, right) => match &right.kind {
+                            ast::ExprKind::Call(callee, _) => Some(&**callee),
+                            _ => Some(&**right),
+                        },
+                        _ => None,
+                    };
+                    if let Some(callee) = callee
+                        && let ast::ExprKind::Ident(_) = callee.kind
                     {
-                        made_of.push((def, node.clone()));
+                        callees.insert((callee.span.start, callee.span.end));
+                    }
+                });
+                body.for_each_expr(&mut |e| {
+                    if let (ast::ExprKind::Ident(_), Some(Res::Def(def))) = (&e.kind, e.res)
+                        && let Some(found) =
+                            (self.globals.def(def)).and_then(|s| self.nodes.get(&s))
+                        && !matches!(found.body, NodeBody::Value(..))
+                    {
+                        let ptr = Arc::as_ptr(found);
+                        if !callees.contains(&(e.span.start, e.span.end)) && held.insert(ptr) {
+                            reaches.push((e.span, node.name, found.clone()));
+                        }
+                        if followed.insert(ptr) {
+                            queue.push(found.clone());
+                        }
                     }
                 });
             }
-            let node = EarlierNode {
-                n,
-                name,
-                span: pattern.span,
-                body,
-                made_of,
-            };
-            self.nodes.insert(slot, Arc::new(node));
         }
+        let node = EarlierNode {
+            n,
+            name,
+            span,
+            body,
+            data: !(lets.is_fn)(def),
+            made_of,
+            reaches,
+        };
+        self.nodes.insert(slot, Arc::new(node));
     }
 
     /// The global slots of the committed cells' `let`s whose value is
@@ -637,6 +745,7 @@ impl Cells {
         modules: &[ModuleId],
         defs: &DefTable,
         holds_fn: &dyn Fn(DefId) -> bool,
+        is_fn: &dyn Fn(DefId) -> bool,
     ) -> Option<ModuleId> {
         let info = &self.info[&id];
         for (name, span, kind, import) in &info.own {
@@ -693,6 +802,7 @@ impl Cells {
             id,
             defs,
             holds: holds_fn,
+            is_fn,
         };
         self.note_uses(own, &names, wrapper, &lets);
         self.note_nodes(n, own, wrapper, &lets);
@@ -713,6 +823,8 @@ pub(super) struct LetFns<'a> {
     id: ModuleId,
     defs: &'a DefTable,
     holds: &'a dyn Fn(DefId) -> bool,
+    /// Whether the `let` of the definition is of a function type.
+    is_fn: &'a dyn Fn(DefId) -> bool,
 }
 
 impl LetFns<'_> {

@@ -69,6 +69,17 @@ impl Expr {
             ev: None,
         }
     }
+
+    /// Whether the expression is a closure written right there, also
+    /// under `as` (`({ n -> n } as Fn(Int) -> Int)`): in a `let` that
+    /// binds a name to one, the name is the closure inside it.
+    pub(crate) fn is_closure_literal(&self) -> bool {
+        match &self.kind {
+            ExprKind::Lambda { .. } => true,
+            ExprKind::Ascription(inner, _) => inner.is_closure_literal(),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

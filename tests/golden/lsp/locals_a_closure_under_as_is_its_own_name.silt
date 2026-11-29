@@ -1,0 +1,10 @@
+-- cmd: lsp
+-- lsp: definition 8:10
+-- lsp: references 7:7
+-- A closure under `as` is its own name inside it, as a bare one is: its
+-- self call is a use of its `let`.
+fn main() {
+  let k = ({ n: Int -> match n { 0 -> 0
+   _ -> k(n - 1) } } as Fn(Int) -> Int)
+  println(k(3))
+}

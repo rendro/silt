@@ -725,31 +725,33 @@ impl Tables {
     }
 
     /// Whether a value of the type `ty` can hold a function: a function
-    /// type in it, a type variable (any type), or a field or variant of
-    /// a declared type that can. An opaque builtin type cannot; a type
-    /// of no table that is not one can.
+    /// type in it, a type variable under a `Channel` (a stream is one),
+    /// or a field or variant of a declared type that can. A type
+    /// variable anywhere else holds nothing: the value was made whole
+    /// when its entry ran, and has no element of it (an empty list, the
+    /// `Err` side of an `Ok`, a `None`), where a channel can still be
+    /// sent a function. An opaque builtin type cannot; a type of no
+    /// table that is not one can.
     #[cfg(feature = "repl")]
     pub(crate) fn can_hold_fn(&self, ty: &Type) -> bool {
-        self.holds_fn(ty, true, &mut std::collections::HashSet::new())
+        self.holds_fn(ty, Vars::Open, &mut Judged::default())
     }
 
-    /// See `can_hold_fn`; a type variable counts when `vars` (in a
-    /// declaration's fields it is a parameter, whose argument is seen
-    /// where the type is named).
+    /// See `can_hold_fn`; whether a type variable counts is `vars`.
     #[cfg(feature = "repl")]
-    fn holds_fn(
-        &self,
-        ty: &Type,
-        vars: bool,
-        seen: &mut std::collections::HashSet<TypeRef>,
-    ) -> bool {
+    fn holds_fn(&self, ty: &Type, vars: Vars, seen: &mut Judged) -> bool {
         match ty {
             Type::Int | Type::Float | Type::Bool | Type::String | Type::Unit | Type::Never => false,
-            Type::Var(_) | Type::Rigid(_) => vars,
+            Type::Var(_) | Type::Rigid(_) => vars == Vars::Count,
             Type::Container(c) => match c {
-                Container::List(t) | Container::Set(t) | Container::Channel(t) => {
+                Container::Channel(t) => {
+                    let vars = match vars {
+                        Vars::Open => Vars::Count,
+                        other => other,
+                    };
                     self.holds_fn(t, vars, seen)
                 }
+                Container::List(t) | Container::Set(t) => self.holds_fn(t, vars, seen),
                 Container::Map(k, v) => {
                     self.holds_fn(k, vars, seen) || self.holds_fn(v, vars, seen)
                 }
@@ -759,20 +761,57 @@ impl Tables {
                 if args.iter().any(|t| self.holds_fn(t, vars, seen)) {
                     return true;
                 }
-                let fields: Vec<&Type> = match (self.records.get(r), self.enums.get(r)) {
-                    (Some(rec), _) => rec.fields.iter().map(|(_, t)| t).collect(),
-                    (None, Some(e)) => e.variants.iter().flat_map(|v| &v.field_types).collect(),
-                    // (An opaque builtin type, `Bytes`, `Regex`, `Url`, a
-                    // TCP or postgres handle, keeps data, no function.)
-                    (None, None) => {
-                        return (crate::types::builtin_type_name(*r))
-                            .and_then(|name| {
-                                crate::builtins::registry::registry().opaque_arity(name)
-                            })
-                            .is_none();
-                    }
+                // (An opaque builtin type, `Bytes`, `Regex`, `Url`, a TCP or
+                // postgres handle, keeps data, no function.)
+                let Some((params, parts)) = self.declared_parts(*r) else {
+                    return (crate::types::builtin_type_name(*r))
+                        .and_then(|name| crate::builtins::registry::registry().opaque_arity(name))
+                        .is_none();
                 };
-                seen.insert(*r) && fields.into_iter().any(|t| self.holds_fn(t, false, seen))
+                // No argument holds a function: what is left of one that
+                // counts is whether it leaves a variable open, which a field
+                // can put under a `Channel`. So the fields are judged with
+                // each argument an open variable (its parameter) or a type
+                // that holds nothing (`()`), and each type is judged once
+                // for each choice of open arguments: a type that several
+                // fields reach, `T19 { a: Option(T20), b: Option(T20) }`,
+                // also with arguments that grow on the way (`U12(List(a))`,
+                // `U12((a, a))`), is not walked again for each.
+                let open: Vec<bool> = match (vars, params.len() == args.len()) {
+                    (Vars::Params, _) | (_, false) => Vec::new(),
+                    _ => args.iter().map(leaves_open).collect(),
+                };
+                if let Some(&(.., holds)) = (seen.judged.get(r).into_iter().flatten())
+                    .find(|(judged, at, _)| *at == vars && *judged == open)
+                {
+                    return holds;
+                }
+                // (One on the way to itself holds what the rest of it
+                // holds: `type Tree { kids: List(Tree) }`.)
+                if !seen.path.insert(*r) {
+                    return false;
+                }
+                // The fields with the arguments for the parameters: a
+                // variable an argument leaves open counts where a field
+                // puts it under a `Channel` (`Box(_)` of `type Box(a) { ch:
+                // Channel(a) }`). (Of a parameter with no argument, as
+                // a parameter.)
+                let mut fields = parts.into_iter().flatten();
+                let holds = match params.len() == args.len() && vars != Vars::Params {
+                    true => {
+                        let mapping: HashMap<TyVar, Type> = (params.iter().zip(&open))
+                            .map(|(param, open)| match open {
+                                true => (*param, Type::Var(*param)),
+                                false => (*param, Type::Unit),
+                            })
+                            .collect();
+                        fields.any(|t| self.holds_fn(&substitute_vars(&t, &mapping), vars, seen))
+                    }
+                    false => fields.any(|t| self.holds_fn(&t, Vars::Params, seen)),
+                };
+                seen.path.remove(r);
+                (seen.judged.entry(*r).or_default()).push((open, vars, holds));
+                holds
             }
             _ => true,
         }
@@ -955,6 +994,49 @@ impl Tables {
             self.statement_units.remove(&id);
         }
     }
+}
+
+/// What [`Tables::can_hold_fn`] has judged of the declared types in
+/// one judgement: the types on the way to the one judged now, and each
+/// type it judged with its arguments, with the answer.
+#[cfg(feature = "repl")]
+#[derive(Default)]
+struct Judged {
+    path: std::collections::HashSet<TypeRef>,
+    judged: HashMap<TypeRef, Vec<(Vec<bool>, Vars, bool)>>,
+}
+
+/// Whether the type `ty` leaves a type variable open.
+#[cfg(feature = "repl")]
+fn leaves_open(ty: &Type) -> bool {
+    match ty {
+        Type::Var(_) | Type::Rigid(_) => true,
+        Type::Container(c) => c.parts().any(leaves_open),
+        Type::Generic(_, args) | Type::Con(_, args) => args.iter().any(leaves_open),
+        Type::Fun(params, ret) => params.iter().any(leaves_open) || leaves_open(ret),
+        Type::App(head, arg) => leaves_open(head) || leaves_open(arg),
+        Type::Int
+        | Type::Float
+        | Type::Bool
+        | Type::String
+        | Type::Unit
+        | Type::Error
+        | Type::Never => false,
+    }
+}
+
+/// Whether a type variable counts as able to hold a function, in
+/// [`Tables::can_hold_fn`].
+#[cfg(feature = "repl")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Vars {
+    /// Not yet: under a `Channel` it does.
+    Open,
+    /// It does: under a `Channel` of the value's type.
+    Count,
+    /// It does not: in a declaration's fields it is a parameter, whose
+    /// argument is seen where the type is named.
+    Params,
 }
 
 /// The stamps of the last change of the impls of a trait for a type

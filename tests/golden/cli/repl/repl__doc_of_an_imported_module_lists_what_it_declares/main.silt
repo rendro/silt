@@ -1,0 +1,6 @@
+-- cmd: repl
+-- stdin: import shapes\nimport shapes as sh\n:doc shapes\n:doc sh\n:quit\n
+-- `:doc` of a module an input imported, by its name or the name it is
+-- imported as, lists what it declares, as `:doc string` lists a builtin
+-- module: its types and traits as they are written, then its functions'
+-- signatures and its `let`s' types.

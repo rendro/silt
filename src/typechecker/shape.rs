@@ -131,6 +131,8 @@ pub(crate) struct Earlier<'a> {
     pub(crate) nodes: Vec<(EarlierNode<'a>, Vec<u16>)>,
     /// The texts of the earlier entries, by file.
     pub(crate) texts: HashMap<FileId, &'a str>,
+    /// The entry's own file.
+    pub(crate) file: Option<FileId>,
     /// The global slot of a definition of an earlier entry.
     pub(crate) slot_of: &'a dyn Fn(crate::defs::DefId) -> Option<u16>,
     /// The slots the entry's functions take, by name.
@@ -151,6 +153,13 @@ pub(crate) struct EarlierNode<'a> {
     /// `Earlier::nodes`) that each definition its initialiser names ran
     /// when its entry did.
     pub(crate) made_of: Vec<(crate::defs::DefId, usize)>,
+    /// Of a value: the nodes that the functions its initialiser ran
+    /// named then and that no slot runs any more (`f2` in the body of
+    /// `mk2`, of `let g = mk2()`, once `f2` is defined again), each with
+    /// where and in what it was named: the value can hold one.
+    pub(crate) reaches: Vec<(Span, Symbol, usize)>,
+    /// Of a value: its type is no function (`let a = Some(id(f2))`).
+    pub(crate) data: bool,
     /// The name it is bound to and where.
     pub(crate) name: Symbol,
     pub(crate) name_span: Span,
@@ -179,11 +188,18 @@ pub(crate) fn check_entry<'a>(
     let mut walk = Walk::new(program, Some(text), Some(defs));
     walk.slot_of = Some(earlier.slot_of);
     walk.earlier_texts = earlier.texts.clone();
+    walk.file = earlier.file;
     walk.earlier_elements = earlier.elements.clone();
     let first = walk.nodes.len();
     for (i, (f, _)) in earlier.nodes.iter().enumerate() {
         for (def, made) in &f.made_of {
             walk.made_of.insert((first + i, *def), first + made);
+        }
+        if !f.reaches.is_empty() {
+            let reaches = (f.reaches.iter())
+                .map(|&(span, via, to)| (span, via, first + to))
+                .collect();
+            walk.reaches.insert(first + i, reaches);
         }
     }
     for (f, slots) in &earlier.nodes {
@@ -201,6 +217,7 @@ pub(crate) fn check_entry<'a>(
             body: f.body,
             earlier: true,
             ran: f.ran,
+            data: f.data,
         });
     }
     for (name, slot) in &earlier.takes {
@@ -274,6 +291,9 @@ struct Node<'a> {
     /// A `let` of an earlier REPL entry whose initialiser ran code: a
     /// value made by a call, which can be a closure.
     ran: bool,
+    /// A `let` of an earlier REPL entry whose type is no function (an
+    /// `Option`, a record): data that holds one.
+    data: bool,
 }
 
 /// What a local name is bound to, as far as the check cares.
@@ -375,6 +395,8 @@ struct Walk<'a, 'd> {
     text: Option<&'a str>,
     /// The texts of the earlier REPL entries whose functions are nodes.
     earlier_texts: HashMap<FileId, &'a str>,
+    /// The file of the REPL entry checked, when it is one.
+    file: Option<FileId>,
     /// The global slot of a definition of an earlier REPL entry.
     slot_of: Option<&'a dyn Fn(crate::defs::DefId) -> Option<u16>>,
     /// The node of each global slot the nodes of a REPL entry's check
@@ -387,6 +409,12 @@ struct Walk<'a, 'd> {
     entry_of: HashMap<usize, usize>,
     /// See `EarlierNode::made_of`: by the node and the definition.
     made_of: HashMap<(usize, crate::defs::DefId), usize>,
+    /// See `EarlierNode::reaches`: by the node.
+    reaches: HashMap<usize, Vec<(Span, Symbol, usize)>>,
+    /// The sites from a value of an earlier REPL entry to what a function
+    /// its initialiser ran named then (`reaches`), with that function's
+    /// name.
+    reached_via: HashMap<usize, Symbol>,
     defs: Option<&'d DefTable>,
     nodes: Vec<Node<'a>>,
     /// The top-level nodes by name.
@@ -460,6 +488,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                         body: &f.body,
                         earlier: false,
                         ran: false,
+                        data: false,
                     });
                 }
                 // A top-level `let` is a node whatever its value: `let g = f`
@@ -473,7 +502,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                             aliases.push((*name, pattern.span, *target));
                             continue;
                         }
-                        let (params, body, is_value) = match &value.kind {
+                        let (params, body, is_value) = match &unwrapped(value).kind {
                             ExprKind::Lambda { params, body } => (&params[..], &**body, false),
                             _ => (&[][..], value, true),
                         };
@@ -488,6 +517,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                             body,
                             earlier: false,
                             ran: false,
+                            data: false,
                         });
                     }
                 }
@@ -533,11 +563,14 @@ impl<'a, 'd> Walk<'a, 'd> {
         Walk {
             text,
             earlier_texts: HashMap::new(),
+            file: None,
             slot_of: None,
             slot_node: HashMap::new(),
             earlier_elements: HashMap::new(),
             entry_of: HashMap::new(),
             made_of: HashMap::new(),
+            reaches: HashMap::new(),
+            reached_via: HashMap::new(),
             defs,
             nodes,
             top,
@@ -661,6 +694,16 @@ impl<'a, 'd> Walk<'a, 'd> {
             }
         }
         self.expr(body, true);
+        // (A value of an earlier REPL entry holds what the functions its
+        // initialiser ran named then.)
+        for (span, via, to) in self.reaches.get(&n).cloned().unwrap_or_default() {
+            let at = self.sites.len();
+            let kind = SiteKind::Value { elem: None };
+            self.site(to, span, kind, &[], None, span);
+            if self.sites.len() > at {
+                self.reached_via.insert(at, via);
+            }
+        }
         self.scopes.truncate(depth);
         self.node = outer_node;
         self.closure = outer_closure;
@@ -978,9 +1021,9 @@ impl<'a, 'd> Walk<'a, 'd> {
         for (i, stmt) in stmts.iter().enumerate() {
             match stmt {
                 Stmt::Let { pattern, value, .. } => {
-                    match (&pattern.kind, &value.kind) {
-                        // A closure bound by a `let` is a node; it may
-                        // call itself by the name.
+                    match (&pattern.kind, &unwrapped(value).kind) {
+                        // A closure bound by a `let` is a node (also under
+                        // `as`); it may call itself by the name.
                         (PatternKind::Ident(name), ExprKind::Lambda { params, body }) => {
                             let n = self.nodes.len();
                             let earlier = self.node.is_some_and(|m| self.nodes[m].earlier);
@@ -994,6 +1037,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                                 body,
                                 earlier,
                                 ran: false,
+                                data: false,
                             });
                             self.scopes.push((*name, Origin::Node(n)));
                             self.function(n);
@@ -1340,7 +1384,12 @@ impl<'a, 'd> Walk<'a, 'd> {
     /// The text `span` is in: the program's, or an earlier REPL
     /// entry's.
     fn text_of(&self, span: Span) -> Option<&'a str> {
-        self.earlier_texts.get(&span.file).copied().or(self.text)
+        match self.earlier_texts.get(&span.file) {
+            Some(text) => Some(text),
+            // (Of a file it has no text of, none: not the entry's.)
+            None if self.file.is_some_and(|file| file != span.file) => None,
+            None => self.text,
+        }
     }
 
     /// The text of `span` on one line, cut short when it is long.
@@ -1594,8 +1643,13 @@ impl<'a, 'd> Walk<'a, 'd> {
                 k += 1;
             }
         }
+        // (The error printed first names the group: in a REPL entry's
+        // check it can be in an earlier entry, which says least why.)
+        let first_printed = (firsts.iter().enumerate())
+            .min_by_key(|(_, s)| (self.sites[**s].span.file, self.sites[**s].span.start))
+            .map(|(i, _)| i);
         let errors: Vec<Diagnostic> = (firsts.iter().enumerate())
-            .map(|(i, &s)| self.refused(members, best, s, i == 0, capped))
+            .map(|(i, &s)| self.refused(members, best, s, Some(i) == first_printed, capped))
             .collect();
         self.diagnostics.extend(errors);
     }
@@ -1606,7 +1660,7 @@ impl<'a, 'd> Walk<'a, 'd> {
     /// unwrap(a)`).
     fn held_by(&self, members: &[usize], data: usize) -> Option<(usize, usize, usize)> {
         let node = &self.nodes[data];
-        if !(node.earlier && node.value && !node.ran) {
+        if !(node.earlier && node.value && node.data) {
             return None;
         }
         let member = |m: usize| m != data && members.contains(&m);
@@ -1615,10 +1669,11 @@ impl<'a, 'd> Walk<'a, 'd> {
             .iter()
             .find(|s| s.from == data && member(s.to))?
             .to;
+        // (What is made of the data is a value too: `let g = unwrap(a)`.)
         let maker = self
             .sites
             .iter()
-            .find(|s| s.to == data && member(s.from))?
+            .find(|s| s.to == data && member(s.from) && self.nodes[s.from].value)?
             .from;
         Some((data, held, maker))
     }
@@ -1688,12 +1743,22 @@ impl<'a, 'd> Walk<'a, 'd> {
                     ),
                 };
                 // (A `let` of data of an earlier REPL entry, `let a = Some(f2)`,
-                // is neither called nor a function: what it holds is said.)
-                match self
+                // is neither called nor a function: what it holds is said.
+                // So is what a value can hold of what the functions its
+                // initialiser ran named then.)
+                let held = self
                     .held_by(members, site.from)
-                    .or_else(|| self.held_by(members, site.to))
-                {
-                    Some((data, held, maker)) => {
+                    .or_else(|| self.held_by(members, site.to));
+                match (self.reached_via.get(&s), held) {
+                    (Some(via), _) => {
+                        let help = format!(
+                            "{} can hold {to_shown}: `{via}` named it when {} was made",
+                            named(site.from),
+                            named(site.from)
+                        );
+                        Diagnostic::error(Code::RecursionShape, site.span, message).with_help(help)
+                    }
+                    (None, Some((data, held, maker))) => {
                         let help = format!(
                             "{} holds {}, which {} is made of",
                             named(data),
@@ -1702,7 +1767,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                         );
                         Diagnostic::error(Code::RecursionShape, site.span, message).with_help(help)
                     }
-                    None => Diagnostic::error(Code::RecursionShape, site.span, message)
+                    (None, None) => Diagnostic::error(Code::RecursionShape, site.span, message)
                         .with_help(format!("call {to_shown} where it is named"))
                         .with_help(deep_help),
                 }
@@ -1851,17 +1916,19 @@ impl<'a, 'd> Walk<'a, 'd> {
             ));
             // One place each other member names one of the group.
             for &m in members.iter().filter(|&&m| m != site.from) {
-                if let Some(other) = self
-                    .sites
-                    .iter()
-                    .find(|s| s.from == m && members.contains(&s.to))
+                if let Some(at) =
+                    (self.sites.iter()).position(|s| s.from == m && members.contains(&s.to))
                 {
-                    let (a, b) = (named(m), named(other.to));
-                    let does = match other.kind {
-                        SiteKind::Value { .. } => "passes",
-                        _ => "calls",
+                    let other = &self.sites[at];
+                    let b = named(other.to);
+                    // (What a value can hold of what a function its
+                    // initialiser ran named is named in that function.)
+                    let label = match (self.reached_via.get(&at), &other.kind) {
+                        (Some(via), _) => format!("`{via}` names {b} here"),
+                        (None, SiteKind::Value { .. }) => format!("{} passes {b} here", named(m)),
+                        (None, _) => format!("{} calls {b} here", named(m)),
                     };
-                    d = d.with_label(other.span, format!("{a} {does} {b} here"));
+                    d = d.with_label(other.span, label);
                 }
             }
         }

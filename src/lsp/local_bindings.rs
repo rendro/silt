@@ -149,9 +149,9 @@ fn collect_local_bindings_in_expr(expr: &Expr, scope_end: usize, out: &mut Colle
                         // The names are visible behind the value:
                         // `let x = x + 1` uses the `x` before it. A
                         // closure is its own name inside it:
-                        // `let f = { n -> f(n - 1) }`.
-                        let visible = match (&pattern.kind, &value.kind) {
-                            (PatternKind::Ident(_), ExprKind::Lambda { .. }) => value.span.start,
+                        // `let f = { n -> f(n - 1) }`, also under `as`.
+                        let visible = match &pattern.kind {
+                            PatternKind::Ident(_) if value.is_closure_literal() => value.span.start,
                             _ => value.span.end,
                         };
                         collect_pattern_bindings(

@@ -1900,8 +1900,8 @@ impl TypeChecker {
                     // A closure whose decode only its parameters' values
                     // decide is of one type, which its later use decides,
                     // as in a function's body (`infer_stmt`).
-                    let decided_by_use = matches!(value.kind, ExprKind::Lambda { .. })
-                        && self.decodes_by_its_values(owed_from);
+                    let decided_by_use =
+                        value.is_closure_literal() && self.decodes_by_its_values(owed_from);
                     if decided_by_use {
                         self.decided_by_use.push(*span);
                         self.decided_closures.push(value.span);
@@ -1926,7 +1926,7 @@ impl TypeChecker {
                             self.unify(&bound.ty, awaited_ty, *span);
                         }
                     }
-                    let closure = matches!(value.kind, ExprKind::Lambda { .. });
+                    let closure = value.is_closure_literal();
                     lets.push((names, is_value, *span, closure));
                 }
                 _ => {}
@@ -2073,7 +2073,9 @@ impl TypeChecker {
         env: &mut TypeEnv,
     ) -> bool {
         let is_value = self.is_syntactic_value(value);
-        if let (PatternKind::Ident(name), ExprKind::Lambda { .. }) = (&pattern.kind, &value.kind) {
+        if let PatternKind::Ident(name) = &pattern.kind
+            && value.is_closure_literal()
+        {
             self.frame_owner = Some(unused::FrameOwner::TopLevel(*name));
         }
         if let (PatternKind::Ident(name), ExprKind::FieldAccess(..)) = (&pattern.kind, &value.kind)

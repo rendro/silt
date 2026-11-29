@@ -868,11 +868,9 @@ impl Repl {
             Some(Decl::Fn(f)) if none(&f.doc) && f.name_span != f.span => f.name_span,
             Some(Decl::Type(t)) if none(&t.doc) => t.name_span,
             Some(Decl::Trait(t)) if none(&t.doc) => t.name_span,
-            Some(Decl::Let { pattern, doc, .. })
-                if none(doc) && matches!(pattern.kind, crate::ast::PatternKind::Ident(_)) =>
-            {
-                pattern.span
-            }
+            // (A `let` by its own span, whatever its pattern binds:
+            // `let (a, b) = (1, 2)`.)
+            Some(Decl::Let { doc, span, .. }) if none(doc) => *span,
             _ => return,
         };
         self.input_docs.insert(name_span, doc);
@@ -891,11 +889,62 @@ impl Repl {
     /// - a method of a trait (`Sh.sh`): the declaration of the trait,
     ///   and the method's doc comment, else the trait's.
     pub(crate) fn session_doc(&self, name: &str) -> Option<String> {
+        let (text, doc) = self.session_doc_parts(name)?;
+        Some(match doc {
+            Some(doc) => format!("{text}\n{doc}"),
+            None => text,
+        })
+    }
+
+    /// See [`Repl::session_doc`]: the declaration and its doc comment
+    /// apart. Of a module an earlier input imported (`shapes`, or its
+    /// alias), what it declares: its types and traits as they were
+    /// written, then its functions' signatures and its `let`s' types,
+    /// as `:doc` lists a builtin module.
+    fn session_doc_parts(&self, name: &str) -> Option<(String, Option<String>)> {
         use crate::ast::Decl;
         use crate::defs::DefKind;
         let session = &self.session;
         let committed = self.committed?;
         let scope = &session.module_analysis(committed)?.scope;
+        if !name.contains('.')
+            && let Some(Binding::Module(id)) = scope.values.get(&intern::intern(name))
+        {
+            if let Some(builtin) = id.builtin_name() {
+                return Some((doc_text(builtin)?, None));
+            }
+            let exports = &session.module_analysis(*id)?.scope.exports;
+            let sorted = |bindings: &HashMap<intern::Symbol, Binding>| {
+                let mut members: Vec<(String, crate::defs::DefId)> = (bindings.iter())
+                    .filter_map(|(member, binding)| match binding {
+                        Binding::Def(def) => Some((intern::resolve(*member), *def)),
+                        _ => None,
+                    })
+                    .collect();
+                members.sort();
+                members
+            };
+            let (types, values) = (sorted(&exports.types), sorted(&exports.values));
+            let declared = |kinds: fn(&DefKind) -> bool,
+                            members: &[(String, crate::defs::DefId)]| {
+                (members.iter())
+                    .filter(|(_, def)| kinds(&session.defs().get(*def).kind))
+                    .filter_map(|(member, _)| {
+                        Some(self.session_doc_parts(&format!("{name}.{member}"))?.0)
+                    })
+                    .collect::<Vec<String>>()
+            };
+            let mut lines = declared(
+                |k| matches!(k, DefKind::Type(_) | DefKind::TypeAlias),
+                &types,
+            );
+            lines.extend(declared(|k| matches!(k, DefKind::Trait(_)), &types));
+            lines.extend(declared(
+                |k| matches!(k, DefKind::Fn | DefKind::Let),
+                &values,
+            ));
+            return Some((lines.join("\n"), None));
+        }
         let def_of = |binding: Option<&Binding>| match binding {
             Some(Binding::Def(id)) => Some(*id),
             _ => None,
@@ -951,13 +1000,7 @@ impl Repl {
                 .map(|doc| doc.trim_end().to_string())
                 .filter(|doc| !doc.trim().is_empty())
         };
-        let with_doc = |mut text: String, doc: Option<String>| {
-            if let Some(doc) = doc {
-                text.push('\n');
-                text.push_str(&doc);
-            }
-            text
-        };
+        let with_doc = |text: String, doc: Option<String>| (text, doc);
         match entry.kind {
             DefKind::Fn => {
                 let (program, _) = declared_in(entry)?;
@@ -1016,11 +1059,11 @@ impl Repl {
             // A `let`: its name and type, as `:type` writes it.
             DefKind::Let => {
                 let (program, _) = declared_in(entry)?;
-                let doc = (program.decls.iter()).find_map(|decl| match decl {
-                    Decl::Let { pattern, doc, .. }
-                        if (pattern.binders().iter()).any(|(_, at)| *at == entry.span) =>
-                    {
-                        Some(doc.as_ref())
+                let (doc, span) = (program.decls.iter()).find_map(|decl| match decl {
+                    Decl::Let {
+                        pattern, doc, span, ..
+                    } if (pattern.binders().iter()).any(|(_, at)| *at == entry.span) => {
+                        Some((doc.as_ref(), *span))
                     }
                     _ => None,
                 })?;
@@ -1029,7 +1072,7 @@ impl Repl {
                 let ty = written_scheme(&scheme, |def, name| {
                     session.shadowed_cell_name(file, def, name)
                 });
-                Some(with_doc(format!("{name}: {ty}"), doc_text(doc, entry.span)))
+                Some(with_doc(format!("{name}: {ty}"), doc_text(doc, span)))
             }
             _ => None,
         }
@@ -2131,6 +2174,19 @@ mod tests {
         assert_eq!(repl.session_doc("k").as_deref(), Some("k: Int\nThe count."));
         value(&mut repl, "let g = { n: Int -> n + k }");
         assert_eq!(repl.session_doc("g").as_deref(), Some("g: Fn(Int) -> Int"));
+        // (Of a `let` of a tuple or a record pattern too: for each name
+        // it binds.)
+        value(&mut repl, "-- The pair.");
+        value(&mut repl, "let (a, b) = (1, \"two\")");
+        assert_eq!(repl.session_doc("a").as_deref(), Some("a: Int\nThe pair."));
+        assert_eq!(
+            repl.session_doc("b").as_deref(),
+            Some("b: String\nThe pair.")
+        );
+        value(&mut repl, "type P { x: Int, y: Int }");
+        value(&mut repl, "-- The point.");
+        value(&mut repl, "let P { x, y } = P { x: 1, y: 2 }");
+        assert_eq!(repl.session_doc("y").as_deref(), Some("y: Int\nThe point."));
     }
 
     #[test]

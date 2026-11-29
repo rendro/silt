@@ -3,7 +3,16 @@ error[type]: this call of `f` takes a frame for every round
    |
  1 | fn f2(n: Int) -> Int { 1 + f(n) }
    |                            ^^^^ this call of `f` takes a frame for every round
+ ::: <repl:6>:2:7
+   |
+ 2 |  _ -> g(n - 1) } }
+   |       -------- `f` calls `g` here
+ ::: <repl:4>:1:12
+   |
+ 1 | let g = id(f2)
+   |            -- `g` passes `f2` here
   = note: not the last thing `f2` does, and it passes `n` itself, not a part of it
+  = note: `f`, `g` and `f2` call each other, so they are checked together
   = help: carry the running value in a parameter, so that the call comes last
   = help: if its depth is bounded by something the compiler cannot see, write `deep fn f2`
 error[type]: `f2` is passed to `id` as a value, so the compiler cannot see how it is called
@@ -11,15 +20,6 @@ error[type]: `f2` is passed to `id` as a value, so the compiler cannot see how i
    |
  1 | let g = id(f2)
    |            ^^ `f2` is passed to `id` as a value, so the compiler cannot see how it is called
- ::: <repl:6>:2:7
-   |
- 2 |  _ -> g(n - 1) } }
-   |       -------- `f` calls `g` here
- ::: <repl:2>:1:28
-   |
- 1 | fn f2(n: Int) -> Int { 1 + f(n) }
-   |                            ---- `f2` calls `f` here
-  = note: `f`, `g` and `f2` call each other, so they are checked together
   = help: call `f2` where it is named
   = help: if its depth is bounded by something the compiler cannot see, write `g` as a top-level `deep fn` that calls `f2`
 error[type]: this call of `p` is inside a closure: it takes a frame for the closure and one for the call
@@ -43,7 +43,20 @@ error[type]: this call of `u` takes a frame for every round
    |
  1 | fn u2(n: Int) -> Int { 1 + u(n) }
    |                            ^^^^ this call of `u` takes a frame for every round
+ ::: <repl:19>:2:7
+   |
+ 2 |  _ -> w(n - 1) } }
+   |       -------- `u` calls `w` here
+ ::: <repl:17>:1:14
+   |
+ 1 | let a = Some(u2)
+   |              -- `a` passes `u2` here
+ ::: <repl:18>:1:16
+   |
+ 1 | let w = unwrap(a)
+   |                - `w` passes `a` here
   = note: not the last thing `u2` does, and it passes `n` itself, not a part of it
+  = note: `u`, `u2`, `a` and `w` call each other, so they are checked together
   = help: carry the running value in a parameter, so that the call comes last
   = help: if its depth is bounded by something the compiler cannot see, write `deep fn u2`
 error[type]: `u2` is passed to `Some` as a value, so the compiler cannot see how it is called
@@ -51,19 +64,6 @@ error[type]: `u2` is passed to `Some` as a value, so the compiler cannot see how
    |
  1 | let a = Some(u2)
    |              ^^ `u2` is passed to `Some` as a value, so the compiler cannot see how it is called
- ::: <repl:19>:2:7
-   |
- 2 |  _ -> w(n - 1) } }
-   |       -------- `u` calls `w` here
- ::: <repl:15>:1:28
-   |
- 1 | fn u2(n: Int) -> Int { 1 + u(n) }
-   |                            ---- `u2` calls `u` here
- ::: <repl:18>:1:16
-   |
- 1 | let w = unwrap(a)
-   |                - `w` passes `a` here
-  = note: `u`, `u2`, `a` and `w` call each other, so they are checked together
   = help: `a` holds `u2`, which `w` is made of
 error[type]: `a` is passed to `unwrap` as a value, so the compiler cannot see how it is called
  --> <repl:18>:1:16
