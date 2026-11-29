@@ -544,14 +544,22 @@ impl TypeChecker {
         // (A type made of one the call gives, `List(Meta)` of a function
         // that wraps the `Meta` it is given: where that one is given.)
         let argument = argument.or_else(|| {
-            let exact = (placing.places.iter()).find(|(given, ..)| self.apply(given) == *ty);
+            // (Of two arguments that give it, the first: `Int, Int`.)
+            let exact = (placing.places.iter())
+                .filter(|(given, ..)| self.apply(given) == *ty)
+                .min_by_key(|(_, origin, _)| origin.span.start);
             let within = || {
                 (placing.places.iter())
                     .filter(|(given, ..)| {
                         let given = self.apply(given);
                         !matches!(given, Type::Var(_)) && part_of(&given, ty)
                     })
-                    .max_by_key(|(given, ..)| type_size(&self.apply(given)))
+                    .max_by_key(|(given, origin, _)| {
+                        (
+                            type_size(&self.apply(given)),
+                            std::cmp::Reverse(origin.span.start),
+                        )
+                    })
             };
             (exact.or_else(within)).map(|(_, origin, written)| (*origin, *written))
         });

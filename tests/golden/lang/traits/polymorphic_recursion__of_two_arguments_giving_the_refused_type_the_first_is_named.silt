@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 1
+-- repeat: 20
+-- stderr-contains: `csv.parse` cannot decode `Int`: its type argument must be a record type
+-- stderr-contains: polymorphic_recursion__of_two_arguments_giving_the_refused_type_the_first_is_named.silt:28:41
+-- stderr-not-contains: polymorphic_recursion__of_two_arguments_giving_the_refused_type_the_first_is_named.silt:28:46
+-- Two type arguments give `Int`, and `csv.parse` refuses `Int` where the
+-- trait method's impl is given it: the refusal names the first of them, the
+-- same in every run.
+import csv
+type X { X }
+type R(a) { v: a }
+trait Sh { fn sh(self, text: String, type t, type u) -> String }
+trait Sh for X {
+  fn sh(self, text: String, type t, type u) -> String {
+    match csv.parse(text, t) {
+    Ok(_) -> "ok"
+    Err(e) -> "err {e}"
+    }
+  }
+}
+fn rot(n: Int, x: a, text: String, type t, type u) -> String where a: Sh {
+  match n {
+    0 -> Sh.sh(x, text, t, u)
+    _ -> rot(n - 1, x, text, R(u), t)
+  }
+}
+fn main() { println(rot(2, X, "v\n1\n", Int, Int)) }
