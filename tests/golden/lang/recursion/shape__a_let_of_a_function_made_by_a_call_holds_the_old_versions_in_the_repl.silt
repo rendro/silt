@@ -1,0 +1,12 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\nfn id(h: Fn(Int) -> Int) -> Fn(Int) -> Int { h }\nlet g = id(f2)\nfn f2(n: Int) -> Int { n }\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\nfn p(n: Int) -> Int { n + 400 }\nfn mk() -> Fn(Int) -> Int { { n -> 1 + p(n) } }\nlet r = mk()\nfn mk() -> Fn(Int) -> Int { { n -> n } }\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> r(n - 1) } }\np(5)\n:quit\n
+-- stderr-contains: `f2` is passed to `id` as a value, so the compiler cannot see how it is called
+-- stderr-contains: this call of `p` is inside a closure: it takes a frame for the closure and one for the call
+-- stdout-contains: 105
+-- stdout-contains: 405
+-- A value made by a call holds the version of each function its
+-- initialiser named when its entry ran: `g = id(f2)` the old `f2`, which
+-- calls `f`, and `r = mk()` a closure of the old `mk`, which calls `p`,
+-- also after `f2` and `mk` are defined again. A function defined again
+-- to call the value closes a group with that old version: refused, and
+-- the old function stays (f(5) is 105, p(5) 405).

@@ -1360,12 +1360,28 @@ impl Session {
             return typechecker::shape::check(ast, text, &self.defs);
         }
         let taken = takes.values().copied().collect();
-        let earlier = match takes.is_empty() {
+        let mut earlier = match takes.is_empty() {
             true => Vec::new(),
             false => self.cells.earlier_nodes(&taken),
         };
+        // (What a value made by a call was made of is the version of each
+        // function its initialiser named then, also one that no slot runs
+        // any more: a node of its own, with no slot.)
+        let mut i = 0;
+        while i < earlier.len() {
+            let made_of: Vec<_> = (earlier[i].0.made_of.iter())
+                .map(|(_, node)| node.clone())
+                .collect();
+            for node in made_of {
+                if !(earlier.iter()).any(|(known, _)| Arc::ptr_eq(known, &node)) {
+                    earlier.push((node, Vec::new()));
+                }
+            }
+            i += 1;
+        }
         let mut texts = HashMap::new();
         let mut nodes = Vec::new();
+        let mut index: HashMap<*const cells::EarlierNode, usize> = HashMap::new();
         for (node, slots) in &earlier {
             let (deep, params, body, value, ran) = match &node.body {
                 cells::NodeBody::Fn(f) => (f.deep, &f.params[..], &f.body, false, false),
@@ -1388,8 +1404,10 @@ impl Session {
             }) {
                 continue;
             }
+            index.insert(Arc::as_ptr(node), nodes.len());
             let node = typechecker::shape::EarlierNode {
                 entry: node.n,
+                made_of: Vec::new(),
                 name: node.name,
                 name_span: node.span,
                 deep,
@@ -1399,6 +1417,14 @@ impl Session {
                 ran,
             };
             nodes.push((node, slots.clone()));
+        }
+        for (node, _) in &earlier {
+            let Some(&at) = index.get(&Arc::as_ptr(node)) else {
+                continue;
+            };
+            nodes[at].0.made_of = (node.made_of.iter())
+                .filter_map(|(def, made)| Some((*def, *index.get(&Arc::as_ptr(made))?)))
+                .collect();
         }
         let slot_of = |def: crate::defs::DefId| self.cells.globals.def(def);
         let earlier = typechecker::shape::Earlier {

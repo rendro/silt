@@ -147,6 +147,10 @@ pub(crate) struct Earlier<'a> {
 pub(crate) struct EarlierNode<'a> {
     /// The number of the entry that binds it.
     pub(crate) entry: usize,
+    /// Of a value made by a call: the node (an index of
+    /// `Earlier::nodes`) that each definition its initialiser names ran
+    /// when its entry did.
+    pub(crate) made_of: Vec<(crate::defs::DefId, usize)>,
     /// The name it is bound to and where.
     pub(crate) name: Symbol,
     pub(crate) name_span: Span,
@@ -176,6 +180,12 @@ pub(crate) fn check_entry<'a>(
     walk.slot_of = Some(earlier.slot_of);
     walk.earlier_texts = earlier.texts.clone();
     walk.earlier_elements = earlier.elements.clone();
+    let first = walk.nodes.len();
+    for (i, (f, _)) in earlier.nodes.iter().enumerate() {
+        for (def, made) in &f.made_of {
+            walk.made_of.insert((first + i, *def), first + made);
+        }
+    }
     for (f, slots) in &earlier.nodes {
         for slot in slots {
             walk.slot_node.insert(*slot, walk.nodes.len());
@@ -375,6 +385,8 @@ struct Walk<'a, 'd> {
     earlier_elements: HashMap<u16, usize>,
     /// The number of the REPL entry of each node of an earlier entry.
     entry_of: HashMap<usize, usize>,
+    /// See `EarlierNode::made_of`: by the node and the definition.
+    made_of: HashMap<(usize, crate::defs::DefId), usize>,
     defs: Option<&'d DefTable>,
     nodes: Vec<Node<'a>>,
     /// The top-level nodes by name.
@@ -525,6 +537,7 @@ impl<'a, 'd> Walk<'a, 'd> {
             slot_node: HashMap::new(),
             earlier_elements: HashMap::new(),
             entry_of: HashMap::new(),
+            made_of: HashMap::new(),
             defs,
             nodes,
             top,
@@ -702,6 +715,16 @@ impl<'a, 'd> Walk<'a, 'd> {
         let ExprKind::Ident(name) = &e.kind else {
             return None;
         };
+        // (A name the initialiser of a value of an earlier REPL entry
+        // made by a call names is what it ran then; its closures call
+        // by name.)
+        if let (Some(Res::Def(id)), Some(n), None) = (e.res, self.node, self.closure)
+            && self.nodes[n].earlier
+            && self.nodes[n].value
+            && self.nodes[n].ran
+        {
+            return self.made_of.get(&(n, id)).copied();
+        }
         match e.res {
             Some(Res::Local) => match self.lookup(*name) {
                 Some(Origin::Node(n)) => Some(n),

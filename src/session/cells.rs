@@ -192,6 +192,10 @@ pub(super) struct EarlierNode {
     pub(crate) name: Symbol,
     pub(crate) span: Span,
     pub(crate) body: NodeBody,
+    /// Of a value made by a call (`let g = id(f2)`): what each name of
+    /// its initialiser ran when its cell did, which the value holds
+    /// still when the name is defined again (as an alias holds it).
+    pub(crate) made_of: Vec<(DefId, Arc<EarlierNode>)>,
 }
 
 /// What an [`EarlierNode`] runs.
@@ -453,6 +457,7 @@ impl Cells {
                         name: f.name,
                         span: f.name_span,
                         body: NodeBody::Fn(Arc::new(f.clone())),
+                        made_of: Vec::new(),
                     };
                     self.nodes.insert(slot, Arc::new(node));
                 }
@@ -500,11 +505,23 @@ impl Cells {
                 }
                 _ => continue,
             };
+            let mut made_of: Vec<(DefId, Arc<EarlierNode>)> = Vec::new();
+            if let NodeBody::Value(_, true) = body {
+                value.for_each_expr(&mut |e| {
+                    if let (ast::ExprKind::Ident(_), Some(Res::Def(def))) = (&e.kind, e.res)
+                        && !made_of.iter().any(|(known, _)| *known == def)
+                        && let Some(node) = (self.globals.def(def)).and_then(|s| self.nodes.get(&s))
+                    {
+                        made_of.push((def, node.clone()));
+                    }
+                });
+            }
             let node = EarlierNode {
                 n,
                 name,
                 span: pattern.span,
                 body,
+                made_of,
             };
             self.nodes.insert(slot, Arc::new(node));
         }
