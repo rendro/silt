@@ -19,6 +19,13 @@ pub(crate) mod decodable;
 mod env;
 mod evidence;
 
+/// Whether `d` is the warning of an alternative of an or-pattern that
+/// never matches (`W0303`, `warn_unreachable_arms`): its arm has an
+/// alternative that matches, which binds the same names.
+pub(crate) fn is_dead_alternative(d: &crate::diagnostic::Diagnostic) -> bool {
+    d.code == crate::diagnostic::Code::UnreachableArm && d.message.starts_with("this alternative ")
+}
+
 /// Whether the predicate `pred` of a scheme passes a dictionary: a trait
 /// predicate of a trait that has them (the REPL compares those of two
 /// schemes in order).
@@ -821,6 +828,9 @@ pub(crate) struct TypeChecker {
     /// The module's text (`ModuleContext::text`), for a help that
     /// writes code as the file wrote it.
     pub(super) source_text: Option<std::sync::Arc<str>>,
+    /// The start of each line of `source_text`, taken on first use: a
+    /// warning that names a place by its line and column looks it up.
+    pub(super) source_lines: std::cell::OnceCell<Vec<usize>>,
     /// The module's type declarations that are rejected (a reserved or
     /// builtin type's name): a use of one, or of a variant of one, is
     /// already reported, so it is an error type, silently.
@@ -1103,6 +1113,7 @@ impl TypeChecker {
             dependency_keys: HashMap::new(),
             farther_keys: Vec::new(),
             source_text: None,
+            source_lines: std::cell::OnceCell::new(),
             rejected_types: std::collections::HashSet::new(),
             refused_traits: std::collections::HashSet::new(),
             refused_imports: HashMap::new(),
@@ -2630,6 +2641,7 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
     checker.dependency_keys = dependencies.into_iter().map(|(key, m)| (m, key)).collect();
     checker.farther_keys = farther_dependencies;
     checker.source_text = text;
+    checker.source_lines = std::cell::OnceCell::new();
     checker.refused_traits = scope.refused_traits.clone();
     checker.refused_imports = scope.refused_imports.clone();
     for binding in scope.types.values() {

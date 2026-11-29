@@ -949,9 +949,11 @@ impl Session {
             });
         }
         // A name of an arm that never matches is no name to rename: the
-        // warning of the arm says to remove it.
+        // warning of the arm says to remove it. (A name of an alternative
+        // that never matches is bound by one that does, too: its warning
+        // stays.)
         let dead: Vec<_> = (check.diagnostics.iter())
-            .filter(|d| d.code == Code::UnreachableArm)
+            .filter(|d| d.code == Code::UnreachableArm && !typechecker::is_dead_alternative(d))
             .map(|d| d.span)
             .collect();
         if !dead.is_empty() {
