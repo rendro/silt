@@ -723,7 +723,8 @@ pub(crate) struct Sending<'a> {
 /// `headers` are left out,
 /// as is a header whose name or value could not stand in a header
 /// line (a line end in it would start another header, or another
-/// response). A `Set-Cookie` value is one header line per line of it.
+/// response): a `Set-Cookie` value with a line end too, whole (it would
+/// start a cookie of its own).
 pub(crate) fn response(
     status: u16,
     headers: &[(String, String)],
@@ -744,23 +745,8 @@ pub(crate) fn response(
     let mut out = Vec::with_capacity(body.len() + 256);
     out.extend_from_slice(format!("HTTP/1.1 {status} {}\r\n", reason(status)).as_bytes());
     for (name, value) in headers {
-        if !token(name) || own.iter().any(|own| name.eq_ignore_ascii_case(own)) {
-            continue;
-        }
-        // Several cookies are one value with a line end between each
-        // two, and each is a header line of its own: Set-Cookie is the
-        // one header that cannot be a list (RFC 9110 5.3).
-        let lines: Vec<&str> = match name.eq_ignore_ascii_case("set-cookie") {
-            true => (value.split('\n'))
-                .map(|line| line.strip_suffix('\r').unwrap_or(line))
-                .filter(|line| !line.is_empty())
-                .collect(),
-            false => vec![value.as_str()],
-        };
-        for line in lines {
-            if plain(line) {
-                out.extend_from_slice(format!("{name}: {line}\r\n").as_bytes());
-            }
+        if token(name) && plain(value) && !own.iter().any(|own| name.eq_ignore_ascii_case(own)) {
+            out.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
         }
     }
     if !how.date.is_empty() {
@@ -1562,20 +1548,17 @@ mod tests {
             String::from_utf8(response(204, &[], b"ignored", Sending::default())).unwrap(),
             "HTTP/1.1 204 No Content\r\n\r\n"
         );
-        // Several cookies, one line each; a line that cannot stand in a
-        // header line is left out, the others are sent.
-        let cookies = [(
-            "Set-Cookie".to_string(),
-            "a=1\nb=2\r\n\nc=3\u{0}".to_string(),
-        )];
+        // A Set-Cookie value with a line end is left out whole, as any
+        // value that could not stand in one header line: what follows
+        // the line end (text a handler took from a request) would be a
+        // cookie of its own.
+        let cookies = [
+            ("Set-Cookie".to_string(), "lang=en\nsession=x".to_string()),
+            ("X-A".to_string(), "1".to_string()),
+        ];
         assert_eq!(
             String::from_utf8(response(200, &cookies, b"", Sending::default())).unwrap(),
-            "HTTP/1.1 200 OK\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 0\r\n\r\n"
-        );
-        let other = [("X-A".to_string(), "a=1\nb=2".to_string())];
-        assert_eq!(
-            String::from_utf8(response(200, &other, b"", Sending::default())).unwrap(),
-            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+            "HTTP/1.1 200 OK\r\nX-A: 1\r\nContent-Length: 0\r\n\r\n"
         );
         // A 205 has no content, and says so with its length.
         assert_eq!(

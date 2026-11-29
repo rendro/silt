@@ -552,11 +552,10 @@ connection ends with it, `Connection: close`. Those three, and
 `Transfer-Encoding`, are the server's: headers of these names in
 `Response.headers` are left out (the body is sent whole, with its length), and
 so is a header whose name or value could not stand in one header line.
-A response sets several cookies with one `Set-Cookie` value that has a
-line end between each two (`"a=1\nb=2"`): each line is a `Set-Cookie`
-header of its own, as a cookie must be (it cannot be one list), and a
-line that could not stand in a header line is left out. Any other header
-whose value has a line end is left out.
+A response sets one cookie for now: `Response.headers` has one
+`Set-Cookie` value, and a value with a line end is left out whole, as any
+value that could not stand in one header line (a line end would start a
+cookie, or a header, of its own).
 A `204` and a `304` are sent with no body and no length, and a `205`
 (Reset Content, which has no content) with a length of 0 and no body,
 whatever `Response.body` holds.
