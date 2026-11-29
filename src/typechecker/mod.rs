@@ -702,6 +702,15 @@ pub(crate) struct TypeChecker {
     /// The type variables of each impl this module writes, by the names
     /// its header gives them (`trait Same for Box(a)`).
     pub(super) impl_var_names: HashMap<ImplKey, Vec<(TyVar, Symbol)>>,
+    /// Of each call through a trait with parameters, by the place of its
+    /// receiver: for each trait argument, the method's parameter whose
+    /// type writes it (`through_trait`).
+    pub(super) trait_arg_params: HashMap<Span, Vec<Option<usize>>>,
+    /// Of each call through a trait with parameters, by the place of its
+    /// receiver and a trait argument's index, the place of the argument
+    /// that gives that trait argument: where a bound of the impl's header
+    /// on it is owed.
+    pub(super) trait_arg_spans: HashMap<(Span, usize), Span>,
     /// The key of the trait arguments of each impl the module writes,
     /// by the impl's span (`impl_args_key_of`).
     pub(super) impl_args_keys: HashMap<Span, ImplArgs>,
@@ -1059,6 +1068,8 @@ impl TypeChecker {
             ev: evidence::Ledger::default(),
             trait_receiver: None,
             impl_var_names: HashMap::new(),
+            trait_arg_params: HashMap::new(),
+            trait_arg_spans: HashMap::new(),
             impl_args_keys: HashMap::new(),
             spelled: HashMap::new(),
             module_spelled: HashMap::new(),

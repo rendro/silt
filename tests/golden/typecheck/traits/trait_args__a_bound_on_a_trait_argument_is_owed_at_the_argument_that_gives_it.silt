@@ -1,0 +1,24 @@
+-- cmd: check
+-- exit: 1
+-- A use that misses an impl's bound on a variable of its trait argument
+-- is refused at the argument whose type gives that trait argument
+-- (`["s"]` for `Conv(List(a))`), not at the receiver, and the note
+-- names the impl's trait argument.
+-- stderr-contains: error[type]: type 'String' does not implement trait 'Number'
+-- stderr-contains: trait_args__a_bound_on_a_trait_argument_is_owed_at_the_argument_that_gives_it.silt:23:37
+-- stderr-contains: note: the impl of 'Conv(List(a))' for 'W' asks `a: Number`
+-- stderr-not-contains: .silt:23:21
+trait Conv(t) {
+  fn conv(self, x: t) -> String
+}
+
+type W { tag: String }
+
+trait Conv(List(a)) for W where a: Number {
+  fn conv(self, x: List(a)) -> String { "{self.tag} {x}" }
+}
+
+fn main() {
+  println(Conv.conv(W { tag: "t" }, [1]))
+  println(Conv.conv(W { tag: "t" }, ["s"]))
+}

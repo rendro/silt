@@ -56,6 +56,8 @@ struct CallAt {
     receiver_taken_by_callee: bool,
     owed_before: usize,
     given_before: usize,
+    /// The place of the receiver of a call through a trait.
+    receiver: Option<Span>,
 }
 
 /// What the parts of `check_call` read of a call whose callee is a
@@ -75,6 +77,8 @@ struct CallSite<'a> {
     implicit_self: usize,
     written_params: usize,
     receiver_taken_by_callee: bool,
+    /// The place of the receiver of a call through a trait.
+    receiver: Option<Span>,
 }
 
 /// What the arguments of a call of a function have shown so far, as
@@ -1628,6 +1632,19 @@ impl TypeChecker {
             })
             .collect();
         let ty = substitute_vars(method_ty, &mapping);
+        if let (Some(at), Type::Fun(method_params, _)) = (receiver, &ty)
+            && !params.is_empty()
+        {
+            let of_arg: Vec<Option<usize>> = (params.iter())
+                .map(|arg| {
+                    let Type::Var(v) = arg else {
+                        return None;
+                    };
+                    (method_params.iter()).position(|p| free_vars_in(p).contains(v))
+                })
+                .collect();
+            self.trait_arg_params.insert(at, of_arg);
+        }
         let preds: Vec<Pred> = (bounds.iter())
             .map(|pred| pred.substitute(&mapping))
             .chain([Pred::Via {
@@ -3855,12 +3872,14 @@ impl TypeChecker {
                 .is_some_and(|tr| self.self_param(tr, *field) == Some(0)),
             _ => false,
         };
+        let mut receiver_at = None;
         if through_trait {
             let receiver = args.remove(0);
             self.callee_position = false;
             let recv_ty = self.infer_expr(receiver, env);
             self.callee_position = true;
             self.trait_receiver = Some((recv_ty, receiver.span));
+            receiver_at = Some(receiver.span);
         }
         // (The arguments as written, for a help that writes the call.)
         self.method_call_args = matches!(callee.kind, ExprKind::FieldAccess(..)).then(|| {
@@ -3910,6 +3929,7 @@ impl TypeChecker {
                     receiver_taken_by_callee,
                     owed_before,
                     given_before,
+                    receiver: receiver_at,
                 };
                 match self.call_of_function(callee, &mut args, &callee_ty, at, env) {
                     ControlFlow::Continue(ty) => ty,
@@ -3935,6 +3955,7 @@ impl TypeChecker {
                     receiver_taken_by_callee,
                     owed_before,
                     given_before,
+                    receiver: receiver_at,
                 };
                 match self.call_of_value(callee, &mut args, other, at, env) {
                     ControlFlow::Continue(ty) => ty,
@@ -3971,6 +3992,7 @@ impl TypeChecker {
             receiver_taken_by_callee,
             owed_before,
             given_before,
+            receiver: receiver_at,
         } = at;
         // A method call supplies `self` implicitly
         // (`dispatch_method_entry` has unified it with the
@@ -3995,6 +4017,7 @@ impl TypeChecker {
             implicit_self,
             written_params,
             receiver_taken_by_callee,
+            receiver: receiver_at,
         };
         self.place_owed_at_arguments(call, args);
         // Each argument's place, the alias it names a type by,
@@ -4097,6 +4120,19 @@ impl TypeChecker {
             named_args,
             mismatches,
         } = so_far;
+        // (The argument that gives a trait argument of a call through the
+        // trait: `trait_arg_spans`.)
+        if let Some(receiver) = call.receiver
+            && let Some(of_arg) = self.trait_arg_params.get(&receiver)
+        {
+            let given: Vec<usize> = (of_arg.iter().enumerate())
+                .filter(|(_, param)| **param == Some(i + implicit_self))
+                .map(|(j, _)| j)
+                .collect();
+            for j in given {
+                self.trait_arg_spans.insert((receiver, j), args[i].span);
+            }
+        }
         let arg = &mut args[i];
         let param = params.get(i + implicit_self);
         if let (ExprKind::Lambda { .. }, Some(param)) = (&arg.kind, param)

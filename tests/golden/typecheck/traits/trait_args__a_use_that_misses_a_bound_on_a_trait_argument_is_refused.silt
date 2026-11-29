@@ -1,14 +1,16 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: error[type]: type 'String' does not implement trait 'Number'
--- stderr-contains: the impl of 'Conv' for 'W' asks `a: Number`
+-- stderr-contains: the impl of 'Conv(Map(String, a))' for 'W' asks `a: Number`
+-- stderr-contains: the impl of 'Tbl(a)' for 'W' asks `a: Named`
 -- stderr-contains: type 'String' does not implement trait 'Named'
--- stderr-contains: .silt:45:20
+-- stderr-contains: .silt:47:32
 -- stderr-not-contains: impl-level where clause
 -- A bound on a variable of an impl's trait argument is owed at each use:
 -- a use at a type that does not meet it is refused, inside an argument
 -- (`Map(String, a)`) and for the whole of it with a bound beyond the
--- trait's own.
+-- trait's own. The error is at the argument that gives the trait argument
+-- (`"s"`), not at the receiver.
 trait Conv(t) {
   fn conv(self) -> t
 }

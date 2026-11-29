@@ -2290,15 +2290,14 @@ impl TypeChecker {
             .insert(impl_key, self_type.clone());
         // The names the header gives the impl's type variables, for a
         // message about one (`validate_trait_impls`).
-        self.impl_var_names.insert(
-            impl_key,
-            (impl_param_map.iter())
-                .filter_map(|(name, ty)| match self.apply(ty) {
-                    Type::Var(v) => Some((v, *name)),
-                    _ => None,
-                })
-                .collect(),
-        );
+        let names: Vec<(TyVar, Symbol)> = (impl_param_map.iter())
+            .filter_map(|(name, ty)| match self.apply(ty) {
+                Type::Var(v) => Some((v, *name)),
+                _ => None,
+            })
+            .collect();
+        self.tables.impl_var_names.insert(impl_key, names.clone());
+        self.impl_var_names.insert(impl_key, names);
 
         // Resolve impl-level where clauses (e.g. `trait X for Box(a) where
         // a: Show`) to `(TyVar, trait)` pairs against the impl_param_map.
@@ -2669,6 +2668,8 @@ impl TypeChecker {
                         known.push((*v, *name));
                     }
                 }
+                let known = known.clone();
+                self.tables.impl_var_names.insert(impl_key, known);
                 if !trait_info.param_where_clauses.is_empty() {
                     // (The trait's parameters are the impl's trait
                     // arguments in the bound's own arguments too.)
