@@ -5,6 +5,7 @@ A page viewed as often as another keeps its place.
 [PageCount { page: "a", views: 1 }]
 larger(x: a, y: a) -> a where a: Compare
 bare(x: Int) -> Int
+n: Int
 larger(x: a, y: a) -> a where a: Compare
 1
 bare(x: Int) -> Int
