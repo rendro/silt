@@ -1351,13 +1351,19 @@ impl Session {
         let takes: HashMap<Symbol, u16> = (self.redefinitions(id).unwrap_or_default().into_iter())
             .map(|(def, slot)| (self.defs.get(def).name, slot))
             .collect();
+        // (A `let` of an earlier entry that names an element function,
+        // `let fold = list.fold`, is that function.)
+        let elements = self.cells.element_aliases();
         // (No earlier code calls what the entry defines unless one of its
         // functions takes an old one's slot: then no group joins them.)
-        if takes.is_empty() {
+        if takes.is_empty() && elements.is_empty() {
             return typechecker::shape::check(ast, text, &self.defs);
         }
         let taken = takes.values().copied().collect();
-        let earlier = self.cells.earlier_nodes(&taken);
+        let earlier = match takes.is_empty() {
+            true => Vec::new(),
+            false => self.cells.earlier_nodes(&taken),
+        };
         let mut texts = HashMap::new();
         let mut nodes = Vec::new();
         for (node, slots) in &earlier {
@@ -1399,6 +1405,7 @@ impl Session {
             texts,
             slot_of: &slot_of,
             takes,
+            elements,
         };
         typechecker::shape::check_entry(ast, text, &self.defs, &earlier)
     }

@@ -510,6 +510,25 @@ impl Cells {
         }
     }
 
+    /// The global slots of the committed cells' `let`s whose value is
+    /// just an element function of `list` (`let fold = list.fold`), with
+    /// the argument that is its running value: a call of one is a call
+    /// of the function.
+    pub(super) fn element_aliases(&self) -> HashMap<u16, usize> {
+        (self.nodes.iter())
+            .filter_map(|(slot, node)| match &node.body {
+                NodeBody::Value(e, _) => {
+                    let mut e = &**e;
+                    while let ast::ExprKind::Ascription(inner, _) = &e.kind {
+                        e = inner;
+                    }
+                    Some((*slot, crate::typechecker::shape::element_call(e)?))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The function the committed cells bind to `name`, with its slot.
     pub(super) fn function(&self, name: Symbol) -> Option<(DefId, u16)> {
         let def = self.scope.get(&name)?.def?;

@@ -135,6 +135,10 @@ pub(crate) struct Earlier<'a> {
     pub(crate) slot_of: &'a dyn Fn(crate::defs::DefId) -> Option<u16>,
     /// The slots the entry's functions take, by name.
     pub(crate) takes: HashMap<Symbol, u16>,
+    /// The global slots of the earlier entries' `let`s of an element
+    /// function (`let fold = list.fold`), with its running value's
+    /// argument (see `element_call`).
+    pub(crate) elements: HashMap<u16, usize>,
 }
 
 /// A function or closure of an earlier REPL entry, as a node of a later
@@ -169,6 +173,7 @@ pub(crate) fn check_entry<'a>(
     let mut walk = Walk::new(program, Some(text), Some(defs));
     walk.slot_of = Some(earlier.slot_of);
     walk.earlier_texts = earlier.texts.clone();
+    walk.earlier_elements = earlier.elements.clone();
     for (f, slots) in &earlier.nodes {
         for slot in slots {
             walk.slot_node.insert(*slot, walk.nodes.len());
@@ -267,6 +272,9 @@ enum Origin {
     Part(usize, usize),
     /// The closure of node `.0`.
     Node(usize),
+    /// An element function of `list` (`let fold = list.fold`), whose
+    /// running value is its argument `.0` (see `element_call`).
+    Element(usize),
     /// The parameter `.1` of node `.0` under a name a pattern binds to
     /// all of it (the `all` of `match xs { all -> ... }`): what a note
     /// says it is, though it counts as no part of the parameter.
@@ -360,6 +368,8 @@ struct Walk<'a, 'd> {
     /// stand for: an earlier entry's function, or the entry's function
     /// that takes its slot.
     slot_node: HashMap<u16, usize>,
+    /// See `Earlier::elements`.
+    earlier_elements: HashMap<u16, usize>,
     defs: Option<&'d DefTable>,
     nodes: Vec<Node<'a>>,
     /// The top-level nodes by name.
@@ -508,6 +518,7 @@ impl<'a, 'd> Walk<'a, 'd> {
             earlier_texts: HashMap::new(),
             slot_of: None,
             slot_node: HashMap::new(),
+            earlier_elements: HashMap::new(),
             defs,
             nodes,
             top,
@@ -712,6 +723,32 @@ impl<'a, 'd> Walk<'a, 'd> {
             }
             _ => None,
         }
+    }
+
+    /// Which argument of the element function `callee` names is the
+    /// running value, if it names one (see `element_call`): also through
+    /// a `let` whose value is just the function's name, top-level, of an
+    /// earlier REPL entry or local (`let fold = list.fold`), and an alias
+    /// of such an alias.
+    fn element_call(&self, callee: &Expr) -> Option<usize> {
+        if let Some(at) = element_call(callee) {
+            return Some(at);
+        }
+        if let (ExprKind::Ident(name), Some(Res::Local)) = (&callee.kind, callee.res) {
+            return match self.lookup(*name)? {
+                Origin::Element(at) => Some(at),
+                _ => None,
+            };
+        }
+        if let (Some(Res::Def(id)), Some(slot_of)) = (callee.res, self.slot_of)
+            && let Some(&at) = slot_of(id).and_then(|slot| self.earlier_elements.get(&slot))
+        {
+            return Some(at);
+        }
+        let node = &self.nodes[self.node_named(callee)?];
+        (node.value && node.params.is_empty())
+            .then(|| element_call(unwrapped(node.body)))
+            .flatten()
     }
 
     /// What `e` is of the parameters of the node the walk is in.
@@ -942,6 +979,13 @@ impl<'a, 'd> Walk<'a, 'd> {
                             let n = self.node_named(unwrapped(value)).expect("a node");
                             self.scopes.push((*name, Origin::Node(n)));
                         }
+                        // A name of an element function is that function
+                        // for every call (`let fold = list.fold`).
+                        (PatternKind::Ident(name), _)
+                            if let Some(at) = self.element_call(unwrapped(value)) =>
+                        {
+                            self.scopes.push((*name, Origin::Element(at)));
+                        }
                         // A copy of the parameter under another name is the
                         // parameter (a copy of a part is a part, by `bind`).
                         (PatternKind::Ident(name), ExprKind::Ident(_))
@@ -1032,24 +1076,7 @@ impl<'a, 'd> Walk<'a, 'd> {
         if tail {
             self.let_go(e, callee);
         }
-        if let Some(to) = self.node_named(callee) {
-            let measures: Vec<Option<Measure>> = args.iter().map(|a| self.measure(a)).collect();
-            let kind = match self.closure {
-                None => SiteKind::Call {
-                    tail,
-                    args: measures,
-                },
-                Some((coll, element)) => SiteKind::Closure {
-                    coll,
-                    element,
-                    args: measures,
-                },
-            };
-            self.site(to, e.span, kind, &args, None, callee.span);
-            self.args(callee, &args);
-            return;
-        }
-        if let Some(at) = element_call(callee)
+        if let Some(at) = self.element_call(callee)
             && args.len() == if at == 1 { 3 } else { 2 }
         {
             let (fun, front) = args.split_last().expect("two arguments or three");
@@ -1068,6 +1095,23 @@ impl<'a, 'd> Walk<'a, 'd> {
                     None => self.expr(fun, false),
                 },
             }
+            return;
+        }
+        if let Some(to) = self.node_named(callee) {
+            let measures: Vec<Option<Measure>> = args.iter().map(|a| self.measure(a)).collect();
+            let kind = match self.closure {
+                None => SiteKind::Call {
+                    tail,
+                    args: measures,
+                },
+                Some((coll, element)) => SiteKind::Closure {
+                    coll,
+                    element,
+                    args: measures,
+                },
+            };
+            self.site(to, e.span, kind, &args, None, callee.span);
+            self.args(callee, &args);
             return;
         }
         self.expr(callee, false);
@@ -2182,7 +2226,7 @@ fn unwrapped(e: &Expr) -> &Expr {
 
 /// The `list` call `callee` names, if it is one of `ELEMENT_CALLS`: the
 /// place of the element among its function's parameters.
-fn element_call(callee: &Expr) -> Option<usize> {
+pub(crate) fn element_call(callee: &Expr) -> Option<usize> {
     // `list.fold`, through an alias of the module or a name imported
     // from it (`import list.{ fold }`).
     let (m, name) = match (&callee.kind, callee.res) {
