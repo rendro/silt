@@ -1138,7 +1138,7 @@ impl TypeChecker {
                             // (An Option in an Option the type makes in the
                             // decoded type, `Box(t)` of a field `List(Option(a))`:
                             // judged whole, which names the field.)
-                            let in_option = matches!(check, BuiltinCheck::Decodes { decoding, .. } if decoding.in_option);
+                            let in_option = matches!(check, BuiltinCheck::Decodes { decoding, .. } if decoding.in_option || decoding.depth_room.is_some());
                             let (check, subject) = match subject {
                                 Type::Rigid(_) | Type::Var(_) => (check, subject),
                                 _ if !in_option => (check, subject),

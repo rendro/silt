@@ -105,6 +105,38 @@ pub(crate) fn too_deep(args: &[Type]) -> bool {
     too_large(args) || args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
+/// How deep `ty` is: 1 for a type of no parts, one more than its
+/// deepest part for another (as [`too_deep`] counts).
+pub(crate) fn depth(ty: &Type) -> usize {
+    1 + match ty {
+        Type::Generic(_, ts) => ts.iter().map(depth).max().unwrap_or(0),
+        Type::Container(c) => c.parts().map(depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Each type variable in `ty` with the level it is at, `level` being
+/// `ty`'s own: one more inside each type's arguments, into `out`.
+pub(crate) fn var_levels(ty: &Type, level: usize, out: &mut Vec<(Type, usize)>) {
+    match ty {
+        Type::Var(_) | Type::Rigid(_) => out.push((ty.clone(), level)),
+        Type::Generic(_, ts) => ts.iter().for_each(|t| var_levels(t, level + 1, out)),
+        Type::Container(c) => c.parts().for_each(|t| var_levels(t, level + 1, out)),
+        _ => {}
+    }
+}
+
+/// The deepest level `var` is at in `ty` (0 for `ty` itself).
+pub(crate) fn level_of(ty: &Type, var: &Type) -> usize {
+    let mut out = Vec::new();
+    var_levels(ty, 0, &mut out);
+    (out.into_iter())
+        .filter(|(v, _)| v == var)
+        .map(|(_, level)| level)
+        .max()
+        .unwrap_or(0)
+}
+
 /// Whether the type arguments `args` hold more types than
 /// [`ARGUMENT_SIZE_LIMIT`].
 pub(crate) fn too_large(args: &[Type]) -> bool {

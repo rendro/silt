@@ -318,6 +318,12 @@ pub struct Decoding {
     /// in `Option(a)` stands for): an `Option` there is an Option in an
     /// Option.
     pub(crate) in_option: bool,
+    /// How deep the type may be, where the decoded type puts what a type
+    /// variable stands for inside the type arguments of a type in a
+    /// field (`c` of `next: N(c)` in `Page(c)`): past it that type's
+    /// arguments are past [`ARGUMENT_DEPTH_LIMIT`]. `None`: no such
+    /// place.
+    pub(crate) depth_room: Option<u8>,
 }
 
 impl Decoding {
@@ -326,6 +332,7 @@ impl Decoding {
         family: Family::Json,
         primitives: true,
         in_option: false,
+        depth_room: None,
     };
     /// `toml.parse`: a document is a table, a record or a variant with
     /// fields.
@@ -333,12 +340,14 @@ impl Decoding {
         family: Family::Toml,
         primitives: false,
         in_option: false,
+        depth_room: None,
     };
     /// `toml.parse_list`, `toml.parse_map`.
     pub const TOML: Decoding = Decoding {
         family: Family::Toml,
         primitives: true,
         in_option: false,
+        depth_room: None,
     };
     /// The postgres functions that decode rows: a row is a record of its
     /// columns, or a `json.Value`.
@@ -346,12 +355,14 @@ impl Decoding {
         family: Family::Postgres,
         primitives: false,
         in_option: false,
+        depth_room: None,
     };
     /// `csv.parse`: a row is a record of its columns.
     pub const CSV: Decoding = Decoding {
         family: Family::Csv,
         primitives: false,
         in_option: false,
+        depth_room: None,
     };
     /// What a type variable in a field of a CSV row stands for (`a` of
     /// `Row(a)` whose field is `x: a`): a cell, one leaf or an `Option`
@@ -360,6 +371,7 @@ impl Decoding {
         family: Family::Csv,
         primitives: true,
         in_option: false,
+        depth_room: None,
     };
 
     /// The decoding of a type a need of a type variable in it is judged
@@ -368,6 +380,7 @@ impl Decoding {
     pub(crate) fn of_whole(self) -> Decoding {
         let whole = Decoding {
             in_option: false,
+            depth_room: None,
             ..self
         };
         match whole == Decoding::CSV_CELL {
@@ -381,6 +394,21 @@ impl Decoding {
     pub(crate) fn in_an_option(self) -> Decoding {
         Decoding {
             in_option: true,
+            ..self
+        }
+    }
+
+    /// The decoding of what a type variable stands for where the decoded
+    /// type puts it `level` levels into the type arguments of a type in
+    /// a field (`depth_room`), the least room of two places kept.
+    pub(crate) fn with_depth_room(self, level: Option<usize>) -> Decoding {
+        let Some(level) = level else {
+            return self;
+        };
+        let room = (ARGUMENT_DEPTH_LIMIT + 1).saturating_sub(level);
+        let room = u8::try_from(room).unwrap_or(u8::MAX);
+        Decoding {
+            depth_room: Some(self.depth_room.map_or(room, |held| held.min(room))),
             ..self
         }
     }

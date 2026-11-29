@@ -325,6 +325,45 @@ impl TypeChecker {
         self.owing_within = around;
     }
 
+    /// Owe, of each type variable that `ty`, a type the decode at
+    /// `origin` gives `json.Decode`, puts in the type arguments of a
+    /// record or enum type in a field (`c` of `next: N(c)` in `Page(c)`),
+    /// that what it stands for leaves that type's arguments within the
+    /// levels a decoder reads (`Decoding::depth_room`): `c` given
+    /// `W` 32 times around `Int` makes `N`'s 33 deep, which the written
+    /// `Page(W(...))` is refused for.
+    pub(super) fn owe_depth_room_around_variables(
+        &mut self,
+        ty: &Type,
+        origin: Origin,
+        owners: &[crate::defs::ModuleId],
+    ) {
+        let mut levels = Vec::new();
+        let walk = &mut FieldWalk::default();
+        self.var_levels_in_fields(ty, &mut levels, walk);
+        // (A type that grows is refused where it is decoded: no use owes
+        // more of it.)
+        if walk.grew {
+            return;
+        }
+        let mut owed: Vec<(Type, usize)> = Vec::new();
+        for (var, level) in levels {
+            match owed.iter_mut().find(|(v, _)| *v == var) {
+                Some((_, held)) => *held = (*held).max(level),
+                None => owed.push((var, level)),
+            }
+        }
+        for (var, level) in owed {
+            let check = crate::types::BuiltinCheck::Decodes {
+                // (The decoder's key in the registry: not a text)
+                builtin: origin.callee.unwrap_or_else(|| intern("json.parse")),
+                decoding: Decoding::JSON.with_depth_room(Some(level)),
+                written: None,
+            };
+            self.owe_for_variable(check, var, ty, None, owners, origin);
+        }
+    }
+
     /// Owe, of each type variable directly in an `Option` in `ty`, a type
     /// the decode at `origin` gives `json.Decode`, or in a field of a type
     /// in it (`x: Option(a)` of `R(t)`), that it is no `Option` there:
@@ -1761,6 +1800,11 @@ impl FieldWalk {
     /// their own.
     pub(super) fn at_top(&self) -> bool {
         !self.below_top
+    }
+
+    /// Whether the walk met a type that grows.
+    pub(super) fn grew(&self) -> bool {
+        self.grew
     }
 }
 

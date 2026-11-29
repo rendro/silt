@@ -1,0 +1,52 @@
+-- exit: 1
+-- What a type parameter stands for is refused at the use where the
+-- decoded type puts it deeper than a decoder reads: `c` of
+-- `next: N(c)` given `W` 32 times around `Int` makes `N`'s type
+-- arguments 33 levels deep, which the written `Page(W(...))` is refused
+-- for. Through an unannotated function (json, toml), an annotated one,
+-- a trait method and a function calling it through a bound.
+import json
+import toml
+
+type W(a) { v: a }
+
+type N(c) { o: c }
+
+type Page(c) { x: Int, next: N(c) }
+
+type R { k: Int }
+
+trait Rd {
+  fn rd(self, text: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode
+}
+
+trait Rd for R {
+  fn rd(self, text: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode {
+    json.parse(text, Page(t))
+  }
+}
+
+fn page(text, t) {
+  json.parse(text, Page(t))
+}
+
+fn page_toml(text, t) {
+  toml.parse(text, Page(t))
+}
+
+fn typed(text: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode {
+  json.parse(text, Page(t))
+}
+
+fn via(r: a, text: String, type t) -> Result(Page(t), json.JsonError) where a: Rd, t: json.Decode {
+  Rd.rd(r, text, t)
+}
+
+fn main() {
+  let text = """{"x": 1, "next": {"o": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"""
+  println(page(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(page_toml("x = 1", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(typed(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(Rd.rd(R { k: 1 }, text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(via(R { k: 1 }, text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+}

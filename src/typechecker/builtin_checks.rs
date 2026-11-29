@@ -301,13 +301,24 @@ impl TypeChecker {
                         family: family.nested(),
                         primitives: true,
                         in_option: false,
+                        depth_room: None,
                     },
                 };
-                for (var, in_option) in self.decoded_variables_at(&ty, decoding.family) {
+                let outer_room = decoding.depth_room;
+                for (var, in_option, level) in self.decoded_variables_at(&ty, decoding.family) {
                     let decoding = match in_option {
                         true => nested.in_an_option(),
                         false => nested,
                     };
+                    // (Where it is put in a field's type arguments, and where
+                    // this type is put in turn: `List(u)` given for a `t`
+                    // with room 32 leaves `u` 31.)
+                    let outer = outer_room.map(|room| {
+                        let at = (super::decodable::ARGUMENT_DEPTH_LIMIT + 1)
+                            .saturating_sub(usize::from(room));
+                        at + super::decodable::level_of(&ty, &var)
+                    });
+                    let decoding = decoding.with_depth_room(level).with_depth_room(outer);
                     let check = BuiltinCheck::Decodes {
                         builtin,
                         decoding,
@@ -430,8 +441,33 @@ impl TypeChecker {
         }
         // What a type variable in a field of a CSV row stands for: a
         // cell of the row.
+        // (What a type variable stands for, put deep in the type arguments
+        // of a type in a field: past the levels a decoder reads there.)
+        if let Some(room) = decoding.depth_room
+            && super::decodable::depth(ty) > usize::from(room)
+        {
+            return Some(
+                Diagnostic::error(
+                    Code::Undecodable,
+                    span,
+                    format!(
+                        "`{shown_builtin}` cannot decode `{}` where the decoded type puts it: \
+                         there it is nested too deeply: a decoder reads type arguments {} levels \
+                         deep and {} types in all",
+                        self.show_type(ty),
+                        super::decodable::ARGUMENT_DEPTH_LIMIT,
+                        super::shape::thousands(super::decodable::ARGUMENT_SIZE_LIMIT)
+                    ),
+                )
+                .with_help(format!(
+                    "write a part of it as `{}` in a field, and decode that value on its own",
+                    self.written_builtin("json.Value")
+                )),
+            );
+        }
         if (Decoding {
             in_option: false,
+            depth_room: None,
             ..decoding
         }) == Decoding::CSV_CELL
         {
@@ -955,6 +991,7 @@ impl TypeChecker {
                     family,
                     primitives: true,
                     in_option: false,
+                    depth_room: None,
                 };
                 let refusal = self.decode_refusal(builtin, decoding, None, part, owner, span)?;
                 // (Needed in full: the whole type the use gives, its list
@@ -1009,14 +1046,22 @@ impl TypeChecker {
     /// `Option` there or in a field of a type in it (`x: Option(a)` of
     /// `R(t)`). Of a CSV row, the variables its fields are, or are an
     /// `Option` of: each is a cell.
-    fn decoded_variables_at(&self, ty: &Type, family: Family) -> Vec<(Type, bool)> {
+    /// With each, how many levels into the type arguments of a type in a
+    /// field the decoded type puts it at most (`2` of `c` in `next:
+    /// N(List(c))`), if it puts it in any.
+    fn decoded_variables_at(&self, ty: &Type, family: Family) -> Vec<(Type, bool, Option<usize>)> {
         fn is_var(ty: &Type) -> bool {
             matches!(ty, Type::Var(_) | Type::Rigid(_))
         }
-        let mut out: Vec<(Type, bool)> = Vec::new();
-        let mut add = |var: &Type, in_option: bool| match out.iter_mut().find(|(v, _)| v == var) {
-            Some((_, flag)) => *flag |= in_option,
-            None => out.push((var.clone(), in_option)),
+        let mut out: Vec<(Type, bool, Option<usize>)> = Vec::new();
+        let mut add = |var: &Type, in_option: bool, level: Option<usize>| match (out.iter_mut())
+            .find(|(v, ..)| v == var)
+        {
+            Some((_, flag, held)) => {
+                *flag |= in_option;
+                *held = (*held).max(level);
+            }
+            None => out.push((var.clone(), in_option, level)),
         };
         if family == Family::Csv {
             if let Type::Generic(head, args) = ty {
@@ -1024,11 +1069,11 @@ impl TypeChecker {
                 let (fields, _) = (self.structure_fields(*head, args, walk)).unwrap_or_default();
                 for (field, _) in fields {
                     match self.apply(&field) {
-                        var if is_var(&var) => add(&var, false),
+                        var if is_var(&var) => add(&var, false, None),
                         Type::Generic(option, inner) if option.is_builtin("Option") => (inner
                             .iter())
                         .filter(|t| is_var(t))
-                        .for_each(|var| add(var, true)),
+                        .for_each(|var| add(var, true, None)),
                         _ => {}
                     }
                 }
@@ -1037,11 +1082,60 @@ impl TypeChecker {
         }
         let mut under = Vec::new();
         self.vars_in_options(ty, &mut under, &mut Default::default());
+        let mut levels = Vec::new();
+        let walk = &mut super::json_decode::FieldWalk::default();
+        self.var_levels_in_fields(ty, &mut levels, walk);
+        // (A type that grows is refused where it is decoded: no use owes
+        // more of it.)
+        if walk.grew() {
+            levels.clear();
+        }
         for var in decoded_variables(ty) {
             let in_option = under.contains(&var);
-            add(&var, in_option);
+            let level = (levels.iter())
+                .filter(|(v, _)| *v == var)
+                .map(|(_, level)| *level)
+                .max();
+            add(&var, in_option, level);
         }
         out
+    }
+
+    /// Each type variable in `ty`, a decoded type, that it puts in the
+    /// type arguments of a record or enum type in a field (its own or of
+    /// a type nested in it), with how many levels in (`1` of `c` in
+    /// `next: N(c)`), into `out`: what `undecodable_field`'s depth
+    /// limit counts once the variable is given.
+    pub(super) fn var_levels_in_fields(
+        &self,
+        ty: &Type,
+        out: &mut Vec<(Type, usize)>,
+        seen: &mut super::json_decode::FieldWalk,
+    ) {
+        match self.apply(ty) {
+            Type::Generic(head, args) => {
+                let top = seen.at_top();
+                if !top && !is_builtin_type(head) && !self.has_decode_impl(head) {
+                    for arg in &args {
+                        super::decodable::var_levels(&self.apply(arg), 1, out);
+                    }
+                }
+                for arg in &args {
+                    match top {
+                        true => self.var_levels_in_fields(arg, out, &mut Default::default()),
+                        false => self.var_levels_in_fields(arg, out, seen),
+                    }
+                }
+                self.through_structure(head, &args, seen, |field, seen| {
+                    self.var_levels_in_fields(field, out, seen);
+                    None::<()>
+                });
+            }
+            Type::Container(c) => c
+                .parts()
+                .for_each(|part| self.var_levels_in_fields(part, out, seen)),
+            _ => {}
+        }
     }
 
     /// The type variables directly in an `Option` in `ty`, a decoded
