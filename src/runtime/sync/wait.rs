@@ -316,7 +316,13 @@ pub(crate) fn park(task: TaskId, wait: Wait, timer: &Arc<Timer>, wake: &dyn Wake
                 let taken = match channel.relay() {
                     Some((from, passing)) => {
                         let (state, fed) = two_states(&mut states, lock_of(channel), lock_of(from));
-                        state.receive_relayed(fed, passing, &mut wakes)
+                        match state.receive_relayed(fed, passing, &mut wakes) {
+                            // Nothing to take: the look asks the feeder
+                            // for a value, as a receive does, so that it
+                            // goes on while the wait is parked.
+                            TryReceive::Empty => state.receive(&mut wakes),
+                            taken => taken,
+                        }
                     }
                     None => states[lock_of(channel)].receive(&mut wakes),
                 };
