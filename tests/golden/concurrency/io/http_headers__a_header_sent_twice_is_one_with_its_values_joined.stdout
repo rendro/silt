@@ -1,3 +1,4 @@
 x-a: 1, 2; x-b: 3
-set-cookie: a=1, b=2
+x-two: 1, 2
+set-cookie: ["a=1", "b=2"]
 x-one: 1

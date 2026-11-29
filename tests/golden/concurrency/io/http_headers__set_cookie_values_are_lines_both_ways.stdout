@@ -1,0 +1,4 @@
+Set-Cookie: a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT
+Set-Cookie: b=2
+X-A: 1
+joined: ["a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "b=2"]

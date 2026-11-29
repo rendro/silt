@@ -190,9 +190,11 @@ to ten of them: the `Response` is the last one's, and nothing in it says
 where it came from.
 The names of the response's headers are in lower case
 (`map.get(resp.headers, "content-type")`); a header that came more than
-once is one entry, its values joined with `", "` in the order they came
-(two `Set-Cookie` headers give `"a=1, b=2"`, which is hard to split
-again, since a cookie's date has a comma in it). Its body is the bytes
+once is one entry, its values joined with `", "` in the order they came.
+`Set-Cookie` is the one header whose values cannot be one list (a
+cookie's date has a comma in it): its values are joined with a line end
+instead, so two `Set-Cookie` headers give `"a=1\nb=2"`, and
+`string.split(cookies, "\n")` gives each cookie. Its body is the bytes
 the server sent, with one exception:
 
 - A body with the header `Content-Encoding: gzip`, written exactly so, is
@@ -550,6 +552,11 @@ connection ends with it, `Connection: close`. Those three, and
 `Transfer-Encoding`, are the server's: headers of these names in
 `Response.headers` are left out (the body is sent whole, with its length), and
 so is a header whose name or value could not stand in one header line.
+A response sets several cookies with one `Set-Cookie` value that has a
+line end between each two (`"a=1\nb=2"`): each line is a `Set-Cookie`
+header of its own, as a cookie must be (it cannot be one list), and a
+line that could not stand in a header line is left out. Any other header
+whose value has a line end is left out.
 A `204` and a `304` are sent with no body and no length, and a `205`
 (Reset Content, which has no content) with a length of 0 and no body,
 whatever `Response.body` holds.
@@ -579,7 +586,7 @@ say `text/plain; charset=UTF-8`.) There is no `Server` header.
 | Time for the head of a request, from when the server starts to wait for it. This is also how long a kept connection that sends nothing stays open. | 30 s | `408` if part of the request has come, and the connection closed; a connection that sent nothing, or only an empty line, is closed without a word |
 | Time for the body of a request to arrive after its head | 5 min | `408`, connection closed |
 | Time for a response to be taken by the client | 5 min | connection closed |
-| The responses, together, of all the servers of the program, that clients have yet to take: each response of which the system did not take all at once, counted whole | 256 MiB | the connection whose response has waited longest for its client is closed, until the new one fits (a response larger than that waits alone). So 1,024 clients that ask for a large answer and read none of it make the server hold 256 MiB of answers, not 1,024 of them. |
+| The responses, together, of all the servers of the program, that clients have yet to take: each response of which the system did not take all at once, counted whole | 256 MiB | the connection whose client has taken the least of its response since it began to wait is closed (of those that took as little, the one that has waited longest), until the new one fits (a response larger than that waits alone): a client that reads its answer, however slowly, keeps it while clients that read nothing come. So 1,024 clients that ask for a large answer and read none of it make the server hold 256 MiB of answers, not 1,024 of them. |
 | Time the server goes on reading (and dropping) what a client still sends after a refusal or a `408`, so that the answer reaches it | 5 s | connection closed |
 
 A request that two readers could take differently is refused with `400`,
@@ -605,7 +612,8 @@ An `Expect` header that asks for anything but `100-continue` is answered
   it: a header's name is not case-sensitive, and a lookup asks for one
   spelling, `map.get(req.headers, "content-type")`. A header sent more
   than once is one entry, its values joined with `", "` in the order
-  they came (`x-a: 1` and `x-a: 2` give `"1, 2"`). A header's value is
+  they came (`x-a: 1` and `x-a: 2` give `"1, 2"`; `set-cookie`'s with a
+  line end, as in a response). A header's value is
   text: bytes in it that are no UTF-8 reach the handler as U+FFFD, unlike
   the body, which is exact. (The headers of a `Response` that `http.get`
   or `http.request` returns are the same: names in lower case, values

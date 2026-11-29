@@ -1,0 +1,65 @@
+-- timeout: 30
+-- requires-feature: http
+-- Set-Cookie is the one header whose values cannot be one list: several
+-- cookies are one value with a line end between each two, both ways. A
+-- handler's value with line ends is sent as one Set-Cookie line per line
+-- (read here by hand), and the client joins several Set-Cookie headers
+-- with a line end, not ", " (a cookie's date has a comma in it).
+import bytes
+import http
+import list
+import map
+import option
+import result
+import string
+import task
+import tcp
+import url
+
+fn answer(req: http.Request) -> http.Response {
+  let cookies = "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT\nb=2"
+  http.Response { status: 200, body: bytes.empty(), headers: #{ "Set-Cookie": cookies, "X-A": "1" } }
+}
+
+-- The lines of the head the server answers a GET with.
+fn head_of(port: Int) -> List(String) {
+  let cr = string.from_char_code(13) |> option.unwrap_or("")
+  when let Ok(conn) = tcp.connect("127.0.0.1:{port}") else {
+    return ["cannot connect"]
+  }
+  let ask = ["GET / HTTP/1.1", "Host: h", "Connection: close", "", ""]
+  let _ = tcp.write(conn, bytes.from_string(string.join(ask, "{cr}\n")))
+  let answer = bytes.to_string(read_all(conn, bytes.empty())) |> result.unwrap_or("(no text)")
+  tcp.close(conn)
+  answer
+  |> string.split("{cr}\n")
+  |> list.filter { line -> string.starts_with(line, "Set-Cookie") || string.starts_with(line, "X-A") }
+}
+
+fn read_all(conn: tcp.TcpStream, got: Bytes) -> Bytes {
+  match tcp.read(conn, 65536) {
+    Ok(more) when bytes.length(more) > 0 -> read_all(conn, bytes.concat(got, more))
+    _ -> got
+  }
+}
+
+fn main() {
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else {
+    panic("cannot listen")
+  }
+  let port = tcp.local_port(listener)
+  let server = { -> http.serve(listener, answer) }
+  task.background([server]) { ->
+    list.each(head_of(port)) { line -> println(line) }
+    match url.parse("http://127.0.0.1:{port}/") {
+      Ok(u) -> match http.get(u) {
+        Ok(response) -> {
+          let cookies = map.get(response.headers, "set-cookie") |> option.unwrap_or("none")
+          println("joined: {string.split(cookies, "\n")}")
+        }
+        Err(e) -> println("error: {e}")
+      }
+      Err(e) -> println("{e}")
+    }
+  }
+}

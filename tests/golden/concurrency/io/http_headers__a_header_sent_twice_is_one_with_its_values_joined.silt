@@ -27,7 +27,7 @@ fn answer(req: http.Request) -> http.Response {
   }
 }
 
--- Answer one request by hand: Set-Cookie twice, X-One once.
+-- Answer one request by hand: X-Two and Set-Cookie twice, X-One once.
 fn answer_by_hand(listener: tcp.TcpListener) -> () {
   let cr = string.from_char_code(13) |> option.unwrap_or("")
   when let Ok(conn) = tcp.accept(listener) else {
@@ -38,6 +38,8 @@ fn answer_by_hand(listener: tcp.TcpListener) -> () {
     "HTTP/1.1 200 OK",
     "Set-Cookie: a=1",
     "set-cookie: b=2",
+    "X-Two: 1",
+    "x-two: 2",
     "X-One: 1",
     "Content-Length: 0",
     "Connection: close",
@@ -92,7 +94,10 @@ fn main() {
     println(ask(port))
     match http.request(http.GET, url_of(link), bytes.empty(), #{}) {
       Ok(response) -> {
-        println("set-cookie: {map.get(response.headers, "set-cookie") |> option.unwrap_or("none")}")
+        println("x-two: {map.get(response.headers, "x-two") |> option.unwrap_or("none")}")
+        -- (Set-Cookie's values are joined by a line end instead.)
+        let cookies = map.get(response.headers, "set-cookie") |> option.unwrap_or("none")
+        println("set-cookie: {string.split(cookies, "\n")}")
         println("x-one: {map.get(response.headers, "x-one") |> option.unwrap_or("none")}")
       }
       Err(e) -> println("error: {e}")
