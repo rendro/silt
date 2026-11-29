@@ -127,10 +127,12 @@ pub(crate) const CONNS_MAX: usize = 1024;
 pub(crate) const HEAD_SLOW: Duration = Duration::from_secs(5);
 
 /// How long the client of a response that waits for it may go without
-/// taking a piece of it (16 KiB) before its connection may be closed to
-/// make room for another, at [`CONNS_MAX`]. A client that reads its
-/// answer at more than about 3 KB/s takes a piece of it within the time:
-/// one that takes none holds a connection by not reading.
+/// taking more of it before its connection may be closed to make room
+/// for another, at [`CONNS_MAX`]. A client that reads its answer at
+/// 30 KB/s or more is seen taking within the time (measured on Linux
+/// with the client's default buffers, whose system lets more come in
+/// steps of about 128 KiB): one that takes none holds a connection by
+/// not reading.
 pub(crate) const SEND_SLOW: Duration = Duration::from_secs(5);
 
 /// The most bytes of responses that the servers of a program hold for

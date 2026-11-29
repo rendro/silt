@@ -2014,7 +2014,10 @@ impl Drop for Opened {
 }
 
 /// How much of a response that waits for its client is written at a
-/// time: its client is seen to take it piece by piece ([`Progress`]).
+/// time, and about as much as the system holds of it unsent
+/// ([`TcpStreamHandle::hold_unsent_at_most`]): each write returns as the
+/// client takes what came before it, and so shows its pace
+/// ([`Progress`]).
 #[cfg(feature = "http")]
 const SEND_PIECE: usize = 16 * 1024;
 
@@ -2031,9 +2034,9 @@ impl Unsent {
     /// `place` among those open. Where they do not fit, the connections
     /// whose clients have taken nothing of their responses for the
     /// longest are closed until they do: a client that reads its answer
-    /// steadily takes a piece of it now and then and keeps it, one that
-    /// reads none goes first, however much the system took of its answer
-    /// at the start. (A response larger than the room waits
+    /// at 30 KB/s or more (see [`wire::SEND_SLOW`]) takes a piece of it
+    /// now and then and keeps it, one that reads none goes first, however
+    /// much the system took of its answer at the start. (A response larger than the room waits
     /// alone.)
     fn hold(
         budget: &Arc<Budget>,
@@ -2900,6 +2903,12 @@ impl Conn {
     /// until the client has taken the rest, for at most
     /// [`wire::TRANSFER_TIME`].
     fn send(&mut self, vm: &mut Vm, bytes: Vec<u8>, then: Then) -> Go {
+        // Of a large answer, the system holds little that it has not
+        // sent: the writes of its pieces return as the client takes
+        // what came before, and so show how it reads.
+        if bytes.len() > SEND_PIECE {
+            let _ = self.stream.hold_unsent_at_most(SEND_PIECE);
+        }
         let written = self.stream.write_in_turn(&bytes);
         if written == bytes.len() {
             return self.sent(vm, then);
@@ -4517,6 +4526,53 @@ mod conns_max_tests {
         drop((a, b, c));
         assert_eq!(budget.unsent.lock().bytes, 0);
         drop((reading, idle, late));
+    }
+
+    /// A client that reads its answer steadily at a modest rate, with
+    /// the buffers its system gives it, is seen taking pieces of it well
+    /// within `wire::SEND_SLOW`, from the start: it is never the one
+    /// closed for a place. (Before, the system held megabytes of the
+    /// answer and let the next piece go only once half of them were
+    /// taken: 10 s at this rate.)
+    #[test]
+    fn a_client_that_reads_steadily_with_its_default_buffers_is_seen_taking() {
+        use std::io::Read;
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 2);
+        let (mut conn, mut client) = connection_of(&mut vm, &server);
+        opened(&server, &mut conn);
+        let _ = conn.send(&mut vm, vec![b'a'; 8 * 1024 * 1024], Then::Close);
+        let ConnState::Sending { unsent, .. } = &conn.state else {
+            // (The system took all of it at once: nothing waits, and
+            // nothing is to be seen.)
+            return;
+        };
+        let progress = unsent.progress();
+        // About 100 KB/s: 10 KiB every 100 ms.
+        let reading = Duration::from_secs(4);
+        let reader = std::thread::spawn(move || {
+            client
+                .set_read_timeout(Some(Duration::from_secs(20)))
+                .expect("a read timeout");
+            let (began, mut buf) = (Instant::now(), vec![0; 10 * 1024]);
+            while began.elapsed() < reading {
+                let read = client.read(&mut buf).expect("a part of the answer");
+                assert!(read > 0, "the answer ended");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            client
+        });
+        let (began, mut longest) = (Instant::now(), Duration::ZERO);
+        while began.elapsed() < reading {
+            longest = longest.max(Instant::now().saturating_duration_since(progress.last()));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let client = reader.join().expect("the reader");
+        assert!(
+            longest < wire::SEND_SLOW / 2,
+            "the reader took nothing for {longest:?}"
+        );
+        drop((conn, client));
     }
 
     /// At the limit of connections, with none that waits for a request
