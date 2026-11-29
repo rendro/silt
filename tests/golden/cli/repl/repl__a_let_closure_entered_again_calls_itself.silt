@@ -1,0 +1,8 @@
+-- cmd: repl
+-- stdin: let lfact = { n: Int, acc: Int -> match n { 0 -> 0\n _ -> lfact(n - 1, acc * n) } }\nlet lfact = { n: Int, acc: Int -> match n { 0 -> acc\n _ -> lfact(n - 1, acc * n) } }\nlfact(5, 1)\nlet g = { n: Int -> n }\nlet g = { s: String, n: Int -> match n { 0 -> s\n _ -> g(s, n - 1) } }\ng("y", 3)\nlet h = { n: Int -> n + 1 }\nfn id(f: Fn(Int) -> Int) -> Fn(Int) -> Int { f }\nlet h = id({ n: Int -> h(n) * 2 })\nh(3)\n:quit\n
+-- In `let f = { ... }` entered again, `f` inside the closure is the new
+-- closure, as in a file's top-level `let`: the fixed `lfact` calls
+-- itself (120, not the 0 of the first one), and a closure of another
+-- type than the earlier `g` is no call of the earlier one. A closure
+-- handed to a call is not the `let`'s own: there `h` is still the
+-- earlier `h` (8).

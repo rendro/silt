@@ -2433,7 +2433,13 @@ impl Resolver<'_> {
                     self.type_expr(ty);
                 }
                 // A REPL cell's `let` that binds a name an earlier cell
-                // bound reads the earlier value in its initializer.
+                // bound reads the earlier value in its initializer, but
+                // in the closure it binds, written right there, the name
+                // is that closure, as in a file's top-level `let`.
+                let own = match (&pattern.kind, &value.kind) {
+                    (PatternKind::Ident(name), ExprKind::Lambda { .. }) => Some(*name),
+                    _ => None,
+                };
                 if self.kind == ModuleKind::Cell {
                     // (A shorthand field `{ x }` at the span of its record
                     // pattern.)
@@ -2441,7 +2447,9 @@ impl Resolver<'_> {
                     pattern
                         .for_each_binder(&mut |name, _, binder| binders.push((name, binder.span)));
                     for (name, at) in binders {
-                        if let Some(binding) = self.earlier_cell_value(name) {
+                        if own != Some(name)
+                            && let Some(binding) = self.earlier_cell_value(name)
+                        {
                             self.previous.insert(name, binding);
                         }
                         // It replaces an import of an earlier entry, as
