@@ -1,8 +1,10 @@
 -- cmd: repl
--- stdin: import list\nimport channel\nfn score(n: Int) -> Int { n * 2 }\nlet e = list.fold([1, 2, 3], []) { acc, x -> match score(x) > 100 { true -> acc\n false -> acc } }\nfn score(n: Int) -> Int { n * 100 + list.length(e) }\nscore(6)\nfn rate(n: Int) -> Int { n * 2 }\nlet r = list.fold([1, 2, 3], Ok(0)) { acc, x -> match acc { Ok(v) -> Ok(v + rate(x))\n Err(e) -> Err(e) } }\nfn rate(n: Int) -> Int { n * 100 + match r { Ok(v) -> v\n Err(_) -> 0 } }\nrate(7)\nfn mark(n: Int) -> Int { n * 2 }\nlet c = list.fold([1], channel.new(4)) { acc, x -> match mark(x) { _ -> acc } }\nfn mark(n: Int) -> Int { n * 100 + match c { _ -> 0 } }\nmark(8)\n:quit\n
+-- stdin: import list\nimport channel\nfn score(n: Int) -> Int { n * 2 }\nlet e = list.fold([1, 2, 3], []) { acc, x -> match score(x) > 100 { true -> acc\n false -> acc } }\nfn score(n: Int) -> Int { n * 100 + list.length(e) }\nscore(6)\nfn rate(n: Int) -> Int { n * 2 }\nlet r = list.fold([1, 2, 3], Ok(0)) { acc, x -> match acc { Ok(v) -> Ok(v + rate(x))\n Err(e) -> Err(e) } }\nfn rate(n: Int) -> Int { n * 100 + match r { Ok(v) -> v\n Err(_) -> 0 } }\nrate(7)\nfn mark(n: Int) -> Int { n * 2 }\nlet c = list.fold([1], channel.new(4)) { acc, x -> match mark(x) { _ -> acc } }\nfn mark(n: Int) -> Int { n * 100 + match c { _ -> 0 } }\nmark(8)\ntype Box(a) { ch: Channel(a) }\nfn rank(n: Int) -> Int { n * 2 }\nlet bx = list.fold([1], Box { ch: channel.new(4) }) { acc, x -> match rank(x) { _ -> acc } }\nfn rank(n: Int) -> Int { n * 100 + match bx { _ -> 0 } }\nrank(9)\n:quit\n
 -- stdout-contains: 600
 -- stdout-contains: 712
 -- stdout-contains: 16
+-- stdout-contains: 18
+-- stderr-contains: `rank` and `bx` call each other, so they are checked together
 -- stderr-contains: `mark` and `c` call each other, so they are checked together
 -- stderr-not-contains: `e` is passed to `list.length` as a value
 -- stderr-not-contains: `r` is used here as a value
@@ -11,3 +13,5 @@
 -- `Ok`): a function defined again that reads it closes no group (score(6) is
 -- 600, rate(7) 712). A `Channel(_)` can still be sent a function: `mark`
 -- defined again to read `c` is refused, and the old one stays (mark(8) is 16).
+-- So is a variable that a field of a declared type puts under a `Channel`:
+-- `bx`, a `Box(_)` of `type Box(a) { ch: Channel(a) }` (rank(9) is 18).

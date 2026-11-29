@@ -575,8 +575,12 @@ impl Cells {
             // the functions they ran (`let g = mk2()`, whose body names
             // `f2`): a function the value holds can be one of those, also
             // once it is defined again.
-            let mut seen: HashSet<*const EarlierNode> =
+            // A name only called (`f2(1)`) is no value it can hold: a call
+            // by name runs the newest version. What the call ran is
+            // followed still.
+            let mut followed: HashSet<*const EarlierNode> =
                 made_of.iter().map(|(_, node)| Arc::as_ptr(node)).collect();
+            let mut held = followed.clone();
             let mut queue: Vec<Arc<EarlierNode>> =
                 made_of.iter().map(|(_, node)| node.clone()).collect();
             while let Some(node) = queue.pop() {
@@ -586,15 +590,35 @@ impl Cells {
                     // (A value has what it was made of with it.)
                     NodeBody::Value(..) => continue,
                 };
+                let mut callees: HashSet<(u32, u32)> = HashSet::new();
+                body.for_each_expr(&mut |e| {
+                    let callee = match &e.kind {
+                        ast::ExprKind::Call(callee, _) => Some(&**callee),
+                        ast::ExprKind::Pipe(_, right) => match &right.kind {
+                            ast::ExprKind::Call(callee, _) => Some(&**callee),
+                            _ => Some(&**right),
+                        },
+                        _ => None,
+                    };
+                    if let Some(callee) = callee
+                        && let ast::ExprKind::Ident(_) = callee.kind
+                    {
+                        callees.insert((callee.span.start, callee.span.end));
+                    }
+                });
                 body.for_each_expr(&mut |e| {
                     if let (ast::ExprKind::Ident(_), Some(Res::Def(def))) = (&e.kind, e.res)
                         && let Some(found) =
                             (self.globals.def(def)).and_then(|s| self.nodes.get(&s))
                         && !matches!(found.body, NodeBody::Value(..))
-                        && seen.insert(Arc::as_ptr(found))
                     {
-                        reaches.push((e.span, node.name, found.clone()));
-                        queue.push(found.clone());
+                        let ptr = Arc::as_ptr(found);
+                        if !callees.contains(&(e.span.start, e.span.end)) && held.insert(ptr) {
+                            reaches.push((e.span, node.name, found.clone()));
+                        }
+                        if followed.insert(ptr) {
+                            queue.push(found.clone());
+                        }
                     }
                 });
             }

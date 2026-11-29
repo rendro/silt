@@ -5195,8 +5195,8 @@ impl TypeChecker {
                         // give (`{ x -> twice(Box { v: x }, s) }`): of one
                         // type, which its later call decides, as a value's
                         // later use decides a part of the value's type.
-                        let decided_later = matches!(value.kind, ExprKind::Lambda { .. })
-                            && self.decodes_by_its_values(owed_from);
+                        let decided_later =
+                            value.is_closure_literal() && self.decodes_by_its_values(owed_from);
                         let scheme = if is_value && decided_later {
                             self.decided_closures.push(value.span);
                             self.exit_level();
@@ -5209,8 +5209,7 @@ impl TypeChecker {
                             Scheme::mono(ty)
                         } else if is_value {
                             self.exit_level();
-                            self.passing_on =
-                                matches!(value.kind, ExprKind::Lambda { .. }).then_some(*name);
+                            self.passing_on = value.is_closure_literal().then_some(*name);
                             let scheme = self.generalize_let(&val_ty, &own);
                             self.passing_on = None;
                             let bounds = self.trait_bounds(&scheme.preds);

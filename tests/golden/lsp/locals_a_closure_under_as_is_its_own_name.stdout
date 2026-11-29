@@ -1,0 +1,6 @@
+> definition 8:10
+locals_a_closure_under_as_is_its_own_name.silt:7:7-7:8
+> references 7:7
+locals_a_closure_under_as_is_its_own_name.silt:7:7-7:8
+locals_a_closure_under_as_is_its_own_name.silt:8:9-8:10
+locals_a_closure_under_as_is_its_own_name.silt:9:11-9:12

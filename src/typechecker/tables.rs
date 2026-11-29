@@ -766,21 +766,34 @@ impl Tables {
                 if args.iter().any(|t| self.holds_fn(t, vars, seen)) {
                     return true;
                 }
-                let fields: Vec<&Type> = match (self.records.get(r), self.enums.get(r)) {
-                    (Some(rec), _) => rec.fields.iter().map(|(_, t)| t).collect(),
-                    (None, Some(e)) => e.variants.iter().flat_map(|v| &v.field_types).collect(),
-                    // (An opaque builtin type, `Bytes`, `Regex`, `Url`, a
-                    // TCP or postgres handle, keeps data, no function.)
-                    (None, None) => {
-                        return (crate::types::builtin_type_name(*r))
-                            .and_then(|name| {
-                                crate::builtins::registry::registry().opaque_arity(name)
-                            })
-                            .is_none();
-                    }
+                // (An opaque builtin type, `Bytes`, `Regex`, `Url`, a TCP or
+                // postgres handle, keeps data, no function.)
+                let Some((params, parts)) = self.declared_parts(*r) else {
+                    return (crate::types::builtin_type_name(*r))
+                        .and_then(|name| crate::builtins::registry::registry().opaque_arity(name))
+                        .is_none();
                 };
-                seen.insert(*r)
-                    && (fields.into_iter()).any(|t| self.holds_fn(t, Vars::Params, seen))
+                if !seen.insert(*r) {
+                    return false;
+                }
+                // The fields with the arguments for the parameters: a
+                // variable an argument leaves open counts where a field
+                // puts it under a `Channel` (`Box(_)` of `type Box(a) { ch:
+                // Channel(a) }`). (Of a parameter with no argument, as
+                // a parameter.)
+                // (`seen` guards the path only: what a type holds depends
+                // on its arguments, `(Box(Int), Box(_))`.)
+                let mut fields = parts.into_iter().flatten();
+                let holds = match params.len() == args.len() {
+                    true => {
+                        let mapping: HashMap<TyVar, Type> =
+                            params.into_iter().zip(args.iter().cloned()).collect();
+                        fields.any(|t| self.holds_fn(&substitute_vars(&t, &mapping), vars, seen))
+                    }
+                    false => fields.any(|t| self.holds_fn(&t, Vars::Params, seen)),
+                };
+                seen.remove(r);
+                holds
             }
             _ => true,
         }

@@ -1905,17 +1905,19 @@ impl<'a, 'd> Walk<'a, 'd> {
             ));
             // One place each other member names one of the group.
             for &m in members.iter().filter(|&&m| m != site.from) {
-                if let Some(other) = self
-                    .sites
-                    .iter()
-                    .find(|s| s.from == m && members.contains(&s.to))
+                if let Some(at) =
+                    (self.sites.iter()).position(|s| s.from == m && members.contains(&s.to))
                 {
-                    let (a, b) = (named(m), named(other.to));
-                    let does = match other.kind {
-                        SiteKind::Value { .. } => "passes",
-                        _ => "calls",
+                    let other = &self.sites[at];
+                    let b = named(other.to);
+                    // (What a value can hold of what a function its
+                    // initialiser ran named is named in that function.)
+                    let label = match (self.reached_via.get(&at), &other.kind) {
+                        (Some(via), _) => format!("`{via}` names {b} here"),
+                        (None, SiteKind::Value { .. }) => format!("{} passes {b} here", named(m)),
+                        (None, _) => format!("{} calls {b} here", named(m)),
                     };
-                    d = d.with_label(other.span, format!("{a} {does} {b} here"));
+                    d = d.with_label(other.span, label);
                 }
             }
         }
