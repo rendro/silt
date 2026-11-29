@@ -480,9 +480,17 @@ impl Session {
         let holds_fn = |def| {
             (self.tables.scheme_of(def)).is_none_or(|scheme| self.tables.can_hold_fn(&scheme.ty))
         };
-        if let Some(before) =
-            (self.cells).commit(id, &analysis.ast, &result.modules, &self.defs, &holds_fn)
-        {
+        let is_fn = |def| {
+            (self.tables.scheme_of(def)).is_none_or(|scheme| matches!(scheme.ty, Type::Fun(..)))
+        };
+        if let Some(before) = (self.cells).commit(
+            id,
+            &analysis.ast,
+            &result.modules,
+            &self.defs,
+            &holds_fn,
+            &is_fn,
+        ) {
             self.release_cell(before);
         }
     }
@@ -1382,11 +1390,13 @@ impl Session {
         };
         // (What a value was made of is the version of each
         // function its initialiser named then, also one that no slot runs
-        // any more: a node of its own, with no slot.)
+        // any more: a node of its own, with no slot. So is what the
+        // functions it ran named then.)
         let mut i = 0;
         while i < earlier.len() {
             let made_of: Vec<_> = (earlier[i].0.made_of.iter())
                 .map(|(_, node)| node.clone())
+                .chain(earlier[i].0.reaches.iter().map(|(_, _, node)| node.clone()))
                 .collect();
             for node in made_of {
                 if !(earlier.iter()).any(|(known, _)| Arc::ptr_eq(known, &node)) {
@@ -1395,6 +1405,10 @@ impl Session {
             }
             i += 1;
         }
+        let stale: std::collections::HashSet<*const cells::EarlierNode> = (earlier.iter())
+            .filter(|(_, slots)| slots.is_empty())
+            .map(|(node, _)| Arc::as_ptr(node))
+            .collect();
         let mut texts = HashMap::new();
         let mut nodes = Vec::new();
         let mut index: HashMap<*const cells::EarlierNode, usize> = HashMap::new();
@@ -1424,6 +1438,8 @@ impl Session {
             let node = typechecker::shape::EarlierNode {
                 entry: node.n,
                 made_of: Vec::new(),
+                reaches: Vec::new(),
+                data: node.data,
                 name: node.name,
                 name_span: node.span,
                 deep,
@@ -1440,6 +1456,14 @@ impl Session {
             };
             nodes[at].0.made_of = (node.made_of.iter())
                 .filter_map(|(def, made)| Some((*def, *index.get(&Arc::as_ptr(made))?)))
+                .collect();
+            // (Of what the functions it ran named, a version that a slot
+            // still runs is reached through them.)
+            nodes[at].0.reaches = (node.reaches.iter())
+                .filter(|(_, _, reached)| stale.contains(&Arc::as_ptr(reached)))
+                .filter_map(|(span, via, reached)| {
+                    Some((*span, *via, *index.get(&Arc::as_ptr(reached))?))
+                })
                 .collect();
         }
         let slot_of = |def: crate::defs::DefId| self.cells.globals.def(def);

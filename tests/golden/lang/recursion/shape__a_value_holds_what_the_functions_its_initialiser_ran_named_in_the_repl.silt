@@ -1,0 +1,15 @@
+-- cmd: repl
+-- stdin: fn id(h: Fn(Int) -> Int) -> Fn(Int) -> Int { h }\nfn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\nfn mk2() -> Fn(Int) -> Int { f2 }\nlet g = mk2()\nfn f2(n: Int) -> Int { n }\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\nfn p(n: Int) -> Int { n + 200 }\nfn p2(n: Int) -> Int { 1 + p(n) }\nfn mk3() -> Fn(Int) -> Int { id(p2) }\nlet r = mk3()\nfn p2(n: Int) -> Int { n }\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> r(n - 1) } }\np(5)\nfn q(n: Int) -> Int { n }\nfn q2(n: Int) -> Int { n + 1 }\nfn mk4() -> Fn(Int) -> Int { q2 }\nlet h = mk4()\nfn q2(n: Int) -> Int { n * 50 }\nfn q(n: Int) -> Int { h(n) + 1000 }\nq(3)\n:quit\n
+-- stderr-contains: `f2` is used here as a value, so the compiler cannot see how it is called
+-- stderr-contains: `g` can hold `f2`: `mk2` named it when `g` was made
+-- stderr-contains: `r` can hold `p2`: `mk3` named it when `r` was made
+-- stdout-contains: 105
+-- stdout-contains: 205
+-- stdout-contains: 1004
+-- A value made by a call holds what the functions its initialiser ran
+-- named when its entry ran: `g = mk2()` the `f2` that `mk2` named then, which
+-- calls `f`, also once `f2` is defined again. A function defined again to
+-- call the value closes a group with that old `f2`: refused, and the old
+-- function stays (f(5) is 105, p(5) 205 through `id(p2)` in `mk3`). An old
+-- version that calls nothing back is no group: `h = mk4()` holds the old
+-- `q2`, and q(3) is 1004 once `q2` and `q` are defined again.

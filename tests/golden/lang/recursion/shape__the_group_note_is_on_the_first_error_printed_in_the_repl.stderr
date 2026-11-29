@@ -1,0 +1,20 @@
+error[type]: this call of `f` takes a frame for every round
+ --> <repl:3>:1:28
+   |
+ 1 | fn f2(n: Int) -> Int { 1 + f(n) }
+   |                            ^^^^ this call of `f` takes a frame for every round
+ ::: <repl:4>:2:10
+   |
+ 2 |  _ -> id(f2)(n - 1) } }
+   |          -- `f` passes `f2` here
+  = note: not the last thing `f2` does, and it passes `n` itself, not a part of it
+  = note: `f` and `f2` call each other, so they are checked together
+  = help: carry the running value in a parameter, so that the call comes last
+  = help: if its depth is bounded by something the compiler cannot see, write `deep fn f2`
+error[type]: `f2` is passed to `id` as a value, so the compiler cannot see how it is called
+ --> <repl:4>:2:10
+   |
+ 2 |  _ -> id(f2)(n - 1) } }
+   |          ^^ `f2` is passed to `id` as a value, so the compiler cannot see how it is called
+  = help: call `f2` where it is named
+  = help: if its depth is bounded by something the compiler cannot see, write `deep fn f`

@@ -1,0 +1,14 @@
+-- cmd: repl
+-- stdin: fn id(h: Fn(Int) -> Int) -> Fn(Int) -> Int { h }\nfn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\nlet (g, x) = (id(f2), 1)\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\nfn p(n: Int) -> Int { n + 200 }\nfn p2(n: Int) -> Int { 1 + p(n) }\ntype R { run: Fn(Int) -> Int }\nlet R { run } = R { run: id(p2) }\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> run(n - 1) } }\np(5)\nfn q(n: Int) -> Int { n + 300 }\nfn q2(n: Int) -> Int { 1 + q(n) }\nlet (h, y) = (q2, 1)\nfn q(n: Int) -> Int { match n { 0 -> 0\n _ -> h(n - 1) } }\nq(5)\n:quit\n
+-- stderr-contains: `f`, `f2` and `g` call each other, so they are checked together
+-- stderr-contains: `p`, `p2` and `run` call each other, so they are checked together
+-- stderr-contains: `q` and `q2` call each other, so they are checked together
+-- stdout-contains: 105
+-- stdout-contains: 205
+-- stdout-contains: 305
+-- A name that a tuple or record pattern of a `let` binds is checked as a
+-- `let` of that name: `g` of `let (g, x) = (id(f2), 1)` holds `f2`, which
+-- calls `f`, `run` of `let R { run } = R { run: id(p2) }` holds `p2`, and
+-- `h` of `let (h, y) = (q2, 1)` is `q2`. A function defined again to call
+-- one closes a group with it: refused, and the old function stays (f(5) is
+-- 105, p(5) 205, q(5) 305), as the same program is refused in a file.

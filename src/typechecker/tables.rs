@@ -725,31 +725,38 @@ impl Tables {
     }
 
     /// Whether a value of the type `ty` can hold a function: a function
-    /// type in it, a type variable (any type), or a field or variant of
-    /// a declared type that can. An opaque builtin type cannot; a type
-    /// of no table that is not one can.
+    /// type in it, a type variable under a `Channel` (a stream is one),
+    /// or a field or variant of a declared type that can. A type
+    /// variable anywhere else holds nothing: the value was made whole
+    /// when its entry ran, and has no element of it (an empty list, the
+    /// `Err` side of an `Ok`, a `None`), where a channel can still be
+    /// sent a function. An opaque builtin type cannot; a type of no
+    /// table that is not one can.
     #[cfg(feature = "repl")]
     pub(crate) fn can_hold_fn(&self, ty: &Type) -> bool {
-        self.holds_fn(ty, true, &mut std::collections::HashSet::new())
+        self.holds_fn(ty, Vars::Open, &mut std::collections::HashSet::new())
     }
 
-    /// See `can_hold_fn`; a type variable counts when `vars` (in a
-    /// declaration's fields it is a parameter, whose argument is seen
-    /// where the type is named).
+    /// See `can_hold_fn`; whether a type variable counts is `vars`.
     #[cfg(feature = "repl")]
     fn holds_fn(
         &self,
         ty: &Type,
-        vars: bool,
+        vars: Vars,
         seen: &mut std::collections::HashSet<TypeRef>,
     ) -> bool {
         match ty {
             Type::Int | Type::Float | Type::Bool | Type::String | Type::Unit | Type::Never => false,
-            Type::Var(_) | Type::Rigid(_) => vars,
+            Type::Var(_) | Type::Rigid(_) => vars == Vars::Count,
             Type::Container(c) => match c {
-                Container::List(t) | Container::Set(t) | Container::Channel(t) => {
+                Container::Channel(t) => {
+                    let vars = match vars {
+                        Vars::Open => Vars::Count,
+                        other => other,
+                    };
                     self.holds_fn(t, vars, seen)
                 }
+                Container::List(t) | Container::Set(t) => self.holds_fn(t, vars, seen),
                 Container::Map(k, v) => {
                     self.holds_fn(k, vars, seen) || self.holds_fn(v, vars, seen)
                 }
@@ -772,7 +779,8 @@ impl Tables {
                             .is_none();
                     }
                 };
-                seen.insert(*r) && fields.into_iter().any(|t| self.holds_fn(t, false, seen))
+                seen.insert(*r)
+                    && (fields.into_iter()).any(|t| self.holds_fn(t, Vars::Params, seen))
             }
             _ => true,
         }
@@ -955,6 +963,20 @@ impl Tables {
             self.statement_units.remove(&id);
         }
     }
+}
+
+/// Whether a type variable counts as able to hold a function, in
+/// [`Tables::can_hold_fn`].
+#[cfg(feature = "repl")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Vars {
+    /// Not yet: under a `Channel` it does.
+    Open,
+    /// It does: under a `Channel` of the value's type.
+    Count,
+    /// It does not: in a declaration's fields it is a parameter, whose
+    /// argument is seen where the type is named.
+    Params,
 }
 
 /// The stamps of the last change of the impls of a trait for a type

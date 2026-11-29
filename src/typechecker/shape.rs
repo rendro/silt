@@ -151,6 +151,13 @@ pub(crate) struct EarlierNode<'a> {
     /// `Earlier::nodes`) that each definition its initialiser names ran
     /// when its entry did.
     pub(crate) made_of: Vec<(crate::defs::DefId, usize)>,
+    /// Of a value: the nodes that the functions its initialiser ran
+    /// named then and that no slot runs any more (`f2` in the body of
+    /// `mk2`, of `let g = mk2()`, once `f2` is defined again), each with
+    /// where and in what it was named: the value can hold one.
+    pub(crate) reaches: Vec<(Span, Symbol, usize)>,
+    /// Of a value: its type is no function (`let a = Some(id(f2))`).
+    pub(crate) data: bool,
     /// The name it is bound to and where.
     pub(crate) name: Symbol,
     pub(crate) name_span: Span,
@@ -185,6 +192,12 @@ pub(crate) fn check_entry<'a>(
         for (def, made) in &f.made_of {
             walk.made_of.insert((first + i, *def), first + made);
         }
+        if !f.reaches.is_empty() {
+            let reaches = (f.reaches.iter())
+                .map(|&(span, via, to)| (span, via, first + to))
+                .collect();
+            walk.reaches.insert(first + i, reaches);
+        }
     }
     for (f, slots) in &earlier.nodes {
         for slot in slots {
@@ -201,6 +214,7 @@ pub(crate) fn check_entry<'a>(
             body: f.body,
             earlier: true,
             ran: f.ran,
+            data: f.data,
         });
     }
     for (name, slot) in &earlier.takes {
@@ -274,6 +288,9 @@ struct Node<'a> {
     /// A `let` of an earlier REPL entry whose initialiser ran code: a
     /// value made by a call, which can be a closure.
     ran: bool,
+    /// A `let` of an earlier REPL entry whose type is no function (an
+    /// `Option`, a record): data that holds one.
+    data: bool,
 }
 
 /// What a local name is bound to, as far as the check cares.
@@ -387,6 +404,12 @@ struct Walk<'a, 'd> {
     entry_of: HashMap<usize, usize>,
     /// See `EarlierNode::made_of`: by the node and the definition.
     made_of: HashMap<(usize, crate::defs::DefId), usize>,
+    /// See `EarlierNode::reaches`: by the node.
+    reaches: HashMap<usize, Vec<(Span, Symbol, usize)>>,
+    /// The sites from a value of an earlier REPL entry to what a function
+    /// its initialiser ran named then (`reaches`), with that function's
+    /// name.
+    reached_via: HashMap<usize, Symbol>,
     defs: Option<&'d DefTable>,
     nodes: Vec<Node<'a>>,
     /// The top-level nodes by name.
@@ -460,6 +483,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                         body: &f.body,
                         earlier: false,
                         ran: false,
+                        data: false,
                     });
                 }
                 // A top-level `let` is a node whatever its value: `let g = f`
@@ -488,6 +512,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                             body,
                             earlier: false,
                             ran: false,
+                            data: false,
                         });
                     }
                 }
@@ -538,6 +563,8 @@ impl<'a, 'd> Walk<'a, 'd> {
             earlier_elements: HashMap::new(),
             entry_of: HashMap::new(),
             made_of: HashMap::new(),
+            reaches: HashMap::new(),
+            reached_via: HashMap::new(),
             defs,
             nodes,
             top,
@@ -661,6 +688,16 @@ impl<'a, 'd> Walk<'a, 'd> {
             }
         }
         self.expr(body, true);
+        // (A value of an earlier REPL entry holds what the functions its
+        // initialiser ran named then.)
+        for (span, via, to) in self.reaches.get(&n).cloned().unwrap_or_default() {
+            let at = self.sites.len();
+            let kind = SiteKind::Value { elem: None };
+            self.site(to, span, kind, &[], None, span);
+            if self.sites.len() > at {
+                self.reached_via.insert(at, via);
+            }
+        }
         self.scopes.truncate(depth);
         self.node = outer_node;
         self.closure = outer_closure;
@@ -994,6 +1031,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                                 body,
                                 earlier,
                                 ran: false,
+                                data: false,
                             });
                             self.scopes.push((*name, Origin::Node(n)));
                             self.function(n);
@@ -1594,8 +1632,13 @@ impl<'a, 'd> Walk<'a, 'd> {
                 k += 1;
             }
         }
+        // (The error printed first names the group: in a REPL entry's
+        // check it can be in an earlier entry, which says least why.)
+        let first_printed = (firsts.iter().enumerate())
+            .min_by_key(|(_, s)| (self.sites[**s].span.file, self.sites[**s].span.start))
+            .map(|(i, _)| i);
         let errors: Vec<Diagnostic> = (firsts.iter().enumerate())
-            .map(|(i, &s)| self.refused(members, best, s, i == 0, capped))
+            .map(|(i, &s)| self.refused(members, best, s, Some(i) == first_printed, capped))
             .collect();
         self.diagnostics.extend(errors);
     }
@@ -1606,7 +1649,7 @@ impl<'a, 'd> Walk<'a, 'd> {
     /// unwrap(a)`).
     fn held_by(&self, members: &[usize], data: usize) -> Option<(usize, usize, usize)> {
         let node = &self.nodes[data];
-        if !(node.earlier && node.value && !node.ran) {
+        if !(node.earlier && node.value && node.data) {
             return None;
         }
         let member = |m: usize| m != data && members.contains(&m);
@@ -1615,10 +1658,11 @@ impl<'a, 'd> Walk<'a, 'd> {
             .iter()
             .find(|s| s.from == data && member(s.to))?
             .to;
+        // (What is made of the data is a value too: `let g = unwrap(a)`.)
         let maker = self
             .sites
             .iter()
-            .find(|s| s.to == data && member(s.from))?
+            .find(|s| s.to == data && member(s.from) && self.nodes[s.from].value)?
             .from;
         Some((data, held, maker))
     }
@@ -1688,12 +1732,22 @@ impl<'a, 'd> Walk<'a, 'd> {
                     ),
                 };
                 // (A `let` of data of an earlier REPL entry, `let a = Some(f2)`,
-                // is neither called nor a function: what it holds is said.)
-                match self
+                // is neither called nor a function: what it holds is said.
+                // So is what a value can hold of what the functions its
+                // initialiser ran named then.)
+                let held = self
                     .held_by(members, site.from)
-                    .or_else(|| self.held_by(members, site.to))
-                {
-                    Some((data, held, maker)) => {
+                    .or_else(|| self.held_by(members, site.to));
+                match (self.reached_via.get(&s), held) {
+                    (Some(via), _) => {
+                        let help = format!(
+                            "{} can hold {to_shown}: `{via}` named it when {} was made",
+                            named(site.from),
+                            named(site.from)
+                        );
+                        Diagnostic::error(Code::RecursionShape, site.span, message).with_help(help)
+                    }
+                    (None, Some((data, held, maker))) => {
                         let help = format!(
                             "{} holds {}, which {} is made of",
                             named(data),
@@ -1702,7 +1756,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                         );
                         Diagnostic::error(Code::RecursionShape, site.span, message).with_help(help)
                     }
-                    None => Diagnostic::error(Code::RecursionShape, site.span, message)
+                    (None, None) => Diagnostic::error(Code::RecursionShape, site.span, message)
                         .with_help(format!("call {to_shown} where it is named"))
                         .with_help(deep_help),
                 }

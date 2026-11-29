@@ -1,0 +1,11 @@
+-- cmd: repl
+-- stdin: fn id(h: Fn(Int) -> Int) -> Fn(Int) -> Int { h }\nfn unwrap(o: Option(Fn(Int) -> Int)) -> Fn(Int) -> Int { match o { Some(h) -> h\n None -> { n -> n } } }\nfn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\nlet a = Some(id(f2))\nlet g = unwrap(a)\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\nfn p(n: Int) -> Int { n + 200 }\nfn p2(n: Int) -> Int { 1 + p(n) }\ntype W { run: Fn(Int) -> Int }\nlet w = W { run: id(p2) }\nlet h = w.run\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> h(n - 1) } }\np(5)\n:quit\n
+-- stderr-contains: help: `a` holds `f2`, which `g` is made of
+-- stderr-contains: help: `w` holds `p2`, which `h` is made of
+-- stderr-not-contains: where it is named
+-- stderr-not-contains: `deep fn`
+-- stdout-contains: 105
+-- stdout-contains: 205
+-- A group through an earlier `let` of data made by a call (`a = Some(id(f2))`,
+-- an Option; `w = W { run: id(p2) }`, a record) says what the data holds,
+-- as for data with no call in it: not to call `a` or to make it a `deep fn`.
