@@ -127,6 +127,10 @@ pub(super) struct Walk {
     pub(super) open: Vec<Type>,
     /// The parts that have a written `Display` impl.
     pub(super) written: Vec<Type>,
+    /// The judgement is in a field whose declared type names no
+    /// parameter of its type (`f: Option(T(W(Int)))`): the instances in
+    /// it are the same at every argument, and do not grow.
+    constant: bool,
 }
 
 /// The part of a type that lacks a structural trait.
@@ -2091,11 +2095,36 @@ impl TypeChecker {
                 // writes has, `T(Pair(a, a))` round after round: as one
                 // past the depth.)
                 if super::decodable::too_large(&args)
-                    || super::decodable::grows_on(&walk.way, head.id, &args)
+                    || (!walk.constant && super::decodable::grows_on(&walk.way, head.id, &args))
                 {
                     return leaf(self, Some(TOO_DEEP));
                 }
                 walk.seen.push((head, args.clone()));
+                // (Which parts are constant: of a type of the program, those
+                // whose declared type names none of its parameters; of a
+                // builtin one, `Option(T(W(Int)))`'s, as the field is.)
+                let builtin = crate::defs::builtin_types()
+                    .get(head.id.0.0 as usize)
+                    .is_some();
+                let constant_of = |declared: &Type, params: &[TyVar]| {
+                    let names_none = || !free_vars_in(declared).iter().any(|v| params.contains(v));
+                    match builtin {
+                        true => walk.constant,
+                        false => names_none(),
+                    }
+                };
+                let mut constants: Vec<bool> = Vec::new();
+                if let Some(info) = self.tables.records.get(name) {
+                    let ids = (self.tables.record_param_var_ids.get(name))
+                        .cloned()
+                        .unwrap_or_default();
+                    constants.extend(info.fields.iter().map(|(_, t)| constant_of(t, &ids)));
+                } else if let Some(info) = self.tables.enums.get(name) {
+                    for v in &info.variants {
+                        let ids = &info.param_var_ids;
+                        constants.extend(v.field_types.iter().map(|t| constant_of(t, ids)));
+                    }
+                }
                 // The type's parts, at its arguments.
                 let parts: Vec<(String, Type)> = if let Some(info) = self.tables.records.get(name) {
                     let mapping: HashMap<TyVar, Type> = self
@@ -2134,7 +2163,12 @@ impl TypeChecker {
                     Vec::new()
                 };
                 walk.way.push((head.id, super::decodable::size_of(&args)));
-                let gap = first(self, walk, parts);
+                let around = walk.constant;
+                let gap = (parts.into_iter().enumerate()).find_map(|(at, part)| {
+                    walk.constant = constants.get(at).copied().unwrap_or(false);
+                    first(self, walk, vec![part])
+                });
+                walk.constant = around;
                 walk.way.pop();
                 gap
             }

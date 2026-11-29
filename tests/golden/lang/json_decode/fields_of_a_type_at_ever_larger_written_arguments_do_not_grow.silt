@@ -1,0 +1,14 @@
+-- A type with nine fields that hold it at ever larger arguments it
+-- writes itself (`f1: Option(T(W(Int)))` ... `f9`) does not grow: those
+-- instances are the same whatever the type is given, so there are few of
+-- them, and the type is decoded.
+import json
+type W(a) { v: a }
+type T(a) { x: a, f1: Option(T(W(Int))), f2: Option(T(W(W(Int)))), f3: Option(T(W(W(W(Int))))), f4: Option(T(W(W(W(W(Int)))))), f5: Option(T(W(W(W(W(W(Int))))))), f6: Option(T(W(W(W(W(W(W(Int)))))))), f7: Option(T(W(W(W(W(W(W(W(Int))))))))), f8: Option(T(W(W(W(W(W(W(W(W(Int)))))))))), f9: Option(T(W(W(W(W(W(W(W(W(W(Int))))))))))) }
+
+fn main() {
+  match json.parse("""{"x": 1}""", T(Int)) {
+    Ok(t) -> println(t.x)
+    Err(e) -> println("err {e}")
+  }
+}

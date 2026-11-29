@@ -1099,6 +1099,9 @@ fn lacks_here(rt: &Reader, family: Family, field_type: &FieldType) -> bool {
 struct Seen {
     looked: Vec<(TypeId, Vec<FieldType>, Family)>,
     way: Vec<(TypeId, usize)>,
+    /// The walk is in a field whose declared type names no parameter of
+    /// its type (`f: Option(T(W(Int)))`), whose instances do not grow.
+    constant: bool,
 }
 
 // (The checker's limits: a type nested past them is refused here as
@@ -1177,7 +1180,7 @@ fn lacking(
         // refuses it: no decoder fills it.)
         if !seen.way.is_empty()
             && !rt.written(id, args)
-            && (too_deep(args) || grows(seen, id, args))
+            && (too_deep(args) || (!seen.constant && grows(seen, id, args)))
         {
             return Some((None, shown(rt, field_type)));
         }
@@ -1233,13 +1236,28 @@ fn lacking_fields(
             .collect(),
         Shape::Opaque | Shape::Applied(_) => Vec::new(),
     };
-    for (here, field) in fields {
-        let field = field.instantiated(args);
+    let around = seen.constant;
+    for (here, declared_type) in fields {
+        let field = declared_type.instantiated(args);
+        seen.constant = !names_a_param(declared_type);
         if let Some((place, declared)) = lacking(rt, family, &field, seen) {
+            seen.constant = around;
             return Some((place.unwrap_or(here), declared));
         }
     }
+    seen.constant = around;
     None
+}
+
+/// Whether `field_type`, a field's type as its type declares it, names a
+/// parameter of that type.
+fn names_a_param(field_type: &FieldType) -> bool {
+    match field_type {
+        FieldType::Param(_) | FieldType::KeyedMap(..) => true,
+        FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => names_a_param(t),
+        FieldType::Tuple(ts) | FieldType::Applied(_, ts) => ts.iter().any(names_a_param),
+        _ => false,
+    }
 }
 
 /// The message of the error of a decoder of `family` given the record or

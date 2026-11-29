@@ -1,0 +1,29 @@
+-- exit: 1
+-- A type with a json.Decode impl for some instantiations only, in a
+-- field of a record whose other type argument grows with every level
+-- and is read by no field, is judged at the type the use gives:
+-- Box(Bool) has no impl.
+import json
+
+type Box(a) { v: a }
+
+trait json.Decode for Box(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) { Ok(Box { v: 1 }) }
+}
+
+type G(a) { v: a, kids: List(G(List(a))) }
+
+type N(c) { b: Box(c) }
+
+type B(a, c) { d: Int, n: N(c) }
+
+fn outer(text, t) {
+  match json.parse(text, B(G(Int), t)) {
+    Ok(o) -> "ok {o.n.b.v}"
+    Err(e) -> "err {e}"
+  }
+}
+
+fn main() {
+  println(outer("""{"d": 1, "n": {"b": {"v": true}}}""", Bool))
+}

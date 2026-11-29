@@ -1,0 +1,31 @@
+error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> a_growing_type_argument_no_field_reads_hides_no_other_field.silt:35:53
+    |
+ 35 |   println(page("""{"x": 1, "next": {"o": null}}""", Option(Int)))
+    |                                                     ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `page` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> a_growing_type_argument_no_field_reads_hides_no_other_field.silt:36:40
+    |
+ 36 |   println(page_toml("x = 1\n[next]\n", Option(Int)))
+    |                                        ^^^^^^^^^^^ `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `page_toml` passes it to `toml.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> a_growing_type_argument_no_field_reads_hides_no_other_field.silt:37:54
+    |
+ 37 |   println(later("""{"x": 1, "next": {"o": null}}""", Option(Int)))
+    |                                                      ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `later` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Page(G(Int), Option(Int))`: field `o` of `N(Option(Int))`, a record type nested in it, has type `Option(Option(Int))`, and an Option in an Option has no decoder
+ --> a_growing_type_argument_no_field_reads_hides_no_other_field.silt:38:54
+    |
+ 38 |   println(typed("""{"x": 1, "next": {"o": null}}""", Option(Int)))
+    |                                                      ^^^^^^^^^^^ here
+  = note: `typed` passes it to `json.parse`
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type

@@ -1022,7 +1022,7 @@ impl TypeChecker {
             if let Type::Generic(head, args) = ty {
                 let walk = &mut super::json_decode::FieldWalk::default();
                 let (fields, _) = (self.structure_fields(*head, args, walk)).unwrap_or_default();
-                for field in fields {
+                for (field, _) in fields {
                     match self.apply(&field) {
                         var if is_var(&var) => add(&var, false),
                         Type::Generic(option, inner) if option.is_builtin("Option") => (inner
@@ -1059,8 +1059,12 @@ impl TypeChecker {
                         .filter(|arg| matches!(arg, Type::Var(_) | Type::Rigid(_)))
                         .for_each(|arg| out.push(arg.clone()));
                 }
+                let top = seen.at_top();
                 for arg in &args {
-                    self.vars_in_options(arg, out, seen);
+                    match top {
+                        true => self.vars_in_options(arg, out, &mut Default::default()),
+                        false => self.vars_in_options(arg, out, seen),
+                    }
                 }
                 self.through_structure(head, &args, seen, |field, seen| {
                     self.vars_in_options(field, out, seen);
@@ -1166,7 +1170,12 @@ impl TypeChecker {
             true => resolve(record.name),
             false => self.show_type(&Type::Generic(record, args.to_vec())),
         };
+        let params = self.tables.type_params(record);
         for ((field, ty), declared) in fields.into_iter().zip(declared) {
+            // (A field whose declared type names no parameter, `f:
+            // Option(T(W(Int)))`, holds the same instances at every
+            // argument: they do not grow, however many such fields.)
+            let constant = self.tables.names_no_param(&declared, &params);
             // A type that is unknown where the field writes it is that
             // error alone.
             if ty.holds_error() {
@@ -1224,11 +1233,11 @@ impl TypeChecker {
                         deep: false,
                     });
                 }
+                let grows =
+                    !constant && super::decodable::grows_on(way, nested_record.id, &nested_args);
                 // A type written deeper than a decoder looks: the field
                 // at the type's arguments.
-                if super::decodable::too_deep(&nested_args)
-                    && !super::decodable::grows_on(way, nested_record.id, &nested_args)
-                {
+                if super::decodable::too_deep(&nested_args) && !grows {
                     return Some(UndecodableField {
                         record: record_shown,
                         field: resolve(field),
@@ -1243,9 +1252,7 @@ impl TypeChecker {
                 }
                 // This field gives a type ever deeper arguments: the type
                 // that declares it, the field as it declares it.
-                if super::decodable::too_deep(&nested_args)
-                    || super::decodable::grows_on(way, nested_record.id, &nested_args)
-                {
+                if grows {
                     return Some(UndecodableField {
                         record: resolve(record.name),
                         field: resolve(field),

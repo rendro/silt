@@ -160,6 +160,42 @@ impl Tables {
             .collect()
     }
 
+    /// The types of the fields of the record type `ty`, or of the fields
+    /// of each variant of the enum type `ty`, at its type arguments
+    /// `args`, each with whether it is constant: its declared type names
+    /// no parameter of `ty` (`f: Option(T(W(Int)))`), so the instances in
+    /// it are the same at every argument, and do not grow.
+    pub(crate) fn decoded_fields(&self, ty: TypeRef, args: &[Type]) -> Vec<(Type, bool)> {
+        let at_args: Vec<Type> = match self.is_enum(ty) {
+            true => (self.decoded_variant_fields(ty, args).into_iter())
+                .flat_map(|(_, types)| types)
+                .collect(),
+            false => (self.decoded_record_fields(ty, args).into_iter())
+                .map(|(_, ty)| ty)
+                .collect(),
+        };
+        let declared: Vec<Type> = match self.is_enum(ty) {
+            true => (self.decoded_variant_fields(ty, &[]).into_iter())
+                .flat_map(|(_, types)| types)
+                .collect(),
+            false => (self.decoded_record_fields(ty, &[]).into_iter())
+                .map(|(_, ty)| ty)
+                .collect(),
+        };
+        let params = self.type_params(ty);
+        (at_args.into_iter().zip(declared))
+            .map(|(field, declared)| (field, self.names_no_param(&declared, &params)))
+            .collect()
+    }
+
+    /// Whether `declared`, the declared type of a field, names none of
+    /// the type parameters `params` of its type.
+    pub(crate) fn names_no_param(&self, declared: &Type, params: &[TyVar]) -> bool {
+        !crate::types::free_vars_in(declared)
+            .iter()
+            .any(|var| params.contains(var))
+    }
+
     /// The variants of the enum type `ty` at its type arguments `args`
     /// (none: as it declares them), each with the types of its fields as
     /// the checker inferred them (an alias is the type it stands for).

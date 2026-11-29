@@ -1,0 +1,39 @@
+-- exit: 1
+-- A type argument no field reads (`a` of `Page(a, c)`) may be a type
+-- that grows with every level: it is not decoded, and the look into the
+-- fields that are read goes on past it. An Option in an Option in such a
+-- field is refused at the use: by json and toml, in an unannotated and
+-- an annotated function, and with the argument written after the field's.
+import json
+import toml
+
+type G(a) { v: a, kids: List(G(List(a))) }
+
+type N(c) { o: Option(c) }
+
+type Page(a, c) { x: Int, next: N(c) }
+
+type Later(c, a) { x: Int, next: N(c) }
+
+fn page(text, t) {
+  json.parse(text, Page(G(Int), t))
+}
+
+fn page_toml(text, t) {
+  toml.parse(text, Page(G(Int), t))
+}
+
+fn later(text, t) {
+  json.parse(text, Later(t, G(Int)))
+}
+
+fn typed(text: String, type t) -> Result(Page(G(Int), t), json.JsonError) where t: json.Decode {
+  json.parse(text, Page(G(Int), t))
+}
+
+fn main() {
+  println(page("""{"x": 1, "next": {"o": null}}""", Option(Int)))
+  println(page_toml("x = 1\n[next]\n", Option(Int)))
+  println(later("""{"x": 1, "next": {"o": null}}""", Option(Int)))
+  println(typed("""{"x": 1, "next": {"o": null}}""", Option(Int)))
+}

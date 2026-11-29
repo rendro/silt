@@ -122,8 +122,9 @@ whose key is not `String`, a type parameter) has no decoder.
 An `Option` directly inside an `Option` (`Option(Option(Int))`, at any
 depth) has no decoder either: `None` and `Some(None)` are both written by
 leaving the key out, so `Some(None)` would never read back. Nor has a type
-that grows with every level, or one written with its type arguments nested
-more than 32 levels deep, as for [`json.parse`](json.md).
+that grows with every level, or one with a record or enum type in a field
+whose type arguments are nested more than 32 levels deep, as for
+[`json.parse`](json.md).
 
 As for [`json.parse`](json.md), the check follows a type into a trait
 method also where the call goes through a bound: an impl that decodes its

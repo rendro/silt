@@ -1,0 +1,20 @@
+-- exit: 1
+-- Beside a type whose fields hold it at ever larger arguments it writes
+-- itself (which does not grow), an Option in an Option the use makes in
+-- another field is refused at the use, by its own text.
+import json
+type W(a) { v: a }
+type T(a) { x: a, f1: Option(T(W(Int))), f2: Option(T(W(W(Int)))), f3: Option(T(W(W(W(Int))))), f4: Option(T(W(W(W(W(Int)))))), f5: Option(T(W(W(W(W(W(Int))))))), f6: Option(T(W(W(W(W(W(W(Int)))))))), f7: Option(T(W(W(W(W(W(W(W(Int))))))))), f8: Option(T(W(W(W(W(W(W(W(W(Int)))))))))) }
+type N(c) { o: Option(c) }
+type Page(a, c) { rows: T(a), next: N(c) }
+
+fn page(text, t) {
+  json.parse(text, Page(Int, t))
+}
+
+fn main() {
+  match page("""{"rows": {"x": 1}, "next": {"o": null}}""", Option(Int)) {
+    Ok(p) -> println("ok {p.next.o}")
+    Err(e) -> println("err {e}")
+  }
+}

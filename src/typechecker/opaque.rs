@@ -135,7 +135,7 @@ impl TypeChecker {
         if walk.grew {
             return None;
         }
-        if super::decodable::grows_on(&walk.way, head.id, args) {
+        if !walk.constant && super::decodable::grows_on(&walk.way, head.id, args) {
             walk.grew = true;
             return None;
         }
@@ -157,27 +157,35 @@ impl TypeChecker {
         walk: &mut OpaqueWalk,
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
-        let parts: Vec<Type> = if self.has_decode_impl_at(head, args) {
-            self.decode_impl_open_args(head, args)
-        } else {
-            if let Some(module) = self.opaque_outside_of(head, viewer) {
-                return Some((head, module));
-            }
-            match self.tables.is_enum(head) {
-                true => (self.tables.decoded_variant_fields(head, args).into_iter())
-                    .flat_map(|(_, types)| types)
-                    .collect(),
-                false => (self.tables.decoded_record_fields(head, args).into_iter())
-                    .map(|(_, ty)| ty)
-                    .collect(),
-            }
-        };
-        let mut outer = Vec::new();
-        for ty in &parts {
-            self.outer_decoded(ty, &mut outer);
+        // (The arguments an impl leaves to their own decoders are each
+        // looked into on a walk of their own: a growth in one, which its
+        // own decoder refuses, or none reads, ends no other.)
+        if self.has_decode_impl_at(head, args) {
+            return (self.decode_impl_open_args(head, args).iter()).find_map(|part| {
+                let mut outer = Vec::new();
+                self.outer_decoded(part, &mut outer);
+                let walk = &mut OpaqueWalk {
+                    way: walk.way.clone(),
+                    ..OpaqueWalk::default()
+                };
+                (outer.into_iter())
+                    .find_map(|(nested, args)| self.opaque_decoded(nested, &args, walk, viewer))
+            });
         }
-        (outer.into_iter())
-            .find_map(|(nested, args)| self.opaque_decoded(nested, &args, walk, viewer))
+        if let Some(module) = self.opaque_outside_of(head, viewer) {
+            return Some((head, module));
+        }
+        let around = walk.constant;
+        let found =
+            (self.tables.decoded_fields(head, args).into_iter()).find_map(|(ty, constant)| {
+                let mut outer = Vec::new();
+                self.outer_decoded(&ty, &mut outer);
+                walk.constant = constant;
+                (outer.into_iter())
+                    .find_map(|(nested, args)| self.opaque_decoded(nested, &args, walk, viewer))
+            });
+        walk.constant = around;
+        found
     }
 
     /// The type arguments `args` of `head` that the `json.Decode` impl
@@ -450,12 +458,15 @@ impl TypeChecker {
 
 /// A walk of `TypeChecker::opaque_decoded`: the instances it looked
 /// into, those it is inside on its way down (`decodable::Way`), and
-/// whether it met a type that grows (it ends there).
+/// whether it met a type that grows (it ends there). `constant`: the
+/// walk is in a field whose declared type names no parameter of its type
+/// (`f: Option(T(W(Int)))`), whose instances do not grow.
 #[derive(Default)]
 struct OpaqueWalk {
     seen: super::decodable::TypeSet,
     way: super::decodable::Way,
     grew: bool,
+    constant: bool,
 }
 
 /// `ty` of `module`, as the opaque errors name it: `mail.User`.

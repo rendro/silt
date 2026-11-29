@@ -104,11 +104,17 @@ either: `None` and `Some(None)` are both written as `null`, so `Some(None)`
 would never read back. `Option(json.Value)` is decoded: there a `null`
 reads as `None`, not as `Some(json.Null)`.
 
-A type whose fields give a generic type ever larger type arguments
-(`type T(a) { kids: List(T(List(a))) }`) has no decoder: it grows with
-every level. Nor has a type written with its type arguments nested more
-than 32 levels deep, or holding more than 4,096 types: a field of type
-`json.Value` can hold such a part, to be decoded on its own.
+A type whose fields give a generic type ever larger type arguments made
+of its own (`type T(a) { kids: List(T(List(a))) }`) has no decoder: it
+grows with every level. Fields that hold it at larger arguments it
+writes out (`f: Option(T(W(Int)))`) do not make it grow. Nor is a type
+decoded that has, in a field (its own, or one of a type nested in it), a
+record or enum type whose type arguments are nested more than 32 levels
+deep or hold more than 4,096 types: `W` written 34 times around `Int`
+is refused, 33 times is decoded (its field holds `W` 32 times). The
+type given to the decoder is not counted itself. A field of type
+`json.Value` can hold such a part, to be decoded on its own. The decoder
+at run time keeps the same limits.
 
 The check follows a type into a trait method also where the call goes
 through a bound (`where a: Reader`, then `Reader.get(r, s, t)`): an impl

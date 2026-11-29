@@ -180,10 +180,14 @@ impl TypeChecker {
         match ty {
             Type::Generic(head, args) => {
                 let vars = free_vars_in(ty);
+                let top = seen.at_top();
                 (self.has_instances(tr, *head)
                     && !vars.is_empty()
                     && vars.iter().all(|v| self.held_by_param(*v)))
-                    || args.iter().any(|arg| self.held_instance_within(arg, seen))
+                    || args.iter().any(|arg| match top {
+                        true => self.held_instance_within(arg, &mut FieldWalk::default()),
+                        false => self.held_instance_within(arg, seen),
+                    })
                     || (self.through_structure(*head, args, seen, |field, seen| {
                         self.held_instance_within(field, seen).then_some(())
                     }))
@@ -205,7 +209,9 @@ impl TypeChecker {
     /// The first of what `each` finds in the types of the fields a
     /// decoder reads of `head` at the type arguments `args` by its
     /// structure (`structure_fields`), each on the walk `walk` one level
-    /// down: inside `head`.
+    /// down: inside `head`, below the top of the walk, and in a field
+    /// whose declared type names no parameter of `head` (`f: Option(T(W(Int)))`)
+    /// at arguments that do not grow.
     pub(super) fn through_structure<R>(
         &self,
         head: TypeRef,
@@ -215,7 +221,13 @@ impl TypeChecker {
     ) -> Option<R> {
         let (fields, size) = self.structure_fields(head, args, walk)?;
         walk.way.push((head.id, size));
-        let found = fields.iter().find_map(|field| each(field, walk));
+        let around = (walk.below_top, walk.constant);
+        walk.below_top = true;
+        let found = fields.iter().find_map(|(field, constant)| {
+            walk.constant = *constant;
+            each(field, walk)
+        });
+        (walk.below_top, walk.constant) = around;
         walk.way.pop();
         found
     }
@@ -237,7 +249,7 @@ impl TypeChecker {
         head: TypeRef,
         args: &[Type],
         walk: &mut FieldWalk,
-    ) -> Option<(Vec<Type>, usize)> {
+    ) -> Option<(Vec<(Type, bool)>, usize)> {
         let builtin = crate::defs::builtin_types()
             .get(head.id.0.0 as usize)
             .is_some();
@@ -248,21 +260,14 @@ impl TypeChecker {
         if walk.grew {
             return None;
         }
-        if super::decodable::grows_on(&walk.way, head.id, &args) {
+        if !walk.constant && super::decodable::grows_on(&walk.way, head.id, &args) {
             walk.grew = true;
             return None;
         }
         if !walk.seen.insert(Type::Generic(head, args.clone())) {
             return None;
         }
-        let fields = match self.tables.is_enum(head) {
-            true => (self.tables.decoded_variant_fields(head, &args).into_iter())
-                .flat_map(|(_, types)| types)
-                .collect(),
-            false => (self.tables.decoded_record_fields(head, &args).into_iter())
-                .map(|(_, ty)| ty)
-                .collect(),
-        };
+        let fields = self.tables.decoded_fields(head, &args);
         Some((fields, super::decodable::size_of(&args)))
     }
 
@@ -1734,12 +1739,29 @@ impl TypeChecker {
 /// A walk through the fields of decoded types
 /// (`TypeChecker::structure_fields`): the instances it looked into,
 /// those it is inside on its way down (`decodable::Way`), and whether it
-/// met a type that grows (it ends there).
+/// met a type that grows (it ends there: the decoded type is refused as
+/// growing). `below_top`: the walk is inside a type's fields; the type
+/// arguments of a type at the top are each looked into on a walk of
+/// their own (`at_top`), as no decoder may read them (`Page(G(Int), c)`
+/// of `type Page(a, c) { next: N(c) }`): a growth there ends nothing
+/// else. `constant`: the walk is in a field whose declared type names no
+/// parameter of its type, whose instances do not grow.
 #[derive(Default)]
 pub(super) struct FieldWalk {
     seen: super::decodable::TypeSet,
     way: super::decodable::Way,
     grew: bool,
+    below_top: bool,
+    constant: bool,
+}
+
+impl FieldWalk {
+    /// Whether the walk is at its top, not inside a type's fields: the
+    /// type arguments of a type there are each looked into on a walk of
+    /// their own.
+    pub(super) fn at_top(&self) -> bool {
+        !self.below_top
+    }
 }
 
 #[cfg(test)]

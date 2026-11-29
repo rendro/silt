@@ -2177,7 +2177,12 @@ impl TypeChecker {
                 {
                     return Some(ty.clone());
                 }
-                (args.iter().find_map(|arg| self.held_lacking(arg, seen))).or_else(|| {
+                let top = seen.at_top();
+                let in_arg = |arg: &Type, seen: &mut super::json_decode::FieldWalk| match top {
+                    true => self.held_lacking(arg, &mut Default::default()),
+                    false => self.held_lacking(arg, seen),
+                };
+                (args.iter().find_map(|arg| in_arg(arg, seen))).or_else(|| {
                     self.through_structure(*head, args, seen, |field, seen| {
                         self.held_lacking(field, seen)
                     })
