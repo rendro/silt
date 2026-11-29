@@ -1,0 +1,8 @@
+-- cmd: repl
+-- stdin: import list\nfn score(n: Int) -> Int { n * 2 }\nlet total = list.fold([1, 2, 3], 0) { acc, x -> acc + score(x) }\nfn score(n: Int) -> Int { n * 100 / total }\nscore(6)\nfn f(n: Int) -> Int { n }\nlet k = list.map([1, 2]) { x -> f(x) }\nfn f(n: Int) -> Int { match n { 0 -> list.length(k)\n _ -> f(n - 1) } }\nf(5)\nfn h(n: Int) -> Int { n * 2 }\nlet sum = list.fold([1, 2, 3], 0) { acc, x -> acc + h(x) }\nfn h(s: String) -> String { s }\nh("a")\n:quit\n
+-- A top-level `let` whose value holds no function (an `Int`, a
+-- `List(Int)`) made its calls when its entry ran: its closure ran inside
+-- `list.fold` and is gone, so nothing of it can call a function again.
+-- A function defined again that reads it closes no group with it (score(6)
+-- is 50 with `total` 12, f(5) is 2), and one of another type is no
+-- function it uses.

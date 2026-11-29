@@ -477,9 +477,11 @@ impl Session {
         let (Some(analysis), Some(result)) = (self.analyses.get(&id), self.results.get(&id)) else {
             return;
         };
-        if let Some(before) = self
-            .cells
-            .commit(id, &analysis.ast, &result.modules, &self.defs)
+        let holds_fn = |def| {
+            (self.tables.scheme_of(def)).is_none_or(|scheme| self.tables.can_hold_fn(&scheme.ty))
+        };
+        if let Some(before) =
+            (self.cells).commit(id, &analysis.ast, &result.modules, &self.defs, &holds_fn)
         {
             self.release_cell(before);
         }

@@ -1,0 +1,16 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\nfn id(h: Fn(Int) -> Int) -> Fn(Int) -> Int { h }\nlet g = id(f2)\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\ng(5)\nfn p(n: Int) -> Int { n + 400 }\nfn mk() -> Fn(Int) -> Int { { n -> 1 + p(n) } }\nlet r = mk()\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> r(n - 1) } }\nr(5)\nfn q(n: Int) -> Int { n + 700 }\nfn mkq(h: Fn(Int) -> Int) -> Fn(Int) -> Int { { n -> 1 + h(n) } }\nlet w = mkq(q)\nfn q(n: Int) -> Int { match n { 0 -> 0\n _ -> w(n - 1) } }\nq(3)\n:quit\n
+-- stderr-contains: `f2` is passed to `id` as a value, so the compiler cannot see how it is called
+-- stderr-contains: `f`, `f2` and `g` call each other, so they are checked together
+-- stderr-contains: this call of `p` is inside a closure: it takes a frame for the closure and one for the call
+-- stderr-contains: `p`, `mk` and `r` call each other, so they are checked together
+-- stdout-contains: 106
+-- stdout-contains: 406
+-- stdout-contains: 703
+-- A top-level `let` of a function made by a call holds what the call
+-- made it of: `id(f2)` holds `f2`, which calls `f` by name, and `mk()`
+-- a closure of `mk`, which calls `p`. A function defined again to call
+-- the `let` closes a group with them, which is checked whole, and the old
+-- function stays (g(5) is 106, r(5) 406). A function taken as a value
+-- before it is defined again is the old one (`mkq(q)`): no group, and
+-- q(3) is 703.

@@ -1108,11 +1108,16 @@ impl<'a, 'd> Walk<'a, 'd> {
             return;
         }
         // (The `let` of a value of an earlier REPL entry made its own
-        // calls when the entry ran: only those in its closures run again.)
+        // calls when the entry ran: those in its closures run again, and,
+        // of one made by a call, what it was made of, in so far as that
+        // is what an earlier entry left: `let g = id(f2)` holds `f2`,
+        // `let g = mk()` the closures of `mk`. A function the entry
+        // defines again is not what the value was made of.)
         if let Some(from) = self.node
             && self.nodes[from].earlier
             && self.nodes[from].value
             && self.closure.is_none()
+            && (!self.nodes[from].ran || !self.nodes[to].earlier)
         {
             return;
         }

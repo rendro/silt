@@ -720,6 +720,50 @@ impl Tables {
         }
     }
 
+    /// Whether a value of the type `ty` can hold a function: a function
+    /// type in it, a type variable (any type), or a field or variant of
+    /// a declared type that can. A builtin type that declares no fields
+    /// can (a stream holds the functions of its stages).
+    pub(crate) fn can_hold_fn(&self, ty: &Type) -> bool {
+        self.holds_fn(ty, true, &mut std::collections::HashSet::new())
+    }
+
+    /// See `can_hold_fn`; a type variable counts when `vars` (in a
+    /// declaration's fields it is a parameter, whose argument is seen
+    /// where the type is named).
+    fn holds_fn(
+        &self,
+        ty: &Type,
+        vars: bool,
+        seen: &mut std::collections::HashSet<TypeRef>,
+    ) -> bool {
+        match ty {
+            Type::Int | Type::Float | Type::Bool | Type::String | Type::Unit | Type::Never => false,
+            Type::Var(_) | Type::Rigid(_) => vars,
+            Type::Container(c) => match c {
+                Container::List(t) | Container::Set(t) | Container::Channel(t) => {
+                    self.holds_fn(t, vars, seen)
+                }
+                Container::Map(k, v) => {
+                    self.holds_fn(k, vars, seen) || self.holds_fn(v, vars, seen)
+                }
+                Container::Tuple(ts) => ts.iter().any(|t| self.holds_fn(t, vars, seen)),
+            },
+            Type::Generic(r, args) => {
+                if args.iter().any(|t| self.holds_fn(t, vars, seen)) {
+                    return true;
+                }
+                let fields: Vec<&Type> = match (self.records.get(r), self.enums.get(r)) {
+                    (Some(rec), _) => rec.fields.iter().map(|(_, t)| t).collect(),
+                    (None, Some(e)) => e.variants.iter().flat_map(|v| &v.field_types).collect(),
+                    (None, None) => return true,
+                };
+                seen.insert(*r) && fields.into_iter().any(|t| self.holds_fn(t, false, seen))
+            }
+            _ => true,
+        }
+    }
+
     /// Whether a value of the type `ty` has the method of the structural
     /// trait `tr` as a name: a builtin type when it is stamped with the
     /// trait, a type a program declares always (whether it has the
