@@ -145,6 +145,8 @@ pub(crate) struct Earlier<'a> {
 /// entry's check.
 #[cfg(feature = "repl")]
 pub(crate) struct EarlierNode<'a> {
+    /// The number of the entry that binds it.
+    pub(crate) entry: usize,
     /// The name it is bound to and where.
     pub(crate) name: Symbol,
     pub(crate) name_span: Span,
@@ -178,6 +180,7 @@ pub(crate) fn check_entry<'a>(
         for slot in slots {
             walk.slot_node.insert(*slot, walk.nodes.len());
         }
+        walk.entry_of.insert(walk.nodes.len(), f.entry);
         walk.nodes.push(Node {
             name: f.name,
             name_span: f.name_span,
@@ -370,6 +373,8 @@ struct Walk<'a, 'd> {
     slot_node: HashMap<u16, usize>,
     /// See `Earlier::elements`.
     earlier_elements: HashMap<u16, usize>,
+    /// The number of the REPL entry of each node of an earlier entry.
+    entry_of: HashMap<usize, usize>,
     defs: Option<&'d DefTable>,
     nodes: Vec<Node<'a>>,
     /// The top-level nodes by name.
@@ -519,6 +524,7 @@ impl<'a, 'd> Walk<'a, 'd> {
             slot_of: None,
             slot_node: HashMap::new(),
             earlier_elements: HashMap::new(),
+            entry_of: HashMap::new(),
             defs,
             nodes,
             top,
@@ -1583,12 +1589,17 @@ impl<'a, 'd> Walk<'a, 'd> {
         // (An alias of an old version of a function of a REPL entry can
         // join a group with the new one: the old one is "the earlier".)
         let named = |m: usize| {
+            // (Two old versions are told apart by their entries.)
             let name = self.nodes[m].name;
-            match self.nodes[m].earlier
-                && (members.iter()).any(|&o| o != m && self.nodes[o].name == name)
-            {
-                true => format!("the earlier `{name}`"),
-                false => format!("`{name}`"),
+            let same = |o: usize| o != m && self.nodes[o].name == name;
+            match (self.nodes[m].earlier, self.entry_of.get(&m)) {
+                (true, Some(entry))
+                    if (members.iter()).any(|&o| same(o) && self.nodes[o].earlier) =>
+                {
+                    format!("the `{name}` of entry {entry}")
+                }
+                (true, _) if members.iter().any(|&o| same(o)) => format!("the earlier `{name}`"),
+                _ => format!("`{name}`"),
             }
         };
         let (from_shown, to_shown) = (named(site.from), named(site.to));

@@ -1389,6 +1389,7 @@ impl Session {
                 continue;
             }
             let node = typechecker::shape::EarlierNode {
+                entry: node.n,
                 name: node.name,
                 name_span: node.span,
                 deep,
