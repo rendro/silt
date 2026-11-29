@@ -1,0 +1,21 @@
+-- exit: 1
+-- A generic type used twice in the decoded type, at two arguments
+-- (`x: W(Int), y: W(a)`), is looked into at each: the held instance
+-- `Box(a)` in the second, given `Bool`, has no impl.
+import json
+type Box(a) { v: a }
+trait json.Decode for Box(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) { Ok(Box { v: 1 }) }
+}
+type W(a) { b: Box(a) }
+type O3(a) { x: W(Int), y: W(a) }
+fn o3(text, t) {
+  match json.parse(text, O3(t)) {
+    Ok(o) -> "ok {o.y.b.v}"
+    Err(e) -> "err {e}"
+  }
+}
+fn main() {
+  println(o3("""{"x": {"b": {"v": 5}}, "y": {"b": {"v": 6}}}""", Int))
+  println(o3("""{"x": {"b": {"v": 5}}, "y": {"b": {"v": true}}}""", Bool))
+}

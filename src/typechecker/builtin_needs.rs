@@ -2050,7 +2050,11 @@ impl TypeChecker {
             ),
         };
         let span = use_.origin.span;
-        if !self.lacking.insert(self.refused_argument(span, &part)) {
+        // (One error for one place: a bound the caller lacks there, `c` not
+        // known to implement `json.Decode`, says it first.)
+        if !self.lacking.insert(self.refused_argument(span, &part))
+            || (self.errors.iter()).any(|e| e.span == span && e.is_error())
+        {
             return;
         }
         let mut diagnostic = Diagnostic::error(Code::MissingTraitImpl, span, message);
@@ -2069,7 +2073,7 @@ impl TypeChecker {
     /// some instantiations only and none at its arguments, which name an
     /// annotation variable (`held_instance_in` of a caller's variable),
     /// also in a field: `Box(c)` of `Outer(c)` whose field is `b: Box(a)`.
-    fn held_lacking(&self, ty: &Type, seen: &mut Vec<TypeRef>) -> Option<Type> {
+    fn held_lacking(&self, ty: &Type, seen: &mut Vec<Type>) -> Option<Type> {
         let tr = TraitKey::builtin("Decode");
         match ty {
             Type::Generic(head, args) => {

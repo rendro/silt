@@ -326,7 +326,13 @@ impl TypeChecker {
         // (One error for one refusal at one place: the trait's route said
         // it there first, `toml.parse(s, P(Bool))`'s "the only impl is
         // for ...".)
-        if (self.errors.iter()).any(|e| e.span == span && e.message == diagnostic.message) {
+        // (Nor where the call is refused as needing its type in full, of
+        // which this type is made: `R(Self)` of a default's `R { v: self }`.)
+        if (self.errors.iter()).any(|e| {
+            e.span == span
+                && (e.message == diagnostic.message
+                    || (e.code == Code::InvalidMethodCall && e.message.contains(" in full here: ")))
+        }) {
             return;
         }
         self.errors.push(diagnostic);
@@ -1004,7 +1010,7 @@ impl TypeChecker {
 
     /// The type variables directly in an `Option` in `ty`, a decoded
     /// type, or in a field of a type in it, into `out`.
-    pub(super) fn vars_in_options(&self, ty: &Type, out: &mut Vec<Type>, seen: &mut Vec<TypeRef>) {
+    pub(super) fn vars_in_options(&self, ty: &Type, out: &mut Vec<Type>, seen: &mut Vec<Type>) {
         match self.apply(ty) {
             Type::Generic(head, args) => {
                 if head.is_builtin("Option") {
