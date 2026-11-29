@@ -1,0 +1,29 @@
+-- exit: 1
+-- A type with a json.Decode impl for some instantiations only, in a
+-- field of a record given a deep type argument, is judged at the type
+-- the use gives: Box(Bool) has no impl, however deep the other
+-- argument is written.
+import json
+
+type Box(a) { v: a }
+
+trait json.Decode for Box(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) { Ok(Box { v: 1 }) }
+}
+
+type W(a) { v: a }
+
+type B(a, c) { d: a, b: Box(c) }
+
+type Outer(t) { x: B(W(W(W(W(W(W(W(W(W(W(Int)))))))))), t) }
+
+fn outer(text, t) {
+  match json.parse(text, Outer(t)) {
+    Ok(o) -> "ok {o.x.b.v}"
+    Err(e) -> "err {e}"
+  }
+}
+
+fn main() {
+  println(outer("""{"x": {"d": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}, "b": {"v": true}}}""", Bool))
+}

@@ -38,6 +38,40 @@ pub(crate) const GROWTH_LIMIT: usize = 8;
 /// outermost first: each type with the size of its arguments.
 pub(crate) type Way = Vec<(crate::defs::TypeId, usize)>;
 
+/// The types a walk through the fields of decoded types looked into,
+/// each found by its shape (`builtin_needs::shape_hash`): a wide type
+/// has thousands.
+/// (The first few are looked through in turn: most walks meet a handful.)
+#[derive(Default)]
+pub(crate) struct TypeSet {
+    few: Vec<Type>,
+    by_shape: HashMap<u64, Vec<Type>>,
+}
+
+/// How many types a [`TypeSet`] looks through in turn.
+const FEW_TYPES: usize = 32;
+
+impl TypeSet {
+    /// Add `ty`: whether it is new.
+    pub(crate) fn insert(&mut self, ty: Type) -> bool {
+        if self.few.contains(&ty) {
+            return false;
+        }
+        if self.few.len() < FEW_TYPES {
+            self.few.push(ty);
+            return true;
+        }
+        let bucket = (self.by_shape)
+            .entry(super::builtin_needs::shape_hash(&[&ty]))
+            .or_default();
+        if bucket.contains(&ty) {
+            return false;
+        }
+        bucket.push(ty);
+        true
+    }
+}
+
 /// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
 pub(crate) fn size_of(args: &[Type]) -> usize {
     ARGUMENT_SIZE_LIMIT + 1 - left_of(args)

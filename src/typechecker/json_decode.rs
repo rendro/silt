@@ -171,12 +171,11 @@ impl TypeChecker {
     /// which impl decodes it, if one does, is each use's to say
     /// (`owe_held_decode`).
     pub(super) fn held_instance_in(&self, ty: &Type) -> bool {
-        self.held_instance_within(ty, &mut Vec::new())
+        self.held_instance_within(ty, &mut FieldWalk::default())
     }
 
-    /// [`Self::held_instance_in`], the types whose fields were looked
-    /// into in `seen`.
-    fn held_instance_within(&self, ty: &Type, seen: &mut Vec<Type>) -> bool {
+    /// [`Self::held_instance_in`], on the walk `walk`.
+    fn held_instance_within(&self, ty: &Type, seen: &mut FieldWalk) -> bool {
         let tr = TraitKey::builtin("Decode");
         match ty {
             Type::Generic(head, args) => {
@@ -185,8 +184,10 @@ impl TypeChecker {
                     && !vars.is_empty()
                     && vars.iter().all(|v| self.held_by_param(*v)))
                     || args.iter().any(|arg| self.held_instance_within(arg, seen))
-                    || (self.structure_fields(*head, args, seen).iter())
-                        .any(|field| self.held_instance_within(field, seen))
+                    || (self.through_structure(*head, args, seen, |field, seen| {
+                        self.held_instance_within(field, seen).then_some(())
+                    }))
+                    .is_some()
             }
             Type::Container(Container::List(t)) | Type::Container(Container::Set(t)) => {
                 self.held_instance_within(t, seen)
@@ -201,46 +202,68 @@ impl TypeChecker {
         }
     }
 
+    /// The first of what `each` finds in the types of the fields a
+    /// decoder reads of `head` at the type arguments `args` by its
+    /// structure (`structure_fields`), each on the walk `walk` one level
+    /// down: inside `head`.
+    pub(super) fn through_structure<R>(
+        &self,
+        head: TypeRef,
+        args: &[Type],
+        walk: &mut FieldWalk,
+        mut each: impl FnMut(&Type, &mut FieldWalk) -> Option<R>,
+    ) -> Option<R> {
+        let (fields, size) = self.structure_fields(head, args, walk)?;
+        walk.way.push((head.id, size));
+        let found = fields.iter().find_map(|field| each(field, walk));
+        walk.way.pop();
+        found
+    }
+
     /// The types of the fields a decoder reads of `head` at the type
     /// arguments `args` by its structure: a record type's fields, the
-    /// fields of each variant of an enum type. None of a builtin type, of
-    /// a type with a written `json.Decode` impl (the impl reads it), of
-    /// one at these arguments in `seen` (looked into already: a type may
-    /// hold itself; `W(Int)` and `W(a)` of one type are two) or of one
-    /// past `FIELD_WALK`'s bounds (a type that grows with every level,
-    /// `kids: List(T(List(a)))`, has no end of instances); else the
-    /// instance joins `seen`.
+    /// fields of each variant of an enum type; with the size of the
+    /// arguments. None of a builtin type, of a type with a written
+    /// `json.Decode` impl (the impl reads it), of one at these arguments
+    /// the walk `walk` looked into already (a type may hold itself;
+    /// `W(Int)` and `W(a)` of one type are two), and none once the walk
+    /// met a type that grows on its way (`decodable::grows_on`: `kids:
+    /// List(T(List(a)))` has no end of instances, and the decoded type is
+    /// refused as growing with every level, `undecodable_field`); else
+    /// the instance joins the walk's. However deep a type that does not
+    /// grow is written, every instance of it is looked into.
     pub(super) fn structure_fields(
         &self,
         head: TypeRef,
         args: &[Type],
-        seen: &mut Vec<Type>,
-    ) -> Vec<Type> {
+        walk: &mut FieldWalk,
+    ) -> Option<(Vec<Type>, usize)> {
         let builtin = crate::defs::builtin_types()
             .get(head.id.0.0 as usize)
             .is_some();
         if builtin || self.has_decode_impl(head) {
-            return Vec::new();
+            return None;
         }
         let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
-        let instance = Type::Generic(head, args);
-        let (depth, count) = FIELD_WALK;
-        if seen.len() >= count || type_depth(&instance) > depth || seen.contains(&instance) {
-            return Vec::new();
+        if walk.grew {
+            return None;
         }
-        let Type::Generic(_, args) = &instance else {
-            return Vec::new();
-        };
-        let args = args.clone();
-        seen.push(instance);
-        match self.tables.is_enum(head) {
+        if super::decodable::grows_on(&walk.way, head.id, &args) {
+            walk.grew = true;
+            return None;
+        }
+        if !walk.seen.insert(Type::Generic(head, args.clone())) {
+            return None;
+        }
+        let fields = match self.tables.is_enum(head) {
             true => (self.tables.decoded_variant_fields(head, &args).into_iter())
                 .flat_map(|(_, types)| types)
                 .collect(),
             false => (self.tables.decoded_record_fields(head, &args).into_iter())
                 .map(|(_, ty)| ty)
                 .collect(),
-        }
+        };
+        Some((fields, super::decodable::size_of(&args)))
     }
 
     /// Owe, of each use of the definition the decode of `ty` at `origin`
@@ -308,7 +331,7 @@ impl TypeChecker {
         owners: &[crate::defs::ModuleId],
     ) {
         let mut under = Vec::new();
-        self.vars_in_options(ty, &mut under, &mut Vec::new());
+        self.vars_in_options(ty, &mut under, &mut FieldWalk::default());
         let check = crate::types::BuiltinCheck::Decodes {
             // (The decoder's key in the registry: not a text)
             builtin: origin.callee.unwrap_or_else(|| intern("json.parse")),
@@ -1708,19 +1731,15 @@ impl TypeChecker {
     }
 }
 
-/// How deep (levels of type arguments) and how many instances of
-/// types `TypeChecker::structure_fields` looks into on one walk of a
-/// decoded type's fields: every instance of a type that does not grow, a
-/// few levels of one that grows with every level.
-const FIELD_WALK: (usize, usize) = (8, 4096);
-
-/// The levels of type arguments in `ty`.
-fn type_depth(ty: &Type) -> usize {
-    1 + match ty {
-        Type::Generic(_, args) => args.iter().map(type_depth).max().unwrap_or(0),
-        Type::Container(c) => c.parts().map(type_depth).max().unwrap_or(0),
-        _ => 0,
-    }
+/// A walk through the fields of decoded types
+/// (`TypeChecker::structure_fields`): the instances it looked into,
+/// those it is inside on its way down (`decodable::Way`), and whether it
+/// met a type that grows (it ends there).
+#[derive(Default)]
+pub(super) struct FieldWalk {
+    seen: super::decodable::TypeSet,
+    way: super::decodable::Way,
+    grew: bool,
 }
 
 #[cfg(test)]

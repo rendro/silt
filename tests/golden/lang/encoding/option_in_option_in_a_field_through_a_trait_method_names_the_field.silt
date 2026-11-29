@@ -1,0 +1,40 @@
+-- exit: 1
+-- An Option in an Option that a type a use gives makes in a field of a
+-- decoded record, through a trait method called through a bound, is
+-- refused naming the record and its field, as through a function.
+import json
+
+type Box(a) { items: List(Option(a)) }
+
+trait Reader {
+  fn boxed(self, s: String, type t) -> Result(Box(t), json.JsonError) where t: json.Decode
+}
+
+type R { tag: Int }
+
+trait Reader for R {
+  fn boxed(self, s: String, type t) -> Result(Box(t), json.JsonError) where t: json.Decode {
+    json.parse(s, Box(t))
+  }
+}
+
+fn boxed(r: a, s: String, type t) -> Result(Box(t), json.JsonError)
+  where a: Reader, t: json.Decode {
+  Reader.boxed(r, s, t)
+}
+
+fn direct(s: String, type t) -> Result(Box(t), json.JsonError) where t: json.Decode {
+  json.parse(s, Box(t))
+}
+
+fn main() {
+  let r = R { tag: 1 }
+  match boxed(r, """{"items": [7]}""", Option(Int)) {
+    Ok(_) -> println("read")
+    Err(e) -> println(e)
+  }
+  match direct("""{"items": [7]}""", Option(Int)) {
+    Ok(_) -> println("read")
+    Err(e) -> println(e)
+  }
+}

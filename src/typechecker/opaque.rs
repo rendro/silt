@@ -119,43 +119,42 @@ impl TypeChecker {
     /// and is not looked into; but for its arguments at the places the
     /// impl's type leaves open (`trait json.Decode for Box(a) where a:
     /// json.Decode`), which their own decoders build.
-    /// `way`: the instances the walk is inside (`decodable::Way`).
+    /// However deep a type that does not grow is written, every instance
+    /// of it is looked into. `walk`: the instances looked into, and
+    /// those the walk is inside (`decodable::Way`).
     fn opaque_decoded(
         &self,
         head: TypeRef,
         args: &[Type],
-        (seen, way): (
-            &mut Vec<(crate::defs::TypeId, Vec<Type>)>,
-            &mut super::decodable::Way,
-        ),
+        walk: &mut OpaqueWalk,
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
-        let instance = (head.id, args.to_vec());
         // (A type that grows with every level is refused as one no
-        // decoder has: `undecodable_field`.)
-        if seen.contains(&instance)
-            || super::decodable::too_deep(args)
-            || super::decodable::grows_on(way, head.id, args)
-        {
+        // decoder has, `undecodable_field`: the walk ends at the first
+        // way that meets one.)
+        if walk.grew {
             return None;
         }
-        seen.push(instance);
-        way.push((head.id, super::decodable::size_of(args)));
-        let found = self.opaque_decoded_in(head, args, (seen, way), viewer);
-        way.pop();
+        if super::decodable::grows_on(&walk.way, head.id, args) {
+            walk.grew = true;
+            return None;
+        }
+        if !walk.seen.insert(Type::Generic(head, args.to_vec())) {
+            return None;
+        }
+        walk.way.push((head.id, super::decodable::size_of(args)));
+        let found = self.opaque_decoded_in(head, args, walk, viewer);
+        walk.way.pop();
         found
     }
 
     /// [`Self::opaque_decoded`] of an instance not looked into before,
-    /// `way` ending with it.
+    /// the walk's way ending with it.
     fn opaque_decoded_in(
         &self,
         head: TypeRef,
         args: &[Type],
-        (seen, way): (
-            &mut Vec<(crate::defs::TypeId, Vec<Type>)>,
-            &mut super::decodable::Way,
-        ),
+        walk: &mut OpaqueWalk,
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
         let parts: Vec<Type> = if self.has_decode_impl_at(head, args) {
@@ -178,7 +177,7 @@ impl TypeChecker {
             self.outer_decoded(ty, &mut outer);
         }
         (outer.into_iter())
-            .find_map(|(nested, args)| self.opaque_decoded(nested, &args, (seen, way), viewer))
+            .find_map(|(nested, args)| self.opaque_decoded(nested, &args, walk, viewer))
     }
 
     /// The type arguments `args` of `head` that the `json.Decode` impl
@@ -248,13 +247,21 @@ impl TypeChecker {
         match &ty {
             Type::Generic(name, args) => {
                 let head = canonical_head(&self.tables.resolver, *name);
-                if !self.by_structure(encode, head) || !seen.insert(head.id) {
+                if !self.by_structure(encode, head) {
                     return None;
                 }
                 if let Some(module) = self.opaque_outside_of(head, viewer) {
                     return Some((head, module));
                 }
+                // (Its arguments each time: `W(W(Email))` holds an `Email`
+                // its `W` met first does not; its fields, over its
+                // parameters, once.)
                 let mut parts: Vec<Type> = args.clone();
+                if !seen.insert(head.id) {
+                    return parts
+                        .iter()
+                        .find_map(|part| self.opaque_encoded(part, seen, viewer));
+                }
                 if let Some(info) = self.tables.records.get(&head) {
                     parts.extend(info.fields.iter().map(|(_, t)| t.clone()));
                 } else if let Some(info) = self.tables.enums.get(&head) {
@@ -414,14 +421,10 @@ impl TypeChecker {
         let Type::Generic(head, args) = &ty else {
             return None;
         };
-        let mut found = self.opaque_decoded(
-            *head,
-            args,
-            (&mut Vec::new(), &mut Vec::new()),
-            &[self.module],
-        )?;
+        let mut found =
+            self.opaque_decoded(*head, args, &mut OpaqueWalk::default(), &[self.module])?;
         if (self.def(found.0.id.0)).is_some_and(|def| owner.contains(&def.module)) {
-            found = self.opaque_decoded(*head, args, (&mut Vec::new(), &mut Vec::new()), owner)?;
+            found = self.opaque_decoded(*head, args, &mut OpaqueWalk::default(), owner)?;
         }
         let (ty, module) = found;
         Some(
@@ -443,6 +446,16 @@ impl TypeChecker {
             )),
         )
     }
+}
+
+/// A walk of `TypeChecker::opaque_decoded`: the instances it looked
+/// into, those it is inside on its way down (`decodable::Way`), and
+/// whether it met a type that grows (it ends there).
+#[derive(Default)]
+struct OpaqueWalk {
+    seen: super::decodable::TypeSet,
+    way: super::decodable::Way,
+    grew: bool,
 }
 
 /// `ty` of `module`, as the opaque errors name it: `mail.User`.

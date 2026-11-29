@@ -21,6 +21,11 @@ use crate::types::canonical::canonicalize;
 /// JSON object or a TOML table are strings.
 const MAP_KEY: &str = "a decoded map's key type must be String";
 
+/// The help of a refusal of a field whose type holds an Option in an
+/// Option.
+const OPTION_IN_OPTION_HELP: &str =
+    "`Some(None)` is written as `None` is: put the inner Option in a field of a record type";
+
 /// Whether the builtin `builtin_name` writes what a decoder reads back
 /// (`csv.stringify`): its refusals say "write" where a decoder's say
 /// "decode".
@@ -118,6 +123,10 @@ struct UndecodableField {
     /// type that declares it ever deeper arguments (`n:
     /// Option(T(List(a)))` in `type T(a)`); `field_type` is as declared.
     grows: bool,
+    /// The type arguments of a type in the field's type are nested past
+    /// what a decoder looks into (`decodable::too_deep`), though it does
+    /// not grow.
+    deep: bool,
 }
 
 /// The note that names the way a type takes to the builtin `builtin`
@@ -684,6 +693,13 @@ impl TypeChecker {
             };
             let part = if found.grows {
                 "which grows with every level".to_string()
+            } else if found.deep {
+                format!(
+                    "which is nested too deeply: a decoder reads type arguments {} levels deep \
+                     and {} types in all",
+                    super::decodable::ARGUMENT_DEPTH_LIMIT,
+                    super::shape::thousands(super::decodable::ARGUMENT_SIZE_LIMIT)
+                )
             } else if found.part == found.field_type {
                 "which has no decoder".to_string()
             } else if found.part.starts_with("a ") || found.part.starts_with("an ") {
@@ -698,6 +714,11 @@ impl TypeChecker {
                 false => part,
             };
             let help = match found.part.as_str() {
+                OPTION_IN_OPTION => OPTION_IN_OPTION_HELP.to_string(),
+                _ if found.deep => format!(
+                    "write a part of it as `{}` in a field, and decode that value on its own",
+                    self.written_builtin("json.Value")
+                ),
                 "Bytes" => format!("{decodable_types_help}{}", family.bytes_help()),
                 _ => decodable_types_help.clone(),
             };
@@ -999,7 +1020,9 @@ impl TypeChecker {
         };
         if family == Family::Csv {
             if let Type::Generic(head, args) = ty {
-                for field in self.structure_fields(*head, args, &mut Vec::new()) {
+                let walk = &mut super::json_decode::FieldWalk::default();
+                let (fields, _) = (self.structure_fields(*head, args, walk)).unwrap_or_default();
+                for field in fields {
                     match self.apply(&field) {
                         var if is_var(&var) => add(&var, false),
                         Type::Generic(option, inner) if option.is_builtin("Option") => (inner
@@ -1013,7 +1036,7 @@ impl TypeChecker {
             return out;
         }
         let mut under = Vec::new();
-        self.vars_in_options(ty, &mut under, &mut Vec::new());
+        self.vars_in_options(ty, &mut under, &mut Default::default());
         for var in decoded_variables(ty) {
             let in_option = under.contains(&var);
             add(&var, in_option);
@@ -1023,7 +1046,12 @@ impl TypeChecker {
 
     /// The type variables directly in an `Option` in `ty`, a decoded
     /// type, or in a field of a type in it, into `out`.
-    pub(super) fn vars_in_options(&self, ty: &Type, out: &mut Vec<Type>, seen: &mut Vec<Type>) {
+    pub(super) fn vars_in_options(
+        &self,
+        ty: &Type,
+        out: &mut Vec<Type>,
+        seen: &mut super::json_decode::FieldWalk,
+    ) {
         match self.apply(ty) {
             Type::Generic(head, args) => {
                 if head.is_builtin("Option") {
@@ -1034,9 +1062,10 @@ impl TypeChecker {
                 for arg in &args {
                     self.vars_in_options(arg, out, seen);
                 }
-                for field in self.structure_fields(head, &args, seen) {
-                    self.vars_in_options(&field, out, seen);
-                }
+                self.through_structure(head, &args, seen, |field, seen| {
+                    self.vars_in_options(field, out, seen);
+                    None::<()>
+                });
             }
             Type::Container(c) => c
                 .parts()
@@ -1171,6 +1200,7 @@ impl TypeChecker {
                     map_key,
                     nested: false,
                     grows: false,
+                    deep: false,
                 });
             }
             for (nested_record, nested_args) in nested {
@@ -1191,6 +1221,24 @@ impl TypeChecker {
                         map_key: false,
                         nested: false,
                         grows: false,
+                        deep: false,
+                    });
+                }
+                // A type written deeper than a decoder looks: the field
+                // at the type's arguments.
+                if super::decodable::too_deep(&nested_args)
+                    && !super::decodable::grows_on(way, nested_record.id, &nested_args)
+                {
+                    return Some(UndecodableField {
+                        record: record_shown,
+                        field: resolve(field),
+                        in_variant,
+                        field_type: self.show_type(&ty),
+                        part: String::new(),
+                        map_key: false,
+                        nested: false,
+                        grows: false,
+                        deep: true,
                     });
                 }
                 // This field gives a type ever deeper arguments: the type
@@ -1209,6 +1257,7 @@ impl TypeChecker {
                         map_key: false,
                         nested: false,
                         grows: true,
+                        deep: false,
                     });
                 }
                 if let Some(found) =
