@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use super::cell::Completion;
-use super::channel::{Channel, Own, TryReceive, TrySend};
+use super::channel::{Channel, Own, State, TryReceive, TrySend};
 use super::queue::{Waiter, Wakes};
 use super::timer::{Timer, TimerId};
 use super::token::{Fired, Outcome, Resumed, TaskId, Token, Wake, is_set};
@@ -272,8 +272,20 @@ pub(crate) fn park(task: TaskId, wait: Wait, timer: &Arc<Timer>, wake: &dyn Wake
     // queue of another, and ending a wait never takes more than one
     // claim: that of the peer.
     // (Held here until the task is queued: a channel of a `Demand` arm
-    // is not dropped meanwhile.)
+    // is not dropped meanwhile.) With them, the channel that the feeder
+    // of a `Recv` arm's channel relays (`stream.from_fn`): the look at
+    // the arm takes from there as `Channel::try_receive` does, so what
+    // the function of `stream.from_fn` has sent is ready for the wait
+    // as for a read that does not wait.
     let mut channels: Vec<Arc<Channel>> = sources.iter().filter_map(Source::channel).collect();
+    let relayed: Vec<Arc<Channel>> = sources
+        .iter()
+        .filter_map(|source| match source {
+            Source::Recv(channel) => channel.relay().map(|(from, _)| from.clone()),
+            _ => None,
+        })
+        .collect();
+    channels.extend(relayed);
     channels.sort_by_key(Arc::as_ptr);
     channels.dedup_by(|a, b| Arc::ptr_eq(a, b));
     let lock_of = |channel: &Arc<Channel>| {
@@ -300,11 +312,20 @@ pub(crate) fn park(task: TaskId, wait: Wait, timer: &Arc<Timer>, wake: &dyn Wake
                 Some(channel) => states[lock_of(&channel)].demand(),
                 None => Some(Outcome::Closed(super::channel::Close::default())),
             },
-            Source::Recv(channel) => match states[lock_of(channel)].receive(&mut wakes) {
-                TryReceive::Value(value) => Some(Outcome::Received(value)),
-                TryReceive::Closed(close) => Some(Outcome::Closed(close)),
-                TryReceive::Empty => None,
-            },
+            Source::Recv(channel) => {
+                let taken = match channel.relay() {
+                    Some((from, passing)) => {
+                        let (state, fed) = two_states(&mut states, lock_of(channel), lock_of(from));
+                        state.receive_relayed(fed, passing, &mut wakes)
+                    }
+                    None => states[lock_of(channel)].receive(&mut wakes),
+                };
+                match taken {
+                    TryReceive::Value(value) => Some(Outcome::Received(value)),
+                    TryReceive::Closed(close) => Some(Outcome::Closed(close)),
+                    TryReceive::Empty => None,
+                }
+            }
             Source::Send(channel) => {
                 let value = payloads[arm].take().expect("a send arm has its value");
                 match states[lock_of(channel)].send(value, &mut wakes) {
@@ -380,6 +401,23 @@ pub(crate) fn park(task: TaskId, wait: Wait, timer: &Arc<Timer>, wake: &dyn Wake
         sources,
         timer,
     })
+}
+
+/// The states of two different channels of a wait, locked together
+/// ([`park`]): `one` and `other` are their places in `states`.
+fn two_states<T: std::ops::DerefMut<Target = State>>(
+    states: &mut [T],
+    one: usize,
+    other: usize,
+) -> (&mut State, &mut State) {
+    assert_ne!(one, other, "a channel relays another one");
+    if one < other {
+        let (low, high) = states.split_at_mut(other);
+        (&mut low[one], &mut high[0])
+    } else {
+        let (low, high) = states.split_at_mut(one);
+        (&mut high[0], &mut low[other])
+    }
 }
 
 /// Whether the task of a wait that begins takes nothing new: its

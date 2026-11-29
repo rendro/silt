@@ -214,6 +214,24 @@ impl State {
         self.buf.is_empty() && self.closed.is_none()
     }
 
+    /// A receive that does not wait, of a channel whose feeder relays
+    /// the one of `fed` ([`Channel::relay_from`]), under the locks of
+    /// both: when this one is empty and open while the feeder holds no
+    /// value it took (`passing`), from `fed`, as the feeder would.
+    pub(super) fn receive_relayed(
+        &mut self,
+        fed: &mut State,
+        passing: &AtomicBool,
+        wakes: &mut Wakes,
+    ) -> TryReceive {
+        // (Set before the feeder takes, under no lock: read under both,
+        // a take of the feeder's comes after this one, or is seen here.)
+        if self.is_empty_and_open() && !passing.load(Ordering::SeqCst) {
+            return fed.take(wakes).unwrap_or(TryReceive::Empty);
+        }
+        self.receive(wakes)
+    }
+
     /// What a feeder that waits to be asked for a value finds:
     /// [`Outcome::Asked`] when a reader asks, or the buffer has room
     /// that the feeder may fill unasked (its reader drains the channel,
@@ -506,6 +524,14 @@ impl Channel {
         result
     }
 
+    /// The channel the feeder of this one relays, and whether the feeder
+    /// holds a value it took from there ([`Channel::relay_from`]): what
+    /// a wait on several channels locks and takes from as
+    /// [`Channel::try_receive`] does ([`State::receive_relayed`]).
+    pub(super) fn relay(&self) -> Option<(&Arc<Channel>, &AtomicBool)> {
+        self.relay.get().map(|(from, passing)| (from, &**passing))
+    }
+
     /// [`Channel::try_receive`] of a channel whose feeder relays `from`.
     /// Under the locks of both, so the feeder takes nothing from `from`
     /// meanwhile: what it passes on and what is taken here come in the
@@ -530,13 +556,7 @@ impl Channel {
             let fed = from.state.lock();
             (self.state.lock(), fed)
         };
-        // (Set before the feeder takes, under no lock: read under both,
-        // a take of the feeder's comes after this one, or is seen here.)
-        if state.is_empty_and_open() && !passing.load(Ordering::SeqCst) {
-            return fed.take(wakes).unwrap_or(TryReceive::Empty);
-        }
-        drop(fed);
-        state.receive(wakes)
+        state.receive_relayed(&mut fed, passing, wakes)
     }
 
     /// Close the channel. Every parked sender and receiver is woken

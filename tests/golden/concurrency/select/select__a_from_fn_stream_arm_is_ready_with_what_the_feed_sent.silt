@@ -1,0 +1,35 @@
+-- A Recv arm on a stream.from_fn stream is ready once the function has
+-- sent a value, as for a read that does not wait: beside another arm that
+-- is ready (a closed channel), channel.select picks between the two, so
+-- over 200 rounds the stream's arm wins about half of them. (It never won
+-- while the value waited in the function's channel.)
+import channel
+import list
+import stream
+
+fn won(s: Channel(Int), other: Channel(Int)) -> Bool {
+  match channel.select([channel.Recv(s), channel.Recv(other)]) {
+    channel.Received(^s, _) -> true
+    _ -> false
+  }
+}
+
+fn wins(rounds: List(Bool)) -> Int {
+  list.filter(rounds) { w -> w } |> list.length
+}
+
+fn main() {
+  let closed: Channel(Int) = channel.new(0)
+  channel.close(closed)
+  let sent: Channel(()) = channel.new(1)
+  let by_fn = list.map(1..200) { _ ->
+    let s = stream.from_fn { ch ->
+      channel.send(ch, 1)
+      channel.send(sent, ())
+    }
+    let _ = channel.receive(sent)
+    won(s, closed)
+  }
+  println("from_fn arm won more than 40 of 200: {wins(by_fn) > 40}")
+  println("and lost more than 40: {wins(by_fn) < 160}")
+}
