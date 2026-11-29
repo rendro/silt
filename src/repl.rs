@@ -925,15 +925,24 @@ impl Repl {
                 members
             };
             let (types, values) = (sorted(&exports.types), sorted(&exports.values));
-            let declared = |kinds: fn(&DefKind) -> bool, members: &[(String, crate::defs::DefId)]| {
+            let declared = |kinds: fn(&DefKind) -> bool,
+                            members: &[(String, crate::defs::DefId)]| {
                 (members.iter())
                     .filter(|(_, def)| kinds(&session.defs().get(*def).kind))
-                    .filter_map(|(member, _)| Some(self.session_doc_parts(&format!("{name}.{member}"))?.0))
+                    .filter_map(|(member, _)| {
+                        Some(self.session_doc_parts(&format!("{name}.{member}"))?.0)
+                    })
                     .collect::<Vec<String>>()
             };
-            let mut lines = declared(|k| matches!(k, DefKind::Type(_) | DefKind::TypeAlias), &types);
+            let mut lines = declared(
+                |k| matches!(k, DefKind::Type(_) | DefKind::TypeAlias),
+                &types,
+            );
             lines.extend(declared(|k| matches!(k, DefKind::Trait(_)), &types));
-            lines.extend(declared(|k| matches!(k, DefKind::Fn | DefKind::Let), &values));
+            lines.extend(declared(
+                |k| matches!(k, DefKind::Fn | DefKind::Let),
+                &values,
+            ));
             return Some((lines.join("\n"), None));
         }
         let def_of = |binding: Option<&Binding>| match binding {
@@ -2170,7 +2179,10 @@ mod tests {
         value(&mut repl, "-- The pair.");
         value(&mut repl, "let (a, b) = (1, \"two\")");
         assert_eq!(repl.session_doc("a").as_deref(), Some("a: Int\nThe pair."));
-        assert_eq!(repl.session_doc("b").as_deref(), Some("b: String\nThe pair."));
+        assert_eq!(
+            repl.session_doc("b").as_deref(),
+            Some("b: String\nThe pair.")
+        );
         value(&mut repl, "type P { x: Int, y: Int }");
         value(&mut repl, "-- The point.");
         value(&mut repl, "let P { x, y } = P { x: 1, y: 2 }");

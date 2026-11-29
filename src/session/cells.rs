@@ -487,7 +487,13 @@ impl Cells {
     /// a name, its closure, what the name it is names, or its value; of
     /// any other pattern (`let R { run } = R { run: id(f2) }`), the
     /// value, for each name it binds that can hold a function.
-    fn note_let_nodes(&mut self, n: usize, pattern: &ast::Pattern, value: &ast::Expr, lets: &LetFns) {
+    fn note_let_nodes(
+        &mut self,
+        n: usize,
+        pattern: &ast::Pattern,
+        value: &ast::Expr,
+        lets: &LetFns,
+    ) {
         if let (ast::PatternKind::Tuple(parts), ast::ExprKind::Tuple(values)) =
             (&pattern.kind, &value.kind)
             && parts.len() == values.len()
@@ -532,7 +538,9 @@ impl Cells {
         }
         let body = match (&target.kind, target.res) {
             // (A closure under `as` too.)
-            (ast::ExprKind::Lambda { .. }, _) if whole => NodeBody::Closure(Arc::new(target.clone())),
+            (ast::ExprKind::Lambda { .. }, _) if whole => {
+                NodeBody::Closure(Arc::new(target.clone()))
+            }
             // A name of a function or closure is what it names now:
             // its node, which a later definition of the name leaves
             // to the alias.
@@ -580,7 +588,8 @@ impl Cells {
                 };
                 body.for_each_expr(&mut |e| {
                     if let (ast::ExprKind::Ident(_), Some(Res::Def(def))) = (&e.kind, e.res)
-                        && let Some(found) = (self.globals.def(def)).and_then(|s| self.nodes.get(&s))
+                        && let Some(found) =
+                            (self.globals.def(def)).and_then(|s| self.nodes.get(&s))
                         && !matches!(found.body, NodeBody::Value(..))
                         && seen.insert(Arc::as_ptr(found))
                     {
