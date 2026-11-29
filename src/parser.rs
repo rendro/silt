@@ -2358,6 +2358,48 @@ impl<'src> Parser<'src> {
             .collect()
     }
 
+    /// The names the file binds at its top level by a `fn`, a `let` of
+    /// a name, or an import: its alias, its items, or its module.
+    fn top_level_names(&self) -> HashSet<Symbol> {
+        let tokens = &self.tokens;
+        let kind = |i: usize| tokens.get(i).map(|tok| &tok.kind);
+        let mut names = HashSet::new();
+        for i in 0..tokens.len() {
+            if self.delim_depth[i] != 0 {
+                continue;
+            }
+            let starts = self.starts_line[i] || (i > 0 && tokens[i - 1].kind == Token::Pub);
+            match (&tokens[i].kind, kind(i + 1)) {
+                (Token::Fn | Token::Let, Some(Token::Ident(name))) if starts => {
+                    names.insert(*name);
+                }
+                (Token::Import, Some(Token::Ident(module))) if self.starts_line[i] => {
+                    match (kind(i + 2), kind(i + 3)) {
+                        (Some(Token::As), Some(Token::Ident(alias))) => {
+                            names.insert(*alias);
+                        }
+                        (Some(Token::Dot), Some(Token::LBrace)) => {
+                            for tok in &tokens[i + 4..] {
+                                match tok.kind {
+                                    Token::Ident(item) => {
+                                        names.insert(item);
+                                    }
+                                    Token::Comma => {}
+                                    _ => break,
+                                }
+                            }
+                        }
+                        _ => {
+                            names.insert(*module);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        names
+    }
+
     /// The lower-case names written in the header around the parameter
     /// at hand: from the bracket that opens its parameter list to the
     /// `{` of a function's body, or to the `->` of a closure's
@@ -3023,7 +3065,7 @@ impl<'src> Parser<'src> {
                 let first_char = arg_str.chars().next().unwrap_or('A');
                 if !first_char.is_lowercase() {
                     return Err(Diagnostic::error(
-                        Code::InvalidDeclaration,
+                        Code::NameCase,
                         arg_span,
                         format!("trait parameter '{arg_str}' must be a lowercase type variable"),
                     ));
@@ -3096,16 +3138,35 @@ impl<'src> Parser<'src> {
             // No trait has a lower-case name (see the declaration above):
             // the impl is refused at the name, not as an impl of a trait
             // that is not declared.
+            // The help writes the impl's header with the name a trait
+            // can have (`trait geo.Area for W`).
             let text = intern::resolve(name);
             if text.starts_with(char::is_lowercase) {
-                return Err(Diagnostic::error(
+                let errors = self.errors.len();
+                let target_end = self.parse_type_expr().ok().map(|target| target.span.end);
+                self.errors.truncate(errors);
+                let one_line = |written: Option<&'src str>| written.filter(|w| !w.contains('\n'));
+                let header = target_end.and_then(|end| {
+                    let before = one_line(self.written(Span {
+                        end: name_span.start,
+                        ..span
+                    }))?;
+                    let after = one_line(self.written(Span {
+                        start: name_span.end,
+                        end,
+                        ..span
+                    }))?;
+                    Some(format!("{before}{}{after}", capitalized(&text)))
+                });
+                let refusal = Diagnostic::error(
                     Code::NameCase,
                     name_span,
-                    format!(
-                        "trait name '{text}' must start with an uppercase letter, e.g. `trait {}`",
-                        capitalized(&text)
-                    ),
-                ));
+                    format!("trait name '{text}' must start with an uppercase letter"),
+                );
+                return Err(match header {
+                    Some(header) => refusal.with_help(format!("write `{header}`")),
+                    None => refusal.with_help(format!("write `{}`", capitalized(&text))),
+                });
             }
             let target_span = self.span();
             let target_te = self.parse_type_expr()?;
@@ -3285,12 +3346,21 @@ impl<'src> Parser<'src> {
             if text.starts_with(char::is_uppercase) {
                 let module = intern::resolve(name);
                 let lower = lower_name(&text);
+                // (The alias the help writes is a free name: no builtin
+                // module's, and none the file binds at its top level,
+                // else written as the help writes it the import would
+                // be refused again.)
                 let fix = if lower == module {
                     format!("import {module}")
-                } else if crate::module::is_builtin_module(&lower) {
-                    format!("import {module} as {lower}_")
                 } else {
-                    format!("import {module} as {lower}")
+                    let taken = self.top_level_names();
+                    let mut free = lower;
+                    while crate::module::is_builtin_module(&free)
+                        || taken.contains(&intern::intern(&free))
+                    {
+                        free.push('_');
+                    }
+                    format!("import {module} as {free}")
                 };
                 return Err(Diagnostic::error(
                     Code::NameCase,
@@ -8275,6 +8345,7 @@ fn main() {
             ("type T { size: Int, Area: Int }", Code::NameCase),
             ("type point { x: Int }", Code::NameCase),
             ("type Box(A) { v: A }", Code::NameCase),
+            ("trait Conv(T) { fn conv(self) -> T }", Code::NameCase),
             ("fn main() { let x as y = 1 }", Code::AsBehindName),
             ("import math as Float", Code::NameCase),
             ("trait shape { fn area(self) -> Int }", Code::NameCase),
