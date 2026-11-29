@@ -1,0 +1,12 @@
+> hover 8:4
+```silt
+fn mx(a: n, b: n) -> n where n: Number
+```
+> hover 15:4
+```silt
+fn apply(x: t, f: Fn(t) -> a) -> a
+```
+> hover 19:4
+```silt
+fn keys(m: Map(k, v)) -> List(k) where k: Hash
+```

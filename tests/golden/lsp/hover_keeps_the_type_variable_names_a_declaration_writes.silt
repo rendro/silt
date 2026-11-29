@@ -1,0 +1,27 @@
+-- cmd: lsp
+-- lsp: hover 8:4
+-- lsp: hover 15:4
+-- lsp: hover 19:4
+-- The hover of a function writes its type variables by the names its
+-- annotations give them; a variable no annotation names gets a letter.
+import map
+fn mx(a: n, b: n) -> n where n: Number {
+  match a > b {
+    true -> a
+    false -> b
+  }
+}
+
+fn apply(x: t, f) {
+  f(x)
+}
+
+fn keys(m: Map(k, v)) -> List(k) where k: Hash {
+  map.keys(m)
+}
+
+fn main() {
+  println(mx(1, 2))
+  println(apply(1, { x -> x + 1 }))
+  println(keys(#{ 1: "a" }))
+}
