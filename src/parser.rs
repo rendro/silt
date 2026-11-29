@@ -409,6 +409,10 @@ pub struct Parser<'src> {
     /// body: the signatures of a host module, and the builtin registry
     /// (see `with_signatures`).
     signatures: bool,
+    /// Where each type of the file with parameters is declared, by its
+    /// name: the index of the `type` of its first `type Name(`. Taken
+    /// on first use (`declared_type_params`).
+    type_decls: std::cell::OnceCell<std::collections::HashMap<Symbol, usize>>,
 }
 
 /// Where a function header is parsed, which says whether it may stand
@@ -488,6 +492,7 @@ impl<'src> Parser<'src> {
             top_level_item: "declaration",
             signatures: false,
             when_value_depth: None,
+            type_decls: std::cell::OnceCell::new(),
         }
     }
 
@@ -2174,6 +2179,7 @@ impl<'src> Parser<'src> {
         let pattern = self.parse_param_pattern()?;
         if self.peek() != &Token::Colon {
             self.annotate_record_as_help(&pattern);
+            self.record_as_type_helps(&pattern, false, None);
         }
         let ty = if self.peek() == &Token::Colon {
             self.advance();
@@ -2192,24 +2198,79 @@ impl<'src> Parser<'src> {
     /// writes `q: P`, as the record pattern gave the parameter its type
     /// (`bx: Box(a)` for a type with parameters).
     fn annotate_record_as_help(&mut self, pattern: &Pattern) {
+        if let Some((kept, name, ty)) = self.record_as(pattern) {
+            self.errors[kept].help = vec![format!("write `{name}: {ty}`")];
+        }
+    }
+
+    /// Each `P { .. } as q` in `pattern` (`pattern` itself too when `top`)
+    /// whose value may have no other type: the refusal of the `as` says,
+    /// behind its "write `q`", that the record pattern gave the value its
+    /// type. `bound` is the name of the value `pattern` itself matches,
+    /// where it is one (`match v`).
+    fn record_as_type_helps(&mut self, pattern: &Pattern, top: bool, bound: Option<Symbol>) {
+        fn record_as_patterns<'a>(pattern: &'a Pattern, out: &mut Vec<&'a Pattern>) {
+            if let PatternKind::As { pattern: inner, .. } = &pattern.kind
+                && matches!(inner.kind, PatternKind::Record { .. })
+            {
+                out.push(pattern);
+            }
+            pattern.for_each_child(|child| record_as_patterns(child, out));
+        }
+        let mut found = Vec::new();
+        record_as_patterns(pattern, &mut found);
+        for one in found {
+            let is_top = std::ptr::eq(one, pattern);
+            if is_top && !top {
+                continue;
+            }
+            let Some((kept, name, ty)) = self.record_as(one) else {
+                continue;
+            };
+            let help = match bound.filter(|_| is_top) {
+                Some(value) => {
+                    let value = intern::resolve(value);
+                    format!(
+                        "and if nothing else gives `{value}` its type, write `{value}: {ty}` where \
+                         `{value}` is bound"
+                    )
+                }
+                None => format!(
+                    "and if nothing else gives `{name}` its type, give the value the type `{ty}` \
+                     where it is bound"
+                ),
+            };
+            self.errors[kept].help.push(help);
+        }
+    }
+
+    /// The refusal of the `as` of `pattern`, a `P { .. } as q`, when it
+    /// is kept: its index in `errors`, the name and the type the record
+    /// pattern gives the value, as written in an annotation.
+    fn record_as(&self, pattern: &Pattern) -> Option<(usize, String, String)> {
         let PatternKind::As {
             pattern: inner,
             name,
             ..
         } = &pattern.kind
         else {
-            return;
+            return None;
         };
         let PatternKind::Record { name_span, .. } = &inner.kind else {
-            return;
+            return None;
         };
+        // (Only a refusal that is kept gets the help: one behind the
+        // first `MAX_SYNTAX_ERRORS` is only counted, and looking for the
+        // type of each of thousands of them took time that grew with the
+        // square of their number.)
+        let kept = (self.errors.iter()).rposition(|error| {
+            error.code == Code::AsBehindName && error.span.start == inner.span.start
+        })?;
         let head = Span {
             end: name_span.end,
             ..inner.span
         };
-        let Some(mut ty) = self.written(head).map(str::to_string) else {
-            return;
-        };
+        let mut ty = self.written(head)?.to_string();
         // A type with parameters is written with them (`bx: Box(a)`),
         // renamed where a name of the header has them already.
         if let PatternKind::Record {
@@ -2232,13 +2293,7 @@ impl<'src> Parser<'src> {
             }
             ty = format!("{ty}({})", written.join(", "));
         }
-        let name = intern::resolve(*name);
-        if let Some(error) = (self.errors.iter_mut())
-            .rev()
-            .find(|error| error.code == Code::AsBehindName && error.span.start == inner.span.start)
-        {
-            error.help = vec![format!("write `{name}: {ty}`")];
-        }
+        Some((kept, intern::resolve(*name).to_string(), ty))
     }
 
     /// The parameters of the type `name` as a `type name(a, b)` of this
@@ -2246,11 +2301,20 @@ impl<'src> Parser<'src> {
     /// in this file.
     fn declared_type_params(&self, name: Symbol) -> Option<Vec<Symbol>> {
         let tokens = &self.tokens;
-        let at = (0..tokens.len().saturating_sub(2)).find(|&i| {
-            tokens[i].kind == Token::Type
-                && tokens[i + 1].kind == Token::Ident(name)
-                && tokens[i + 2].kind == Token::LParen
-        })?;
+        let at = *self
+            .type_decls
+            .get_or_init(|| {
+                let mut decls = std::collections::HashMap::new();
+                for i in 0..tokens.len().saturating_sub(2) {
+                    if let (Token::Type, Token::Ident(name), Token::LParen) =
+                        (&tokens[i].kind, &tokens[i + 1].kind, &tokens[i + 2].kind)
+                    {
+                        decls.entry(*name).or_insert(i);
+                    }
+                }
+                decls
+            })
+            .get(&name)?;
         let mut params = Vec::new();
         for tok in &tokens[at + 3..] {
             match &tok.kind {
@@ -4334,6 +4398,7 @@ impl<'src> Parser<'src> {
             self.advance();
             Some(self.parse_type_expr()?)
         } else {
+            self.record_as_type_helps(&pattern, true, None);
             None
         };
         self.expect(&Token::Eq)?;
@@ -4359,6 +4424,7 @@ impl<'src> Parser<'src> {
             self.advance();
             Some(self.parse_type_expr()?)
         } else {
+            self.record_as_type_helps(&pattern, true, None);
             None
         };
         self.expect(&Token::Eq)?;
@@ -4384,6 +4450,7 @@ impl<'src> Parser<'src> {
         if self.at_on_line(&Token::Let) {
             self.advance(); // consume `let`
             let pattern = self.parse_pattern()?;
+            self.record_as_type_helps(&pattern, true, None);
             self.expect(&Token::Eq)?;
             let expr = self.parse_when_value()?;
             self.expect(&Token::Else)?;
@@ -5401,9 +5468,19 @@ impl<'src> Parser<'src> {
 
         self.expect(&Token::LBrace)?;
 
+        // (The name of the value a match on a name matches, for the help
+        // of a refused `P { .. } as q` arm: `v: P`.)
+        let bound = match scrutinee.as_deref().map(|expr| &expr.kind) {
+            Some(ExprKind::Ident(name)) => Some(*name),
+            _ => None,
+        };
         let mut arms = Vec::new();
         while !self.at(&Token::RBrace) && !self.at(&Token::Eof) {
-            arms.push(self.parse_match_arm(guardless)?);
+            let arm = self.parse_match_arm(guardless)?;
+            if !guardless {
+                self.record_as_type_helps(&arm.pattern, true, bound);
+            }
+            arms.push(arm);
             // Arms are separated by line breaks, as statements are. A
             // comma behind an arm is what other languages write there.
             if self.at_on_line(&Token::Comma) {
