@@ -720,12 +720,8 @@ impl TcpStreamHandle {
     /// what came before it, at its pace. (Linux otherwise lets a writer
     /// that waits go on only once half of a queue of megabytes has
     /// gone.) Where the system has no such option, nothing is done.
-    /// On macOS, which has the option but whose write that waits does
-    /// not heed it, the socket's send buffer is made `2 * unsent` bytes
-    /// (`SO_SNDBUF`) instead: a write then waits for room the client
-    /// makes. (That also bounds what is in flight to the client: on a
-    /// long path such an answer goes no faster than that per round
-    /// trip.)
+    /// (macOS has the option, but a write that waits does not heed it:
+    /// there [`TcpStreamHandle::unsent_bytes`] shows the client's pace.)
     #[cfg(feature = "http")]
     pub(crate) fn hold_unsent_at_most(&self, unsent: usize) -> std::io::Result<()> {
         #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -753,13 +749,7 @@ impl TcpStreamHandle {
                 }
             })
         }
-        #[cfg(target_vendor = "apple")]
-        {
-            self.with_socket(|socket| {
-                socket2::SockRef::from(socket).set_send_buffer_size(unsent.saturating_mul(2))
-            })
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         {
             let _ = unsent;
             Ok(())
