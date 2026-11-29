@@ -2,7 +2,7 @@
 fn m(x: Map(String, Int)) -> Int {
   match x {
     #{ "a": a } -> a
-    _ -> 0
+    #{ "b": b } -> b
   }
 }
 fn main() { println(m(#{"b": 2})) }

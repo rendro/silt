@@ -1,21 +1,26 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: error[parse]: `(_, _)` tests nothing and binds nothing: the name alone binds the whole value
--- stderr-contains: .silt:22:7
+-- stderr-contains: .silt:27:7
 -- stderr-contains: write `t`
 -- stderr-contains: `[..]` tests nothing and binds nothing
 -- stderr-contains: write `l`
 -- stderr-contains: `P { .. }` tests nothing and binds nothing
 -- stderr-contains: `P { x: _ }` tests nothing and binds nothing
 -- stderr-contains: `(_, (_, _))` tests nothing and binds nothing
--- stderr-contains: .silt:27:16
+-- stderr-contains: .silt:32:16
 -- stderr-contains: write `pair`
--- stderr-contains: .silt:30:6
+-- stderr-contains: .silt:35:6
 -- stderr-contains: write `whole`
+-- stderr-contains: write `r: P`
+-- stderr-contains: write `s: P`
+-- stderr-contains: write `u`
+-- stderr-not-contains: write `u: P`
 -- `as` stands behind a pattern that tests or binds something. Behind a
 -- pattern made only of `_` and `..` (a tuple, a record, `[..]`), which
 -- matches every value of its type and binds no name, the name alone binds
--- the same value: (_, _) as t is a second spelling of t.
+-- the same value: (_, _) as t is a second spelling of t. In a parameter
+-- without a type the record pattern gave the type: its help writes it.
 type P { x: Int }
 
 fn main() {
@@ -29,4 +34,11 @@ fn main() {
 }
 fn f((_, _) as whole: (Int, Int)) -> (Int, Int) {
   whole
+}
+fn e(P { .. } as r) -> Int {
+  r.x
+}
+fn d(P { x: _ } as u: P) -> Int {
+  let k = { P { .. } as s -> s.x }
+  k(u)
 }

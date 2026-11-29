@@ -2172,6 +2172,9 @@ impl<'src> Parser<'src> {
     /// `pattern: Type`.
     fn parse_data_param(&mut self) -> Result<Param> {
         let pattern = self.parse_param_pattern()?;
+        if self.peek() != &Token::Colon {
+            self.annotate_record_as_help(&pattern);
+        }
         let ty = if self.peek() == &Token::Colon {
             self.advance();
             Some(self.parse_type_expr()?)
@@ -2183,6 +2186,36 @@ impl<'src> Parser<'src> {
             pattern,
             ty,
         })
+    }
+
+    /// A parameter `P { .. } as q` without a type: the refusal of the `as`
+    /// writes `q: P`, as the record pattern gave the parameter its type.
+    fn annotate_record_as_help(&mut self, pattern: &Pattern) {
+        let PatternKind::As {
+            pattern: inner,
+            name,
+            ..
+        } = &pattern.kind
+        else {
+            return;
+        };
+        let PatternKind::Record { name_span, .. } = &inner.kind else {
+            return;
+        };
+        let head = Span {
+            end: name_span.end,
+            ..inner.span
+        };
+        let Some(ty) = self.written(head).map(str::to_string) else {
+            return;
+        };
+        let name = intern::resolve(*name);
+        if let Some(error) = (self.errors.iter_mut())
+            .rev()
+            .find(|error| error.code == Code::AsBehindName && error.span.start == inner.span.start)
+        {
+            error.help = vec![format!("write `{name}: {ty}`")];
+        }
     }
 
     /// A data parameter of a named function, trait method or closure: a
