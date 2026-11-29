@@ -13,6 +13,8 @@
 
 use parking_lot::Mutex;
 use std::collections::VecDeque;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -327,6 +329,9 @@ pub(crate) struct OwnHolds {
     out: Weak<Channel>,
     scheduler: Weak<crate::scheduler::Scheduler>,
     state: Mutex<OwnState>,
+    /// How many holds were taken ([`OwnHolds::hold`]), for the tests.
+    #[cfg(test)]
+    taken: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -358,16 +363,26 @@ impl OwnHolds {
             out: Arc::downgrade(out),
             scheduler: Arc::downgrade(scheduler),
             state: Mutex::default(),
+            #[cfg(test)]
+            taken: AtomicUsize::new(0),
         })
     }
 
     /// The output, held by the stage, while somebody has it; the hold is
     /// counted until the [`Own`] is dropped, which is after the output.
     pub(crate) fn hold(self: &Arc<Self>) -> Option<(Arc<Channel>, Own)> {
+        #[cfg(test)]
+        self.taken.fetch_add(1, Ordering::SeqCst);
         self.state.lock().count += 1;
         let own = Own(self.clone());
         let out = self.out.upgrade()?;
         Some((out, own))
+    }
+
+    /// How many holds were taken.
+    #[cfg(test)]
+    pub(crate) fn taken(&self) -> usize {
+        self.taken.load(Ordering::SeqCst)
     }
 
     /// Who holds the output besides the stage. Exact when the stage holds
@@ -388,6 +403,19 @@ impl OwnHolds {
 
 /// One counted hold of a stage's output ([`OwnHolds::hold`]).
 pub(crate) struct Own(Arc<OwnHolds>);
+
+impl Own {
+    /// Another count of the same hold, dropped on its own.
+    pub(crate) fn again(&self) -> Own {
+        self.0.state.lock().count += 1;
+        Own(self.0.clone())
+    }
+
+    /// Where the stage counts its holds.
+    pub(crate) fn holds(&self) -> Arc<OwnHolds> {
+        self.0.clone()
+    }
+}
 
 impl Drop for Own {
     fn drop(&mut self) {

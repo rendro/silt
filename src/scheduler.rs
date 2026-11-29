@@ -2840,7 +2840,7 @@ fn waits_of_the_others(own: &[&Waiting<'_, Sleeper>], main: TaskId) -> Vec<(Stri
                     }
                     // (Only what feeds a channel waits to be asked: a
                     // stage, on its output.)
-                    Source::Demand(_) => "for its output to be read".to_string(),
+                    Source::Demand(..) => "for its output to be read".to_string(),
                     Source::Send(channel) => format!("to send to <channel:{}>", channel.id()),
                     Source::Cell(cell) => match cell.label() {
                         Some(label) => format!("for {label} to end"),
