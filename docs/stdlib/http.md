@@ -330,8 +330,8 @@ answered itself, as RFC 3986 reads it: after a 303 that is a `GET` of the
 same URL, and a server that answers it so every time ends in
 `Err(TooManyRedirects)`. A response without a location is
 handed back as it is, its status 3xx; one with two `Location` headers
-is `Err(InvalidResponse("a redirect with two locations"))`, not followed
-to either. A byte of a location that a URL
+that differ is `Err(InvalidResponse("a redirect with two locations"))`,
+not followed to either (the same location twice is one). A byte of a location that a URL
 cannot hold (a space, the bytes of `é`) is escaped first (`%20`,
 `%C3%A9`), as browsers send it. A location that does not resolve to a URL
 (`url.resolve` refuses it: escapes that are no UTF-8 text, a host that is

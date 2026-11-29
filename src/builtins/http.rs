@@ -1355,11 +1355,14 @@ fn request_hops(
             return finish_http_response(result, &shown, method == "HEAD");
         };
         // A redirect gives one place to go: of two, which one it means
-        // would be a guess (RFC 9110 10.2.2), as of two lengths.
-        if result
-            .as_ref()
-            .is_ok_and(|r| r.headers().get_all("location").iter().count() > 1)
-        {
+        // would be a guess (RFC 9110 10.2.2), as of two lengths. The same
+        // place twice is one place.
+        let two_places = |r: &ureq::http::Response<ureq::Body>| {
+            let mut locations = r.headers().get_all("location").iter();
+            let first = locations.next();
+            locations.any(|location| Some(location) != first)
+        };
+        if result.as_ref().is_ok_and(two_places) {
             let why = Value::string("a redirect with two locations");
             return Value::variant(bv::ERR, [Value::variant(bv::HTTP_INVALID_RESPONSE, [why])]);
         }
@@ -5172,13 +5175,29 @@ mod http_body_tests {
     }
 
     /// A redirect with two locations is refused, not followed to one
-    /// of them; with one, or two of another status, it is not.
+    /// of them; with one, the same one twice, or two of another status,
+    /// it is not.
     #[test]
     fn a_redirect_with_two_locations_is_an_invalid_response() {
         let two = b"HTTP/1.1 302 Found\r\nLocation: /first\r\nLocation: /second\r\n\
                     Content-Length: 0\r\n\r\n";
         let got = failure(&do_http_request("GET", &says(two.to_vec()), b"", &[]));
         assert_eq!(got, "InvalidResponse(a redirect with two locations)");
+        let three = b"HTTP/1.1 302 Found\r\nLocation: /first\r\nLocation: /first\r\n\
+                      Location: /second\r\nContent-Length: 0\r\n\r\n";
+        let got = failure(&do_http_request("GET", &says(three.to_vec()), b"", &[]));
+        assert_eq!(got, "InvalidResponse(a redirect with two locations)");
+        let there = says(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec());
+        let same = format!(
+            "HTTP/1.1 302 Found\r\nLocation: {there}\r\nLocation: {there}\r\n\
+             Content-Length: 0\r\n\r\n"
+        );
+        let (body, _) = response(&do_http_request("GET", &says(same.into_bytes()), b"", &[]));
+        assert_eq!(
+            body,
+            b"ok".to_vec(),
+            "the same place twice was not followed"
+        );
         let not_a_redirect = b"HTTP/1.1 200 OK\r\nLocation: /first\r\nLocation: /second\r\n\
                                Content-Length: 2\r\n\r\nok";
         let (body, _) = response(&do_http_request(
