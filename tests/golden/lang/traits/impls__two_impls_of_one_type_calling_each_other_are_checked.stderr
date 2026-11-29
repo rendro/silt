@@ -1,0 +1,7 @@
+error[type]: `toml.parse` cannot decode `Int`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
+ --> impls__two_impls_of_one_type_calling_each_other_are_checked.silt:39:61
+    |
+ 39 |   println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 6, X, M1, M2, Int))
+    |                                                             ^^^ here
+  = note: `B.rot` passes it to `toml.parse`
+  = help: declare a record type with a field of the type you want, and decode into the record

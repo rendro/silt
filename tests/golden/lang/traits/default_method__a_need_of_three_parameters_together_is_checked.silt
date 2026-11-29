@@ -1,0 +1,41 @@
+-- cmd: check
+-- exit: 1
+-- A trait picked by three types at once: `Pick3` called on the first
+-- parameter with trait arguments from the second and the third. The
+-- self-calls move the types on (z, x, y) and copy the first (x, x, y),
+-- from (X, Y, Y); only Pick3(Y, Y) for Y decodes the type argument,
+-- which is checked, as the function is.
+import json
+import toml
+
+type X { X }
+type Y { Y }
+trait Pick3(s, t) {
+  fn pick(self, text: String, y: s, z: t, type c) -> String where c: json.Decode
+}
+-- self-calls (z, x, y) and (x, x, y) from (X, Y, Y)
+trait Pick3(X, X) for X { fn pick(self, text: String, y: X, z: X, type c) -> String where c: json.Decode { "xxx" } }
+trait Pick3(X, Y) for X { fn pick(self, text: String, y: X, z: Y, type c) -> String where c: json.Decode { "xxy" } }
+trait Pick3(Y, X) for X { fn pick(self, text: String, y: Y, z: X, type c) -> String where c: json.Decode { "xyx" } }
+trait Pick3(Y, Y) for X { fn pick(self, text: String, y: Y, z: Y, type c) -> String where c: json.Decode { "xyy" } }
+trait Pick3(X, X) for Y { fn pick(self, text: String, y: X, z: X, type c) -> String where c: json.Decode { "yxx" } }
+trait Pick3(X, Y) for Y { fn pick(self, text: String, y: X, z: Y, type c) -> String where c: json.Decode { "yxy" } }
+trait Pick3(Y, X) for Y { fn pick(self, text: String, y: Y, z: X, type c) -> String where c: json.Decode { "yyx" } }
+trait Pick3(Y, Y) for Y { fn pick(self, text: String, y: Y, z: Y, type c) -> String where c: json.Decode { match toml.parse(text, c) {
+    Ok(_) -> "yyy ok"
+    Err(e) -> "yyy {e}"
+  } } }
+trait Rot {
+  fn rot(self, text: String, n: Int, x: a, y: b, z: d, type c) -> String where a: Pick3(a, a) + Pick3(a, b) + Pick3(a, d) + Pick3(b, a) + Pick3(b, b) + Pick3(b, d) + Pick3(d, a) + Pick3(d, b) + Pick3(d, d), b: Pick3(a, a) + Pick3(a, b) + Pick3(a, d) + Pick3(b, a) + Pick3(b, b) + Pick3(b, d) + Pick3(d, a) + Pick3(d, b) + Pick3(d, d), d: Pick3(a, a) + Pick3(a, b) + Pick3(a, d) + Pick3(b, a) + Pick3(b, b) + Pick3(b, d) + Pick3(d, a) + Pick3(d, b) + Pick3(d, d), c: json.Decode {
+    let here = Pick3.pick(x, text, y, z, c)
+    match n {
+      0 -> here
+      _ -> "{here} [{Rot.rot(self, text, n - 1, z, x, y, c)}] [{Rot.rot(self, text, n - 1, x, x, y, c)}]"
+    }
+  }
+}
+type B { v: Int }
+trait Rot for B { }
+fn main() {
+  println(Rot.rot(B { v: 1 }, "title = \"T\"\n", 5, X, Y, Y, Int))
+}

@@ -1,0 +1,40 @@
+-- cmd: check
+-- exit: 1
+-- Two impls of a parameterized trait for one type call each other with
+-- their type parameters moved on: `Int` reaches the decoder of Rot(Y)
+-- for B at the fifth level, and is refused, as the functions are.
+import json
+import toml
+type X { X }
+type Y { Y }
+type B { v: Int }
+type M1 { t1: String }
+type M2 { t2: String }
+type M3 { t3: String }
+trait Rot(t) {
+  fn rot(self, text: String, n: Int, w: t, type a, type b, type c) -> String where a: json.Decode, b: json.Decode, c: json.Decode
+}
+trait Rot(X) for B {
+  fn rot(self, text: String, n: Int, w: X, type a, type b, type c) -> String where a: json.Decode, b: json.Decode, c: json.Decode {
+    let here = "x"
+    match n {
+      0 -> here
+      _ -> "{here} {Rot.rot(self, text, n - 1, Y, b, c, a)} {Rot.rot(self, text, n - 1, Y, b, a, c)}"
+    }
+  }
+}
+trait Rot(Y) for B {
+  fn rot(self, text: String, n: Int, w: Y, type a, type b, type c) -> String where a: json.Decode, b: json.Decode, c: json.Decode {
+    let here = match toml.parse(text, a) {
+      Ok(_) -> "ok"
+      Err(e) -> "{e}"
+    }
+    match n {
+      0 -> here
+      _ -> "{here} {Rot.rot(self, text, n - 1, X, b, c, a)} {Rot.rot(self, text, n - 1, X, b, a, c)}"
+    }
+  }
+}
+fn main() {
+  println(Rot.rot(B { v: 1 }, "t1 = \"T\"\n", 6, X, M1, M2, Int))
+}

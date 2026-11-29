@@ -388,6 +388,24 @@ pub(crate) struct TypeChecker {
     /// the calls being looked into (`leaves`).
     pub(super) leaf_memo: builtin_needs::LeafMemo,
     pub(super) leaf_busy: Vec<(TraitKey, Symbol, Type, Type)>,
+    /// The methods in `leaf_busy` calling themselves at other types, by
+    /// their outer rounds, with what their rounds looked into.
+    pub(super) leaf_seen: Vec<builtin_needs::LeafRounds>,
+    /// The outermost round in `leaf_busy` a call of `leaves` was cut at
+    /// (looked into already, or grown too often): what is gathered above
+    /// it is not kept in `leaf_memo`.
+    pub(super) leaf_low: usize,
+    /// Whether `leaves` gave up on the rounds of a method calling itself
+    /// since it was last asked (`gave_up_at`).
+    pub(super) leaf_gave_up: bool,
+    /// The calls (trait, receiver, method type) whose rounds `leaves`
+    /// gave up on, and the places refused for it.
+    pub(super) leaf_given_up: Vec<(TraitKey, Type, Type)>,
+    pub(super) gave_up_spans: Vec<Span>,
+    /// The places a check of what a trait method asks was refused at, by
+    /// the builtin and the head of the type: one refusal of a check at
+    /// one place of types of one head (`apply_via`).
+    pub(super) via_refused: Vec<(Symbol, Span, Option<TypeRef>)>,
     pub(super) via_cache:
         HashMap<(TyVar, Option<Symbol>), std::rc::Rc<Vec<builtin_needs::ViaNeed>>>,
     /// The `wanted` goals of decoders whose type was unknown when they
@@ -949,6 +967,12 @@ impl TypeChecker {
             via_waiting: Vec::new(),
             leaf_memo: HashMap::new(),
             leaf_busy: Vec::new(),
+            leaf_seen: Vec::new(),
+            leaf_low: usize::MAX,
+            leaf_gave_up: false,
+            leaf_given_up: Vec::new(),
+            gave_up_spans: Vec::new(),
+            via_refused: Vec::new(),
             via_cache: HashMap::new(),
             waiting_decoders: Vec::new(),
             waiting_vias: Vec::new(),
