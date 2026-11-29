@@ -1392,6 +1392,23 @@ impl<'s> Seed<'s> {
                 }
             }
         }
+        // Two fields that the map reads from one key here: the map's
+        // fault, before the document's. (The check of the map refuses
+        // such a map before anything is read, as far as its walk goes:
+        // [`super::Keys::of`]; this is where a map too large for it is
+        // caught, as its records are read.)
+        if let Some(given) = &given {
+            for (k, key) in given.iter().enumerate() {
+                if let Some(j) = given[..k].iter().position(|other| other == key) {
+                    parts.reorder(start, []);
+                    let message = format!(
+                        "the map reads the fields `{}` and `{}` of {} from one key, `{key}`",
+                        fields[j].0, fields[k].0, ty.name
+                    );
+                    return Ok(Err(Error::other(message, self.at)));
+                }
+            }
+        }
         // A key no field names, where the format refuses one, is the
         // record's error, before its fields' (the first in the text).
         if let Some(unknown) = unknown {
@@ -2492,6 +2509,40 @@ mod tests {
         let decoded = read();
         assert!(decoded.is_ok(), "{:?}", decoded.err());
         CAPTURED.with(Cell::get)
+    }
+
+    /// Two fields that the map reads from one key are the map's error
+    /// where their record is read, also for a map that its check did not
+    /// walk to the end (`Keys::of` stops at `MAP_CHECK_PLACES`).
+    #[test]
+    fn two_fields_from_one_key_are_refused_where_their_record_is_read() {
+        let program = crate::session::testing::compile_decls_str("type U { a: Int, b: Int }\n")
+            .unwrap_or_else(|e| panic!("the types compile: {}", e[0].message));
+        let vm = crate::vm::Vm::new(crate::vm::HostIo::process());
+        for info in program.types.iter() {
+            vm.runtime.types.lock().insert(info.clone());
+        }
+        let u = (program.types.iter())
+            .find(|info| info.name == "U")
+            .expect("U")
+            .id;
+        let reader = Reader::new(&vm.runtime);
+        let keys = super::super::Keys(
+            [("a", "k"), ("b", "k")]
+                .into_iter()
+                .map(|(field, key)| (field.to_string(), key.to_string()))
+                .collect(),
+        );
+        let parts = Parts::finding();
+        let text = br#"{"k": 1, "z": [1, {"q": 2}]}"#;
+        let read = json_text(&reader, &FieldType::Record(u), text, &keys, &parts).expect("JSON");
+        let Err(Error::Other(message, _)) = read else {
+            panic!("not refused: {read:?}");
+        };
+        assert_eq!(
+            message,
+            "the map reads the fields `a` and `b` of U from one key, `k`"
+        );
     }
 
     /// A variant's fields that come before its name are kept once: a

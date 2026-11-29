@@ -456,6 +456,10 @@ impl<'a> FieldPath<'a> {
 #[derive(Clone, Default)]
 pub(crate) struct Keys(std::collections::BTreeMap<std::string::String, std::string::String>);
 
+/// How many ways of reading a record type the check of a map looks at
+/// before it leaves the rest to the reading ([`Keys::of`]).
+const MAP_CHECK_PLACES: usize = 2_000;
+
 /// The keys of `json.parse` and `toml.parse`: each field its own name.
 pub(crate) static NO_KEYS: Keys = Keys(std::collections::BTreeMap::new());
 
@@ -538,7 +542,7 @@ impl Keys {
 
     /// Two fields of one record that the map reads from one key, at any
     /// place a document of the type can hold the record: a runtime
-    /// error of `caller`. The records are walked from `tops`, the ones
+    /// error of `caller` (up to [`MAP_CHECK_PLACES`] of them). The records are walked from `tops`, the ones
     /// of the document itself, as [`Keys::entry`] reads them: a record is
     /// looked at once for each way the entries' paths can have been
     /// matched on the way to it, so every place that is read alike is
@@ -557,6 +561,49 @@ impl Keys {
                 let name = up.pop().unwrap_or_default();
                 (up, name, key.as_str())
             })
+            .collect();
+        // Only the entries of fields that can share a key with another
+        // field of their record are followed: each field is read from its
+        // own name or the key of an entry of it, so two fields whose keys
+        // could never meet are read apart wherever they are, and the
+        // other fields, taken by their own names here, meet no key of
+        // theirs. (So the walk is one look at each record type for a map
+        // whose keys meet nothing, however many entries it has.)
+        let candidates = |name: &str| -> Vec<std::string::String> {
+            let mut keys: Vec<std::string::String> = (entries.iter())
+                .filter(|(_, field, _)| *field == name)
+                .map(|(_, _, key)| key.to_string())
+                .collect();
+            keys.push(name.to_string());
+            keys
+        };
+        let mut relevant: std::collections::HashSet<std::string::String> = Default::default();
+        let mut records = tops.clone();
+        let mut met: Vec<(TypeId, Vec<FieldType>)> = Vec::new();
+        while let Some((info, args)) = records.pop() {
+            if met
+                .iter()
+                .any(|(id, known)| *id == info.id && *known == args)
+            {
+                continue;
+            }
+            met.push((info.id, args.clone()));
+            let fields = info.fields();
+            for (j, (one, _)) in fields.iter().enumerate() {
+                let ones = candidates(one);
+                for (other, _) in &fields[j + 1..] {
+                    if candidates(other).iter().any(|key| ones.contains(key)) {
+                        relevant.insert(one.clone());
+                        relevant.insert(other.clone());
+                    }
+                }
+            }
+            for (_, ty) in fields {
+                walk.records(&ty.instantiated(&args), &mut records, &mut Vec::new());
+            }
+        }
+        let entries: Vec<(Vec<&str>, &str, &str)> = (entries.into_iter())
+            .filter(|(_, name, _)| relevant.contains(*name))
             .collect();
         // The record types met, each by its place here.
         let mut types: Vec<(TypeId, Vec<FieldType>)> = Vec::new();
@@ -584,6 +631,12 @@ impl Keys {
             let here = type_of(info.id, &args);
             if !seen.insert((here, matched.clone())) {
                 continue;
+            }
+            // A map whose entries meet the keys of other fields in more
+            // ways than the walk looks at is checked no further here:
+            // each record is checked as it is read (`seed`'s `record`).
+            if seen.len() > MAP_CHECK_PLACES {
+                return Ok(());
             }
             let fields = info.fields();
             let keys: Vec<&str> = (fields.iter())
