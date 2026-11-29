@@ -1,0 +1,24 @@
+-- cmd: check
+-- exit: 1
+-- The help for a missing bound writes the bounds the added trait does
+-- not bring, and it: `Number` brings `Equal`, `Compare`, `Hash` and
+-- `Display`, so `where n: Compare + Display` with `+` needed becomes
+-- `where n: Number`. A bound it does not bring stays.
+-- stderr-contains: help: write `where n: Number`: `Number` brings `Compare` and `Display` too
+-- stderr-contains: help: write `where m: Show + Number`: `Number` brings `Hash` too
+-- stderr-not-contains: + Number`
+trait Show {
+  fn show(self) -> String
+}
+
+fn twice(a: n) -> n where n: Compare + Display {
+  a + a
+}
+
+fn shown(a: m) -> String where m: Show + Hash {
+  "{(a + a).show()}"
+}
+
+fn main() {
+  println(twice(1))
+}

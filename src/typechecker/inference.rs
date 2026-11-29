@@ -123,6 +123,24 @@ pub(super) fn uncallable_builtin_written(
 /// The call of the method `method`, of the type `method_ty`, on the type
 /// `on`, as a message writes it: `` `Int.empty()` ``, or with `..` for
 /// the method's parameters, `` `Int.make(..)` ``.
+impl TypeChecker {
+    /// The name of the type variable in scope that has the bound `tr`,
+    /// when one has it: the first by name.
+    fn bounded_var_name(&self, tr: TraitKey) -> Option<String> {
+        let mut names: Vec<String> = (self.rigid_of.values())
+            .filter_map(|ty| match ty {
+                Type::Rigid(r) => Some(r),
+                _ => None,
+            })
+            .filter(|r| (self.bounds.get(&r.var).into_iter().flatten()).any(|(t, _)| *t == tr))
+            .map(|r| resolve(r.name))
+            .collect();
+        names.sort();
+        names.dedup();
+        names.into_iter().next()
+    }
+}
+
 pub(super) fn on_type_call(on: &str, method: Symbol, method_ty: &Type) -> String {
     let args = match method_ty {
         Type::Fun(params, _) if !params.is_empty() => "..",
@@ -486,17 +504,35 @@ impl TypeChecker {
             _ => match (self.written_bounds.get(&r.var)).filter(|bounds| !bounds.is_empty()) {
                 Some(bounds) => {
                     // The bounds the clause writes, every one of them, and
-                    // not the supertraits they bring.
-                    let mut written: Vec<String> = (bounds.iter())
+                    // not the supertraits they bring; nor those the added
+                    // trait brings (`Number` brings `Compare`).
+                    let brought = self.supertraits_of(trait_name);
+                    let (covered, kept): (Vec<_>, Vec<_>) = (bounds.iter())
+                        .partition(|(t, args)| args.is_empty() && brought.contains(t));
+                    let mut written: Vec<String> = kept
+                        .iter()
                         .map(|(t, args)| self.show_bound(*t, args))
                         .collect();
                     written.push(bound.clone());
-                    format!(
-                        "add `+ {bound}` to the bounds of `{}`: `where {}: {}`",
-                        r.name,
-                        r.name,
-                        written.join(" + ")
-                    )
+                    match covered.is_empty() {
+                        true => format!(
+                            "add `+ {bound}` to the bounds of `{}`: `where {}: {}`",
+                            r.name,
+                            r.name,
+                            written.join(" + ")
+                        ),
+                        false => {
+                            let covered: Vec<String> = (covered.iter())
+                                .map(|(t, args)| format!("`{}`", self.show_bound(*t, args)))
+                                .collect();
+                            format!(
+                                "write `where {}: {}`: `{bound}` brings {} too",
+                                r.name,
+                                written.join(" + "),
+                                covered.join(" and ")
+                            )
+                        }
+                    }
                 }
                 None => format!("add `where {}: {bound}`", r.name),
             },
@@ -1422,11 +1458,19 @@ impl TypeChecker {
                              variable with the bound, `m.{field}({args})`"
                         )
                     }
-                    false => format!(
-                        "call it on a type, {}, or on a type variable with the bound, {}",
-                        on_type_call("T", field, method_ty),
-                        on_type_call("a", field, method_ty)
-                    ),
+                    // (A type variable of the function with the bound is
+                    // the one to name.)
+                    false => match self.bounded_var_name(tr) {
+                        Some(var) => format!(
+                            "call it on `{var}`, the type variable with the bound: {}",
+                            on_type_call(&var, field, method_ty)
+                        ),
+                        None => format!(
+                            "call it on a type, {}, or on a type variable with the bound, {}",
+                            on_type_call("T", field, method_ty),
+                            on_type_call("a", field, method_ty)
+                        ),
+                    },
                 }),
             );
             return Type::Error;
