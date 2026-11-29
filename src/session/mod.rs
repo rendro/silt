@@ -1364,7 +1364,7 @@ impl Session {
             true => Vec::new(),
             false => self.cells.earlier_nodes(&taken),
         };
-        // (What a value made by a call was made of is the version of each
+        // (What a value was made of is the version of each
         // function its initialiser named then, also one that no slot runs
         // any more: a node of its own, with no slot.)
         let mut i = 0;

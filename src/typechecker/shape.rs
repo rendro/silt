@@ -147,7 +147,7 @@ pub(crate) struct Earlier<'a> {
 pub(crate) struct EarlierNode<'a> {
     /// The number of the entry that binds it.
     pub(crate) entry: usize,
-    /// Of a value made by a call: the node (an index of
+    /// Of a value: the node (an index of
     /// `Earlier::nodes`) that each definition its initialiser names ran
     /// when its entry did.
     pub(crate) made_of: Vec<(crate::defs::DefId, usize)>,
@@ -716,12 +716,10 @@ impl<'a, 'd> Walk<'a, 'd> {
             return None;
         };
         // (A name the initialiser of a value of an earlier REPL entry
-        // made by a call names is what it ran then; its closures call
-        // by name.)
+        // names is what it ran then; its closures call by name.)
         if let (Some(Res::Def(id)), Some(n), None) = (e.res, self.node, self.closure)
             && self.nodes[n].earlier
             && self.nodes[n].value
-            && self.nodes[n].ran
         {
             return self.made_of.get(&(n, id)).copied();
         }
@@ -1177,21 +1175,28 @@ impl<'a, 'd> Walk<'a, 'd> {
         // can hold a closure, which the code it is handed to can call; in
         // a file the initialisation order refuses it. A plain one,
         // `R { run: { ... } }`, is a table, as in a file.)
-        if matches!(kind, SiteKind::Value { .. }) && self.nodes[to].value && !self.nodes[to].ran {
+        // (Handed on by the initialiser of a value of an earlier REPL
+        // entry, `let g = unwrap(a)` with `let a = Some(f2)`, the table
+        // is what the value can be made of: what the table was made of
+        // counts, as the file's initialisation order reads it.)
+        let from_earlier_value = self.node.is_some_and(|from| {
+            self.nodes[from].earlier && self.nodes[from].value && self.closure.is_none()
+        });
+        if matches!(kind, SiteKind::Value { .. })
+            && self.nodes[to].value
+            && !self.nodes[to].ran
+            && !from_earlier_value
+        {
             return;
         }
         // (The `let` of a value of an earlier REPL entry made its own
         // calls when the entry ran: those in its closures run again, and,
         // of one made by a call, what it was made of, in so far as that
         // is what an earlier entry left: `let g = id(f2)` holds `f2`,
-        // `let g = mk()` the closures of `mk`. A function the entry
-        // defines again is not what the value was made of.)
-        if let Some(from) = self.node
-            && self.nodes[from].earlier
-            && self.nodes[from].value
-            && self.closure.is_none()
-            && (!self.nodes[from].ran || !self.nodes[to].earlier)
-        {
+        // `let g = mk()` the closures of `mk`, `let a = Some(f2)` `f2`.
+        // A function the entry defines again is not what the value was
+        // made of.)
+        if from_earlier_value && !self.nodes[to].earlier {
             return;
         }
         if let Some(from) = self.node {

@@ -192,8 +192,8 @@ pub(super) struct EarlierNode {
     pub(crate) name: Symbol,
     pub(crate) span: Span,
     pub(crate) body: NodeBody,
-    /// Of a value made by a call (`let g = id(f2)`): what each name of
-    /// its initialiser ran when its cell did, which the value holds
+    /// Of a value (`let g = id(f2)`, `let a = Some(f2)`): what each name
+    /// of its initialiser ran when its cell did, which the value holds
     /// still when the name is defined again (as an alias holds it).
     pub(crate) made_of: Vec<(DefId, Arc<EarlierNode>)>,
 }
@@ -506,7 +506,7 @@ impl Cells {
                 _ => continue,
             };
             let mut made_of: Vec<(DefId, Arc<EarlierNode>)> = Vec::new();
-            if let NodeBody::Value(_, true) = body {
+            if let NodeBody::Value(..) = body {
                 value.for_each_expr(&mut |e| {
                     if let (ast::ExprKind::Ident(_), Some(Res::Def(def))) = (&e.kind, e.res)
                         && !made_of.iter().any(|(known, _)| *known == def)
