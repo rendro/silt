@@ -177,7 +177,9 @@ fn opening_a_file_fetches_no_git_dependency() {
 /// from a use in the project: its files are kept as they were fetched,
 /// and an edit there fails every later command (the lock's checksum).
 /// prepareRename says there is nothing to rename. FAILS on the base:
-/// the edit plan held an edit of the cached checkout.
+/// the edit plan held an edit of the cached checkout. A field of a type
+/// of it is refused with the same advice. FAILS on the base: "rename it
+/// in a file of that package", where no rename is made.
 #[test]
 fn a_rename_edits_no_fetched_git_dependency() {
     if !git_installed() {
@@ -196,7 +198,11 @@ fn a_rename_edits_no_fetched_git_dependency() {
         "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
-    fs::write(repo.join("src/lib.silt"), "pub fn two() -> Int {\n  2\n}\n").unwrap();
+    fs::write(
+        repo.join("src/lib.silt"),
+        "pub fn two() -> Int {\n  2\n}\n\npub type Box { v: Int }\n",
+    )
+    .unwrap();
     git(&ws, &repo, &["init", "-q", "-b", "main"]);
     git(&ws, &repo, &["add", "."]);
     git(&ws, &repo, &["commit", "-q", "-m", "dep"]);
@@ -211,7 +217,8 @@ fn a_rename_edits_no_fetched_git_dependency() {
         ),
     )
     .unwrap();
-    let main = "import dep\n\nfn main() {\n  println(dep.two())\n}\n";
+    let main = "import dep\n\nfn main() {\n  println(dep.two())\n  let b = dep.Box { v: 2 }\n  \
+                println(b.v)\n}\n";
     fs::write(app.join("src/main.silt"), main).unwrap();
     let main_uri = path_to_uri(&app.join("src/main.silt"));
     let out = Command::new(env!("CARGO_BIN_EXE_silt"))
@@ -250,6 +257,26 @@ fn a_rename_edits_no_fetched_git_dependency() {
         message,
         "`two` cannot be renamed: it is named in the files of `dep`, a git dependency that \
          silt fetched and keeps as it was fetched; rename it in its repository"
+    );
+    // `v` in `dep.Box { v: 2 }`.
+    let at = json!({ "line": 4, "character": 20 });
+    let resp = client.request(
+        "textDocument/prepareRename",
+        json!({ "textDocument": { "uri": main_uri }, "position": at }),
+    );
+    assert_eq!(resp.get("result"), Some(&Value::Null), "got {resp}");
+    let resp = client.request(
+        "textDocument/rename",
+        json!({ "textDocument": { "uri": main_uri }, "position": at, "newName": "w" }),
+    );
+    let message = resp
+        .pointer("/error/message")
+        .and_then(|m| m.as_str())
+        .unwrap_or_else(|| panic!("expected the rename refused; got {resp}"));
+    assert_eq!(
+        message,
+        "`v` is a field of `Box`, a type of `dep`, a git dependency that silt fetched and \
+         keeps as it was fetched: rename it in its repository"
     );
     client.shutdown();
     let _ = fs::remove_dir_all(&ws);
