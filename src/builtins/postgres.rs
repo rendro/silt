@@ -1777,10 +1777,17 @@ fn do_connect_with(url: String, opts: ConnectOpts) -> Value {
         }
     };
 
-    let mut cfg: Config = match stripped_url.parse() {
+    let mut cfg: Config = match stripped_url.parse::<Config>() {
         Ok(cfg) => cfg,
         Err(e) => {
-            return err(pg_connect(format!("postgres: invalid URL: {e}")));
+            // The parser's own text says only that the string is
+            // invalid; its cause says what in it (an unknown option and
+            // its name, or the option whose value is no good).
+            let why = match std::error::Error::source(&e) {
+                Some(cause) => format!("{e}: {cause}"),
+                None => e.to_string(),
+            };
+            return err(pg_connect(format!("postgres: invalid URL: {why}")));
         }
     };
     let limit = match connect_limit(&url) {
@@ -4686,6 +4693,24 @@ mod tests {
         assert_eq!(
             result.to_string(),
             "Err(postgres connect failed: connect_timeout must be > 0)"
+        );
+    }
+
+    /// An option the URL's parser does not know is named in the error,
+    /// as is one whose value it refuses.
+    #[test]
+    fn an_unknown_or_bad_url_option_is_named() {
+        let result = do_connect("postgres://u:p@127.0.0.1:1/db?sslmode=disable&pool_size=1".into());
+        assert_eq!(
+            result.to_string(),
+            "Err(postgres connect failed: postgres: invalid URL: invalid connection string: \
+             unknown option `pool_size`)"
+        );
+        let result = do_connect("host=127.0.0.1 port=x sslmode=disable".into());
+        assert_eq!(
+            result.to_string(),
+            "Err(postgres connect failed: postgres: invalid URL: invalid connection string: \
+             invalid value for option `port`)"
         );
     }
 
