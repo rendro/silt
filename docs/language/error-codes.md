@@ -41,8 +41,10 @@ missing belong to codes that are gone.
 | `E0109` | Syntax of another language, or of an older silt, that silt does not have. |
 | `E0110` | A name bound twice at the top level of a file. |
 | `E0112` | Expressions, patterns or types nested deeper than the parser follows. |
-| `E0113` | A declaration whose parts are not allowed together (a supertrait on an impl, an annotated `type` parameter, a lowercase type name, `opaque` on an alias or on a private type, ...). |
+| `E0113` | A declaration whose parts are not allowed together (a supertrait on an impl, an annotated `type` parameter, `opaque` on an alias or on a private type, ...). |
 | `E0114` | The count of the lex and parse errors of a file that are not shown, at the last character of the last error that is shown. |
+| `E0115` | A name whose first letter breaks the naming rule: a function, a record field or a type parameter that starts with a capital, a type or an enum variant that starts with a lower-case letter. |
+| `E0116` | `as` behind a name, `_` or another `as` in a pattern: a name already binds the whole value. |
 
 ## Names (2xx)
 
@@ -77,7 +79,6 @@ missing belong to codes that are gone.
 | `E0318` | A type that would have to contain itself. |
 | `E0319` | A type that cannot be determined. |
 | `E0320` | A `match` that does not cover every value. |
-| `E0321` | In a `match` without a scrutinee, a `_` arm before other arms, or a second `_` arm: the arms after it never run. |
 | `E0322` | A pattern that cannot stand where it is (a refutable `let`, an or-pattern whose alternatives bind different names, ...). |
 | `E0323` | A name bound twice in one pattern. |
 | `E0324` | `?` where it cannot propagate. |
@@ -162,4 +163,4 @@ line names the fix, which is the one way to silence it.
 | `W0204` | A private function that nothing in its module calls: not `main`, a test, a `pub` function, an impl's or a trait's method, a top-level `let`, nor a function they call (one that only calls itself counts as unused). |
 | `W0301` | A `deep fn` the recursion check would accept without `deep`. |
 | `W0302` | A `let`-bound `_name` in scope at a tail call that ends its block: the call lets it go before it runs. |
-| `W0303` | An arm of a `match`, or an alternative of an arm's or-pattern, that never matches: the arms before it take every value it would. |
+| `W0303` | An arm of a `match`, or an alternative of an arm's or-pattern, that never matches: the arms before it take every value it would. In a `match` without a scrutinee, an arm after one that always matches (`_` or the condition `true`). |

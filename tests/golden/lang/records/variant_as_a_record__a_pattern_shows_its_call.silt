@@ -1,0 +1,23 @@
+-- cmd: check
+-- exit: 1
+-- A record pattern or literal named by a variant is told the variant's
+-- call with the fields as the program wrote them, in its order: the
+-- pattern's names, the literal's values.
+-- stderr-contains: help: `Circle` takes 1 field: write `Circle(radius)`
+-- stderr-contains: help: `Circle` takes 1 field: write `Circle(2.0)`
+-- stderr-contains: help: `Rect` takes 2 fields: write `Rect(w, _)`
+type Shape {
+  Circle(Float),
+  Rect(Float, Float),
+}
+
+fn area(s: Shape) -> Float {
+  match s {
+    Circle { radius } -> radius
+    Rect { w, h: _ } -> w
+  }
+}
+
+fn main() {
+  println(area(Circle { radius: 2.0 }))
+}

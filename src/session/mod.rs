@@ -946,6 +946,22 @@ impl Session {
                 )
             });
         }
+        // A name of an arm that never matches is no name to rename: the
+        // warning of the arm says to remove it.
+        let dead: Vec<_> = (check.diagnostics.iter())
+            .filter(|d| d.code == Code::UnreachableArm)
+            .map(|d| d.span)
+            .collect();
+        if !dead.is_empty() {
+            warnings.retain(|d| {
+                d.code != Code::UnusedName
+                    || !dead.iter().any(|arm| {
+                        arm.file == d.span.file
+                            && arm.start <= d.span.start
+                            && d.span.end <= arm.end
+                    })
+            });
+        }
         let diagnostics = match self.graph.module(id).cut_short {
             true => bugs,
             false => bugs

@@ -124,9 +124,9 @@ impl TypeChecker {
         // A key written twice as the same constant: the first value
         // would be lost without a word. (A computed key is not looked
         // at.)
-        let mut seen = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (key, _) in entries.iter() {
-            let Some(constant) = MapKey::of(key) else {
+            let Some(constant) = self.map_key(key) else {
                 continue;
             };
             if seen.contains(&constant) {
@@ -136,7 +136,7 @@ impl TypeChecker {
                     key.span,
                 );
             } else {
-                seen.push(constant);
+                seen.insert(constant);
             }
         }
         if entries.is_empty() {
@@ -226,10 +226,13 @@ impl TypeChecker {
     }
 }
 
-/// A map key written as a constant: a text, a number, a Bool or a
-/// variant without fields (`Red`, `Color.Red`). Two keys of one map
-/// literal written as the same constant are the same key.
-#[derive(PartialEq)]
+/// A map key written as a constant: a text, a number, a Bool, `()`, a
+/// variant (`Red`, `Color.Red`), and a tuple, a list, a record or a
+/// variant applied to such constants (`(1, 2)`, `[1]`, `P { x: 1 }`,
+/// `Some(1)`). Two keys of one map literal written as the same constant
+/// are the same key. A name, a call or any other computation is no
+/// constant.
+#[derive(PartialEq, Eq, Hash)]
 enum MapKey {
     Text(String),
     Int(i64),
@@ -237,35 +240,93 @@ enum MapKey {
     /// one key when the map takes them for one (`-0.0 == 0.0`).
     Float(u64),
     Bool(bool),
-    Variant(Symbol),
+    Unit,
+    /// The variant the name resolves to, with its name: two enums'
+    /// variants of one name are two keys.
+    Variant(crate::defs::DefId, Symbol),
+    /// A variant applied to its fields.
+    Applied(crate::defs::DefId, Symbol, Vec<MapKey>),
+    Tuple(Vec<MapKey>),
+    List(Vec<MapKey>),
+    /// The record type, with its name, and the fields by name.
+    Record(crate::defs::DefId, Symbol, Vec<(Symbol, MapKey)>),
 }
 
 impl MapKey {
     fn float(x: f64) -> MapKey {
         MapKey::Float(if x == 0.0 { 0.0f64 } else { x }.to_bits())
     }
+}
 
-    fn of(key: &Expr) -> Option<MapKey> {
+impl TypeChecker {
+    /// The constant `key` is written as, if it is one.
+    fn map_key(&self, key: &Expr) -> Option<MapKey> {
+        let all = |parts: &[Expr]| -> Option<Vec<MapKey>> {
+            parts.iter().map(|part| self.map_key(part)).collect()
+        };
         Some(match &key.kind {
             ExprKind::StringLit(text) => MapKey::Text(text.clone()),
             ExprKind::Int(n) => MapKey::Int(*n),
             ExprKind::Float(x) => MapKey::float(*x),
             ExprKind::Bool(b) => MapKey::Bool(*b),
+            ExprKind::Unit => MapKey::Unit,
             ExprKind::Unary(UnaryOp::Neg, inner) => match inner.kind {
                 ExprKind::Int(n) => MapKey::Int(n.checked_neg()?),
                 ExprKind::Float(x) => MapKey::float(-x),
                 _ => return None,
             },
-            // A capital names a variant (`Red`, `shapes.Red`,
-            // `Color.Red`): one with fields is no key a map can have.
-            ExprKind::Ident(name) | ExprKind::FieldAccess(_, name, _)
-                if resolve(*name).starts_with(char::is_uppercase) =>
-            {
-                MapKey::Variant(*name)
+            ExprKind::Ident(_) | ExprKind::FieldAccess(..) => {
+                let (id, name) = self.variant_of(key)?;
+                MapKey::Variant(id, name)
+            }
+            ExprKind::Call(callee, args) => {
+                let (id, name) = self.variant_of(callee)?;
+                MapKey::Applied(id, name, all(args)?)
+            }
+            ExprKind::Tuple(parts) => MapKey::Tuple(all(parts)?),
+            ExprKind::List(elems) => MapKey::List(
+                (elems.iter())
+                    .map(|elem| match elem {
+                        ListElem::Single(e) => self.map_key(e),
+                        ListElem::Spread(_) => None,
+                    })
+                    .collect::<Option<_>>()?,
+            ),
+            ExprKind::RecordCreate {
+                name,
+                fields,
+                punned,
+                ..
+            } if punned.is_empty() => {
+                let Some(crate::defs::Res::Def(id)) = key.res else {
+                    return None;
+                };
+                let mut fields: Vec<(Symbol, MapKey)> = (fields.iter())
+                    .map(|(field, value)| Some((*field, self.map_key(value)?)))
+                    .collect::<Option<_>>()?;
+                fields.sort_by_key(|(field, _)| resolve(*field));
+                MapKey::Record(id, *name, fields)
             }
             _ => return None,
         })
     }
+
+    /// The variant `expr`, a name, resolves to, and its name.
+    fn variant_of(&self, expr: &Expr) -> Option<(crate::defs::DefId, Symbol)> {
+        let Some(crate::defs::Res::Def(id)) = expr.res else {
+            return None;
+        };
+        let def = self.res_def(expr.res)?;
+        matches!(def.kind, crate::defs::DefKind::Variant { .. }).then_some((id, def.name))
+    }
+}
+
+/// The keys, in the order written, between commas.
+fn listed(keys: &[MapKey]) -> String {
+    keys.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl std::fmt::Display for MapKey {
@@ -275,7 +336,17 @@ impl std::fmt::Display for MapKey {
             MapKey::Int(n) => write!(f, "{n}"),
             MapKey::Float(bits) => write!(f, "{:?}", f64::from_bits(*bits)),
             MapKey::Bool(b) => write!(f, "{b}"),
-            MapKey::Variant(name) => write!(f, "{}", resolve(*name)),
+            MapKey::Unit => write!(f, "()"),
+            MapKey::Variant(_, name) => write!(f, "{}", resolve(*name)),
+            MapKey::Applied(_, name, fields) => write!(f, "{}({})", resolve(*name), listed(fields)),
+            MapKey::Tuple(parts) => write!(f, "({})", listed(parts)),
+            MapKey::List(elems) => write!(f, "[{}]", listed(elems)),
+            MapKey::Record(_, name, fields) => {
+                let shown: Vec<String> = (fields.iter())
+                    .map(|(field, value)| format!("{}: {value}", resolve(*field)))
+                    .collect();
+                write!(f, "{} {{ {} }}", resolve(*name), shown.join(", "))
+            }
         }
     }
 }

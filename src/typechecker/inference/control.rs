@@ -402,16 +402,15 @@ impl TypeChecker {
             None => {
                 // Guardless match: each arm's guard is a boolean
                 // condition. When no condition holds there is no
-                // value, so the last arm must be the `_` default,
-                // and there is exactly one: arms after a `_` never
-                // run.
-                let defaults: Vec<usize> = arms
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, arm)| arm.guard.is_none())
-                    .map(|(i, _)| i)
-                    .collect();
-                match defaults.first() {
+                // value, so the match must end with an arm that always
+                // matches: `_`, or a condition that is the literal
+                // `true`. The arms after the first such arm never run:
+                // a warning, as for a match on a value.
+                let always = |arm: &MatchArm| match &arm.guard {
+                    None => true,
+                    Some(guard) => matches!(guard.kind, ExprKind::Bool(true)),
+                };
+                match arms.iter().position(always) {
                     None => self.error(
                         Code::NonExhaustive,
                         "a `match` without a scrutinee must end with a `_ -> ...` arm \
@@ -419,22 +418,24 @@ impl TypeChecker {
                             .to_string(),
                         span,
                     ),
-                    Some(&first) => {
-                        if arms[first + 1..].iter().any(|arm| arm.guard.is_some()) {
-                            self.error(
-                                Code::UnreachablePattern,
-                                "the `_` arm must be last: it always matches, so the \
-                                 arms after it never run"
-                                    .to_string(),
-                                arms[first].pattern.span,
-                            );
-                        }
-                        for &i in &defaults[1..] {
-                            self.error(
-                                Code::UnreachablePattern,
-                                "unreachable `_` arm: an earlier `_` arm always matches"
-                                    .to_string(),
-                                arms[i].pattern.span,
+                    Some(first) => {
+                        let at = arms[first].pattern.span;
+                        let by = match self.line_col(at) {
+                            Some((line, col)) => format!("the arm at {line}:{col}"),
+                            None => "an arm before it".to_string(),
+                        };
+                        for arm in &arms[first + 1..] {
+                            let help = match always(arm) {
+                                true => "remove it".to_string(),
+                                false => format!("remove it, or put it before {by}"),
+                            };
+                            self.errors.push(
+                                Diagnostic::warning(
+                                    Code::UnreachableArm,
+                                    arm.pattern.span,
+                                    format!("this arm never runs: {by} always matches"),
+                                )
+                                .with_help(help),
                             );
                         }
                     }

@@ -1517,12 +1517,44 @@ impl TypeChecker {
             && self.errors.len() > before
             && let Some(note) = self.header_note(header)
         {
+            // (A bound on variables only the impl's trait arguments write
+            // is owed by the argument of the call through the trait that
+            // gives that trait argument, not by the receiver.)
+            let at = (self.tables.impl_preds.get(&header.0))
+                .and_then(|preds| preds.get(header.1))
+                .and_then(|pred| self.trait_argument_of(header.0, pred))
+                .and_then(|j| self.trait_arg_spans.get(&(origin.span, j)).copied());
             for error in &mut self.errors[before..] {
                 if error.code == Code::MissingTraitImpl {
                     error.notes.push(note.clone());
                 }
+                // (So is the bound a generic caller does not declare:
+                // `n` of `Conv.conv(w, [v])` with `v: n`.)
+                if matches!(error.code, Code::MissingTraitImpl | Code::MissingConstraint)
+                    && let Some(at) = at
+                    && error.span == origin.span
+                {
+                    error.span = at;
+                }
             }
         }
+    }
+
+    /// Of a bound `pred` of the header of the impl `key` on variables
+    /// that only the impl's trait arguments write (`a: Number` of
+    /// `trait Conv(List(a)) for W`), the place of the trait argument
+    /// that writes them.
+    fn trait_argument_of(&self, key: ImplKey, pred: &Pred) -> Option<usize> {
+        let Pred::Trait { subject, .. } = pred else {
+            return None;
+        };
+        let vars = free_vars_in(subject);
+        let of_self = free_vars_in(self.tables.impl_self_types.get(&key)?);
+        if vars.is_empty() || vars.iter().any(|v| of_self.contains(v)) {
+            return None;
+        }
+        (self.tables.impl_trait_args.get(&key)?.iter())
+            .position(|arg| vars.iter().all(|v| free_vars_in(arg).contains(v)))
     }
 
     /// The note of the bound `index` of the header of the impl `key`:
@@ -1535,13 +1567,20 @@ impl TypeChecker {
             return None;
         };
         let self_ty = self.tables.impl_self_types.get(&key)?;
-        let rigid: Vec<RigidId> = (self.impl_var_names.get(&key).into_iter().flatten())
+        // (An impl of an earlier module or REPL entry: the session's.)
+        let names =
+            (self.impl_var_names.get(&key)).or_else(|| self.tables.impl_var_names.get(&key));
+        let rigid: Vec<RigidId> = (names.into_iter().flatten())
             .map(|&(var, name)| RigidId { var, name })
             .collect();
         let args: Vec<Type> = args.iter().map(|arg| rigidify(arg, &rigid)).collect();
+        // (The trait with the impl's trait arguments: `Conv(List(a))`.)
+        let trait_args: Vec<Type> = (self.tables.impl_trait_args.get(&key).into_iter().flatten())
+            .map(|arg| rigidify(arg, &rigid))
+            .collect();
         Some(format!(
             "the impl of '{}' for '{}' asks `{}: {}`",
-            self.show_trait(key.0),
+            self.show_bound(key.0, &trait_args),
             self.show_type(&rigidify(self_ty, &rigid)),
             self.show_type(&rigidify(subject, &rigid)),
             self.show_bound(*tr, &args)

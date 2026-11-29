@@ -892,3 +892,105 @@ fn one_ring_of_four_times_the_lets_takes_at_most_six_times_as_long() {
         );
     }
 }
+
+/// A module whose `match` has `n` Int range arms that overlap (`2i..2i +
+/// 1000000`), then an arm the first one covers and a `_`: every arm is
+/// asked whether those before it leave it a value.
+fn overlapping_ranges_of(n: usize) -> String {
+    let mut source = String::from("fn f(x: Int) -> Int {\n  match x {\n");
+    for i in 0..n {
+        source.push_str(&format!("    {}..{} -> {i}\n", 2 * i, 2 * i + 1_000_000));
+    }
+    source.push_str("    _ -> -1\n  }\n}\n\nfn main() { println(f(3)) }\n");
+    source
+}
+
+/// Twice the overlapping range arms take about twice as long, at most
+/// five times. (Each arm cut its range at the ends of every range before
+/// it and looked at every such range for each piece: cubic in the arms,
+/// 2,000 of them took 17 s in a release build where 1,000 took 2.1 s.)
+#[test]
+fn twice_the_overlapping_range_arms_take_at_most_five_times_as_long() {
+    let (small, large) = (overlapping_ranges_of(1_000), overlapping_ranges_of(2_000));
+    if let Err(over) = grows_within("ranges", small, large, 5.0) {
+        panic!(
+            "`silt check` of a match of 2,000 overlapping range arms took more than five \
+             times as long as that of 1,000 in each of three measurements ({}): the search \
+             for arms that never match grows with the arms as fast as when it was cubic",
+            shown(&over)
+        );
+    }
+}
+
+/// A module with a map literal of `n` string keys.
+fn map_of_keys(n: usize) -> String {
+    let keys: Vec<String> = (0..n).map(|i| format!("\"k{i}\": 0")).collect();
+    format!(
+        "fn main() {{\n  let m = #{{ {} }}\n  println(m)\n}}\n",
+        keys.join(", ")
+    )
+}
+
+/// Four times the keys of a map literal take about four times as long
+/// to check, at most six times. (Each key was looked for in a list of
+/// the keys before it, for the duplicate-key error: 60,000 keys took
+/// 4.9 s in a release build where 20,000 took 0.5 s.)
+#[test]
+fn four_times_the_keys_of_a_map_literal_take_at_most_six_times_as_long() {
+    if let Err(over) = grows_within("map_keys", map_of_keys(15_000), map_of_keys(60_000), 6.0) {
+        panic!(
+            "`silt check` of a map literal of 60,000 keys took more than six times as long \
+             as that of 15,000 in each of three measurements ({}): the duplicate-key check \
+             is no longer linear in the keys",
+            shown(&over)
+        );
+    }
+}
+
+/// A match on Int whose ranges cover it without a `_`: the ranges below
+/// zero, `n` overlapping ranges `10i..10i + 15`, and the rest. With
+/// `pair`, on `(Int, Bool)`, each middle range once with `true` and once
+/// with `false`.
+fn covering_ranges_of(n: usize, pair: bool) -> String {
+    let (ty, wrap): (&str, fn(&str, &str) -> String) = match pair {
+        true => ("(Int, Bool)", |range, b| format!("({range}, {b})")),
+        false => ("Int", |range, _| range.to_string()),
+    };
+    let mut source = format!("fn f(x: {ty}) -> Int {{\n  match x {{\n");
+    source.push_str(&format!(
+        "    {} -> 0\n",
+        wrap("-9223372036854775808..-1", "_")
+    ));
+    for i in 0..n {
+        let range = format!("{}..{}", 10 * i, 10 * i + 15);
+        let bools: &[&str] = if pair { &["true", "false"] } else { &["_"] };
+        for b in bools {
+            source.push_str(&format!("    {} -> {i}\n", wrap(&range, b)));
+        }
+    }
+    let rest = format!("{}..9223372036854775807", 10 * n);
+    source.push_str(&format!("    {} -> 0\n  }}\n}}\n\n", wrap(&rest, "_")));
+    let arg = if pair { "(5, true)" } else { "5" };
+    source.push_str(&format!("fn main() {{ println(f({arg})) }}\n"));
+    source
+}
+
+/// A match of thousands of overlapping ranges that cover Int between them
+/// is shown exhaustive, alone and beside a Bool: the search's bound is
+/// for a pattern set that would take exponential time, not for these
+/// (counting each interval's pass over the rows refused them as "could
+/// not verify"). `check_time` asserts the check finds nothing.
+#[test]
+fn thousands_of_ranges_that_cover_int_are_exhaustive() {
+    let dir = std::env::temp_dir().join(format!("silt_checker_covering_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a temporary directory");
+    for (name, source) in [
+        ("one.silt", covering_ranges_of(4_000, false)),
+        ("pair.silt", covering_ranges_of(3_000, true)),
+    ] {
+        let file = dir.join(name);
+        std::fs::write(&file, source).expect("the module is written");
+        check_time(&file);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

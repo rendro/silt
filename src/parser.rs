@@ -2018,14 +2018,14 @@ impl<'src> Parser<'src> {
         if !self.cut_short && text.starts_with(char::is_uppercase) {
             self.keep_or_count(
                 Diagnostic::error(
-                    Code::ExpectedToken,
+                    Code::NameCase,
                     name_span,
                     format!(
                         "function '{text}' starts with a capital: a function's name starts with a \
                          lower-case letter"
                     ),
                 )
-                .with_help(format!("write `{}`", snake_case(&text))),
+                .with_help(format!("write `{}`", lower_name(&text))),
             );
         }
         let mut decl = FnDecl {
@@ -2260,7 +2260,7 @@ impl<'src> Parser<'src> {
                 let text = intern::resolve(param);
                 if !text.starts_with(char::is_lowercase) {
                     return Err(Diagnostic::error(
-                        Code::InvalidDeclaration,
+                        Code::NameCase,
                         param_span,
                         format!("type parameter '{text}' must be a lowercase type variable"),
                     ));
@@ -2356,7 +2356,7 @@ impl<'src> Parser<'src> {
     /// is the current token.
     fn capital_field_err(&mut self, name: Symbol, span: Span) -> Diagnostic {
         let text = intern::resolve(name);
-        let field = snake_case(&text);
+        let field = lower_name(&text);
         // The type behind the `:`, as written, for the help; whatever is
         // wrong in it is not this error's business.
         self.advance();
@@ -2367,17 +2367,17 @@ impl<'src> Parser<'src> {
         });
         self.errors.truncate(errors);
         let d = Diagnostic::error(
-            Code::ExpectedToken,
+            Code::NameCase,
             span,
             format!(
                 "a type body whose first name starts with a capital is an enum's, so '{text}' \
                  reads as a variant: a record's first field starts with a lower-case letter"
             ),
         );
-        match field_fix(&field, ty.as_deref().filter(|ty| !ty.contains('\n'))) {
-            Some(fix) => d.with_help(fix),
-            None => d,
-        }
+        d.with_help(field_fix(
+            &field,
+            ty.as_deref().filter(|ty| !ty.contains('\n')),
+        ))
     }
 
     /// The fields of a record type and its closing brace; `open` is the
@@ -2409,22 +2409,19 @@ impl<'src> Parser<'src> {
             let mut name = name;
             if !p.cut_short && intern::resolve(name).starts_with(char::is_uppercase) {
                 let text = intern::resolve(name);
-                let field = snake_case(&text);
+                let field = lower_name(&text);
                 let written = (p.source)
                     .get(ty.span.start as usize..ty.span.end as usize)
                     .filter(|ty| !ty.contains('\n'));
                 let d = Diagnostic::error(
-                    Code::ExpectedToken,
+                    Code::NameCase,
                     name_span,
                     format!(
                         "record field '{text}' starts with a capital: a record's fields \
                          start with a lower-case letter"
                     ),
                 );
-                p.keep_or_count(match field_fix(&field, written) {
-                    Some(fix) => d.with_help(fix),
-                    None => d,
-                });
+                p.keep_or_count(d.with_help(field_fix(&field, written)));
                 name = intern::intern(&field);
             }
             Ok(RecordField {
@@ -2496,7 +2493,17 @@ impl<'src> Parser<'src> {
         );
         let fields = match parsed {
             Ok(TypeBody::Record(fields)) if !fields.is_empty() => fields,
-            _ => return Err(d.with_help(format!("write `{text}(Int)`, a type for each field"))),
+            // A variant without fields is written bare; the variants
+            // after it go on.
+            Ok(_) => {
+                self.keep_or_count(d.with_help(format!(
+                    "a variant without fields is written bare: write `{text}`"
+                )));
+                return Ok(Vec::new());
+            }
+            Err(_) => {
+                return Err(d.with_help(format!("write `{text}(Int)`, a type for each field")));
+            }
         };
         let types: Option<Vec<&str>> = fields.iter().map(|f| self.written(f.ty.span)).collect();
         let d = match types {
@@ -4824,6 +4831,11 @@ impl<'src> Parser<'src> {
             Some(params) => format!("{{ {params} -> ... }}"),
             None => "{ ... -> ... }".to_string(),
         };
+        let name = intern::resolve(*name);
+        let name = match name.starts_with(char::is_uppercase) {
+            true => lower_name(&name),
+            false => name.to_string(),
+        };
         Some(format!(
             "a function cannot be declared inside another; bind a closure: \
              `let {name} = {closure}`"
@@ -5408,7 +5420,7 @@ impl<'src> Parser<'src> {
             };
             if let Some(named) = named.filter(|_| !self.cut_short) {
                 let d = Diagnostic::error(
-                    Code::ExpectedPattern,
+                    Code::AsBehindName,
                     pattern.span.to(name_span),
                     "a name already binds the whole value: `as` stands behind a pattern that \
                      tests it",
@@ -6036,17 +6048,26 @@ fn snake_case(name: &str) -> String {
     out
 }
 
-/// The help that writes a capitalised record field as `field`, its
-/// snake-case name, with its type `ty` as written where that is on one
-/// line; none where `field` is a value, not a name (`True` -> `true`).
-fn field_fix(field: &str, ty: Option<&str>) -> Option<String> {
-    if matches!(field, "true" | "false") {
-        return None;
+/// `name`, which starts with a capital, as a function or a field is
+/// named: in snake case, with a `_` behind it where that is a keyword
+/// (`Match` -> `match_`, `True` -> `true_`).
+fn lower_name(name: &str) -> String {
+    let lower = snake_case(name);
+    let keyword = |words: &[&str]| words.contains(&lower.as_str());
+    match keyword(crate::lexer::KEYWORDS) || keyword(crate::lexer::KEYWORD_LITERALS) {
+        true => format!("{lower}_"),
+        false => lower,
     }
-    Some(match ty {
+}
+
+/// The help that writes a capitalised record field as `field`, its
+/// lower-case name, with its type `ty` as written where that is on one
+/// line.
+fn field_fix(field: &str, ty: Option<&str>) -> String {
+    match ty {
         Some(ty) => format!("write `{field}: {ty}`"),
         None => format!("write `{field}`"),
-    })
+    }
 }
 
 /// `name` with its first character in upper case, for "did you mean"
@@ -6096,7 +6117,7 @@ fn check_type_decl_names(name: Symbol, name_span: Span, body: &TypeBody) -> Resu
     if starts_lowercase {
         let text = intern::resolve(name);
         return Err(Diagnostic::error(
-            Code::InvalidDeclaration,
+            Code::NameCase,
             name_span,
             format!(
                 "type name '{text}' must start with an uppercase letter, e.g. `type {}`: \
@@ -6111,7 +6132,7 @@ fn check_type_decl_names(name: Symbol, name_span: Span, body: &TypeBody) -> Resu
             if !is_constructor(variant.name) {
                 let text = intern::resolve(variant.name);
                 return Err(Diagnostic::error(
-                    Code::InvalidDeclaration,
+                    Code::NameCase,
                     variant.name_span,
                     format!(
                         "enum variant '{text}' must start with an uppercase letter, e.g. `{}`: \
@@ -7833,5 +7854,68 @@ fn main() {
             "expected one statement (a call with a trailing closure), got {:?}",
             fine.body.kind
         );
+    }
+
+    /// The diagnostics of `input` with their codes and helps.
+    fn diagnosed(input: &str) -> Vec<(Code, String, Vec<String>)> {
+        let (_, errors) = parse_recovering(input);
+        errors
+            .into_iter()
+            .map(|d| (d.code, d.message, d.help))
+            .collect()
+    }
+
+    #[test]
+    fn the_naming_rules_have_codes_of_their_own() {
+        for (input, code) in [
+            ("fn Walk() { 1 }", Code::NameCase),
+            ("type T { Size: Int }", Code::NameCase),
+            ("type T { size: Int, Area: Int }", Code::NameCase),
+            ("type point { x: Int }", Code::NameCase),
+            ("type Box(A) { v: A }", Code::NameCase),
+            ("fn main() { let x as y = 1 }", Code::AsBehindName),
+        ] {
+            let codes: Vec<Code> = diagnosed(input).into_iter().map(|(c, ..)| c).collect();
+            assert_eq!(codes, vec![code], "{input}");
+        }
+    }
+
+    #[test]
+    fn a_capital_name_is_lowered_to_a_name_that_is_no_keyword() {
+        for (input, help) in [
+            ("fn Match() { 1 }", "write `match_`"),
+            ("fn True() { 1 }", "write `true_`"),
+            ("fn FooBar() { 1 }", "write `foo_bar`"),
+            ("type T { Return: Int }", "write `return_: Int`"),
+            ("type T { a: Int, Fn: Int }", "write `fn_: Int`"),
+        ] {
+            let helps: Vec<String> = diagnosed(input).into_iter().flat_map(|(.., h)| h).collect();
+            assert_eq!(helps, vec![help.to_string()], "{input}");
+        }
+    }
+
+    #[test]
+    fn a_function_inside_another_is_told_a_lower_case_closure_name() {
+        let helps: Vec<String> = diagnosed("fn main() {\n  fn Inner() -> Int { 1 }\n}")
+            .into_iter()
+            .flat_map(|(.., h)| h)
+            .collect();
+        assert!(
+            helps
+                .iter()
+                .any(|h| h.ends_with("`let inner = { -> ... }`")),
+            "{helps:?}"
+        );
+    }
+
+    #[test]
+    fn a_variant_with_empty_braces_is_told_to_stand_bare_and_the_type_goes_on() {
+        let found = diagnosed("type S {\n  Dot {},\n  Sq { side },\n}");
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(
+            found[0].2,
+            vec!["a variant without fields is written bare: write `Dot`".to_string()]
+        );
+        assert!(found[1].1.contains("variant 'Sq'"), "{found:?}");
     }
 }

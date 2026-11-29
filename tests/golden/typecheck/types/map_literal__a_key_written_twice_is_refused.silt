@@ -1,25 +1,38 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: error[type]: duplicate key "a" in map literal
--- stderr-contains: .silt:25:22
+-- stderr-contains: .silt:38:22
 -- stderr-contains: duplicate key 1 in map literal
 -- stderr-contains: duplicate key -1 in map literal
 -- stderr-contains: duplicate key 1.5 in map literal
 -- stderr-contains: duplicate key 0.0 in map literal
--- stderr-contains: .silt:28:23
+-- stderr-contains: .silt:41:23
 -- stderr-contains: duplicate key true in map literal
 -- stderr-contains: duplicate key Red in map literal
--- stderr-contains: .silt:30:32
+-- stderr-contains: .silt:43:32
 -- stderr-contains: duplicate key "a" in map pattern
--- stderr-contains: .silt:35:16
+-- stderr-contains: .silt:55:16
+-- stderr-contains: duplicate key (1, "a") in map literal
+-- stderr-contains: duplicate key P { x: 1, y: [2] } in map literal
+-- stderr-contains: .silt:47:37
+-- stderr-contains: duplicate key Some(Red) in map literal
+-- stderr-contains: duplicate key () in map literal
+-- stderr-contains: duplicate key [Some(1), None] in map literal
 -- stderr-not-contains: duplicate key k
+-- stderr-not-contains: duplicate key Blue
+-- stderr-contains: map keys must have the same type: first key is Color, but key 2 is Shade
+-- stderr-not-contains: duplicate key Some(k)
 -- stderr-not-contains: set literal
 -- A key written twice as the same constant in one map literal loses the
 -- first value without a word; in a map pattern it can never match, or
 -- gives one value two names. Computed keys are not looked at, and a set
 -- literal drops its repeats as a set does. A float key is the map's:
--- -0.0 and 0.0 are one key.
-type Color { Red, Green }
+-- -0.0 and 0.0 are one key. A tuple, list, record or variant of constants
+-- is a constant too (fields by name); variants of two enums of one name
+-- are two keys (only the keys' types differ).
+type Color { Red, Green, Blue }
+type Shade { Blue, Dark }
+type P { x: Int, y: List(Int) }
 
 fn main() {
   let m = #{ "a": 1, "a": 2 }
@@ -30,10 +43,17 @@ fn main() {
   let c = #{ Red: 1, Green: 2, Color.Red: 3 }
   let k = "a"
   let computed = #{ k: 1, k: 2 }
+  let t = #{ (1, "a"): 1, (1, "a"): 2 }
+  let r = #{ P { x: 1, y: [2] }: 1, P { y: [2], x: 1 }: 2 }
+  let o = #{ Some(Red): 1, Some(Color.Red): 2 }
+  let ok = #{ Some(k): 1, Some(k): 2 }
+  let u = #{ (): 1, (): 2 }
+  let l = #{ [Some(1), None]: 1, [Some(1), None]: 2 }
+  let two = #{ Color.Blue: 1, Shade.Blue: 2 }
   let s = #[1, 1]
   match m {
     #{ "a": x, "a": y } -> println("{x} {y}")
     _ -> ()
   }
-  println("{n} {f} {z} {b} {c} {computed} {s}")
+  println("{n} {f} {z} {b} {c} {computed} {s} {t} {r} {o} {ok} {u} {l} {two}")
 }

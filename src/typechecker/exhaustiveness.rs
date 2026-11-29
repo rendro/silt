@@ -20,14 +20,26 @@ pub(super) enum Pat {
     Ctor(CtorId, Vec<Pat>),
     /// Matches what any of the alternatives matches.
     Or(Vec<Pat>),
-    /// A test for some values of a type whose values cannot be listed: a
-    /// float or string literal, a float range, a pin, a map pattern. No
-    /// set of such tests covers the type, so which values one takes is
-    /// not recorded.
+    /// A test whose values are not recorded: a pin, a map pattern.
     Lit,
     /// An integer from the first to the second, both included. A literal
     /// `n` is `n..n`.
     IntRange(i64, i64),
+    /// A string literal. No set of them covers `String`: only which
+    /// arms they leave nothing to is asked of them.
+    Str(String),
+    /// The floats from the first to the second, both included, by their
+    /// [`float_key`]s: a literal `x` is `x..x`. As for strings, no set
+    /// of them covers `Float`.
+    FloatRange(i64, i64),
+}
+
+/// A float as an integer of the same order, so that float ranges are
+/// cut as integer ranges are: `-0.0` is `0.0`, as `==` says.
+pub(super) fn float_key(x: f64) -> i64 {
+    let x = if x == 0.0 { 0.0 } else { x };
+    let bits = x.to_bits() as i64;
+    if bits < 0 { bits ^ i64::MAX } else { bits }
 }
 
 impl Pat {
@@ -250,7 +262,7 @@ impl<'a> Search<'a> {
     /// Whether some row of values that `q` matches is matched by none of
     /// `rows`: whether an arm of the pattern `q` after arms of the
     /// patterns `rows` ever matches. The rows and `q` have one width. A
-    /// test whose values are not recorded (a string literal, a pin) is
+    /// test whose values are not recorded (a pin, a map pattern) is
     /// taken to match values no other such test does: an arm is said
     /// to be covered only when it is.
     fn useful<'p>(
@@ -260,9 +272,9 @@ impl<'a> Search<'a> {
         depth: usize,
     ) -> Result<bool, Unverified> {
         // A row with a test that may match nothing does not cover.
-        rows.retain(|row| !row.iter().any(|pat| covers_nothing(pat)));
+        rows.retain(|row| !row.iter().any(|pat| takes_nothing(pat)));
         if q.iter()
-            .any(|pat| !matches!(pat, Pat::Lit) && covers_nothing(pat))
+            .any(|pat| !matches!(pat, Pat::Lit) && takes_nothing(pat))
         {
             return Ok(false);
         }
@@ -285,7 +297,7 @@ impl<'a> Search<'a> {
         for row in rows {
             expand_or(row, &mut expanded);
         }
-        expanded.retain(|row| !covers_nothing(row[0]));
+        expanded.retain(|row| !takes_nothing(row[0]));
         match q[0] {
             Pat::Or(alts) => {
                 for alt in alts {
@@ -326,40 +338,91 @@ impl<'a> Search<'a> {
                 };
                 self.useful(rows, q, depth + 1)
             }
+            // Only the rows of that string, and those that do not test the
+            // column, take it.
+            Pat::Str(text) => {
+                let kept = (expanded.iter())
+                    .filter(|row| match row[0] {
+                        Pat::Wild => true,
+                        Pat::Str(other) => other == text,
+                        _ => false,
+                    })
+                    .map(|row| row[1..].to_vec())
+                    .collect();
+                self.useful(kept, q[1..].to_vec(), depth + 1)
+            }
             Pat::IntRange(lo, hi) => {
-                let (lo, hi) = (i128::from(*lo), i128::from(*hi));
-                // The ranges of the rows cut `lo..hi` into intervals no
-                // range divides.
-                let mut cuts = vec![lo, hi + 1];
-                for row in &expanded {
-                    if let Pat::IntRange(a, b) = row[0] {
-                        for cut in [i128::from(*a), i128::from(*b) + 1] {
-                            if lo < cut && cut <= hi {
-                                cuts.push(cut);
-                            }
-                        }
-                    }
-                }
-                cuts.sort_unstable();
-                cuts.dedup();
-                for w in cuts.windows(2) {
-                    let (from, to) = (w[0], w[1] - 1);
-                    let kept = expanded
-                        .iter()
-                        .filter(|row| match row[0] {
-                            Pat::Wild => true,
-                            Pat::IntRange(a, b) => i128::from(*a) <= from && to <= i128::from(*b),
-                            _ => false,
-                        })
-                        .map(|row| row[1..].to_vec())
-                        .collect();
-                    if self.useful(kept, q[1..].to_vec(), depth + 1)? {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
+                self.useful_in_range(&expanded, &q, (*lo, *hi), int_range, depth)
+            }
+            Pat::FloatRange(lo, hi) => {
+                self.useful_in_range(&expanded, &q, (*lo, *hi), float_range, depth)
             }
         }
+    }
+
+    /// `useful` where `q` tests its first column for the integers `lo..hi`
+    /// (or the floats of those keys): `range` reads such a test of a row.
+    /// The ranges of the rows cut `lo..hi` into intervals no range
+    /// divides, and each is a question of the other columns.
+    fn useful_in_range<'p>(
+        &mut self,
+        rows: &[Row<'p>],
+        q: &Row<'p>,
+        (lo, hi): (i64, i64),
+        range: fn(&Pat) -> Option<(i64, i64)>,
+        depth: usize,
+    ) -> Result<bool, Unverified> {
+        let (lo, hi) = (i128::from(lo), i128::from(hi));
+        let wide = |row: &Row<'p>| range(row[0]).map(|(a, b)| (i128::from(a), i128::from(b)));
+        // With no other column, `q` is covered when a row takes every
+        // value or the rows' ranges leave no gap in `lo..hi`: one sort,
+        // not a pass over the rows for each interval.
+        if q.len() == 1 {
+            if rows.iter().any(|row| matches!(row[0], Pat::Wild)) {
+                return Ok(false);
+            }
+            let mut ranges: Vec<(i128, i128)> = rows.iter().filter_map(wide).collect();
+            ranges.sort_unstable();
+            let mut next = lo;
+            for (a, b) in ranges {
+                if a > next {
+                    break;
+                }
+                next = next.max(b + 1);
+            }
+            return Ok(next <= hi);
+        }
+        let mut cuts = vec![lo, hi + 1];
+        for (a, b) in rows.iter().filter_map(wide) {
+            for cut in [a, b + 1] {
+                if lo < cut && cut <= hi {
+                    cuts.push(cut);
+                }
+            }
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        for w in cuts.windows(2) {
+            let (from, to) = (w[0], w[1] - 1);
+            // (Each interval looks at every row: that is counted, so that
+            // many overlapping ranges stop at the search's bound.)
+            self.cells += rows.len();
+            if self.cells > MAX_CELLS {
+                return Err(Unverified);
+            }
+            let kept = rows
+                .iter()
+                .filter(|row| match row[0] {
+                    Pat::Wild => true,
+                    _ => wide(row).is_some_and(|(a, b)| a <= from && to <= b),
+                })
+                .map(|row| row[1..].to_vec())
+                .collect();
+            if self.useful(kept, q[1..].to_vec(), depth + 1)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Every constructor of the type `id` is a constructor of, with its
@@ -486,15 +549,42 @@ fn outside(ranges: &[(i128, i128)]) -> i64 {
     down as i64
 }
 
-/// Whether `pat` matches no value that could be counted on: a test whose
-/// values are not recorded, an integer range without an integer, an
-/// or-pattern without alternatives.
+/// Whether `pat` matches no value that could be counted on to cover
+/// its type: a test whose values are not recorded, a string or float
+/// test, an integer range without an integer, an or-pattern without
+/// alternatives.
 fn covers_nothing(pat: &Pat) -> bool {
     match pat {
+        Pat::Lit | Pat::Str(_) | Pat::FloatRange(..) => true,
+        _ => takes_nothing(pat),
+    }
+}
+
+/// Whether `pat` matches no value an arm after it could be shown to
+/// leave to it: a test whose values are not recorded, a range without a
+/// value, an or-pattern without alternatives.
+fn takes_nothing(pat: &Pat) -> bool {
+    match pat {
         Pat::Lit => true,
-        Pat::IntRange(lo, hi) => lo > hi,
+        Pat::IntRange(lo, hi) | Pat::FloatRange(lo, hi) => lo > hi,
         Pat::Or(alts) => alts.is_empty(),
-        Pat::Wild | Pat::Ctor(..) => false,
+        Pat::Wild | Pat::Ctor(..) | Pat::Str(_) => false,
+    }
+}
+
+/// The integers an integer test takes.
+fn int_range(pat: &Pat) -> Option<(i64, i64)> {
+    match pat {
+        Pat::IntRange(lo, hi) => Some((*lo, *hi)),
+        _ => None,
+    }
+}
+
+/// The float keys a float test takes.
+fn float_range(pat: &Pat) -> Option<(i64, i64)> {
+    match pat {
+        Pat::FloatRange(lo, hi) => Some((*lo, *hi)),
+        _ => None,
     }
 }
 
@@ -506,7 +596,9 @@ fn may_overlap(a: &Pat, b: &Pat) -> bool {
         (Pat::Or(alts), other) | (other, Pat::Or(alts)) => {
             alts.iter().any(|alt| may_overlap(alt, other))
         }
-        (Pat::IntRange(lo, hi), Pat::IntRange(lo2, hi2)) => lo <= hi2 && lo2 <= hi,
+        (Pat::IntRange(lo, hi), Pat::IntRange(lo2, hi2))
+        | (Pat::FloatRange(lo, hi), Pat::FloatRange(lo2, hi2)) => lo <= hi2 && lo2 <= hi,
+        (Pat::Str(a), Pat::Str(b)) => a == b,
         (Pat::Ctor(CtorId::Record(names), args), Pat::Ctor(CtorId::Record(names2), args2)) => {
             names.iter().zip(args).all(|(name, arg)| {
                 (names2.iter().zip(args2))
@@ -744,7 +836,7 @@ impl TypeChecker {
         // (Only a pattern that may match a value `pat` matches can take
         // part: of a long match of literals that is mostly none.)
         let rows = (before.iter())
-            .filter(|before| !covers_nothing(before) && may_overlap(before, pat))
+            .filter(|before| !takes_nothing(before) && may_overlap(before, pat))
             .map(|before| vec![*before])
             .collect();
         let answer = search.useful(rows, vec![pat], 0);
@@ -787,7 +879,7 @@ impl TypeChecker {
                     warnings.push(("arm", arm.pattern.span, by, same));
                 }
                 // A test whose values the search does not record (a
-                // string, a pin) is the same test written again.
+                // pin, a map pattern) is the same test written again.
                 Ok(false)
                     if let Some(by) = (self.written_pattern(arm.pattern.span))
                         .and_then(|written| written_before.get(written)) =>
@@ -899,7 +991,7 @@ impl TypeChecker {
 
     /// The line and column, from 1, where `span` starts in the module's
     /// text.
-    fn line_col(&self, span: Span) -> Option<(usize, usize)> {
+    pub(super) fn line_col(&self, span: Span) -> Option<(usize, usize)> {
         let text = self.source_text.as_deref()?;
         let before = text.get(..span.start as usize)?;
         let line = before.matches('\n').count() + 1;

@@ -7,7 +7,7 @@
 -- b: d) -> (c, d)`, `fn first(a: b, n: Int) -> b`.
 
 fn pair(a, b) { (a, b) }
-fn first(a: x, n: Int) -> x { a }
+fn first(a, n: Int) { a }
 fn ident(x) { x }
 
 fn main() {

@@ -458,8 +458,8 @@ pub(crate) struct Tables {
     pub(super) trait_impl_set:
         Table<std::collections::HashSet<(TraitKey, TypeRef)>, (TraitKey, TypeRef)>,
     /// The impls the session's modules write, by their keys: the rows of
-    /// `trait_impl_spans`, `impl_preds`, `impl_trait_args` and
-    /// `impl_self_types`.
+    /// `trait_impl_spans`, `impl_preds`, `impl_trait_args`,
+    /// `impl_self_types` and `impl_var_names`.
     pub(super) impl_keys: Table<std::collections::HashSet<ImplKey>, ImplKey>,
     /// For a trait and the head of a type, the trait arguments of the
     /// impls written (`impl_keys`).
@@ -526,6 +526,10 @@ pub(crate) struct Tables {
     /// never pass through `register_trait_impl` (the stamps of the
     /// structural traits) — the check silently skips those.
     pub(super) impl_self_types: HashMap<ImplKey, Type>,
+    /// The names each impl's header gives its type variables (`a` of
+    /// `trait Conv(List(a)) for W`): a message about a bound of the
+    /// header, in a later module or REPL entry, writes them so.
+    pub(super) impl_var_names: HashMap<ImplKey, Vec<(TyVar, Symbol)>>,
     /// Maps record type names to their type parameter TyVar ids.
     pub(super) record_param_var_ids: HashMap<TypeRef, Vec<TyVar>>,
     /// Phase D: declared type aliases. Tracks every alias the
@@ -753,6 +757,7 @@ impl Tables {
         rows.extend(keys("impl-preds", self.impl_preds.keys()));
         rows.extend(keys("impl-trait-args", self.impl_trait_args.keys()));
         rows.extend(keys("impl-self", self.impl_self_types.keys()));
+        rows.extend(keys("impl-var-names", self.impl_var_names.keys()));
         rows.extend(keys("method", self.impl_methods.keys()));
         rows.extend(keys(
             "method-index",
@@ -872,6 +877,7 @@ impl Tables {
             self.impl_preds.remove(&key);
             self.impl_trait_args.remove(&key);
             self.impl_self_types.remove(&key);
+            self.impl_var_names.remove(&key);
             if let Some(args) = self.impl_args.get_mut(&(key.0, key.1)) {
                 args.retain(|args| *args != key.2);
                 if args.is_empty() {

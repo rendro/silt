@@ -36,9 +36,9 @@ error[type]: 'List(Int)' is a type, but 'm' is a type constructor
     |                   ^^^^^^^^^ 'List(Int)' is a type, but 'm' is a type constructor
   = help: give a type that takes a type argument, as in `wrap(1, Option)`
 
-error[type]: 'List(Int)' is a type, but 'm' is a type constructor
+error[type]: 'Ints' is a type, but 'm' is a type constructor
  --> type_args__a_type_written_wrong_is_refused.silt:29:19
     |
  29 |   let _ = wrap(1, Ints)
-    |                   ^^^^ 'List(Int)' is a type, but 'm' is a type constructor
+    |                   ^^^^ 'Ints' is a type, but 'm' is a type constructor
   = help: give a type that takes a type argument, as in `wrap(1, Option)`
