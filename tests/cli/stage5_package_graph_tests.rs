@@ -1253,7 +1253,8 @@ fn one_repository_at_two_commits_is_said_so() {
 }
 
 /// A local repository by a `file://` URL with a host (`localhost`, and a
-/// user in front of it), which git does not read, is the repository of
+/// user in front of it), which git does not read, or with an escape in
+/// its path (`l%69b` for `lib`), which git reads, is the repository of
 /// its path: two commits of it are refused, and one commit by the two
 /// URLs is one URL written two ways. FAILS on the base: the program held
 /// two copies of the repository, and the lock pinned both.
@@ -1270,9 +1271,15 @@ fn a_file_url_with_a_host_names_the_repository_of_its_path() {
     let second = commit_all(&ws, &repo, "two");
     git(&ws, &repo, &["tag", "v0.2.0"]);
     let absolute = fs::canonicalize(&repo).unwrap().display().to_string();
+    let escaped = format!("{}l%69b", absolute.strip_suffix("lib").unwrap());
     let app = ws.join("app");
-    for host in ["localhost", "ann@localhost"] {
-        let b = format!("b = {{ git = \"file://{host}{absolute}\", tag = \"v0.1.0\" }}");
+    for url in [
+        format!("file://localhost{absolute}"),
+        format!("file://ann@localhost{absolute}"),
+        format!("file://{escaped}"),
+    ] {
+        let host = &url;
+        let b = format!("b = {{ git = \"{url}\", tag = \"v0.1.0\" }}");
         write_package(
             &app,
             "app",
@@ -1294,7 +1301,7 @@ fn a_file_url_with_a_host_names_the_repository_of_its_path() {
         );
         assert!(!app.join("silt.lock").exists(), "{host}");
 
-        let b = format!("b = {{ git = \"file://{host}{absolute}\", tag = \"v0.2.0\" }}");
+        let b = format!("b = {{ git = \"{url}\", tag = \"v0.2.0\" }}");
         write_package(
             &app,
             "app",

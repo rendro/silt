@@ -367,3 +367,72 @@ fn a_ctrl_c_under_watch_still_names_the_test() {
         );
     }
 }
+
+/// A run stopped while its stdout is stuck (a pipe nobody reads) waits
+/// for it once, no longer than the bound of the last words (1 s), before
+/// it reports. FAILS before the review fix: two such waits, 2 s.
+#[test]
+fn a_run_stopped_with_a_stuck_stdout_waits_for_it_once() {
+    let source = "import io
+import time
+
+fn flood(n: Int) -> () {
+  match n {
+    0 -> ()
+    _ -> {
+      println(\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\")
+      flood(n - 1)
+    }
+  }
+}
+
+fn test_floods() {
+  io.eprintln(\"flooding\")
+  flood(100000)
+  time.sleep(time.seconds(30))
+}
+";
+    let dir = std::env::temp_dir().join(format!("silt-test-stopped-stuck-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("h_test.silt"), source).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_silt"));
+    command
+        .args(["test", "h_test.silt"])
+        .current_dir(&dir)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().expect("silt starts");
+    // Held, never read.
+    let _stuck = child.stdout.take();
+    let stderr = lines_of(child.stderr.take().unwrap());
+    let first = stderr.recv_timeout(LIMIT).expect("the test starts");
+    assert_eq!(first, "flooding");
+    // The pipe fills while the test prints on.
+    std::thread::sleep(Duration::from_millis(500));
+    let pid = libc::pid_t::try_from(child.id()).unwrap();
+    let sent = Instant::now();
+    // SAFETY: kill(2) of the child this test started and has not reaped.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0, "kill");
+    let end = sent + LIMIT;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= end {
+            // SAFETY: kill(2) of the process group the child leads.
+            unsafe { libc::kill(-pid, libc::SIGKILL) };
+            panic!("the run did not end");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let took = sent.elapsed();
+    let lines: Vec<String> = std::iter::from_fn(|| stderr.recv_timeout(LIMIT).ok()).collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?} {lines:?}");
+    assert!(stopped_line(&lines, "test_floods").is_some(), "{lines:?}");
+    assert!(took < Duration::from_millis(1900), "{took:?} {lines:?}");
+}

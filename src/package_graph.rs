@@ -1179,8 +1179,10 @@ pub(crate) fn repository_form(url: &str) -> String {
 /// does). On Windows a drive comes after the `//` or the `/`
 /// (`file://C:/repo` and `file:///C:/repo` name `C:/repo`), and a host
 /// is the server of a UNC path (`file://server/share/r` names
-/// `//server/share/r`).
+/// `//server/share/r`). Its escapes are read first, as git reads them
+/// (`file:///srv/u%61` names `/srv/ua`).
 fn file_url_path(rest: &str, windows: bool) -> String {
+    let rest = &percent_decoded(rest);
     let drive = |path: &str| path.as_bytes().get(1) == Some(&b':');
     if windows {
         return match rest.strip_prefix('/') {
@@ -1194,6 +1196,29 @@ fn file_url_path(rest: &str, windows: bool) -> String {
         Some(slash) => rest[slash..].to_string(),
         None => rest.to_string(),
     }
+}
+
+/// `text` with each escape `%` and two hex digits read as the byte it
+/// names, as git reads a URL; another `%` stays. A text whose bytes are
+/// then no UTF-8 stays as it is.
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |at: usize| (bytes.get(at)).and_then(|b| (*b as char).to_digit(16));
+        match (bytes[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (byte, ..) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
 }
 
 /// `n` as a word for a message: "two", "three", ... .
@@ -1443,6 +1468,9 @@ mod tests {
             ),
             ("/C:/repo", "/C:/repo", "C:/repo"),
             ("C:/repo", "/repo", "C:/repo"),
+            ("/srv/u%61%2fb", "/srv/ua/b", "/srv/ua/b"),
+            ("/srv/a%zz%4", "/srv/a%zz%4", "/srv/a%zz%4"),
+            ("/srv/%ff", "/srv/%ff", "/srv/%ff"),
         ] {
             assert_eq!(file_url_path(rest, false), unix, "{rest}");
             assert_eq!(file_url_path(rest, true), windows, "{rest}");

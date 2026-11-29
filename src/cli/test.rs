@@ -677,6 +677,7 @@ fn stopped(interrupt: bool) {
     let progress = PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).take();
     // What the tests printed and the writers still hold goes first, as
     // long as their readers take it.
+    let waited = Instant::now();
     crate::vm::drain_process_output(crate::scheduler::LAST_WORDS);
     let mut said = String::new();
     if let Some(progress) = progress {
@@ -701,8 +702,11 @@ fn stopped(interrupt: bool) {
         let tallies = (progress.passed, progress.failed, skipped, stopped);
         said += &summary(total, tallies, &progress.file_errors);
     }
-    // On a line of its own where the tests' output left one open.
-    crate::scheduler::report_on_stderr(&said);
+    // On a line of its own where the tests' output left one open. (One
+    // bound for both waits: a stdout nobody reads holds the report up
+    // no longer than LAST_WORDS.)
+    let left = crate::scheduler::LAST_WORDS.saturating_sub(waited.elapsed());
+    crate::scheduler::report_on_stderr_within(&said, left);
     crate::scheduler::exit_by_signal(interrupt);
 }
 
