@@ -337,10 +337,10 @@ impl TypeChecker {
     /// round, without end: a need is gathered while no part of it grew
     /// more than `GROWTH_STEPS` times. A part that only takes another
     /// part's type (`rot(n - 1, x, R(u), w, t)` moves `w` and `t` on)
-    /// grows when that type is larger, and not otherwise, so a type that
-    /// moves round the parts is followed to every part, each part up to
-    /// two levels of growth past the types the body's own calls give,
-    /// whatever the other parts did meanwhile. That ends: each part's
+    /// grows when that type is larger, and not otherwise. The count only
+    /// bounds the via needs; what their checks ask of the body's variables
+    /// is gathered as those variables' own needs, at every depth
+    /// (`owe_parts_quietly`). That ends: each part's
     /// type grows at most twice, by at most a type a use writes, so every
     /// need gathered is of bounded size over the finitely many type names
     /// and variables of the module. A need found again with less growth
