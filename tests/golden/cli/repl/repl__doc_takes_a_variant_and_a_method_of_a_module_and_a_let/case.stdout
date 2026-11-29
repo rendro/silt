@@ -1,0 +1,12 @@
+Silt REPL (type :quit to exit, :help for commands)
+pub type Shape { Circle(Float), Square(Float) }
+A shape.
+pub trait Describe {
+  -- Describe it.
+  fn describe(self) -> String
+}
+Describe it.
+trait Encode { fn encode(self) -> Value }
+What `json.stringify` and `json.pretty` need of the value they write.
+k: Int
+The count.
