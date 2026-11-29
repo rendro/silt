@@ -1782,8 +1782,15 @@ fn do_connect_with(url: String, opts: ConnectOpts) -> Value {
         Err(e) => {
             // The parser's own text says only that the string is
             // invalid; its cause says what in it (an unknown option and
-            // its name, or the option whose value is no good).
-            let why = match std::error::Error::source(&e) {
+            // its name, or the option whose value is no good). In the
+            // `key=value` form a word of a password with a space in it
+            // reads as an option of its own, so there only an option
+            // whose value is no good is named, which shows no value.
+            let cause = std::error::Error::source(&e).map(ToString::to_string);
+            let shown = cause.filter(|cause| {
+                url_query(&stripped_url).is_some() || cause.starts_with("invalid value for option")
+            });
+            let why = match shown {
                 Some(cause) => format!("{e}: {cause}"),
                 None => e.to_string(),
             };
@@ -4711,6 +4718,13 @@ mod tests {
             result.to_string(),
             "Err(postgres connect failed: postgres: invalid URL: invalid connection string: \
              invalid value for option `port`)"
+        );
+        // In the key=value form an unknown option may be a piece of a
+        // password: it is not shown.
+        let result = do_connect("host=127.0.0.1 user=u password=ab cd=ef sslmode=disable".into());
+        assert_eq!(
+            result.to_string(),
+            "Err(postgres connect failed: postgres: invalid URL: invalid connection string)"
         );
     }
 
