@@ -1,0 +1,65 @@
+-- repeat: 3
+-- A task.background helper, or a task.join piece whose sibling fails,
+-- builds stream.from_fn streams in a loop until it is stopped, and keeps
+-- each (it never hands one on). One it builds as the stop comes is let go
+-- of with it: its feed, which stamps the time before every send, takes
+-- no step after the call has returned.
+import channel
+import list
+import stream
+import task
+import time
+
+fn feeds(log: Channel(time.Instant), ch: Channel(Int), i: Int) -> () {
+  channel.send(log, time.now())
+  channel.send(ch, i)
+  feeds(log, ch, i + 1)
+}
+
+fn held_fn(log: Channel(time.Instant), i: Int) -> () {
+  let s = stream.from_fn { ch -> feeds(log, ch, 0) }
+  let _ = channel.receive(s)
+  held_fn(log, i + 1)
+}
+
+fn after(log: Channel(time.Instant), back: time.Instant, n: Int) -> Int {
+  match channel.try_receive(log) {
+    channel.Message(t) -> {
+      let d = match time.since(back, t) > time.ms(0) {
+        true -> 1
+        false -> 0
+      }
+      after(log, back, n + d)
+    }
+    _ -> n
+  }
+}
+
+fn late(log: Channel(time.Instant), back: time.Instant) -> Int {
+  time.sleep(time.ms(20))
+  after(log, back, 0)
+}
+
+fn total(lates: List(Int)) -> Int {
+  list.fold(lates, 0) { s, x -> s + x }
+}
+
+fn main() {
+  let by_background = list.map(1..60) { _ ->
+    let log = channel.new(1000000)
+    task.background([{ -> held_fn(log, 0) }]) { -> time.sleep(time.ms(3)) }
+    late(log, time.now())
+  }
+  println("background helper: steps after the return {total(by_background)}")
+  let by_join = list.map(1..60) { _ ->
+    let log = channel.new(1000000)
+    let _ = task.guard { ->
+      task.join([{ -> held_fn(log, 0) }, { ->
+        time.sleep(time.ms(3))
+        panic("stop")
+      }])
+    }
+    late(log, time.now())
+  }
+  println("join piece: steps after the return {total(by_join)}")
+}
