@@ -1,0 +1,12 @@
+-- exit: 1
+-- stderr-contains: error[runtime]
+-- stderr-contains: toml.parse_with: the map reads the fields `a` and `b` of U from one key, `k`
+-- As for json.parse_with: the two entries both hold at kids.more.val.
+import toml
+
+type U { a: Int, b: Int }
+type T { val: U, kids: List(T), more: List(T) }
+
+fn main() {
+  println(toml.parse_with("", #{"kids.val.a": "k", "more.val.b": "k"}, T))
+}
