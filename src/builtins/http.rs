@@ -523,6 +523,11 @@ impl Proxies {
             .filter(|entry| !entry.is_empty());
         let direct = direct.map(|entry| {
             let entry = entry.to_ascii_lowercase();
+            // An IPv6 address may be written in brackets, as in a URL.
+            let entry = match entry.strip_prefix('[').and_then(|e| e.strip_suffix(']')) {
+                Some(address) => address.to_string(),
+                None => entry,
+            };
             if entry == "*" {
                 Direct::All
             } else if let Some(ending) = entry.strip_prefix('*') {
@@ -1342,6 +1347,15 @@ fn request_hops(
         let Some((status, next)) = result.as_ref().ok().and_then(|r| redirect(r, &url)) else {
             return finish_http_response(result, &shown, method == "HEAD");
         };
+        // A redirect gives one place to go: of two, which one it means
+        // would be a guess (RFC 9110 10.2.2), as of two lengths.
+        if result
+            .as_ref()
+            .is_ok_and(|r| r.headers().get_all("location").iter().count() > 1)
+        {
+            let why = Value::string("a redirect with two locations");
+            return Value::variant(bv::ERR, [Value::variant(bv::HTTP_INVALID_RESPONSE, [why])]);
+        }
         let next = match next {
             Ok(next) => next,
             Err(location) => return invalid_url(location),
@@ -2178,18 +2192,30 @@ fn plain_response(vm: &Vm, status: u16, why: &str, reply: Reply) -> Vec<u8> {
 /// is the handler's to say: no `Content-Type` is added.
 #[cfg(feature = "http")]
 fn handler_response(vm: &Vm, returned: &Value, reply: Reply) -> Vec<u8> {
-    match extract_http_response(returned) {
-        Ok((status, body, fields)) => {
-            let mut headers = Vec::new();
-            if let Some(Value::Map(given)) = fields.get("headers") {
-                for (name, value) in given.iter() {
-                    if let (Value::String(name, _), Value::String(value, _)) = (name, value) {
-                        headers.push((name.to_string(), value.to_string()));
+    let given = extract_http_response(returned).and_then(|(status, body, fields)| {
+        let mut headers: Vec<(String, String)> = Vec::new();
+        if let Some(Value::Map(given)) = fields.get("headers") {
+            for (name, value) in given.iter() {
+                if let (Value::String(name, _), Value::String(value, _)) = (name, value) {
+                    // A header's name is the same in any case: two keys
+                    // that differ in case alone are one header given
+                    // twice, which no client reads alike.
+                    if let Some((first, _)) =
+                        (headers.iter()).find(|(seen, _)| seen.eq_ignore_ascii_case(name))
+                    {
+                        return Err(VmError::new(format!(
+                            "Response.headers gives the header {} twice, as {first} and as {name}",
+                            name.to_ascii_lowercase()
+                        )));
                     }
+                    headers.push((name.to_string(), value.to_string()));
                 }
             }
-            response_bytes(vm, status, &headers, body, reply)
         }
+        Ok((status, body, headers))
+    });
+    match given {
+        Ok((status, body, headers)) => response_bytes(vm, status, &headers, body, reply),
         Err(e) => {
             // Security: don't leak VmError contents (call stack, line
             // numbers, internal function names, possibly-sensitive panic
@@ -3627,6 +3653,17 @@ mod proxy_tests {
         );
     }
 
+    /// An IPv6 address in `NO_PROXY` is the same written bare or in
+    /// brackets, as a URL writes it.
+    #[test]
+    fn an_ipv6_address_in_no_proxy_may_be_in_brackets() {
+        for no_proxy in ["::1", "[::1]", "x.test, [::1] "] {
+            let direct = proxies(&[("ALL_PROXY", "http://p.test:1"), ("NO_PROXY", no_proxy)]);
+            assert_eq!(through(&direct, "http://[::1]:8/"), None, "{no_proxy}");
+            assert!(through(&direct, "http://[2001:db8::1]:8/").is_some(), "{no_proxy}");
+        }
+    }
+
     /// The proxy of a request is picked by its URL's scheme, as curl
     /// does: `http_proxy` or `HTTP_PROXY` for `http`, `https_proxy` or
     /// `HTTPS_PROXY` for `https`, `all_proxy` or `ALL_PROXY` where the
@@ -4516,6 +4553,25 @@ mod http_body_tests {
         // unpack: nothing went away.
         let got = failure(&do_http_get(&says_packed(half.to_vec())));
         assert!(got.starts_with("InvalidResponse("), "{got}");
+    }
+
+    /// A redirect with two locations is refused, not followed to one
+    /// of them; with one, or two of another status, it is not.
+    #[test]
+    fn a_redirect_with_two_locations_is_an_invalid_response() {
+        let two = b"HTTP/1.1 302 Found\r\nLocation: /first\r\nLocation: /second\r\n\
+                    Content-Length: 0\r\n\r\n";
+        let got = failure(&do_http_request("GET", &says(two.to_vec()), b"", &[]));
+        assert_eq!(got, "InvalidResponse(a redirect with two locations)");
+        let not_a_redirect = b"HTTP/1.1 200 OK\r\nLocation: /first\r\nLocation: /second\r\n\
+                               Content-Length: 2\r\n\r\nok";
+        let (body, _) = response(&do_http_request(
+            "GET",
+            &says(not_a_redirect.to_vec()),
+            b"",
+            &[],
+        ));
+        assert_eq!(body, b"ok".to_vec());
     }
 
     /// A response whose `Content-Length` headers disagree is refused,

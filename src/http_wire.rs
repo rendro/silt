@@ -720,6 +720,9 @@ pub(crate) fn response(
             .all(|byte| byte == b'\t' || (byte >= b' ' && byte != 0x7f))
     };
     let bodiless = !has_body(status);
+    // A 205 has no content (RFC 9110 15.3.6), but is not bodiless by
+    // its status: it says so with a length of 0.
+    let reset = status == 205;
     let mut out = Vec::with_capacity(body.len() + 256);
     out.extend_from_slice(format!("HTTP/1.1 {status} {}\r\n", reason(status)).as_bytes());
     for (name, value) in headers {
@@ -730,7 +733,9 @@ pub(crate) fn response(
     if !how.date.is_empty() {
         out.extend_from_slice(format!("Date: {}\r\n", how.date).as_bytes());
     }
-    if !bodiless {
+    if reset {
+        out.extend_from_slice(b"Content-Length: 0\r\n");
+    } else if !bodiless {
         out.extend_from_slice(format!("Content-Length: {}\r\n", body.len()).as_bytes());
     }
     if how.close {
@@ -739,7 +744,7 @@ pub(crate) fn response(
         out.extend_from_slice(b"Connection: keep-alive\r\n");
     }
     out.extend_from_slice(b"\r\n");
-    if !bodiless && !how.head_only {
+    if !bodiless && !reset && !how.head_only {
         out.extend_from_slice(body);
     }
     out
@@ -1523,6 +1528,11 @@ mod tests {
         assert_eq!(
             String::from_utf8(response(204, &[], b"ignored", Sending::default())).unwrap(),
             "HTTP/1.1 204 No Content\r\n\r\n"
+        );
+        // A 205 has no content, and says so with its length.
+        assert_eq!(
+            String::from_utf8(response(205, &[], b"abc", Sending::default())).unwrap(),
+            "HTTP/1.1 205 Success\r\nContent-Length: 0\r\n\r\n"
         );
         let kept = Sending {
             keep_alive: true,

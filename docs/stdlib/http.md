@@ -103,7 +103,7 @@ rendered string.
 | `Tls(msg)` | `String` | TLS handshake / cert failure |
 | `Timeout` | — | one of the request's times passed (10 s to connect, 60 s in all), or `SILT_IO_TIMEOUT` |
 | `InvalidUrl(url)` | `String` | the URL has a scheme other than `http` and `https`, is longer than 65,534 bytes (the transport's limit), or has a user with a `:` in it once decoded; no connection is made. Also the location of a redirect that is no URL or has such a scheme, or that leads from `https` to `http`, which is not followed. The URL is shown with its user and password hidden |
-| `InvalidResponse(msg)` | `String` | what the server sent is no HTTP (a status line that is none, a chunk length that is no number, `content-length` headers that disagree or a length that is no number, a head that is too large, a body that says it is packed and, though all of it arrived, does not unpack: no bytes at all among them), or its body is larger than 10,000,000 bytes. Also a proxy (see [Proxies](#proxies)) that answers no HTTP |
+| `InvalidResponse(msg)` | `String` | what the server sent is no HTTP (a status line that is none, a chunk length that is no number, `content-length` headers that disagree or a length that is no number, a redirect with two locations, a head that is too large, a body that says it is packed and, though all of it arrived, does not unpack: no bytes at all among them), or its body is larger than 10,000,000 bytes. Also a proxy (see [Proxies](#proxies)) that answers no HTTP |
 | `ClosedEarly` | — | the server went away before the response was complete, head or body, packed or not |
 | `TooManyRedirects` | — | `http.get` or `http.request` was redirected more than ten times |
 | `Other(msg)` | `String` | any other failure: a header name or value of the request that is none, a header given twice (in two cases of its name), a `Host` or `Authorization` that is no ASCII text |
@@ -327,7 +327,9 @@ empty location, or one that is a fragment alone (`#top`), is the URL that
 answered itself, as RFC 3986 reads it: after a 303 that is a `GET` of the
 same URL, and a server that answers it so every time ends in
 `Err(TooManyRedirects)`. A response without a location is
-handed back as it is, its status 3xx. A byte of a location that a URL
+handed back as it is, its status 3xx; one with two `Location` headers
+is `Err(InvalidResponse("a redirect with two locations"))`, not followed
+to either. A byte of a location that a URL
 cannot hold (a space, the bytes of `é`) is escaped first (`%20`,
 `%C3%A9`), as browsers send it. A location that does not resolve to a URL
 (`url.resolve` refuses it: escapes that are no UTF-8 text, a host that is
@@ -487,7 +489,7 @@ The handler receives a `Request` and must return a `Response` whose
 
 | What happens | What the client gets |
 |---|---|
-| The handler fails, or returns a status that is none | `500`. The failure is written to stderr as one line (a line end in its text shown as `\n`) and nothing of it is sent. The connection stays usable. |
+| The handler fails, or returns a status that is none, or headers that give one header twice (two keys that differ in case alone, `X-A` and `x-a`) | `500`. The failure is written to stderr as one line (a line end in its text shown as `\n`) and nothing of it is sent. The connection stays usable. |
 | 128 handlers are being called already | The request waits for one to return, in the server's queue, first come first served: a short burst is answered as the handlers free up. A request that has waited 5 s, or one that finds 1,024 waiting already, is answered `503`. A request that would release the handlers that wait is queued like any other: a server whose handlers wait for each other needs a second server, or a timeout in the handler. |
 | The method is none of `Method`'s (e.g. `TRACE`) | `405`, with an `Allow` header that names the seven |
 | The target or the `Host` makes no URL, or one that two readers could take differently (see `req.url` below): a `Host` that is more than a host and a port, or whose port is empty (`h.test:`); a fragment in the target (`/x#top`); an escape that is none or no UTF-8 text; a target in absolute form of another scheme than `http`, with a user or password, or whose host and port are not the `Host` header's | `400`; the handler is not called. The connection stays usable. |
@@ -548,6 +550,9 @@ connection ends with it, `Connection: close`. Those three, and
 `Transfer-Encoding`, are the server's: headers of these names in
 `Response.headers` are left out (the body is sent whole, with its length), and
 so is a header whose name or value could not stand in one header line.
+A `204` and a `304` are sent with no body and no length, and a `205`
+(Reset Content, which has no content) with a length of 0 and no body,
+whatever `Response.body` holds.
 The body is the bytes of `Response.body`, as they are, and what they are
 is the handler's to say: a response has the `Content-Type` that
 `Response.headers` gives it, and none if the handler sets none. (The
