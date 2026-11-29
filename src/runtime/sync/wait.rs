@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use super::cell::Completion;
-use super::channel::{Channel, Own, State, TryReceive, TrySend};
+use super::channel::{Channel, Own, OwnHolds, State, TryReceive, TrySend};
 use super::queue::{Waiter, Wakes};
 use super::timer::{Timer, TimerId};
 use super::token::{Fired, Outcome, Resumed, TaskId, Token, Wake, is_set};
@@ -35,15 +35,20 @@ impl Arm {
             Arm::Recv(channel) => (Source::Recv(channel), None),
             Arm::Send(channel, value) => (Source::Send(channel), Some(value)),
             Arm::Cell(cell) => (Source::Cell(cell), None),
-            Arm::Demand(channel, _) => (Source::Demand(Arc::downgrade(&channel)), None),
+            Arm::Demand(channel, own) => (
+                Source::Demand(Arc::downgrade(&channel), own.as_ref().map(Own::holds)),
+                None,
+            ),
         }
     }
 
-    /// The count of a stage's hold of its output, taken out of the arm to
-    /// be kept until the wait has begun.
+    /// A count of a stage's hold of its output, to be kept until the
+    /// wait has begun. (The arm keeps its own until it is split: the
+    /// source it gives counts its looks at the output where the stage
+    /// does.)
     fn take_own(&mut self) -> Option<Own> {
         match self {
-            Arm::Demand(_, own) => own.take(),
+            Arm::Demand(_, own) => own.as_ref().map(Own::again),
             _ => None,
         }
     }
@@ -170,8 +175,37 @@ pub(crate) enum Source {
     /// keep it. A stream's output that its readers have let go of is
     /// dropped while its stage waits so, and that stops the stage
     /// (`Channel`'s `Drop`). A wait on a channel that is gone ends as on
-    /// a closed one.
-    Demand(Weak<Channel>),
+    /// a closed one. With the place where the stage counts its holds of
+    /// the output, if it counts them: a look at the channel through the
+    /// source after the wait has begun holds it counted, as the stage's
+    /// own hold (`demanded`).
+    Demand(Weak<Channel>, Option<Arc<OwnHolds>>),
+}
+
+/// `what` of the channel of a `Demand` source, if it is still there. Held
+/// for the look as the stage holds its output: counted where the stage
+/// counts its holds, and the count dropped after the channel. An uncounted
+/// hold could be the last one when the stream's reader lets the output go
+/// in that moment: the let-go would come after the reader had ended,
+/// and a call that waits for the reader would ask who holds the stream
+/// meanwhile, find it held, and take it for one handed on
+/// (`OwnHolds::holders`).
+pub(super) fn demanded<R>(
+    channel: &Weak<Channel>,
+    holds: Option<&Arc<OwnHolds>>,
+    what: impl FnOnce(&Channel) -> R,
+) -> Option<R> {
+    let (channel, own) = match holds {
+        Some(holds) => {
+            let (channel, own) = holds.hold()?;
+            (channel, Some(own))
+        }
+        None => (channel.upgrade()?, None),
+    };
+    let result = what(&channel);
+    drop(channel);
+    drop(own);
+    Some(result)
 }
 
 impl Source {
@@ -179,16 +213,23 @@ impl Source {
     /// channel that a timer will close, or that something outside the
     /// program sends into (a stop signal).
     pub(crate) fn ends_by_itself(&self) -> bool {
-        self.channel()
-            .is_some_and(|channel| channel.closes_by_timer() || channel.fed_from_outside())
+        let ends = |channel: &Channel| channel.closes_by_timer() || channel.fed_from_outside();
+        match self {
+            Source::Recv(channel) | Source::Send(channel) => ends(channel),
+            Source::Demand(channel, holds) => {
+                demanded(channel, holds.as_ref(), ends).unwrap_or(false)
+            }
+            Source::Cell(_) => false,
+        }
     }
 
     /// The channel it is on; `None` for a cell, and for a channel that
-    /// is gone.
+    /// is gone. (For [`park`], which holds the counts of a stage's holds
+    /// of its output until the wait has begun.)
     fn channel(&self) -> Option<Arc<Channel>> {
         match self {
             Source::Recv(channel) | Source::Send(channel) => Some(channel.clone()),
-            Source::Demand(channel) => channel.upgrade(),
+            Source::Demand(channel, _) => channel.upgrade(),
             Source::Cell(_) => None,
         }
     }
@@ -307,8 +348,8 @@ pub(crate) fn park(task: TaskId, wait: Wait, timer: &Arc<Timer>, wake: &dyn Wake
     for arm in (0..count).map(|i| (first + i) % count) {
         let source = &sources[arm];
         let outcome = match source {
-            Source::Recv(_) | Source::Demand(_) if no_takes => None,
-            Source::Demand(channel) => match channel.upgrade() {
+            Source::Recv(_) | Source::Demand(..) if no_takes => None,
+            Source::Demand(channel, _) => match channel.upgrade() {
                 Some(channel) => states[lock_of(&channel)].demand(),
                 None => Some(Outcome::Closed(super::channel::Close::default())),
             },
@@ -376,7 +417,7 @@ pub(crate) fn park(task: TaskId, wait: Wait, timer: &Arc<Timer>, wake: &dyn Wake
             Source::Recv(channel) => states[lock_of(channel)].recvq.push_back(waiter),
             Source::Send(channel) => states[lock_of(channel)].sendq.push_back(waiter),
             // (Held in `channels`: there.)
-            Source::Demand(channel) => {
+            Source::Demand(channel, _) => {
                 if let Some(channel) = channel.upgrade() {
                     states[lock_of(&channel)].demandq.push_back(waiter);
                 }
@@ -480,7 +521,7 @@ fn park_one(
     let (source, token) = match arm.split() {
         // A receive, or a wait to be asked: the two take nothing that
         // is sent, so a task that takes nothing new is refused both.
-        (source @ (Source::Recv(_) | Source::Demand(_)), _) => {
+        (source @ (Source::Recv(_) | Source::Demand(..)), _) => {
             // A channel that is gone (the readers of a stream's output
             // have let it go) ends the wait as a closed one.
             let Some(channel) = source.channel() else {
@@ -493,7 +534,7 @@ fn park_one(
             let cancelled = is_set(&cancel);
             let outcome = match takes_nothing_new(cancelled, task_expired) {
                 true => None,
-                false if matches!(source, Source::Demand(_)) => state.demand(),
+                false if matches!(source, Source::Demand(..)) => state.demand(),
                 false => match state.receive(&mut wakes) {
                     TryReceive::Value(value) => Some(Outcome::Received(value)),
                     TryReceive::Closed(close) => Some(Outcome::Closed(close)),
@@ -513,7 +554,7 @@ fn park_one(
             }
             let token = Token::new(task, cancel, false);
             let queue = match source {
-                Source::Demand(_) => &mut state.demandq,
+                Source::Demand(..) => &mut state.demandq,
                 _ => &mut state.recvq,
             };
             queue.push_back(Waiter {
@@ -614,10 +655,10 @@ impl Drop for Parked {
             }
             match source {
                 Source::Recv(channel) | Source::Send(channel) => channel.forget(&self.token),
-                Source::Demand(channel) => {
-                    if let Some(channel) = channel.upgrade() {
-                        channel.forget(&self.token);
-                    }
+                Source::Demand(channel, holds) => {
+                    let _ = demanded(channel, holds.as_ref(), |channel| {
+                        channel.forget(&self.token)
+                    });
                 }
                 Source::Cell(cell) => cell.forget(&self.token),
             }

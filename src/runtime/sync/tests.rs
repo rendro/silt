@@ -1398,7 +1398,7 @@ fn the_waiting_tasks_are_shown_with_what_they_wait_on() {
                         .map(|source| match source {
                             Source::Recv(channel) => format!("receive {}", channel.id()),
                             Source::Send(channel) => format!("send {}", channel.id()),
-                            Source::Demand(channel) => {
+                            Source::Demand(channel, _) => {
                                 format!("demand {}", channel.upgrade().map_or(0, |c| c.id()))
                             }
                             Source::Cell(_) => "cell".to_string(),
@@ -1745,4 +1745,63 @@ fn a_large_capacity_takes_no_memory_up_front() {
         );
     }
     assert!(channel.buffer_room() < 1000, "{}", channel.buffer_room());
+}
+
+// ── A stage's output, looked at through its wait ─────────────────────
+
+/// A stage's output and where the stage counts its holds of it, with a
+/// reader that holds the output.
+fn stage_output() -> (
+    Arc<crate::scheduler::Scheduler>,
+    Arc<Channel>,
+    Arc<super::channel::OwnHolds>,
+) {
+    let scheduler = crate::vm::Vm::new(crate::HostIo::process())
+        .scheduler()
+        .clone();
+    let reader = Channel::fed(0, 1, 0);
+    let holds = super::channel::OwnHolds::new(&reader, &scheduler);
+    (scheduler, reader, holds)
+}
+
+fn is_busy(holds: &super::channel::OwnHolds) -> bool {
+    matches!(holds.holders(), super::channel::Holders::Busy(_))
+}
+
+/// A look at the output through the wait of its stage (the source of a
+/// `Demand` arm, after the wait has begun) holds it as the stage does:
+/// counted. A call that asks who holds the stream meanwhile waits for
+/// the look to end. Uncounted, the look could be the last holder of a
+/// stream whose reader had just let it go: the call found it held, took
+/// it for a stream handed on, and returned while its stage still ran.
+#[test]
+fn a_look_through_a_stage_s_wait_is_a_counted_hold_of_its_output() {
+    let (_scheduler, reader, holds) = stage_output();
+    let weak = Arc::downgrade(&reader);
+    let busy = super::wait::demanded(&weak, Some(&holds), |_| is_busy(&holds));
+    assert_eq!(busy, Some(true));
+    assert!(matches!(holds.holders(), super::channel::Holders::Held));
+    drop(reader);
+    assert!(matches!(holds.holders(), super::channel::Holders::Gone));
+    assert_eq!(super::wait::demanded(&weak, Some(&holds), |_| ()), None);
+    assert!(!is_busy(&holds));
+}
+
+/// The counts a wait to be asked takes of the stage's holds are all given
+/// back: while it waits, after a look at whether it ends by itself, and
+/// once it is over; and while it waits the stage holds nothing.
+#[test]
+fn a_wait_to_be_asked_gives_back_every_count_it_took() {
+    let d = Double::new();
+    let (_scheduler, reader, holds) = stage_output();
+    let (out, own) = holds.hold().expect("the reader holds the output");
+    assert!(is_busy(&holds));
+    let parked = park_only(&d, 1, Wait::new(vec![Arm::Demand(out, Some(own))]));
+    assert!(matches!(holds.holders(), super::channel::Holders::Held));
+    assert!(!parked.sources()[0].ends_by_itself());
+    assert!(matches!(holds.holders(), super::channel::Holders::Held));
+    drop(parked);
+    assert!(matches!(holds.holders(), super::channel::Holders::Held));
+    drop(reader);
+    assert!(matches!(holds.holders(), super::channel::Holders::Gone));
 }

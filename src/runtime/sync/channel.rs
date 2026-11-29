@@ -389,6 +389,19 @@ impl OwnHolds {
 /// One counted hold of a stage's output ([`OwnHolds::hold`]).
 pub(crate) struct Own(Arc<OwnHolds>);
 
+impl Own {
+    /// Another count of the same hold, dropped on its own.
+    pub(crate) fn again(&self) -> Own {
+        self.0.state.lock().count += 1;
+        Own(self.0.clone())
+    }
+
+    /// Where the stage counts its holds.
+    pub(crate) fn holds(&self) -> Arc<OwnHolds> {
+        self.0.clone()
+    }
+}
+
 impl Drop for Own {
     fn drop(&mut self) {
         let released = {
