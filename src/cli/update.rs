@@ -200,14 +200,8 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
 /// repository (at any commit) however its URL is written, a local one
 /// from the directory of the lock (`root`).
 fn same_origin(old: &LockedSource, new: &LockedSource, root: &Path) -> bool {
-    let repository = |url: &str| {
-        let relative = !url.starts_with("file:") && Path::new(url).is_relative();
-        let url = match crate::git::is_local_git_url(url) && relative {
-            true => root.join(url).to_string_lossy().into_owned(),
-            false => url.to_string(),
-        };
-        crate::git::display_url(&crate::package_graph::repository_form(&url))
-    };
+    let repository =
+        |url: &str| crate::git::display_url(&crate::lockfile::repository_from(url, root));
     match (old, new) {
         (LockedSource::Git { url: a, .. }, LockedSource::Git { url: b, .. }) => {
             repository(a) == repository(b)
