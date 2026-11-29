@@ -22,22 +22,39 @@ pub(crate) const ARGUMENT_DEPTH_LIMIT: usize = 32;
 /// some four billion types.
 pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
 
-/// How many instances of one type one walk through the fields of a type
-/// may look into: past it, too, the type grows with every level. Two
-/// fields that each grow (`kids: List(T(List(a)))`, `p:
+/// How often a walk through the fields of a type may, on one way down,
+/// meet a type inside an instance of itself at larger arguments
+/// (`T(Pair(a, a))` in `T(a)`): past it, too, the type grows with every
+/// level. Two fields that each grow (`kids: List(T(List(a)))`, `p:
 /// Option(T(Pair(a, a)))`) make an instance of `T` for every way of
-/// taking them, twice as many with every level, though each stays small.
-/// (A type written deep, `Box(Box(..))`, meets one instance of `Box` a
-/// level: fewer than this, as its depth is bounded below it.)
-pub(crate) const INSTANCE_LIMIT: usize = 128;
+/// taking them, twice as many with every level, though each stays small:
+/// this ends them in a few levels. A type that does not grow meets itself
+/// at larger arguments once at most (`T(List(Int))` in `T(a)`); its
+/// fields of one type at many arguments (`f0: Box(R0)`, ...) are beside
+/// each other, not inside each other, and do not count.
+pub(crate) const GROWTH_LIMIT: usize = 8;
 
-/// Whether a walk that looked into the instances of the types `looked`
-/// looked into [`INSTANCE_LIMIT`] of `head`.
-pub(crate) fn too_many(
+/// The instances a walk through the fields of a type is inside, the
+/// outermost first: each type with the size of its arguments.
+pub(crate) type Way = Vec<(crate::defs::TypeId, usize)>;
+
+/// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
+pub(crate) fn size_of(args: &[Type]) -> usize {
+    ARGUMENT_SIZE_LIMIT + 1 - left_of(args)
+}
+
+/// Whether `head` at `args`, met on the way `way`, is inside
+/// [`GROWTH_LIMIT`] instances of itself at smaller arguments.
+pub(crate) fn grows_on(
+    way: &[(crate::defs::TypeId, usize)],
     head: crate::defs::TypeId,
-    looked: impl Iterator<Item = crate::defs::TypeId>,
+    args: &[Type],
 ) -> bool {
-    looked.filter(|id| *id == head).count() >= INSTANCE_LIMIT
+    let size = size_of(args);
+    (way.iter())
+        .filter(|(id, at)| *id == head && *at < size)
+        .count()
+        >= GROWTH_LIMIT
 }
 
 /// What of [`ARGUMENT_SIZE_LIMIT`] `args` leave: none past it.

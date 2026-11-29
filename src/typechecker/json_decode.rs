@@ -1712,7 +1712,7 @@ impl TypeChecker {
 /// types `TypeChecker::structure_fields` looks into on one walk of a
 /// decoded type's fields: every instance of a type that does not grow, a
 /// few levels of one that grows with every level.
-const FIELD_WALK: (usize, usize) = (8, 256);
+const FIELD_WALK: (usize, usize) = (8, 4096);
 
 /// The levels of type arguments in `ty`.
 fn type_depth(ty: &Type) -> usize {

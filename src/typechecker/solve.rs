@@ -121,6 +121,8 @@ pub(super) struct Walk {
     /// The nominal types looked at, each at its arguments: a type that
     /// comes up again is not looked at twice.
     seen: Vec<(TypeRef, Vec<Type>)>,
+    /// The nominal types the judgement is inside (`decodable::Way`).
+    way: super::decodable::Way,
     /// The parts whose type is unknown, or an annotation variable.
     pub(super) open: Vec<Type>,
     /// The parts that have a written `Display` impl.
@@ -2050,7 +2052,7 @@ impl TypeChecker {
                 // writes has, `T(Pair(a, a))` round after round: as one
                 // past the depth.)
                 if super::decodable::too_large(&args)
-                    || super::decodable::too_many(head.id, walk.seen.iter().map(|(h, _)| h.id))
+                    || super::decodable::grows_on(&walk.way, head.id, &args)
                 {
                     return leaf(self, Some(TOO_DEEP));
                 }
@@ -2092,7 +2094,10 @@ impl TypeChecker {
                 } else {
                     Vec::new()
                 };
-                first(self, walk, parts)
+                walk.way.push((head.id, super::decodable::size_of(&args)));
+                let gap = first(self, walk, parts);
+                walk.way.pop();
+                gap
             }
         }
     }

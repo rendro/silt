@@ -47,6 +47,13 @@ fn as_written(mut refusal: Diagnostic) -> Diagnostic {
     refusal
 }
 
+/// The type in backticks a refusal of an Option in an Option names that
+/// is one (`Option(Option(Meta))`), if it names one.
+fn option_in_option_named(message: &str) -> Option<&str> {
+    message.contains(OPTION_IN_OPTION).then_some(())?;
+    (message.split('`').skip(1).step_by(2)).find(|named| named.starts_with("Option(Option("))
+}
+
 /// Whether `ty` is an `Option` of an `Option`, which no decoder has:
 /// `Some(None)` is written as `None` is.
 fn option_in_option(ty: &Type) -> bool {
@@ -327,11 +334,16 @@ impl TypeChecker {
         // it there first, `toml.parse(s, P(Bool))`'s "the only impl is
         // for ...".)
         // (Nor where the call is refused as needing its type in full, of
-        // which this type is made: `R(Self)` of a default's `R { v: self }`.)
+        // which this type is made: `R(Self)` of a default's `R { v: self }`;
+        // nor for an Option in an Option refused there already, in a type
+        // made of it or met one round later: `Pair(Option(Option(Meta)), ..)`
+        // of a method that hands `Option(Option(Meta))` on.)
+        let nested = option_in_option_named(&diagnostic.message);
         if (self.errors.iter()).any(|e| {
             e.span == span
                 && (e.message == diagnostic.message
-                    || (e.code == Code::InvalidMethodCall && e.message.contains(" in full here: ")))
+                    || (e.code == Code::InvalidMethodCall && e.message.contains(" in full here: "))
+                    || (nested.is_some() && option_in_option_named(&e.message).is_some()))
         }) {
             return;
         }
@@ -659,7 +671,8 @@ impl TypeChecker {
                     record_help,
                 );
             }
-            let found = self.undecodable_field(head, args, family, &mut Vec::new())?;
+            let found =
+                self.undecodable_field(head, args, family, &mut Vec::new(), &mut Vec::new())?;
             let (place, has, kind) = match found.in_variant {
                 true => ("variant", "a field of type", "an enum"),
                 false => ("field", "type", "a record"),
@@ -1072,18 +1085,36 @@ impl TypeChecker {
     /// `json.Decode` impl is the impl's to decode: it is not looked
     /// into, and an enum type with one is decoded where a family
     /// decodes no enum (a postgres row's field).
+    /// `way`: the instances the walk is inside (`decodable::Way`).
     fn undecodable_field(
         &self,
         record: TypeRef,
         args: &[Type],
         family: Family,
         seen: &mut Vec<(TypeId, Vec<Type>, Family)>,
+        way: &mut super::decodable::Way,
     ) -> Option<UndecodableField> {
         let instance = (record.id, args.to_vec(), family);
         if seen.contains(&instance) {
             return None;
         }
         seen.push(instance);
+        way.push((record.id, super::decodable::size_of(args)));
+        let found = self.undecodable_field_in(record, args, family, seen, way);
+        way.pop();
+        found
+    }
+
+    /// [`Self::undecodable_field`] of an instance not looked into before,
+    /// `way` ending with it.
+    fn undecodable_field_in(
+        &self,
+        record: TypeRef,
+        args: &[Type],
+        family: Family,
+        seen: &mut Vec<(TypeId, Vec<Type>, Family)>,
+        way: &mut super::decodable::Way,
+    ) -> Option<UndecodableField> {
         let in_variant = self.tables.is_enum(record);
         let fields = match in_variant {
             // (Each field of each variant, by the variant's name.)
@@ -1165,7 +1196,7 @@ impl TypeChecker {
                 // This field gives a type ever deeper arguments: the type
                 // that declares it, the field as it declares it.
                 if super::decodable::too_deep(&nested_args)
-                    || super::decodable::too_many(nested_record.id, seen.iter().map(|(id, ..)| *id))
+                    || super::decodable::grows_on(way, nested_record.id, &nested_args)
                 {
                     return Some(UndecodableField {
                         record: resolve(record.name),
@@ -1181,7 +1212,7 @@ impl TypeChecker {
                     });
                 }
                 if let Some(found) =
-                    self.undecodable_field(nested_record, &nested_args, family, seen)
+                    self.undecodable_field(nested_record, &nested_args, family, seen, way)
                 {
                     return Some(UndecodableField {
                         nested: true,

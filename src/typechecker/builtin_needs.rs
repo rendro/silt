@@ -662,9 +662,11 @@ impl TypeChecker {
                                     if self.via_refused.contains(&at) {
                                         continue;
                                     }
-                                    let errors = self.errors.len();
+                                    let errors = (self.errors.len(), self.lacking.len());
                                     self.check_placed(*check, &ty, *param, placing, link);
-                                    if self.errors.len() > errors {
+                                    // (Refused, also where the error of the place
+                                    // said it already.)
+                                    if (self.errors.len(), self.lacking.len()) != errors {
                                         self.via_refused.push(at);
                                     }
                                 }

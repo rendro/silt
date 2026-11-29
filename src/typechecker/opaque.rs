@@ -119,11 +119,15 @@ impl TypeChecker {
     /// and is not looked into; but for its arguments at the places the
     /// impl's type leaves open (`trait json.Decode for Box(a) where a:
     /// json.Decode`), which their own decoders build.
+    /// `way`: the instances the walk is inside (`decodable::Way`).
     fn opaque_decoded(
         &self,
         head: TypeRef,
         args: &[Type],
-        seen: &mut Vec<(crate::defs::TypeId, Vec<Type>)>,
+        (seen, way): (
+            &mut Vec<(crate::defs::TypeId, Vec<Type>)>,
+            &mut super::decodable::Way,
+        ),
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
         let instance = (head.id, args.to_vec());
@@ -131,11 +135,29 @@ impl TypeChecker {
         // decoder has: `undecodable_field`.)
         if seen.contains(&instance)
             || super::decodable::too_deep(args)
-            || super::decodable::too_many(head.id, seen.iter().map(|(id, _)| *id))
+            || super::decodable::grows_on(way, head.id, args)
         {
             return None;
         }
         seen.push(instance);
+        way.push((head.id, super::decodable::size_of(args)));
+        let found = self.opaque_decoded_in(head, args, (seen, way), viewer);
+        way.pop();
+        found
+    }
+
+    /// [`Self::opaque_decoded`] of an instance not looked into before,
+    /// `way` ending with it.
+    fn opaque_decoded_in(
+        &self,
+        head: TypeRef,
+        args: &[Type],
+        (seen, way): (
+            &mut Vec<(crate::defs::TypeId, Vec<Type>)>,
+            &mut super::decodable::Way,
+        ),
+        viewer: &[crate::defs::ModuleId],
+    ) -> Option<(TypeRef, Symbol)> {
         let parts: Vec<Type> = if self.has_decode_impl_at(head, args) {
             self.decode_impl_open_args(head, args)
         } else {
@@ -156,7 +178,7 @@ impl TypeChecker {
             self.outer_decoded(ty, &mut outer);
         }
         (outer.into_iter())
-            .find_map(|(nested, args)| self.opaque_decoded(nested, &args, seen, viewer))
+            .find_map(|(nested, args)| self.opaque_decoded(nested, &args, (seen, way), viewer))
     }
 
     /// The type arguments `args` of `head` that the `json.Decode` impl
@@ -392,9 +414,14 @@ impl TypeChecker {
         let Type::Generic(head, args) = &ty else {
             return None;
         };
-        let mut found = self.opaque_decoded(*head, args, &mut Vec::new(), &[self.module])?;
+        let mut found = self.opaque_decoded(
+            *head,
+            args,
+            (&mut Vec::new(), &mut Vec::new()),
+            &[self.module],
+        )?;
         if (self.def(found.0.id.0)).is_some_and(|def| owner.contains(&def.module)) {
-            found = self.opaque_decoded(*head, args, &mut Vec::new(), owner)?;
+            found = self.opaque_decoded(*head, args, (&mut Vec::new(), &mut Vec::new()), owner)?;
         }
         let (ty, module) = found;
         Some(
