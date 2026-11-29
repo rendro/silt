@@ -2220,6 +2220,7 @@ impl<'src> Parser<'src> {
             && let Some(params) = self.declared_type_params(*record)
         {
             let mut taken = self.header_names();
+            taken.extend(self.names_since_declaration());
             let mut written = Vec::new();
             for param in params {
                 let fresh = match taken.contains(&param) {
@@ -2260,6 +2261,37 @@ impl<'src> Parser<'src> {
             }
         }
         (!params.is_empty()).then_some(params)
+    }
+
+    /// The lower-case names written from the start of the top-level
+    /// declaration the current token is in up to it: the type variables
+    /// in scope there (of the function's header, an impl's `for Box(a)`,
+    /// an outer closure's parameters) are among them.
+    fn names_since_declaration(&self) -> HashSet<Symbol> {
+        let end = self.pos.min(self.tokens.len());
+        let start = (0..end)
+            .rev()
+            .find(|&i| {
+                self.delim_depth[i] == 0
+                    && self.starts_line[i]
+                    && matches!(
+                        self.tokens[i].kind,
+                        Token::Fn
+                            | Token::Pub
+                            | Token::Trait
+                            | Token::Type
+                            | Token::Let
+                            | Token::Opaque
+                            | Token::Import
+                    )
+            })
+            .unwrap_or(0);
+        (self.tokens[start..end].iter())
+            .filter_map(|tok| match tok.kind {
+                Token::Ident(name) if !is_constructor(name) => Some(name),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The lower-case names written in the header around the parameter
