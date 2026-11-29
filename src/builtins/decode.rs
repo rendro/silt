@@ -1101,23 +1101,11 @@ struct Seen {
     way: Vec<(TypeId, usize)>,
 }
 
-/// How deep the type arguments of an instance a walk for a field no
-/// decoder fills meets may be: past it, the type grows with every level
-/// (`n: Option(T(List(a)))` in `type T(a)`), which the checker refuses.
-/// (The decoding itself meets a field no decoder fills there: its error.)
-const ARGUMENT_DEPTH_LIMIT: usize = 32;
-
-/// How many types the type arguments of such an instance may hold: past
-/// it, too, the type grows with every level (`p: Option(T(Pair(a, a)))`
-/// doubles them), as the checker's `ARGUMENT_SIZE_LIMIT` says.
-const ARGUMENT_SIZE_LIMIT: usize = 4096;
-
-/// How often such a walk may, on one way down, meet a type inside an
-/// instance of itself at larger arguments, as the checker's
-/// `GROWTH_LIMIT` says: two fields that each grow make twice as many
-/// instances with every level; fields of one type at many arguments
-/// beside each other do not count.
-const GROWTH_LIMIT: usize = 8;
+// (The checker's limits: a type nested past them is refused here as
+// there.)
+use crate::builtins::registry::decoding::{
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT,
+};
 
 /// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
 fn size_of(args: &[FieldType]) -> usize {
@@ -1155,6 +1143,16 @@ fn too_deep(args: &[FieldType]) -> bool {
     size_of(args) > ARGUMENT_SIZE_LIMIT || args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
+/// Whether `id` at `args`, met on the way of `seen`, is inside
+/// [`GROWTH_LIMIT`] instances of itself at smaller arguments.
+fn grows(seen: &Seen, id: TypeId, args: &[FieldType]) -> bool {
+    let size = size_of(args);
+    (seen.way.iter())
+        .filter(|(at_id, at)| *at_id == id && *at < size)
+        .count()
+        >= GROWTH_LIMIT
+}
+
 /// The first field of a field of type `field_type` that `family` has no
 /// decoder for: the field itself (`None`), or the place of a field of a
 /// record or enum type it names (which `family.nested()` decodes); with
@@ -1174,6 +1172,15 @@ fn lacking(
         let Some(info) = rt.type_info(id) else {
             continue;
         };
+        // (A type nested in another whose arguments are past what a
+        // decoder reads, or that grows on the way, as the checker
+        // refuses it: no decoder fills it.)
+        if !seen.way.is_empty()
+            && !rt.written(id, args)
+            && (too_deep(args) || grows(seen, id, args))
+        {
+            return Some((None, shown(rt, field_type)));
+        }
         if let Some((place, declared)) = lacking_in(rt, family.nested(), &info, args, seen) {
             return Some((Some(place), declared));
         }
@@ -1193,19 +1200,13 @@ fn lacking_in(
     seen: &mut Seen,
 ) -> Option<(Place, std::string::String)> {
     let instance = (ty.id, args.to_vec(), family);
-    let size = size_of(args);
-    let grows = (seen.way.iter())
-        .filter(|(id, at)| *id == ty.id && *at < size)
-        .count();
-    if seen.looked.contains(&instance)
-        || too_deep(args)
-        || grows >= GROWTH_LIMIT
-        || rt.written(ty.id, args)
-    {
+    // (However deep the decoded type itself is written, its fields are
+    // looked into: `lacking` refuses what is too deep below it.)
+    if seen.looked.contains(&instance) || rt.written(ty.id, args) {
         return None;
     }
     seen.looked.push(instance);
-    seen.way.push((ty.id, size));
+    seen.way.push((ty.id, size_of(args)));
     let found = lacking_fields(rt, family, ty, args, seen);
     seen.way.pop();
     found

@@ -1,0 +1,20 @@
+error[type]: type 'ops.Email' cannot be encoded outside module 'ops': it is opaque, and 'ops' writes no 'json.Encode' impl for it
+ --> main.silt:23:26
+    |
+ 23 |   println(json.stringify(Box { v: ops.make("secret") }))
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type 'ops.Email' cannot be encoded outside module 'ops': it is opaque, and 'ops' writes no 'json.Encode' impl for it
+  = help: encode it inside module 'ops', or write `trait json.Encode for Email` there
+
+error[type]: type 'ops.Email' cannot be encoded outside module 'ops': it is opaque, and 'ops' writes no 'json.Encode' impl for it
+ --> main.silt:24:26
+    |
+ 24 |   println(json.stringify(Box { v: W { v: W { v: ops.make("secret") } } }))
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type 'ops.Email' cannot be encoded outside module 'ops': it is opaque, and 'ops' writes no 'json.Encode' impl for it
+  = help: encode it inside module 'ops', or write `trait json.Encode for Email` there
+
+error[type]: type 'ops.Email' cannot be encoded outside module 'ops': it is opaque, and 'ops' writes no 'json.Encode' impl for it
+ --> main.silt:25:26
+    |
+ 25 |   println(json.stringify(W { v: W { v: Box { v: ops.make("secret") } } }))
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type 'ops.Email' cannot be encoded outside module 'ops': it is opaque, and 'ops' writes no 'json.Encode' impl for it
+  = help: encode it inside module 'ops', or write `trait json.Encode for Email` there

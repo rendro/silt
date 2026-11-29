@@ -1,0 +1,26 @@
+-- exit: 1
+-- A json.Encode impl for every instantiation of a generic type, whose
+-- bound asks json.Encode of its argument, does not encode an opaque type
+-- of another module by its structure: the bound refuses it, alone, deep
+-- in the argument, and with the generic type inside another.
+import json
+import ops
+
+type Box(a) { v: a }
+
+trait json.Encode for Box(a) where a: json.Encode {
+  fn encode(self) -> json.Value {
+    match json.parse(json.stringify(self.v), json.Value) {
+      Ok(v) -> json.Object(#{ "v": v })
+      Err(_) -> json.Null
+    }
+  }
+}
+
+type W(a) { v: a }
+
+fn main() {
+  println(json.stringify(Box { v: ops.make("secret") }))
+  println(json.stringify(Box { v: W { v: W { v: ops.make("secret") } } }))
+  println(json.stringify(W { v: W { v: Box { v: ops.make("secret") } } }))
+}

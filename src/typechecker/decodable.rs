@@ -9,30 +9,11 @@ use super::*;
 use crate::typeinfo::FieldType;
 use crate::types::canonical::canonicalize;
 
-/// How deep the type arguments of an instance of a generic type that a
-/// walk through the fields of a decoded type meets may be: past it, the
-/// type grows with every level (`n: Option(T(List(a)))` in `type T(a)`
-/// gives `T` ever deeper arguments), and has no end of instances.
-pub(crate) const ARGUMENT_DEPTH_LIMIT: usize = 32;
-
-/// How many types (`Pair(Int, Int)` is three) the type arguments of such
-/// an instance may hold: past it, too, the type grows with every level.
-/// A type that doubles its argument (`p: Option(T(Pair(a, a)))`) reaches
-/// it in a dozen levels, long before the depth, whose instance would hold
-/// some four billion types.
-pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
-
-/// How often a walk through the fields of a type may, on one way down,
-/// meet a type inside an instance of itself at larger arguments
-/// (`T(Pair(a, a))` in `T(a)`): past it, too, the type grows with every
-/// level. Two fields that each grow (`kids: List(T(List(a)))`, `p:
-/// Option(T(Pair(a, a)))`) make an instance of `T` for every way of
-/// taking them, twice as many with every level, though each stays small:
-/// this ends them in a few levels. A type that does not grow meets itself
-/// at larger arguments once at most (`T(List(Int))` in `T(a)`); its
-/// fields of one type at many arguments (`f0: Box(R0)`, ...) are beside
-/// each other, not inside each other, and do not count.
-pub(crate) const GROWTH_LIMIT: usize = 8;
+// (The one set of limits every walk of a decoded type's fields uses,
+// the checker's and the run-time decoder's.)
+pub(crate) use crate::builtins::registry::decoding::{
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT,
+};
 
 /// The instances a walk through the fields of a type is inside, the
 /// outermost first: each type with the size of its arguments.
