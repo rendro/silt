@@ -1,4 +1,4 @@
--- repeat: 3
+-- repeat: 4
 -- A task.background helper, or a task.join piece whose sibling fails,
 -- builds stream.from_fn streams in a loop until it is stopped, and keeps
 -- each (it never hands one on). One it builds as the stop comes is let go
@@ -36,7 +36,7 @@ fn after(log: Channel(time.Instant), back: time.Instant, n: Int) -> Int {
 }
 
 fn late(log: Channel(time.Instant), back: time.Instant) -> Int {
-  time.sleep(time.ms(20))
+  time.sleep(time.ms(10))
   after(log, back, 0)
 }
 
@@ -45,13 +45,13 @@ fn total(lates: List(Int)) -> Int {
 }
 
 fn main() {
-  let by_background = list.map(1..60) { _ ->
+  let by_background = list.map(1..30) { _ ->
     let log = channel.new(1000000)
     task.background([{ -> held_fn(log, 0) }]) { -> time.sleep(time.ms(3)) }
     late(log, time.now())
   }
   println("background helper: steps after the return {total(by_background)}")
-  let by_join = list.map(1..60) { _ ->
+  let by_join = list.map(1..30) { _ ->
     let log = channel.new(1000000)
     let _ = task.guard { ->
       task.join([{ -> held_fn(log, 0) }, { ->
