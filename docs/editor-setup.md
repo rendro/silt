@@ -29,8 +29,9 @@ import another unsaved buffer whose name ends in `.silt`
 
 The server fetches nothing: opening a folder runs no git and connects
 to no host. A git dependency of the project that is not in silt's cache
-yet, or that silt.lock pins no commit for, is an error on its line of
-`silt.toml`, "not fetched or not pinned in silt.lock: run `silt check`";
+yet is an error on its line of `silt.toml`,
+"not fetched: run `silt check`" ("not fetched or not pinned in
+silt.lock: run `silt check`" when silt.lock pins no commit for it);
 `silt check` (or `silt run`, `silt test`) fetches it and pins its
 commit, or says why it cannot (a project it refuses gets no silt.lock).
 One whose URL silt.lock writes another way than `silt.toml` (for the
