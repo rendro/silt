@@ -456,7 +456,12 @@ type may have these types:
 
 where `T` is again one of these types. An enum without such an impl, a
 `Set`, a generic record without its type arguments, a function or a type
-parameter has no decoder.
+parameter has no decoder. Nor has a row type with a type nested past the
+limits of what a decoder reads, as for [`json.parse`](json.md#decodable-types):
+the checker refuses it where it is written at the call; one that reaches
+the query through a function, a `json.Decode` impl or a bound is refused
+when the query runs, with an `Err` that names the field, its type and
+the limit.
 
 A value is as long as the server sends it: a `text` or `bytea` cell
 becomes a `String` or `Bytes` of its whole length, with no limit like the

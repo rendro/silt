@@ -107,7 +107,10 @@ and a date or a time is written as `json.parse` reads one (`2024-03-09`,
 `07:30:00`, `2024-03-09T07:30:00`). Anything else has no decoder: a list, a
 map, a tuple, a record, an enum, `json.Value` or a type with a written
 `json.Decode` impl in a field is a compile error, as is a type argument
-that is no record type.
+that is no record type. This holds also of a type a function, an impl or
+a bound hands on to `csv.parse` for a field: a cell holds no nested
+type, so no row type meets the limits of what the other decoders read
+(see [`json.parse`](json.md#decodable-types)).
 
 The errors: a field that is no `Option` and has no column is
 `Err(MissingField(name))`, whatever the rows; a cell that is no value of

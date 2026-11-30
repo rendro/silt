@@ -119,13 +119,22 @@ is refused, 33 times is decoded (its field holds `W` 32 times); nor
 one that holds more than 4,096 types at their arguments in all (types
 whose fields each hold the next at two other arguments, `l: T1(L(a))`
 and `r: T1(R(a))`, make twice as many with every level, though none
-grows and none is deep). The
-type given to the decoder is not counted itself; a type given for a type
-parameter is counted where the decoded type puts it (`Page(t)` with a
-field `next: N(t)`, given `W` 32 times, is refused as the written
-`Page(W(...))` is). A field of type
-`json.Value` can hold such a part, to be decoded on its own. The decoder
-at run time keeps the same limits.
+grows and none is deep). The type given to the decoder is not counted
+itself. A field of type `json.Value` can hold such a part, to be decoded
+on its own.
+
+The checker refuses such a type where it is written at the call
+(`json.parse(text, T(Int))`), with the types of the fields under it. One
+that reaches a decoder through a function, a `json.Decode` impl or a
+bound (`load(text, T(Int))` of a `load` that hands its type to
+`json.parse`, also a function that calls itself with its type wrapped
+once more each round) is refused when the program decodes: the decoder
+returns `Err(Other(..))` before it reads the document, naming the field,
+its type and the limit:
+
+```text
+cannot decode field `x` of `Page`: its type N(W(W(...))) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+```
 
 The check follows a type into a trait method also where the call goes
 through a bound (`where a: Reader`, then `Reader.get(r, s, t)`): an impl
@@ -440,6 +449,10 @@ refuses it, with the function that passes it on in a note:
 `json.parse` cannot decode `Holder`: field `s` has type `Set(Int)`, which has no decoder
   = note: `load` passes it to `json.parse`
 ```
+
+A type past the limits of what a decoder reads (see [Decodable
+types](#decodable-types)) given that way is not refused at the call: the
+decoder returns its `Err` when the program decodes.
 
 Write `trait json.Decode for T` to replace the structural form of `T`, in
 the module that declares `T` (as a `json.Encode` impl is written; an impl

@@ -125,7 +125,11 @@ leaving the key out, so `Some(None)` would never read back. Nor has a type
 that grows with every level, or one with a record or enum type in a field
 whose type arguments are nested more than 32 levels deep, or one that
 holds more than 4,096 types at their arguments in all, as for
-[`json.parse`](json.md).
+[`json.parse`](json.md#decodable-types). The checker refuses such a type
+where it is written at the call; one that reaches `toml.parse` through a
+function, a `json.Decode` impl or a bound is refused when the program
+decodes, and `toml.parse` returns `Err(Other(..))` naming the field, its
+type and the limit.
 
 As for [`json.parse`](json.md), the check follows a type into a trait
 method also where the call goes through a bound: an impl that decodes its
