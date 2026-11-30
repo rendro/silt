@@ -538,32 +538,46 @@ impl Cells {
         }
     }
 
+    /// The trait of the method `e` names (`Mk.mk`, `x.mk`, `Int.mk`),
+    /// with the type whose impl the checker picked (none: found where
+    /// the code runs, or a type it names) and whether the type is found
+    /// where the code runs.
+    fn trait_of(e: &ast::Expr, defs: &DefTable) -> Option<(TraitId, Option<TypeId>, bool)> {
+        use ast::Selection;
+        let ast::ExprKind::FieldAccess(recv, ..) = &e.kind else {
+            return None;
+        };
+        match (e.sel, e.res) {
+            (Some(Selection::Impl { tr, ty }), _) => Some((tr, Some(ty), false)),
+            (Some(Selection::Dynamic { tr, .. }), _) => Some((tr, None, true)),
+            // (`Int.empty`: a method of the type named.)
+            (None, Some(Res::Def(def))) => match defs.get(def).kind {
+                DefKind::Trait(tr) => {
+                    let ty = match recv.res {
+                        Some(Res::Def(t)) => match defs.get(t).kind {
+                            DefKind::Type(ty) => Some(ty),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    Some((tr, ty, false))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The methods of the committed cells that the method `e` of a
     /// trait names (`Mk.mk`, `x.mk`) can be: of a type the checker
     /// knows, its impl's own or else the trait's default; of a type
     /// found where the code runs, or one no impl of the cells is for
     /// (`Al.mk` of an alias), every impl's and the default.
     fn methods_named(&self, e: &ast::Expr, defs: &DefTable) -> Vec<Arc<EarlierNode>> {
-        use ast::Selection;
-        let ast::ExprKind::FieldAccess(recv, method, _) = &e.kind else {
+        let (ast::ExprKind::FieldAccess(_, method, _), Some((tr, ty, _))) =
+            (&e.kind, Self::trait_of(e, defs))
+        else {
             return Vec::new();
-        };
-        let type_of = |res: Option<Res>| match res {
-            Some(Res::Def(def)) => match defs.get(def).kind {
-                DefKind::Type(ty) => Some(ty),
-                _ => None,
-            },
-            _ => None,
-        };
-        let (tr, ty) = match (e.sel, e.res) {
-            (Some(Selection::Impl { tr, ty }), _) => (tr, Some(ty)),
-            (Some(Selection::Dynamic { tr, .. }), _) => (tr, None),
-            // (`Int.empty`: a method of the type named.)
-            (None, Some(Res::Def(def))) => match defs.get(def).kind {
-                DefKind::Trait(tr) => (tr, type_of(recv.res)),
-                _ => return Vec::new(),
-            },
-            _ => return Vec::new(),
         };
         let Some(all) = self.methods.get(&(tr, *method)) else {
             return Vec::new();
@@ -581,13 +595,55 @@ impl Cells {
         }
     }
 
+    /// Whether `e`, which can run the methods `found` of the cells,
+    /// can run code no cell writes (a module's): it names a function or
+    /// a `let` of a module that is no builtin one, or calls a method of
+    /// a trait no cell declares that is not one of `found` (the
+    /// trait's default, a module's impl, or one found where the code
+    /// runs). Such code can call back into the cells only through the
+    /// function values it is handed, which are named where they are
+    /// handed, and through the cells' impls of the traits it knows,
+    /// which no cell declares: as code outside a file's module does.
+    fn runs_outside(&self, e: &ast::Expr, defs: &DefTable, found: &[Arc<EarlierNode>]) -> bool {
+        let of_cells = |def: DefId| self.info.contains_key(&defs.get(def).module);
+        if let (ast::ExprKind::Ident(_) | ast::ExprKind::FieldAccess(..), Some(Res::Def(def))) =
+            (&e.kind, e.res)
+            && matches!(
+                defs.get(def).kind,
+                DefKind::Fn | DefKind::Let | DefKind::Host
+            )
+        {
+            return !defs.get(def).module.is_builtin() && !of_cells(def);
+        }
+        match Self::trait_of(e, defs) {
+            Some((tr, _, dynamic)) => !of_cells(tr.0) && (dynamic || found.is_empty()),
+            None => false,
+        }
+    }
+
     /// Of the walk of what the initialiser of a value ran
     /// (`note_let_node`): each method of the cells that `body`, of
-    /// the function or closure `via` (or of the value), names through
-    /// its trait is held by the value, at the name, and is followed.
+    /// the function, closure or value `via`, names through its trait
+    /// is held by the value, at the name, and is followed; so is each
+    /// method of the cells' impls of a trait no cell declares where
+    /// `body` runs code no cell writes (`runs_outside`), at that call,
+    /// named by what it calls (`tm.Mk.run`, `tm.mk`).
     fn trait_reaches(&self, body: &ast::Expr, via: Symbol, defs: &DefTable, walk: &mut ReachWalk) {
+        let outside: Vec<Arc<EarlierNode>> = (self.methods.iter())
+            .filter(|((tr, _), _)| !self.info.contains_key(&defs.get(tr.0).module))
+            .flat_map(|(_, methods)| methods.iter().map(|(_, node)| node.clone()))
+            .collect();
         body.for_each_expr(&mut |e| {
-            for method in self.methods_named(e, defs) {
+            let found = self.methods_named(e, defs);
+            let mut reached: Vec<(Symbol, Arc<EarlierNode>)> =
+                found.iter().map(|method| (via, method.clone())).collect();
+            if !outside.is_empty()
+                && self.runs_outside(e, defs, &found)
+                && let Some(called) = written_name(e)
+            {
+                reached.extend(outside.iter().map(|method| (called, method.clone())));
+            }
+            for (via, method) in reached {
                 let ptr = Arc::as_ptr(&method);
                 if walk.held.insert(ptr) {
                     walk.reaches.push((e.span, via, method.clone()));
@@ -716,7 +772,15 @@ impl Cells {
                 let body: &ast::Expr = match &node.body {
                     NodeBody::Fn(f) => &f.body,
                     NodeBody::Closure(e) => e,
-                    // (A value has what it was made of with it.)
+                    // (A plain value that is a method, `let h = Mk.mk`,
+                    // runs it when it is called: `let g = h(3)`, or
+                    // `h(3)` in the body of `mk2` of `let g = mk2()`.)
+                    NodeBody::Value(e, false) => {
+                        self.trait_reaches(e, node.name, lets.defs, &mut walk);
+                        continue;
+                    }
+                    // (A value made by code has what it was made of with
+                    // it.)
                     NodeBody::Value(..) => continue,
                 };
                 let mut callees: HashSet<(u32, u32)> = HashSet::new();
@@ -739,9 +803,16 @@ impl Cells {
                     if let (ast::ExprKind::Ident(_), Some(Res::Def(def))) = (&e.kind, e.res)
                         && let Some(found) =
                             (self.globals.def(def)).and_then(|s| self.nodes.get(&s))
-                        && !matches!(found.body, NodeBody::Value(..))
                     {
                         let ptr = Arc::as_ptr(found);
+                        // (A value is followed only for what a plain one
+                        // runs when it is called: it has the rest with it.)
+                        if let NodeBody::Value(_, ran) = found.body {
+                            if !ran && walk.followed.insert(ptr) {
+                                walk.queue.push(found.clone());
+                            }
+                            return;
+                        }
                         if !callees.contains(&(e.span.start, e.span.end)) && walk.held.insert(ptr) {
                             walk.reaches.push((e.span, node.name, found.clone()));
                         }
@@ -1161,6 +1232,18 @@ pub(super) fn redefined_with_another_type(
         "a function defined again replaces the old one for every caller, so it keeps its type",
     )
     .with_help(help)
+}
+
+/// The name `e` is written as, when it is a name or a name through
+/// modules, traits or types (`tm.Mk.run`).
+fn written_name(e: &ast::Expr) -> Option<Symbol> {
+    match &e.kind {
+        ast::ExprKind::Ident(name) => Some(*name),
+        ast::ExprKind::FieldAccess(of, name, _) => {
+            Some(intern(&format!("{}.{name}", resolve(written_name(of)?))))
+        }
+        _ => None,
+    }
 }
 
 /// Whether initialising a `let` with `e` runs no code: the type

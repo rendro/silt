@@ -1,0 +1,14 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\nimport tm\ntype Bq { Q }\ntrait tm.Mk for Bq {\n  fn mk(self) -> Fn(Int) -> Int { f2 }\n}\nlet g = tm.Mk.run(Q)\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\nfn p(n: Int) -> Int { n + 200 }\nfn p2(n: Int) -> Int { 1 + p(n) }\ntype Bp { P }\ntrait tm.Mk for Bp {\n  fn mk(self) -> Fn(Int) -> Int { p2 }\n}\nlet r = tm.mkm(P)\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> r(n - 1) } }\np(5)\n:quit\n
+-- stderr-contains: `tm.Mk.run` calls `Bq.mk` here
+-- stderr-contains: `f`, `f2`, `g` and `Bq.mk` call each other, so they are checked together
+-- stderr-contains: `tm.mkm` calls `Bp.mk` here
+-- stdout-contains: 105
+-- stdout-contains: 205
+-- Code of a module can call back into the entries through their impls of
+-- the module's traits, which it reaches by dispatch without naming them:
+-- a value made by calling it (a default method of the module's trait,
+-- `tm.Mk.run`, or a function with a bound, `tm.mkm`) holds what those
+-- impls named, as a file's initialisation order says ("code outside the
+-- module -> Bq.mk"). A function defined again to call such a value is
+-- refused and the old one stays (f(5) is 105, p(5) is 205).

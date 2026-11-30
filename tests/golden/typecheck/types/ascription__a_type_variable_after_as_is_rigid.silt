@@ -2,6 +2,7 @@
 -- exit: 1
 -- stderr-contains: let one = ({ x -> x + 1 } as Fn(a) -> a)
 -- stderr-contains: type mismatch: expected a, got Int
+-- stderr-contains: note: `a` is a type variable of the type written after `as`: it stands for any type
 -- stderr-contains: the value needs `a: Number`, and the type variable of a type written after `as` cannot have a bound
 -- stderr-contains: help: write the type the value is used at in place of `a`, or leave the `as` out
 -- stderr-contains: channel.send(c, 1)

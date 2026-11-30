@@ -694,26 +694,32 @@ impl TypeChecker {
             ));
         }
         let constructors = (named.iter()).all(|r| self.constructor_vars.contains(&r.var));
+        // (A variable of a type written after `as` is read as one of an
+        // annotation, and named so.)
+        let of = match (named.iter()).all(|r| self.ascribed_vars.contains(&r.var)) {
+            true => "the type written after `as`",
+            false => "the annotation",
+        };
         match named.as_slice() {
             [] => d,
             // (Of type constructor variables, `m(Int)`.)
             [r] if constructors => d.with_note(format!(
-                "`{}` is a type constructor variable of the annotation: it stands for any type \
+                "`{}` is a type constructor variable of {of}: it stands for any type \
                  constructor, so the code must check whichever one that is",
                 r.name
             )),
             [r, s, ..] if constructors => d.with_note(format!(
-                "`{}` and `{}` are type constructor variables of the annotation: each stands for \
+                "`{}` and `{}` are type constructor variables of {of}: each stands for \
                  any type constructor, so the code must check whichever ones they are",
                 r.name, s.name
             )),
             [r] => d.with_note(format!(
-                "`{}` is a type variable of the annotation: it stands for any type, so the \
+                "`{}` is a type variable of {of}: it stands for any type, so the \
                  code must check whichever type that is",
                 r.name
             )),
             [r, s, ..] => d.with_note(format!(
-                "`{}` and `{}` are type variables of the annotation: each stands for any \
+                "`{}` and `{}` are type variables of {of}: each stands for any \
                  type, so the code must check whichever types they are",
                 r.name, s.name
             )),

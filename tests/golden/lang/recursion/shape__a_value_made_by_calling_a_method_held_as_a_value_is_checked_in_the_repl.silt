@@ -1,0 +1,17 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\ntrait Mk {\n  fn mk(self) -> Fn(Int) -> Int\n}\ntrait Mk for Int {\n  fn mk(self) -> Fn(Int) -> Int { f2 }\n}\nlet h = Mk.mk\nlet g = h(3)\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\nfn p(n: Int) -> Int { n + 200 }\nfn p2(n: Int) -> Int { 1 + p(n) }\ntrait Mp {\n  fn mp(self) -> Fn(Int) -> Int\n}\ntrait Mp for Int {\n  fn mp(self) -> Fn(Int) -> Int { p2 }\n}\nlet hp = (Mp.mp as Fn(Int) -> Fn(Int) -> Int)\nfn mkp() -> Fn(Int) -> Int { hp(3) }\nlet r = mkp()\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> r(n - 1) } }\np(5)\nfn q(n: Int) -> Int { n + 300 }\nfn q2(n: Int) -> Int { 1 + q(n) }\ntrait Mq {\n  fn mq(self) -> Fn(Int) -> Int\n}\ntrait Mq for Int {\n  fn mq(self) -> Fn(Int) -> Int { q2 }\n}\nlet hq = Mq.mq\nfn q(n: Int) -> Int { match n { 0 -> 0\n _ -> hq(3)(n - 1) + 9000 } }\nq(5)\n:quit\n
+-- stderr-contains: `h` calls `Int.mk` here
+-- stderr-contains: `f`, `f2`, `g` and `Int.mk` call each other, so they are checked together
+-- stderr-contains: `hp` calls `Int.mp` here
+-- stderr-not-contains: `hq` calls `Int.mq` here
+-- stdout-contains: 105
+-- stdout-contains: 205
+-- stdout-contains: 45005
+-- A `let` of a method through its trait (`let h = Mk.mk`) runs nothing,
+-- but a value made by calling it (`let g = h(3)`) ran the method, and holds
+-- what it named, as a file's initialisation order says (g -> h -> Int.mk ->
+-- f2): a function defined again to call `g` is refused and the old one
+-- stays (f(5) is 105). So also under `as` and through a function the
+-- initialiser ran (`mkp` calls `hp(3)`: p(5) is 205). A function that
+-- calls the method value itself is not checked through the trait, as in a
+-- file: q defined again to call `hq(3)` runs (q(5) is 45005).
