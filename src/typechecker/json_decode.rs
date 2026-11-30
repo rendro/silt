@@ -176,6 +176,10 @@ impl TypeChecker {
 
     /// [`Self::held_instance_in`], on the walk `walk`.
     fn held_instance_within(&self, ty: &Type, seen: &mut FieldWalk) -> bool {
+        // (A type that names no variable holds none a use gives.)
+        if !super::decodable::holds_variable(ty) {
+            return false;
+        }
         let tr = TraitKey::builtin("Decode");
         match ty {
             Type::Generic(head, args) => {
@@ -219,8 +223,8 @@ impl TypeChecker {
         walk: &mut FieldWalk,
         mut each: impl FnMut(&Type, &mut FieldWalk) -> Option<R>,
     ) -> Option<R> {
-        let (fields, size) = self.structure_fields(head, args, walk)?;
-        walk.way.push((head.id, size));
+        let (fields, applied) = self.structure_fields(head, args, walk)?;
+        walk.way.push(super::decodable::step(head.id, &applied));
         let around = (walk.below_top, walk.constant);
         walk.below_top = true;
         let found = fields.iter().find_map(|(field, constant)| {
@@ -234,8 +238,8 @@ impl TypeChecker {
 
     /// The types of the fields a decoder reads of `head` at the type
     /// arguments `args` by its structure: a record type's fields, the
-    /// fields of each variant of an enum type; with the size of the
-    /// arguments. None of a builtin type, of a type with a written
+    /// fields of each variant of an enum type; with the arguments as the
+    /// walk sees them. None of a builtin type, of a type with a written
     /// `json.Decode` impl (the impl reads it), of one at these arguments
     /// the walk `walk` looked into already (a type may hold itself;
     /// `W(Int)` and `W(a)` of one type are two), and none once the walk
@@ -249,26 +253,44 @@ impl TypeChecker {
         head: TypeRef,
         args: &[Type],
         walk: &mut FieldWalk,
-    ) -> Option<(Vec<(Type, bool)>, usize)> {
+    ) -> Option<(Vec<(Type, bool)>, Vec<Type>)> {
         let builtin = crate::defs::builtin_types()
             .get(head.id.0.0 as usize)
             .is_some();
-        if builtin || self.has_decode_impl(head) {
+        if builtin
+            || *walk
+                .impls
+                .entry(head.id)
+                .or_insert_with(|| self.has_decode_impl(head))
+        {
             return None;
         }
-        let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
         if walk.grew {
             return None;
         }
-        if !walk.constant && super::decodable::grows_on(&walk.way, head.id, &args) {
+        let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
+        // (Nor past a type nested inside another at arguments past what a
+        // decoder reads, which is refused so where it is decoded: such
+        // arguments may double with every level.)
+        if (!walk.way.is_empty() && super::decodable::too_deep(&args))
+            || (!walk.constant
+                && super::decodable::grows_on(&walk.way, head.id, &args, self.type_grows(head)))
+        {
             walk.grew = true;
             return None;
         }
         if !walk.seen.insert(Type::Generic(head, args.clone())) {
             return None;
         }
+        // (A type that holds more types at their arguments than a decoder
+        // looks into is refused where it is decoded, `undecodable_field`:
+        // the walk ends a while past the count.)
+        if walk.seen.len() > super::decodable::WALK_LIMIT {
+            walk.grew = true;
+            return None;
+        }
         let fields = self.tables.decoded_fields(head, &args);
-        Some((fields, super::decodable::size_of(&args)))
+        Some((fields, args))
     }
 
     /// Owe, of each use of the definition the decode of `ty` at `origin`
@@ -338,12 +360,10 @@ impl TypeChecker {
         origin: Origin,
         owners: &[crate::defs::ModuleId],
     ) {
-        let mut levels = Vec::new();
-        let walk = &mut FieldWalk::default();
-        self.var_levels_in_fields(ty, &mut levels, walk);
+        let (levels, grew) = self.var_levels_of(ty);
         // (A type that grows is refused where it is decoded: no use owes
         // more of it.)
-        if walk.grew {
+        if grew {
             return;
         }
         let mut owed: Vec<(Type, Decoding)> = Vec::new();
@@ -380,8 +400,7 @@ impl TypeChecker {
         origin: Origin,
         owners: &[crate::defs::ModuleId],
     ) {
-        let mut under = Vec::new();
-        self.vars_in_options(ty, &mut under, &mut FieldWalk::default());
+        let under = self.vars_under_options(ty);
         let check = crate::types::BuiltinCheck::Decodes {
             // (The decoder's key in the registry: not a text)
             builtin: origin.callee.unwrap_or_else(|| intern("json.parse")),
@@ -1791,6 +1810,61 @@ impl TypeChecker {
 /// of `type Page(a, c) { next: N(c) }`): a growth there ends nothing
 /// else. `constant`: the walk is in a field whose declared type names no
 /// parameter of its type, whose instances do not grow.
+/// What the walks for type variables found of each decoded type walked,
+/// found by its shape: the levels of its variables in fields, with
+/// whether it grows; the variables directly in an Option.
+#[derive(Default, Clone)]
+pub(crate) struct VarWalks {
+    levels: HashMap<u64, Vec<(Type, Vec<(Type, usize)>, bool)>>,
+    options: HashMap<u64, Vec<(Type, Vec<Type>)>>,
+}
+
+impl TypeChecker {
+    /// `var_levels_in_fields` of `ty` on a walk of its own, and whether
+    /// the walk met a type that grows: walked once per type.
+    pub(super) fn var_levels_of(&self, ty: &Type) -> (Vec<(Type, usize)>, bool) {
+        let ty = self.apply(ty);
+        let key = super::builtin_needs::shape_hash(&[&ty]);
+        if let Some((_, levels, grew)) = (self.var_walks.borrow().levels.get(&key))
+            .and_then(|known| known.iter().find(|(t, ..)| *t == ty))
+        {
+            return (levels.clone(), *grew);
+        }
+        let mut levels = Vec::new();
+        let walk = &mut FieldWalk::default();
+        self.var_levels_in_fields(&ty, &mut levels, walk);
+        let grew = walk.grew;
+        let mut walks = self.var_walks.borrow_mut();
+        walks
+            .levels
+            .entry(key)
+            .or_default()
+            .push((ty, levels.clone(), grew));
+        (levels, grew)
+    }
+
+    /// `vars_in_options` of `ty` on a walk of its own: walked once per
+    /// type.
+    pub(super) fn vars_under_options(&self, ty: &Type) -> Vec<Type> {
+        let ty = self.apply(ty);
+        let key = super::builtin_needs::shape_hash(&[&ty]);
+        if let Some((_, under)) = (self.var_walks.borrow().options.get(&key))
+            .and_then(|known| known.iter().find(|(t, _)| *t == ty))
+        {
+            return under.clone();
+        }
+        let mut under = Vec::new();
+        self.vars_in_options(&ty, &mut under, &mut FieldWalk::default());
+        let mut walks = self.var_walks.borrow_mut();
+        walks
+            .options
+            .entry(key)
+            .or_default()
+            .push((ty, under.clone()));
+        under
+    }
+}
+
 #[derive(Default)]
 pub(super) struct FieldWalk {
     seen: super::decodable::TypeSet,
@@ -1798,6 +1872,9 @@ pub(super) struct FieldWalk {
     grew: bool,
     below_top: bool,
     constant: bool,
+    /// Of each type met, whether it has a written `json.Decode` impl
+    /// (asked once: a type may be met at thousands of arguments).
+    impls: HashMap<crate::defs::TypeId, bool>,
 }
 
 impl FieldWalk {
@@ -1806,11 +1883,6 @@ impl FieldWalk {
     /// their own.
     pub(super) fn at_top(&self) -> bool {
         !self.below_top
-    }
-
-    /// Whether the walk met a type that grows.
-    pub(super) fn grew(&self) -> bool {
-        self.grew
     }
 }
 

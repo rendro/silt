@@ -1,0 +1,26 @@
+-- Eleven types, each holding the next at two other arguments
+-- (`T1(L(a))`, `T1(R(a))`): the decoded type holds a few thousand types
+-- at their arguments, within the 4,096 a decoder looks into, and is
+-- decoded.
+import json
+
+type L(a) { v: a }
+type R(a) { v: a }
+type T0(a) { l: T1(L(a)), r: T1(R(a)) }
+type T1(a) { l: T2(L(a)), r: T2(R(a)) }
+type T2(a) { l: T3(L(a)), r: T3(R(a)) }
+type T3(a) { l: T4(L(a)), r: T4(R(a)) }
+type T4(a) { l: T5(L(a)), r: T5(R(a)) }
+type T5(a) { l: T6(L(a)), r: T6(R(a)) }
+type T6(a) { l: T7(L(a)), r: T7(R(a)) }
+type T7(a) { l: T8(L(a)), r: T8(R(a)) }
+type T8(a) { l: T9(L(a)), r: T9(R(a)) }
+type T9(a) { l: T10(L(a)), r: T10(R(a)) }
+type T10(a) { v: a }
+
+fn main() {
+  match json.parse("1", T0(Int)) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+}

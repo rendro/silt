@@ -21,7 +21,11 @@ impl TypeChecker {
     /// `money`, which calls itself `lib`; `m` after `import money as m`);
     /// a library no import here can reach by the key the dependency that
     /// has it gives it (`beta`, which `alpha`'s signatures write).
-    fn opaque_outside_of(&self, ty: TypeRef, viewers: &[crate::defs::ModuleId]) -> Option<Symbol> {
+    pub(super) fn opaque_outside_of(
+        &self,
+        ty: TypeRef,
+        viewers: &[crate::defs::ModuleId],
+    ) -> Option<Symbol> {
         let def = self.def(ty.id.0)?;
         if def.vis != crate::defs::Vis::Opaque || viewers.contains(&def.module) {
             return None;
@@ -135,14 +139,26 @@ impl TypeChecker {
         if walk.grew {
             return None;
         }
-        if !walk.constant && super::decodable::grows_on(&walk.way, head.id, args) {
+        // (Nor past arguments holding more types than a decoder reads,
+        // which may double with every level: refused so where the type is
+        // decoded. However deep, an opaque type is still found.)
+        if (!walk.way.is_empty() && super::decodable::too_large(args))
+            || (!walk.constant
+                && super::decodable::grows_on(&walk.way, head.id, args, self.type_grows(head)))
+        {
             walk.grew = true;
             return None;
         }
         if !walk.seen.insert(Type::Generic(head, args.to_vec())) {
             return None;
         }
-        walk.way.push((head.id, super::decodable::size_of(args)));
+        // (Past the types a decoder looks into, refused where it is
+        // decoded: the walk ends a while past the count.)
+        if walk.seen.len() > super::decodable::WALK_LIMIT {
+            walk.grew = true;
+            return None;
+        }
+        walk.way.push(super::decodable::step(head.id, args));
         let found = self.opaque_decoded_in(head, args, walk, viewer);
         walk.way.pop();
         found

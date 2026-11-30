@@ -357,6 +357,37 @@ pub(crate) struct TypeChecker {
     /// signatures for the builtins they give them to (`Pred::Builtin`),
     /// each by the variable's representative (`rigid_rep_var`).
     pub(super) builtin_needs: HashMap<(TyVar, Option<Symbol>), Vec<BuiltinCheck>>,
+    /// The need being owed comes round a recursion (a body that calls
+    /// itself, or a function that calls it, at a type made of its own
+    /// variables): a need of a place met again keeps the place first
+    /// found, as the rounds would put it ever deeper. Elsewhere the
+    /// tighter place of two is kept.
+    pub(super) placing_in_recursion: bool,
+    /// What the walks for type variables in decoded types found, by the
+    /// type walked (`TypeChecker::var_levels_of`, `vars_under_options`):
+    /// one decoded type is walked for each need it owes.
+    pub(super) var_walks: std::cell::RefCell<json_decode::VarWalks>,
+    /// Of each record or enum type asked, whether its definition gives
+    /// it ever larger type arguments (`type_grows`).
+    pub(super) growing_types: std::cell::RefCell<HashMap<crate::defs::TypeId, bool>>,
+    /// The decodes of a type that may reach a written `json.Decode` impl
+    /// (`owe_impl_places`), each with the modules that ask it, its place
+    /// and the body it is in: judged once the module's bodies are
+    /// (`settle_builtin_needs`), when what each impl's body asks is
+    /// known.
+    pub(super) impl_place_uses: Vec<(Type, Vec<crate::defs::ModuleId>, Origin, Option<Symbol>)>,
+    /// The decodes whose `json.Decode` bound comes from an impl's header
+    /// variable through the definitions that pass the type on
+    /// (`owe_impl_var_places`): the variable, the type the use gives it,
+    /// the modules that ask it, its place and the definition the note
+    /// names first. Judged with `impl_place_uses`.
+    pub(super) impl_var_uses: Vec<(
+        TyVar,
+        Type,
+        Vec<crate::defs::ModuleId>,
+        Origin,
+        Option<Symbol>,
+    )>,
     /// Of each of `builtin_needs`, at its place: the functions and
     /// methods the body passes the variable through to the builtin, the
     /// first first (none where it gives it to the builtin itself).
@@ -996,6 +1027,11 @@ impl TypeChecker {
             let_links: HashMap::new(),
             decode_aliases: HashMap::new(),
             builtin_needs: HashMap::new(),
+            placing_in_recursion: false,
+            var_walks: Default::default(),
+            growing_types: Default::default(),
+            impl_place_uses: Vec::new(),
+            impl_var_uses: Vec::new(),
             need_paths: HashMap::new(),
             need_owners: HashMap::new(),
             need_within: HashMap::new(),

@@ -1,0 +1,13 @@
+error[type]: `csv.stringify` cannot write `Row`: field `x` has type `ops.Email`, and a record type cannot be written in a cell
+ --> main.silt:13:25
+    |
+ 13 |   println(csv.stringify([Row { x: ops.make("secret") }]))
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `csv.stringify` cannot write `Row`: field `x` has type `ops.Email`, and a record type cannot be written in a cell
+  = help: writable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, Option(T) of these (an empty cell is None), and aliases of these
+
+error[type]: type 'ops.Email' cannot be decoded outside module 'ops': it is opaque, and 'ops' writes no 'json.Decode' impl for it
+ --> main.silt:14:39
+    |
+ 14 |   println(csv.parse("addr\nsecret\n", ops.Email))
+    |                                       ^^^^^^^^^ type 'ops.Email' cannot be decoded outside module 'ops': it is opaque, and 'ops' writes no 'json.Decode' impl for it
+  = help: decode it inside module 'ops', or write `trait json.Decode for Email` there

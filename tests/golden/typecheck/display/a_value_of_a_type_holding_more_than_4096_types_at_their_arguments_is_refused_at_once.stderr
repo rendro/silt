@@ -1,0 +1,5 @@
+error[type]: type 'T0(Int)' cannot be shown to implement trait 'Display': it holds more than 4,096 types at their arguments, more than the structural traits look into
+ --> a_value_of_a_type_holding_more_than_4096_types_at_their_arguments_is_refused_at_once.silt:25:35
+    |
+ 25 | fn show(x: T0(Int)) -> String { "{x}" }
+    |                                   ^ here

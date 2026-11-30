@@ -107,11 +107,19 @@ reads as `None`, not as `Some(json.Null)`.
 A type whose fields give a generic type ever larger type arguments made
 of its own (`type T(a) { kids: List(T(List(a))) }`) has no decoder: it
 grows with every level. Fields that hold it at larger arguments it
-writes out (`f: Option(T(W(Int)))`) do not make it grow. Nor is a type
+writes out (`f: Option(T(W(Int)))`) do not make it grow, nor do types
+that each give another one other arguments (`R1 { w: W(R2) }`, ...,
+`R8 { w: W(W(Int)) }`); a parameter that comes back to its own place
+inside another type (`f: Option(T(List(a), Option(a)))` of `T(a, b)`)
+does. Nor is a type
 decoded that has, in a field (its own, or one of a type nested in it), a
 record or enum type whose type arguments are nested more than 32 levels
 deep or hold more than 4,096 types: `W` written 34 times around `Int`
-is refused, 33 times is decoded (its field holds `W` 32 times). The
+is refused, 33 times is decoded (its field holds `W` 32 times); nor
+one that holds more than 4,096 types at their arguments in all (types
+whose fields each hold the next at two other arguments, `l: T1(L(a))`
+and `r: T1(R(a))`, make twice as many with every level, though none
+grows and none is deep). The
 type given to the decoder is not counted itself; a type given for a type
 parameter is counted where the decoded type puts it (`Page(t)` with a
 field `next: N(t)`, given `W` 32 times, is refused as the written
@@ -323,7 +331,8 @@ builtin module's) have it when their parts do; a map when its values do (a
 key is written as its text). `Bytes`, a set, a function, a channel and a
 handle have none. A function that hands a value of a type variable to
 `json.stringify` says so, as for `Display`; one without annotations is
-inferred to need it:
+inferred to need it. As for `Display`, a type that holds more than 4,096
+types at their arguments is refused:
 
 ```silt
 import json

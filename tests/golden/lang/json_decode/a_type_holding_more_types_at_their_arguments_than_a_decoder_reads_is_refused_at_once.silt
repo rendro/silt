@@ -1,0 +1,40 @@
+-- cmd: check
+-- exit: 1
+-- Twenty-five types, each holding the next at two other arguments
+-- (`T1(L(a))`, `T1(R(a))`): none grows and none is deep, but the decoded
+-- type holds millions of types at their arguments, past the 4,096 a
+-- decoder looks into. It is refused, and the check ends at once.
+import json
+type L(a) { v: a }
+type R(a) { v: a }
+type T0(a) { l: T1(L(a)), r: T1(R(a)) }
+type T1(a) { l: T2(L(a)), r: T2(R(a)) }
+type T2(a) { l: T3(L(a)), r: T3(R(a)) }
+type T3(a) { l: T4(L(a)), r: T4(R(a)) }
+type T4(a) { l: T5(L(a)), r: T5(R(a)) }
+type T5(a) { l: T6(L(a)), r: T6(R(a)) }
+type T6(a) { l: T7(L(a)), r: T7(R(a)) }
+type T7(a) { l: T8(L(a)), r: T8(R(a)) }
+type T8(a) { l: T9(L(a)), r: T9(R(a)) }
+type T9(a) { l: T10(L(a)), r: T10(R(a)) }
+type T10(a) { l: T11(L(a)), r: T11(R(a)) }
+type T11(a) { l: T12(L(a)), r: T12(R(a)) }
+type T12(a) { l: T13(L(a)), r: T13(R(a)) }
+type T13(a) { l: T14(L(a)), r: T14(R(a)) }
+type T14(a) { l: T15(L(a)), r: T15(R(a)) }
+type T15(a) { l: T16(L(a)), r: T16(R(a)) }
+type T16(a) { l: T17(L(a)), r: T17(R(a)) }
+type T17(a) { l: T18(L(a)), r: T18(R(a)) }
+type T18(a) { l: T19(L(a)), r: T19(R(a)) }
+type T19(a) { l: T20(L(a)), r: T20(R(a)) }
+type T20(a) { l: T21(L(a)), r: T21(R(a)) }
+type T21(a) { l: T22(L(a)), r: T22(R(a)) }
+type T22(a) { l: T23(L(a)), r: T23(R(a)) }
+type T23(a) { l: T24(L(a)), r: T24(R(a)) }
+type T24(a) { v: a }
+fn main() {
+  match json.parse("1", T0(Int)) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+}

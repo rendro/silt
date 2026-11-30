@@ -38,11 +38,21 @@ pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
 /// level. Two fields that each grow (`kids: List(T(List(a)))`, `p:
 /// Option(T(Pair(a, a)))`) make an instance of `T` for every way of
 /// taking them, twice as many with every level, though each stays small:
-/// this ends them in a few levels. A type that does not grow meets itself
-/// at larger arguments once at most (`T(List(Int))` in `T(a)`); its
-/// fields of one type at many arguments (`f0: Box(R0)`, ...) are beside
-/// each other, not inside each other, and do not count.
+/// this ends them in a few levels. Only a type whose definition gives
+/// itself ever larger arguments counts (a parameter of it, through the
+/// fields of the types it names, put back in its own place inside
+/// another type: `decodable::grows_on`); a type that does not
+/// (`W(a) { v: a }` given `R1`, ..., `R8` and `W(W(Int))` by a chain of
+/// record types) is met at many arguments without growing.
 pub(crate) const GROWTH_LIMIT: usize = 8;
+
+/// How many types at their arguments (`T(L(Int))`, `T(R(Int))`, ...) a
+/// decoded type may hold for a walk through its fields to look into:
+/// past it, the decoded type is refused as nested too deeply, by the
+/// checker and by the run-time decoder alike. Types that each hold two
+/// others at other arguments make twice as many with every level,
+/// though none grows and none is deep.
+pub(crate) const INSTANCE_LIMIT: usize = 4096;
 
 /// What the compile error says of `json.Value` given to a family that
 /// does not decode it.

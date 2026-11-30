@@ -1,0 +1,20 @@
+error[type]: `json.parse` cannot decode `T2(t, Int)`: field `f1` of `T2`, a record type nested in it, has type `Option(T2(List(a), Option(a)))`, which grows with every level
+ --> a_parameter_that_comes_back_inside_another_type_grows_with_every_level.silt:11:30
+    |
+ 11 | fn dec(s, t) { json.parse(s, T2(t, Int)) }
+    |                              ^^^^^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `T2(Int, Int)`: field `f1` of `T2`, a record type nested in it, has type `Option(T2(List(a), Option(a)))`, which grows with every level
+ --> a_parameter_that_comes_back_inside_another_type_grows_with_every_level.silt:14:25
+    |
+ 14 |   match json.parse("1", T2(Int, Int)) {
+    |                         ^^^^^^^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `toml.parse` cannot decode `T2(Int, Int)`: field `f1` of `T2`, a record type nested in it, has type `Option(T2(List(a), Option(a)))`, which grows with every level
+ --> a_parameter_that_comes_back_inside_another_type_grows_with_every_level.silt:18:24
+    |
+ 18 |   match toml.parse("", T2(Int, Int)) {
+    |                        ^^^^^^^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

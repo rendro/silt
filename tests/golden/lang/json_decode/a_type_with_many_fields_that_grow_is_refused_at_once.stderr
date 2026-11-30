@@ -1,4 +1,4 @@
-error[type]: `json.parse` cannot decode `Outer`: field `p` of `T`, a record type nested in it, has type `Option(T(Pair(a, a)))`, which grows with every level
+error[type]: `json.parse` cannot decode `Outer(t)`: field `p` of `T`, a record type nested in it, has type `Option(T(Pair(a, a)))`, which grows with every level
  --> a_type_with_many_fields_that_grow_is_refused_at_once.silt:25:26
     |
  25 |   match json.parse(text, Outer(t)) {

@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- A field of an opaque type of another module is a record type, which a
+-- cell cannot hold: `csv.stringify` says so, as of any record type, and
+-- speaks of no decoder. A row of the opaque type itself is refused as
+-- one that cannot be built outside its module.
+import csv
+import ops
+
+type Row { x: ops.Email }
+
+fn main() {
+  println(csv.stringify([Row { x: ops.make("secret") }]))
+  println(csv.parse("addr\nsecret\n", ops.Email))
+}

@@ -115,12 +115,17 @@ const STRUCTURE_DEPTH: usize = 100;
 
 const TOO_DEEP: &str = "it is nested too deeply, or its definition recurs at ever larger types";
 
+/// The judgement's reason for a type holding more types at their
+/// arguments than it looks into (`decodable::INSTANCE_LIMIT`): its
+/// message names the count (`gap_message`).
+const TOO_MANY: &str = "it holds too many types at their arguments";
+
 /// What one structural judgement has gathered so far.
 #[derive(Default)]
 pub(super) struct Walk {
     /// The nominal types looked at, each at its arguments: a type that
     /// comes up again is not looked at twice.
-    seen: Vec<(TypeRef, Vec<Type>)>,
+    seen: super::decodable::TypeSet,
     /// The nominal types the judgement is inside (`decodable::Way`).
     way: super::decodable::Way,
     /// The parts whose type is unknown, or an annotation variable.
@@ -1718,6 +1723,24 @@ impl TypeChecker {
             self.refuse_opaque(origin.span, refusal);
             return;
         }
+        // (What the body of a written impl in it asks of where its
+        // decoders put the types its header's variables are given.)
+        if Self::is_decode(trait_name) {
+            let owners = self.owners_at(ev);
+            self.owe_impl_places(&resolved, &owners, origin);
+            self.owe_impl_var_places(&resolved, asker, &owners, origin);
+            // (A type made of a definition's own variables that reaches a
+            // written impl, `Box(W(t))` or `List(Box(t))` of an
+            // unannotated function: each use judges it whole at the types
+            // it gives, as one with impls for some instantiations is.)
+            if !self.impl_decode_vars.is_empty()
+                && !free_vars_in(&resolved).is_empty()
+                && !self.written_impls_reached(&resolved).is_empty()
+                && !(self.by_structure(trait_name, type_name) && self.held_instance_in(&resolved))
+            {
+                self.owe_held_decode(&resolved, origin);
+            }
+        }
         // A generic type whose arguments stay unknown (`Box`) is decoded
         // by neither its structure nor its written impl: the decoder's
         // refusal, once the module's bodies are checked. (So is one
@@ -1761,16 +1784,31 @@ impl TypeChecker {
                 // (An Option directly around an annotation variable,
                 // `Option(t)`: each use judges the whole at the type it
                 // gives `t`, which is no Option there.)
-                self.owe_option_around_rigid(&resolved, origin, &owners);
-                self.owe_option_around_variables(&resolved, origin, &owners);
-                self.owe_depth_room_around_variables(&resolved, origin, &owners);
+                // (Named by the decoder the bound's way leads to where a
+                // function's bound asks it: `f0(s, W(t))` is no decoder.)
+                let decoder_origin = match origin.callee {
+                    // (A function that hands it to itself says so, `rot`.)
+                    Some(callee)
+                        if crate::builtins::registry::registry()
+                            .named(&resolve(callee))
+                            .is_none()
+                            && self.current_fn != Some(callee) =>
+                    {
+                        Origin {
+                            callee: self.bound_decoder(asker).or(origin.callee),
+                            ..origin
+                        }
+                    }
+                    _ => origin,
+                };
+                self.owe_option_around_rigid(&resolved, decoder_origin, &owners);
+                self.owe_option_around_variables(&resolved, decoder_origin, &owners);
+                self.owe_depth_room_around_variables(&resolved, decoder_origin, &owners);
                 // What a type variable in a decoded list, option, map or
                 // tuple stands for is decoded too. (Not of a type written
                 // alone, `Map`: refused as one.)
                 let open = self.holds_open_vars(&resolved);
-                for part in (super::builtin_checks::decoded_variables(&resolved).into_iter())
-                    .filter(|_| !open)
-                {
+                for part in (self.read_variables(&resolved).into_iter()).filter(|_| !open) {
                     let pred = Pred::Trait {
                         tr: trait_name,
                         args: Vec::new(),
@@ -1964,6 +2002,14 @@ impl TypeChecker {
                 self.show_type(&self.apply(ty))
             );
         }
+        if gap.why == Some(TOO_MANY) {
+            return format!(
+                "type '{}' cannot be shown to implement trait '{tr}': it holds more than {} types \
+                 at their arguments, more than the structural traits look into",
+                self.show_type(&self.apply(ty)),
+                super::shape::thousands(super::decodable::INSTANCE_LIMIT)
+            );
+        }
         match (gap.path.is_empty(), gap.why) {
             (true, None) => format!("type '{}' does not implement trait '{tr}'", gap.full),
             (true, Some(why)) => {
@@ -2020,7 +2066,7 @@ impl TypeChecker {
             parts.into_iter().find_map(|(what, part)| {
                 this.structure_gap(tr, &part, walk, depth + 1)
                     .map(|mut gap| {
-                        if gap.why != Some(TOO_DEEP) {
+                        if gap.why != Some(TOO_DEEP) && gap.why != Some(TOO_MANY) {
                             gap.path.insert(0, what);
                         }
                         gap
@@ -2089,18 +2135,28 @@ impl TypeChecker {
                     };
                 }
                 let args = self.type_args_of(&ty);
-                if walk.seen.iter().any(|(h, a)| *h == head && *a == args) {
+                // (Found by its shape: a type may hold thousands. Past the
+                // types a decoder looks into, as one nested too deeply.)
+                if !walk.seen.insert(Type::Generic(head, args.clone())) {
                     return None;
+                }
+                if walk.seen.len() > super::decodable::INSTANCE_LIMIT {
+                    return leaf(self, Some(TOO_MANY));
                 }
                 // (Arguments that grew past a size no type the program
                 // writes has, `T(Pair(a, a))` round after round: as one
                 // past the depth.)
                 if super::decodable::too_large(&args)
-                    || (!walk.constant && super::decodable::grows_on(&walk.way, head.id, &args))
+                    || (!walk.constant
+                        && super::decodable::grows_on(
+                            &walk.way,
+                            head.id,
+                            &args,
+                            self.type_grows(head),
+                        ))
                 {
                     return leaf(self, Some(TOO_DEEP));
                 }
-                walk.seen.push((head, args.clone()));
                 // (Which parts are constant: of a type of the program, those
                 // whose declared type names none of its parameters; of a
                 // builtin one, `Option(T(W(Int)))`'s, as the field is.)
@@ -2163,7 +2219,7 @@ impl TypeChecker {
                 } else {
                     Vec::new()
                 };
-                walk.way.push((head.id, super::decodable::size_of(&args)));
+                walk.way.push(super::decodable::step(head.id, &args));
                 let around = walk.constant;
                 let gap = (parts.into_iter().enumerate()).find_map(|(at, part)| {
                     walk.constant = constants.get(at).copied().unwrap_or(false);

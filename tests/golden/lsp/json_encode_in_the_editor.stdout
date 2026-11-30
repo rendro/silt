@@ -16,7 +16,8 @@ builtin module's) have it when their parts do; a map when its values do (a
 key is written as its text). `Bytes`, a set, a function, a channel and a
 handle have none. A function that hands a value of a type variable to
 `json.stringify` says so, as for `Display`; one without annotations is
-inferred to need it:
+inferred to need it. As for `Display`, a type that holds more than 4,096
+types at their arguments is refused:
 
 ```silt
 import json

@@ -698,9 +698,27 @@ impl TypeChecker {
     ) -> bool {
         let key = (self.rigid_rep_var(r.var), in_body);
         let needs = self.builtin_needs.entry(key).or_default();
-        let unplaced = super::builtin_checks::unplaced;
-        if (needs.iter()).any(|held| unplaced(*held) == unplaced(check.unwritten())) {
-            return false;
+        let same_need = super::builtin_checks::same_need;
+        if let Some(at) = (needs.iter()).position(|held| same_need(*held, check.unwritten())) {
+            // (The tighter place of the two, with the way it was found
+            // on: what the caller hands on as it is given.)
+            let tighter = super::builtin_checks::tighter_place(needs[at], check.unwritten());
+            if tighter == needs[at] {
+                return false;
+            }
+            needs[at] = tighter;
+            if let Some(slot) = (self.need_paths.get_mut(&key)).and_then(|l| l.get_mut(at)) {
+                *slot = path;
+            }
+            if let Some(slot) = (self.need_owners.get_mut(&key)).and_then(|l| l.get_mut(at)) {
+                *slot = owners;
+            }
+            if let Some(slot) = (self.need_within.get_mut(&key)).and_then(|l| l.get_mut(at)) {
+                *slot = within;
+            }
+            self.via_cache.remove(&key);
+            self.grown_needs.push(key);
+            return true;
         }
         needs.push(check.unwritten());
         self.need_paths.entry(key).or_default().push(path);
@@ -786,12 +804,17 @@ impl TypeChecker {
                                         op: None,
                                         header: None,
                                     };
+                                    // (A method's own rounds: see
+                                    // `placing_in_recursion`.)
+                                    let around =
+                                        std::mem::replace(&mut self.placing_in_recursion, true);
                                     added |= self.owe_parts_quietly(
                                         *check,
                                         &ty,
                                         (in_body, None, &[]),
                                         origin,
                                     );
+                                    self.placing_in_recursion = around;
                                 }
                             },
                         },
@@ -830,8 +853,8 @@ impl TypeChecker {
             .collect();
         let count = |checker: &Self| {
             (keys.iter())
-                .map(|key| checker.builtin_needs.get(key).map_or(0, Vec::len))
-                .sum::<usize>()
+                .map(|key| checker.builtin_needs.get(key).cloned().unwrap_or_default())
+                .collect::<Vec<_>>()
         };
         let before = count(self);
         let errors = self.errors.len();
@@ -1846,6 +1869,44 @@ impl TypeChecker {
     /// asks of it what that function asks; a trait method called on a
     /// value of such a variable's type asks, at each use, what the method
     /// of the type the use gives asks.
+    /// Of each of `given_waiting`, whether it comes round a recursion:
+    /// what its variable owes flows back to the variables of its subject
+    /// (`f(text, List(t))` in `f`, or in a function `f` calls).
+    fn recursive_uses(&self) -> Vec<bool> {
+        type Key = (TyVar, Option<Symbol>);
+        let subject_keys = |use_: &GivenUse| -> Vec<Key> {
+            (super::inference::rigid_vars(&self.apply(&use_.subject)).iter())
+                .map(|r| (self.rigid_rep_var(r.var), use_.in_body))
+                .collect()
+        };
+        // (What a variable owes flows to the variables of each subject it
+        // is given.)
+        let mut flows: HashMap<Key, Vec<Key>> = HashMap::new();
+        for use_ in &self.given_waiting {
+            let given = (self.rigid_rep_var(use_.given), use_.body);
+            flows.entry(given).or_default().extend(subject_keys(use_));
+        }
+        let reaches = |from: Key, to: Key| {
+            let mut seen: std::collections::HashSet<Key> = std::collections::HashSet::new();
+            let mut todo = vec![from];
+            while let Some(key) = todo.pop() {
+                if key == to {
+                    return true;
+                }
+                if seen.insert(key) {
+                    todo.extend(flows.get(&key).into_iter().flatten().copied());
+                }
+            }
+            false
+        };
+        (self.given_waiting.iter())
+            .map(|use_| {
+                let given = (self.rigid_rep_var(use_.given), use_.body);
+                (subject_keys(use_).into_iter()).any(|key| reaches(key, given))
+            })
+            .collect()
+    }
+
     pub(super) fn settle_builtin_needs(&mut self) {
         // What each body's annotation variables owe, through the
         // functions and trait methods they are given to, until it stops
@@ -1859,6 +1920,7 @@ impl TypeChecker {
             by_given.entry(key).or_default().push(k);
         }
         let given_by_use = self.given_by_use();
+        let recursive = self.recursive_uses();
         self.grown_needs.clear();
         // (Kept by variable from here on: each new need drops its own.)
         self.via_cache.clear();
@@ -1877,10 +1939,16 @@ impl TypeChecker {
                     // `rot(n - 1, text, R(u), w, t)`: what its parts owe.)
                     let mut owners: Vec<crate::defs::ModuleId> = use_.owner.into_iter().collect();
                     owners.extend(use_.also.iter().copied());
-                    for check in self.builtin_needs_of(use_.given, use_.body) {
-                        let at = (use_.in_body, Some(use_.passer), owners.as_slice());
+                    let around = std::mem::replace(&mut self.placing_in_recursion, recursive[k]);
+                    let needs = self.builtin_needs_of(use_.given, use_.body);
+                    for (index, check) in needs.into_iter().enumerate() {
+                        // (With the way the callee's need takes on.)
+                        let path = self.need_path(use_.given, use_.body, index);
+                        let passer = super::builtin_checks::join_passer_path(use_.passer, &path);
+                        let at = (use_.in_body, Some(passer), owners.as_slice());
                         self.owe_parts_quietly(check, &subject, at, use_.origin);
                     }
+                    self.placing_in_recursion = around;
                 }
                 if let Type::Rigid(r) = subject {
                     let needs = self.builtin_needs_of(use_.given, use_.body);
@@ -1924,6 +1992,9 @@ impl TypeChecker {
                     }
                 }
             }
+            // (What the bodies of written impls ask of the types decodes
+            // give them, now that what they ask grew.)
+            self.judge_impl_places();
             let mut grown = false;
             for k in 0..self.via_waiting.len() {
                 let use_ = self.via_waiting[k].clone();
@@ -2159,7 +2230,12 @@ impl TypeChecker {
         if self.decodes_whole_refused(check, &whole, &owners) {
             let passer = (note.then_some(use_.passer), &use_.through[..]);
             self.check_builtin_argument(check, &whole, passer, &owners, use_.origin);
+            return;
         }
+        // (What the bodies of written impls in it ask of where they put
+        // the types the use gives.)
+        self.owe_impl_places(&whole, &owners, use_.origin);
+        self.judge_impl_places();
     }
 
     /// Refuse, at the use `use_`, the decoded type `whole` of a held need

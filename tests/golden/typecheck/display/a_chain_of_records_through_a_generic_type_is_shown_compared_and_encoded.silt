@@ -1,0 +1,29 @@
+-- A value of nine record types, each holding the next in a generic type,
+-- the last one holding that type three deep (`W(W(W(Int)))`): no type in
+-- it is deep and none recurs, so it is shown, compared and encoded.
+import json
+type W(a) { v: a }
+type R0 { w: W(R1) }
+type R1 { w: W(R2) }
+type R2 { w: W(R3) }
+type R3 { w: W(R4) }
+type R4 { w: W(R5) }
+type R5 { w: W(R6) }
+type R6 { w: W(R7) }
+type R7 { w: W(R8) }
+type R8 { w: W(W(W(Int))) }
+
+fn main() {
+  let leaf = R8 { w: W { v: W { v: W { v: 1 } } } }
+  let r7 = R7 { w: W { v: leaf } }
+  let r6 = R6 { w: W { v: r7 } }
+  let r5 = R5 { w: W { v: r6 } }
+  let r4 = R4 { w: W { v: r5 } }
+  let r3 = R3 { w: W { v: r4 } }
+  let r2 = R2 { w: W { v: r3 } }
+  let r1 = R1 { w: W { v: r2 } }
+  let r = R0 { w: W { v: r1 } }
+  println("{r}")
+  println(r == r)
+  println(json.stringify(r))
+}
