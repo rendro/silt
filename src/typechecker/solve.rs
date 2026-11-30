@@ -2253,6 +2253,53 @@ impl TypeChecker {
         }
     }
 
+    /// The trait and the type of each impl of the module refused at its
+    /// header (`refused_written`), as the module's names resolve: what a
+    /// use of the trait for that type finds no impl for is no error of its
+    /// own (`refused_covers`). Made once the module's types and traits are
+    /// declared.
+    pub(super) fn refuse_impls(&mut self) {
+        let written = std::mem::take(&mut self.refused_written);
+        let reported = self.errors.len();
+        for refused in &written {
+            let Some(tr) = self.named_trait(refused.trait_res, refused.trait_name) else {
+                continue;
+            };
+            let ty = self.resolve_type_expr(&refused.target, &mut HashMap::new());
+            self.refused_impls.push((tr, ty));
+        }
+        self.errors.truncate(reported);
+        self.refused_written = written;
+    }
+
+    /// Whether an impl of `tr` refused at its header would be for
+    /// `resolved`, the type a use asks the trait of: its type is
+    /// `resolved` where both say what it is.
+    fn refused_covers(&self, tr: TraitKey, resolved: &Type) -> bool {
+        (self.refused_impls.iter()).any(|(t, ty)| *t == tr && self.could_be(ty, resolved))
+    }
+
+    /// Whether the type `written` could be `ty`: they are of one type
+    /// where both say what it is (a variable of either is any type).
+    fn could_be(&self, written: &Type, ty: &Type) -> bool {
+        let canonical = |t: &Type| crate::types::canonical::canonicalize(&self.tables.resolver, t);
+        let (written, ty) = (canonical(written), canonical(&self.apply(ty)));
+        if matches!(written, Type::Var(_) | Type::Rigid(_) | Type::Error)
+            || matches!(ty, Type::Var(_) | Type::Error)
+            || written == ty
+        {
+            return true;
+        }
+        match (head_of(&written), head_of(&ty)) {
+            (Some(a), Some(b)) if a == b => {
+                let (of_written, of_ty) = (self.type_args_of(&written), self.type_args_of(&ty));
+                of_written.len() == of_ty.len()
+                    && (of_written.iter().zip(&of_ty)).all(|(w, t)| self.could_be(w, t))
+            }
+            _ => false,
+        }
+    }
+
     fn verify_impl(
         &mut self,
         trait_name: TraitKey,
@@ -2274,7 +2321,7 @@ impl TypeChecker {
             // The impl for every type was reported, and so was one
             // refused at its header.
             if self.blanket_traits.contains(&trait_name)
-                || (self.refused_impls).contains(&(trait_name.name, type_name.name))
+                || self.refused_covers(trait_name, &resolved)
             {
                 return;
             }
@@ -2338,6 +2385,9 @@ impl TypeChecker {
             [] => self.tables.one_impl(trait_name, type_name),
         };
         if key.is_none() && !self.tables.impl_args_of(trait_name, type_name).is_empty() {
+            if self.refused_covers(trait_name, &resolved) {
+                return;
+            }
             let message = format!(
                 "type '{}' does not implement trait '{}'",
                 self.show_subject(&resolved, type_name, trait_name),
@@ -2392,6 +2442,10 @@ impl TypeChecker {
             let impl_args = self.type_args_of(&impl_self);
             if obligated_args.len() == impl_args.len() {
                 if !self.impl_self_args_consistent(&obligated_args, &impl_args) {
+                    // (A use an impl refused at its header would be for.)
+                    if self.refused_covers(trait_name, &resolved) {
+                        return;
+                    }
                     let (obligated, only) = self.show_apart(&resolved, &impl_self);
                     self.error(
                         Code::MissingTraitImpl,
@@ -2411,6 +2465,9 @@ impl TypeChecker {
                 // error.)
                 for (ob, im) in obligated_args.iter().zip(&impl_args) {
                     if self.unify_types(ob, im).is_err() {
+                        if self.refused_covers(trait_name, &resolved) {
+                            return;
+                        }
                         let (obligated, only) = self.show_apart(&resolved, &impl_self);
                         self.error(
                             Code::MissingTraitImpl,
@@ -2438,6 +2495,9 @@ impl TypeChecker {
                 // of another length or a function of other parameters.
                 // (The impl for every tuple has a variable for its self
                 // type, and says nothing of the subject's parts.)
+                if self.refused_covers(trait_name, &resolved) {
+                    return;
+                }
                 let (obligated, only) = self.show_apart(&resolved, &impl_self);
                 self.error(
                     Code::MissingTraitImpl,

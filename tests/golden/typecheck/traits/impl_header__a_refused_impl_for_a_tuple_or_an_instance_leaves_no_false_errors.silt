@@ -1,0 +1,50 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: write `trait Shape for List(a)`
+-- stderr-contains: help: write `trait Shape for (Int, Int)`
+-- stderr-contains: help: write `trait Shape for Box(Int)`
+-- stderr-not-contains: type 'Tuple'
+-- stderr-not-contains: type 'List'
+-- stderr-not-contains: type `Box(Int)`
+-- stderr-contains: type `Box(Float)` does not implement trait `Shape`: the only impl is for `Box(String)`
+-- An impl refused at its trait name leaves no error at a use the impl
+-- would be for: an impl for a list, for a tuple, or for one instance of
+-- a generic type that has an impl for another. A use it would not be
+-- for (`Box(Float)`) is still reported.
+trait Shape {
+  fn area(self) -> Int
+}
+
+type Box(a) { w: a }
+
+trait shape for List(a) {
+  fn area(self) -> Int {
+    1
+  }
+}
+
+trait shape for (Int, Int) {
+  fn area(self) -> Int {
+    2
+  }
+}
+
+trait shape for Box(Int) {
+  fn area(self) -> Int {
+    self.w
+  }
+}
+
+trait Shape for Box(String) {
+  fn area(self) -> Int {
+    1
+  }
+}
+
+fn main() {
+  println(Shape.area([1]))
+  println(Shape.area((1, 2)))
+  println(Shape.area(Box { w: 3 }))
+  println(Shape.area(Box { w: "s" }))
+  println(Shape.area(Box { w: 2.5 }))
+}

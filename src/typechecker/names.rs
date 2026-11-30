@@ -469,6 +469,18 @@ pub(crate) fn resolve_module(
     for decl in &mut program.decls {
         resolver.decl(decl);
     }
+    // What an impl refused at its header names, without a word: the
+    // refusal is its error (`Program::refused_impls`).
+    let reported = resolver.diagnostics.len();
+    for refused in &mut program.refused_impls {
+        refused.trait_res = resolver.trait_name(
+            refused.trait_module,
+            refused.trait_name,
+            refused.trait_name_span,
+        );
+        resolver.type_expr(&mut refused.target);
+    }
+    resolver.diagnostics.truncate(reported);
     // A REPL entry's imports are for the entries after it.
     if kind == ModuleKind::File && source.complete {
         let used = resolver.used.take();

@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: write `trait Shape for geo.Box`
+-- stderr-contains: type 'Box' does not implement trait 'Shape'
+-- stderr-contains: main.silt:27:22
+-- stderr-not-contains: main.silt:26:22
+-- An impl refused at its trait name for another module's type
+-- (`geo.Box`) leaves no error at a use for that type, and the error at
+-- a use for the module's own type of that name stands: the impl would
+-- not be for it.
+import geo
+
+trait Shape {
+  fn area(self) -> Int
+}
+
+type Box { h: Int }
+
+trait shape for geo.Box {
+  fn area(self) -> Int {
+    self.w
+  }
+}
+
+fn main() {
+  println(Shape.area(geo.Box { w: 1 }))
+  println(Shape.area(Box { h: 2 }))
+}

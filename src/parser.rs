@@ -386,7 +386,7 @@ pub struct Parser<'src> {
     unknown: Vec<Symbol>,
     /// The impls refused at a trait name in lower case
     /// (`Program::refused_impls`).
-    refused_impls: Vec<(Symbol, Symbol)>,
+    refused_impls: Vec<RefusedImpl>,
     depth: usize,
     /// How many of the `depth` levels are patterns.
     pattern_depth: usize,
@@ -2892,6 +2892,42 @@ impl<'src> Parser<'src> {
 
     /// The text of `span` as written, when it stands on one line (for a
     /// help that repeats what the program wrote).
+    /// The trait the file declares or imports whose name is `text` but
+    /// for case and `_` (`MyShape` of `my_shape`), if there is one such
+    /// name: read from the tokens, as the declaration may come later.
+    fn trait_spelled(&self, text: &str) -> Option<String> {
+        let wanted = folded(text);
+        let mut found: Vec<Symbol> = Vec::new();
+        // (Inside the braces of `import m.{ .. }`.)
+        let (mut after_import, mut import_list) = (false, false);
+        for (i, tok) in self.tokens.iter().enumerate() {
+            if tok.newlines_before > 0 && !import_list {
+                after_import = false;
+            }
+            match &tok.kind {
+                Token::Import => after_import = true,
+                Token::LBrace if after_import => import_list = true,
+                Token::RBrace if import_list => (after_import, import_list) = (false, false),
+                Token::Ident(name) => {
+                    let declared = i > 0 && self.tokens[i - 1].kind == Token::Trait;
+                    let spelled = intern::resolve(*name);
+                    if (declared || import_list)
+                        && spelled.starts_with(char::is_uppercase)
+                        && folded(&spelled) == wanted
+                        && !found.contains(name)
+                    {
+                        found.push(*name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        match found.as_slice() {
+            [one] => Some(intern::resolve(*one).to_string()),
+            _ => None,
+        }
+    }
+
     fn written(&self, span: Span) -> Option<&'src str> {
         (self.source)
             .get(span.start as usize..span.end as usize)
@@ -3167,13 +3203,22 @@ impl<'src> Parser<'src> {
                 let target = self.parse_type_expr().ok();
                 self.errors.truncate(errors);
                 let target_end = target.as_ref().map(|target| target.span.end);
-                if let Some(
-                    TypeExprKind::Named { name: head, .. }
-                    | TypeExprKind::Generic { name: head, .. },
-                ) = target.as_ref().map(|target| &target.kind)
-                {
-                    let trait_name = intern::intern(&capitalized(&text));
-                    self.refused_impls.push((trait_name, *head));
+                // (The trait the module declares or imports under the name
+                // but for case and `_`, `MyShape` of `my_shape`, else the
+                // name with a capital.)
+                let meant = match trait_module {
+                    None => self.trait_spelled(&text),
+                    Some(_) => None,
+                };
+                let meant = meant.unwrap_or_else(|| capitalized(&text));
+                if let Some(target) = target {
+                    self.refused_impls.push(RefusedImpl {
+                        trait_module,
+                        trait_name: intern::intern(&meant),
+                        trait_name_span: name_span,
+                        trait_res: None,
+                        target,
+                    });
                 }
                 let one_line = |written: Option<&'src str>| written.filter(|w| !w.contains('\n'));
                 let header = target_end.and_then(|end| {
@@ -3186,7 +3231,7 @@ impl<'src> Parser<'src> {
                         end,
                         ..span
                     }))?;
-                    Some(format!("{before}{}{after}", capitalized(&text)))
+                    Some(format!("{before}{meant}{after}"))
                 });
                 let refusal = Diagnostic::error(
                     Code::NameCase,
@@ -3195,7 +3240,7 @@ impl<'src> Parser<'src> {
                 );
                 return Err(match header {
                     Some(header) => refusal.with_help(format!("write `{header}`")),
-                    None => refusal.with_help(format!("write `{}`", capitalized(&text))),
+                    None => refusal.with_help(format!("write `{meant}`")),
                 });
             }
             let target_span = self.span();
@@ -6570,6 +6615,15 @@ fn field_fix(field: &str, ty: Option<&str>) -> String {
 
 /// `name` with its first character in upper case, for "did you mean"
 /// suggestions.
+/// A name folded for a comparison that does not see case or `_`:
+/// `my_shape`, `MyShape` and `My_Shape` are one.
+fn folded(name: &str) -> String {
+    name.chars()
+        .filter(|c| *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 fn capitalized(name: &str) -> String {
     // `_red` and `_Red` both suggest `Red`: a leading underscore does not
     // make a name start with an upper-case letter.

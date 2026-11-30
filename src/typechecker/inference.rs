@@ -586,7 +586,12 @@ impl TypeChecker {
 
     /// [`Self::bound_help`] in the function or method at hand, for the
     /// variable `r` written `name`.
-    fn where_help(&self, (name, r): (Symbol, RigidId), trait_name: TraitKey, bound: &str) -> String {
+    fn where_help(
+        &self,
+        (name, r): (Symbol, RigidId),
+        trait_name: TraitKey,
+        bound: &str,
+    ) -> String {
         match self.default_body_of {
             // A default body may also have the trait from a supertrait.
             Some(own) if resolve(name) == "Self" => format!(
