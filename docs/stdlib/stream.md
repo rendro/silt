@@ -325,8 +325,9 @@ fn main() {
   can take a value and fail on it before anybody reads its output: a
   stage that read ahead for `stream.buffered`, or one that a read which
   did not wait asked for a value. When the program lets go of the
-  stream, that failure goes with it, unreported; a binding is let go at
-  its last use, so a program that ends normally says nothing of it. Only
+  stream, that failure goes with it, unreported; a name is let go when the
+  block that binds it ends (the body of its function, its `{ }` block),
+  so a program that ends normally says nothing of it. Only
   a program that ends while it still holds the stream (it fails, a
   deadlock stops it, a REPL session ends) reports it: "a `stream.map`
   stage failed and its output was never read". A failure that a read
@@ -545,7 +546,7 @@ fn main() {
 stream.from_fn(feed: Fn(Channel(a)) -> ()) -> Channel(a)
 ```
 
-A stream of what `feed` sends on the channel it is given. `feed` runs in a task of its own as the stream's source, and works ahead of its reader: a send of `feed` waits while 16 of its values wait to be read, or 32 under a sink that reads to the end (`collect`, `fold`, `channel.each`, ...). A read that does not wait (`channel.try_receive`, a `channel.receive_timeout` that runs out) gets what `feed` has sent, and the end of the stream once `feed` has returned, as from any source; so does a `channel.select`, for which a `Recv` arm on the stream is ready then, beside its other ready arms. The stream closes when `feed` returns. A `feed` that closes its channel itself ends the stream there as returning does, and runs on until it returns or nobody reads the stream any more; a runtime error of `feed` after that close (a send on the closed channel) is dismissed, as every failure that comes after the end of a stream is. A runtime error in `feed` fails the stream as a failing stage does: the sink or the read that reads it raises the error. When nobody reads the stream any more (it is cut short, closed, or its last name is gone), `feed` is stopped, in a send or wherever it waits.
+A stream of what `feed` sends on the channel it is given. `feed` runs in a task of its own as the stream's source, and works ahead of its reader: a send of `feed` waits while 16 of its values wait to be read, or 32 under a sink that reads to the end (`collect`, `fold`, `channel.each`, ...). A read that does not wait (`channel.try_receive`, a `channel.receive_timeout` that runs out) gets what `feed` has sent, and the end of the stream once `feed` has returned, as from any source; so does a `channel.select`, for which a `Recv` arm on the stream is ready then, beside its other ready arms. The stream closes when `feed` returns. A `feed` that closes its channel itself ends the stream there as returning does, and runs on until it returns or nobody reads the stream any more; a runtime error of `feed` after that close (a send on the closed channel) is dismissed, as every failure that comes after the end of a stream is. A runtime error in `feed` fails the stream as a failing stage does: the sink or the read that reads it raises the error. When nobody reads the stream any more (it is cut short, closed, or its last name is gone: a name goes when the block that binds it ends), `feed` is stopped, in a send or wherever it waits.
 
 ```silt
 import channel
