@@ -1,0 +1,66 @@
+-- A read that drains a stream and is stopped before its end (its time
+-- under task.deadline is over) asks the stream for nothing more: the
+-- stage before it goes back to waiting for a reader. The stream is the
+-- caller's and stays whole: after the call has returned the stage computes
+-- at most the value it was on, not 16 more for a reader that is gone.
+import channel
+import list
+import stream
+import string
+import task
+import time
+
+fn after(log, back, n) {
+  match channel.try_receive(log) {
+    channel.Message(t) -> match time.since(back, t) > time.ms(0) {
+      true -> after(log, back, n + 1)
+      false -> after(log, back, n)
+    }
+    _ -> n
+  }
+}
+
+fn read(s: Channel(Int), how: String) {
+  match how {
+    "collect" -> {
+      let _ = stream.collect(s)
+      ()
+    }
+    "length" -> {
+      let _ = stream.length(s)
+      ()
+    }
+    "channel.each" -> channel.each(s) { _ -> () }
+    _ -> task.each(s, 2) { _ -> () }
+  }
+}
+
+fn trial(how: String) -> String {
+  let log = channel.new(1000)
+  let s = stream.from_list(1..80) |> stream.map { x ->
+    time.sleep(time.ms(1))
+    channel.send(log, time.now())
+    x
+  }
+  let _ = task.deadline(time.ms(10)) { -> read(s, how) }
+  let back = time.now()
+  time.sleep(time.ms(40))
+  let n = after(log, back, 0)
+  let rest = stream.collect(s)
+  let asked = match n < 4 {
+    true -> "nothing more asked"
+    false -> "{n} computed after the call"
+  }
+  let whole = match list.length(rest) > 40 {
+    true -> "the rest is there"
+    false -> "the rest is gone"
+  }
+  "{how}: {asked}, {whole}"
+}
+
+fn main() {
+  ["collect", "length", "channel.each", "task.each"]
+    |> list.map { how -> trial(how) }
+    |> string.join("\n")
+    |> println
+}

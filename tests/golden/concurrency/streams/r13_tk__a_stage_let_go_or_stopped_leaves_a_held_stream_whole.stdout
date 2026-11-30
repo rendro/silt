@@ -1,0 +1,12 @@
+from_list direct: whole
+from_list map: whole
+from_list filter: whole
+from_list deadline map |> collect: whole
+from_list failing map |> each: whole
+from_list map |> take(1): cut
+from_fn direct: whole
+from_fn map: whole
+from_fn filter: whole
+from_fn deadline map |> collect: whole
+from_fn failing map |> each: whole
+from_fn map |> take(1): cut

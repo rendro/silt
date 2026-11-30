@@ -1564,14 +1564,40 @@ fn the_first_drain_drains_what_feeds_the_channel() {
     let (ch, input) = (Channel::fed(0, 2, 0), Channel::fed(1, 2, 0));
     let drains = Arc::new(AtomicUsize::new(0));
     let (counted, fed) = (drains.clone(), input.clone());
-    ch.drain_feeder_with(move |wake| {
-        counted.fetch_add(1, Ordering::SeqCst);
-        fed.drain(wake);
-    });
+    let (uncounted, unfed) = (drains.clone(), input.clone());
+    ch.drain_feeder_with(
+        move |wake| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            fed.drain(wake);
+        },
+        move || {
+            uncounted.fetch_add(1, Ordering::SeqCst);
+            unfed.undrain();
+        },
+    );
     ch.drain(&d);
     ch.drain(&d);
     assert_eq!(drains.load(Ordering::SeqCst), 1);
     assert!(input.is_draining());
+    // One of its two readers stops before the end: the other still
+    // drains it. When the last stops, what feeds it is drained no more.
+    ch.undrain();
+    assert!(ch.is_draining() && input.is_draining());
+    ch.undrain();
+    assert!(!ch.is_draining() && !input.is_draining());
+    assert_eq!(drains.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_channel_whose_last_drainer_stopped_lets_its_feeder_fill_no_more() {
+    let d = Double::new();
+    let ch = Channel::fed(0, 4, 0);
+    ch.drain(&d);
+    assert!(matches!(ch.try_send(Value::Int(1), &d), TrySend::Sent));
+    ch.undrain();
+    // Room, but nobody asks: the feeder waits.
+    assert!(d.block(1, demand(&ch)).is_none());
+    assert!(d.woken().is_empty());
 }
 
 #[test]
@@ -1620,7 +1646,7 @@ fn letting_go_of_the_end_of_a_chain_lets_go_of_every_feeder_once() {
                     inputs.iter().filter_map(Weak::upgrade).collect()
                 }
             },
-            || {},
+            |_| {},
         );
     }
     let counts = || {

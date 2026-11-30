@@ -1,0 +1,86 @@
+-- A stage that is let go of, stopped or failed lets go of the stream it
+-- reads; it does not cut it. A stream the caller still holds stays whole,
+-- less what was taken (a stage that is stopped may have taken the value it
+-- was on), whether it is read directly or through a stage: a helper that
+-- peeks one mapped value, a read through a stage stopped by task.deadline,
+-- a stage whose function fails under task.guard. Only an end the code
+-- asked for cuts the stream (take, first, a Stop of fold_until).
+import channel
+import list
+import stream
+import task
+import time
+
+fn source(kind: String) -> Channel(Int) {
+  match kind {
+    "from_fn" -> stream.from_fn { ch -> list.each(1..40) { i -> channel.send(ch, i) } }
+    _ -> stream.from_list(1..40)
+  }
+}
+
+fn peek(work: Channel(Int), how: String) -> List(Int) {
+  match how {
+    "direct" -> match channel.receive(work) {
+      Some(x) -> [x]
+      None -> []
+    }
+    "map" -> match channel.receive(work |> stream.map { x -> x }) {
+      Some(x) -> [x]
+      None -> []
+    }
+    "filter" -> match channel.receive(work |> stream.filter { _ -> true }) {
+      Some(x) -> [x]
+      None -> []
+    }
+    "deadline map |> collect" -> {
+      let seen = channel.new(100)
+      let _ = task.deadline(time.ms(15)) { ->
+        work
+          |> stream.map { x ->
+            channel.send(seen, x)
+            time.sleep(time.ms(5))
+            x
+          }
+          |> stream.collect
+      }
+      channel.close(seen)
+      stream.collect(seen)
+    }
+    "failing map |> each" -> {
+      let seen = channel.new(100)
+      let _ = task.guard { ->
+        channel.each(work |> stream.map { x ->
+          channel.send(seen, x)
+          match x == 5 {
+            true -> panic("five")
+            false -> x
+          }
+        }) { _ -> () }
+      }
+      channel.close(seen)
+      stream.collect(seen)
+    }
+    _ -> work |> stream.map { x -> x } |> stream.take(1) |> stream.collect
+  }
+}
+
+fn trial(kind: String, how: String) -> String {
+  let work = source(kind)
+  let got = peek(work, how)
+  time.sleep(time.ms(20))
+  let rest = stream.collect(work)
+  let lost = list.filter(1..40) { i -> !list.contains(got, i) && !list.contains(rest, i) }
+  let whole = match list.length(lost) < 2 {
+    true -> "whole"
+    false -> "cut"
+  }
+  "{kind} {how}: {whole}"
+}
+
+fn main() {
+  list.each(["from_list", "from_fn"]) { kind ->
+    list.each(["direct", "map", "filter", "deadline map |> collect", "failing map |> each", "map |> take(1)"]) { how ->
+      println(trial(kind, how))
+    }
+  }
+}

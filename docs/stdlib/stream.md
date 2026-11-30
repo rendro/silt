@@ -340,11 +340,12 @@ fn main() {
   in `feed` fails the stream as a failing stage does, and when nobody
   reads the stream any more (it is cut short, closed or left), `feed` is
   stopped where it is.
-- **A pipeline that is cut short stops.** When a stage or a sink reads no
-  further (`take`, `take_while`, `first`, a `Stop` of `fold_until`, a
-  failure downstream), the stage
-  that feeds it is stopped, and so on up to the source. So
-  `stream.repeat(x) |> stream.take(3)` leaves nothing running. The output
+- **A pipeline that is cut short stops.** When a stage or a sink ends
+  before its input does because the code says so (`take`, `take_while`,
+  `first`, a `Stop` of `fold_until`), the stage that feeds it is stopped,
+  and so on up to the source, before the call returns. So
+  `stream.repeat(x) |> stream.take(3)` leaves nothing running, and a
+  caller that reads the stream afterwards finds it cut. The output
   of a stage is closed by this: read it with one consumer. A channel that
   no stage feeds (one you made with `channel.new`) is left open, and what
   is left in it stays there: a stage took only what was asked for, so
@@ -356,14 +357,21 @@ fn main() {
   `zip` or a `channel.select` over several streams asks each of them, so
   each stage that feeds it may hold one value for a later read; when
   nothing reads it any more, that value is gone: at most one per input.
-- **A sink that is stopped leaves its stream whole.** A sink that is
+- **A read that is stopped leaves its stream whole.** A sink that is
   stopped before its end (its task is stopped, for example when its time
   under `task.deadline` runs out, or a call of its function fails) cuts
-  nothing: the stream is its caller's, and stays whole, less what the
-  sink took, for whoever still has it. A stream that nobody else has is
-  let go of with the sink, and stops. `channel.each`,
-  `channel.fold_until` and the workers of a `task.each` leave a stream
-  they read in the same way.
+  nothing, and neither does a stage that is stopped, that fails, or
+  whose readers let it go: the stream is its caller's, and stays whole,
+  less what was taken (what the sink took, and the value that a stage
+  between them was on), for whoever still has it. So it is the same
+  whether the stream is read directly or through stages:
+  `channel.each(s |> stream.map(f), g)` leaves `s` whole as
+  `channel.each(s, g)` does. A read that is stopped asks for nothing
+  more: the stages of the stream go back to waiting for a reader, and
+  compute nothing for the read that is over (at most the value each was
+  on). A stream that nobody else has is let go of with the read, and
+  stops. `channel.each`, `channel.fold_until` and the workers of a
+  `task.each` leave a stream they read in the same way.
 - **A TCP source holds its connection as any other name does.**
   `stream.tcp_lines(conn)` and `stream.tcp_chunks(conn, n)` keep the
   connection while their stream is read. When the stream is stopped

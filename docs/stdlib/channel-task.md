@@ -63,7 +63,9 @@ A `channel.each` that is stopped before the channel ends (its task is
 stopped, for example when its time under `task.deadline` runs out) or
 whose `f` fails leaves the channel as it is: what it did not take stays
 in it for whoever still has it, a stream as a channel (a stream that
-nobody else has is let go of with the call, and stops).
+nobody else has is let go of with the call, and stops). It asks a stream
+for nothing more: the stages of the stream go back to waiting for a
+reader.
 
 ```silt
 import channel

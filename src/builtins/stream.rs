@@ -20,16 +20,20 @@
 //! - A stage that fails (its function raises an error) closes its
 //!   output with the failure. The next stage fails with it in turn,
 //!   and the sink at the end raises it.
-//! - A stage or a sink that reads no further (`take`, `first`, an
-//!   error downstream) stops the stage that feeds it, which stops the
-//!   one before it. A channel that no stage feeds is left alone.
-//! - A sink that is stopped before its end (its task is stopped, or an
-//!   error passes through it) leaves its input to whoever has it: the
-//!   stream is its caller's.
-//! - A stage whose output every reader has let go of is stopped the
-//!   same way: the stage holds its output weakly, and so does its wait
-//!   to be asked (`Source::Demand`), so the output is dropped with its
-//!   last reader (`Channel`'s `Drop`).
+//! - A stage or a sink that ends by itself before its input does
+//!   (`take`, `first`, a `Stop` of `fold_until`) cuts what feeds it: the
+//!   stage that feeds it is stopped, which stops the one before it, and
+//!   so on, before it closes its own output. A channel that no stage
+//!   feeds is left alone.
+//! - A stage or a sink that is stopped before its end (its task is
+//!   stopped, an error passes through it, its readers let it go) cuts
+//!   nothing: it asks its inputs for nothing more (`Drained`) and lets
+//!   go of them. A stream is its caller's: one that somebody else holds
+//!   stays whole, less what was taken, and one that nobody else holds is
+//!   let go of, and stops (`Channel`'s `Drop`).
+//! - A stage whose output every reader has let go of is stopped: the
+//!   stage holds its output weakly, and so does its wait to be asked
+//!   (`Source::Demand`), so the output is dropped with its last reader.
 //!
 //! Every stage and every sink is one `Pipe`: a frame that does the
 //! waiting, around a function (`Logic`) that says what comes next.
@@ -47,7 +51,7 @@ use super::typed::TcpStream;
 use super::typed::{Arg, Chan, List, builtins, unsound};
 use crate::runtime::handle::{StageOf, TaskHandle};
 use crate::runtime::sync::channel::{Own, OwnHolds};
-use crate::runtime::sync::{Arm, Channel, Close, Fired, Outcome, TryReceive, TrySend, Wait};
+use crate::runtime::sync::{Arm, Channel, Close, Fired, Outcome, TryReceive, TrySend, Wait, Wake};
 use crate::typeinfo::bv;
 use crate::value::Value;
 use crate::vm::{IoOp, Leave, Limit, Native, Step, Vm, VmError};
@@ -95,6 +99,67 @@ const STOPS: Output = Output {
 };
 
 // ── The pipe ───────────────────────────────────────────────────────────
+
+/// Whether a pipe drains its inputs (`Channel::drain`): a sink that
+/// reads its input to the end, or a stage whose reader drains its output
+/// and so reads its inputs to the end for it.
+#[derive(Clone, Copy, PartialEq)]
+enum Drains {
+    No,
+    Yes,
+    /// The pipe is over: it drains nothing again.
+    Over,
+}
+
+/// What a pipe asks of its inputs while it reads them to the end. A pipe
+/// that is stopped before its end asks for nothing more (`Drained::over`):
+/// the stages that feed it go back to waiting for a reader, and a stream
+/// that somebody else holds computes nothing for a reader that is gone.
+struct Drained {
+    drains: Mutex<Drains>,
+    inputs: Vec<Weak<Channel>>,
+}
+
+impl Drained {
+    fn of(inputs: &[Arc<Channel>]) -> Arc<Drained> {
+        Arc::new(Drained {
+            drains: Mutex::new(Drains::No),
+            inputs: inputs.iter().map(Arc::downgrade).collect(),
+        })
+    }
+
+    /// The pipe drains its inputs. (Under the lock, as `undrain`: a drain
+    /// and the undrain that follows it reach the inputs in order.)
+    fn drain(&self, wake: &dyn Wake) {
+        let mut drains = self.drains.lock();
+        if *drains == Drains::No {
+            *drains = Drains::Yes;
+            for input in self.inputs.iter().filter_map(Weak::upgrade) {
+                input.drain(wake);
+            }
+        }
+    }
+
+    /// The pipe drains its inputs no more: its last reader that drained
+    /// its output stopped (`Drains::No`), or it is over (`Drains::Over`).
+    fn undrain(&self, to: Drains) {
+        let mut drains = self.drains.lock();
+        let was = std::mem::replace(&mut *drains, to);
+        if was == Drains::Over {
+            *drains = Drains::Over;
+        }
+        if was == Drains::Yes {
+            for input in self.inputs.iter().filter_map(Weak::upgrade) {
+                input.undrain();
+            }
+        }
+    }
+
+    /// The pipe is over: it asks its inputs for nothing more.
+    fn over(&self) {
+        self.undrain(Drains::Over);
+    }
+}
 
 /// What happened since a stage or a sink said what it does next.
 enum Got {
@@ -181,7 +246,15 @@ enum State {
 /// asks for.
 struct Pipe {
     name: &'static str,
-    inputs: Vec<Arc<Channel>>,
+    /// Its inputs, held weakly: the pipe's hold of them is `held`.
+    inputs: Vec<Weak<Channel>>,
+    /// The pipe's hold of its inputs, until it ends; for a stage, also
+    /// until its readers let its output go: then the output's let-go
+    /// takes the hold (`stage_on`), so that an input that nobody else
+    /// holds is let go of with the output, at once.
+    held: Arc<Mutex<Vec<Arc<Channel>>>>,
+    /// What it asks of its inputs while it reads them to the end.
+    drained: Arc<Drained>,
     /// Which inputs have not ended.
     open: Vec<bool>,
     /// The output of a stage; a sink has none. Held weakly: the stage
@@ -304,7 +377,9 @@ impl Pipe {
         Pipe {
             name,
             open: vec![true; inputs.len()],
-            inputs,
+            drained: Drained::of(&inputs),
+            inputs: inputs.iter().map(Arc::downgrade).collect(),
+            held: Arc::new(Mutex::new(inputs)),
             out: None,
             own: None,
             handle: None,
@@ -335,14 +410,29 @@ impl Pipe {
         Ok(Got::End)
     }
 
-    /// The pipe is over: its output closes, with the failure if it
-    /// ends by one, and, with `stops_inputs`, the stages that feed its
-    /// inputs are told that nobody reads them any more.
+    /// The input at `index`, while the pipe holds it.
+    fn input(&self, index: usize) -> Option<Arc<Channel>> {
+        self.inputs[index].upgrade()
+    }
+
+    /// The pipe is over: with `stops_inputs`, the stages that feed its
+    /// inputs are told first that nobody reads them any more (so a reader
+    /// that finds the output closed finds them cut); it asks its inputs
+    /// for nothing more, its output closes, with the failure if it ends by
+    /// one, and it lets go of its inputs.
     fn finish(&mut self, vm: &Vm, failure: Option<Arc<VmError>>, stops_inputs: bool) {
         if std::mem::replace(&mut self.finished, true) {
             return;
         }
         let wake = vm.scheduler().wake();
+        if stops_inputs {
+            for (index, open) in self.open.iter().enumerate() {
+                if *open && let Some(input) = self.inputs[index].upgrade() {
+                    input.abandon(wake);
+                }
+            }
+        }
+        self.drained.over();
         if let Some(out) = self.output() {
             let stage = failure.as_ref().and(self.handle.clone());
             let failed = failure.is_some();
@@ -359,13 +449,23 @@ impl Pipe {
                 handle.mark_read();
             }
         }
-        if !stops_inputs {
-            return;
-        }
-        for (input, open) in self.inputs.iter().zip(&self.open) {
-            if *open {
-                input.abandon(wake);
-            }
+        self.let_go_of_inputs();
+    }
+
+    /// The pipe holds its inputs no more. (Dropped after the lock: an
+    /// input dropped here may stop the stage that feeds it.)
+    fn let_go_of_inputs(&self) {
+        let held = std::mem::take(&mut *self.held.lock());
+        std::mem::drop(held);
+    }
+
+    /// The pipe was stopped where it takes a value: it is over, as
+    /// [`Pipe::cut_short`] says, and a sink ends the task that called it.
+    fn stopped(&mut self, vm: &Vm) -> Step {
+        self.cut_short(vm, None);
+        match self.handle {
+            Some(_) => Step::Done(Value::Unit),
+            None => Step::park(Vm::no_wait()),
         }
     }
 
@@ -389,11 +489,13 @@ impl Pipe {
     /// stage any more, its task is stopped (`abandon` too, for one
     /// stopped in a wait), or an error passes through it. One on a
     /// connection is stopped on it (a source lets go of it, a sink shuts
-    /// it down), at whatever moment it went. A stage stops the stages
-    /// that feed it. A sink leaves its input as it is, as `channel.each`
-    /// does: a stream is its caller's, and stays whole, less what the
-    /// sink took, for whoever still has it; one that nobody else has is
-    /// let go of with the sink, and stops (`Channel`'s `Drop`).
+    /// it down), at whatever moment it went. A stage or a sink leaves its
+    /// inputs as they are, as `channel.each` does: it asks them for
+    /// nothing more and lets go of them. A stream is its caller's, and
+    /// stays whole, less what the pipe took, for whoever still has it; one
+    /// that nobody else has is let go of with the pipe, and stops
+    /// (`Channel`'s `Drop`). (A reader that cut the output, `take` or
+    /// `channel.close`, cut the inputs with it: `stage_on`.)
     fn cut_short(&mut self, vm: &Vm, failure: Option<Arc<VmError>>) {
         if !self.finished {
             if let Some(stop) = self.stop.take() {
@@ -403,8 +505,7 @@ impl Pipe {
                 armed.fire();
             }
         }
-        let stage = self.out.is_some();
-        self.finish(vm, failure, stage);
+        self.finish(vm, failure, false);
     }
 
     /// Do `next`, and what the logic says after each step, until the
@@ -419,16 +520,12 @@ impl Pipe {
                 // is cancelled) is over, and a sink ends the task that
                 // called it, and leaves its input to whoever has it.
                 Next::Take(_) | Next::TakeAny if vm.takes_nothing_new() => {
-                    self.cut_short(vm, None);
-                    return Ok(match self.handle {
-                        Some(_) => Step::Done(Value::Unit),
-                        None => Step::park(Vm::no_wait()),
-                    });
+                    return Ok(self.stopped(vm));
                 }
                 // A sink that reads its input to the end says so before
                 // its first take.
                 Next::Take(index) if std::mem::take(&mut self.drains) => {
-                    self.inputs[index].drain(vm.scheduler().wake());
+                    self.drained.drain(vm.scheduler().wake());
                     next = Next::Take(index);
                     continue;
                 }
@@ -452,12 +549,16 @@ impl Pipe {
                     if let Some(passing) = &self.passing {
                         passing.store(true, Ordering::SeqCst);
                     }
-                    let input = &self.inputs[index];
+                    // A stage whose readers let its output go holds its
+                    // inputs no more: it is over.
+                    let Some(input) = self.input(index) else {
+                        return Ok(self.stopped(vm));
+                    };
                     match input.try_receive(vm.scheduler().wake()) {
                         TryReceive::Value(value) => Got::Value(index, value),
                         TryReceive::Closed(close) => self.ended(index, close)?,
                         TryReceive::Empty => {
-                            let wait = Wait::new(vec![Arm::Recv(input.clone())]);
+                            let wait = Wait::new(vec![Arm::Recv(input)]);
                             self.state = State::Taking(vec![index]);
                             return Ok(Step::park(wait));
                         }
@@ -470,8 +571,11 @@ impl Pipe {
                     if arms.is_empty() {
                         return Err(internal("waits for a value with no input left"));
                     }
-                    let recv = |index: &usize| Arm::Recv(self.inputs[*index].clone());
-                    let wait = Wait::new(arms.iter().map(recv).collect()).first(self.turn);
+                    let recv = |index: &usize| self.input(*index).map(Arm::Recv);
+                    let Some(recv) = arms.iter().map(recv).collect::<Option<Vec<Arm>>>() else {
+                        return Ok(self.stopped(vm));
+                    };
+                    let wait = Wait::new(recv).first(self.turn);
                     self.turn = self.turn.wrapping_add(1);
                     self.state = State::Taking(arms);
                     return Ok(Step::park(wait));
@@ -617,7 +721,11 @@ impl Native for Pipe {
         let next = match next {
             Next::Take(index) => match &self.taking {
                 Some(taking) if !self.drains && !taking.takes_nothing_new() => {
-                    match self.inputs[index].try_receive(taking.wake()) {
+                    let taken = match self.inputs[index].upgrade() {
+                        Some(input) => input.try_receive(taking.wake()),
+                        None => TryReceive::Empty,
+                    };
+                    match taken {
                         TryReceive::Value(value) => (self.logic)(Got::Value(index, value))?,
                         TryReceive::Closed(close) => {
                             let got = self.ended(index, close)?;
@@ -659,6 +767,14 @@ impl Native for Pipe {
             Some(Arc::new(handle.try_get()?.err()?))
         });
         self.cut_short(vm, failure);
+    }
+}
+
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        // A pipe dropped before its end (its task was dropped) holds its
+        // inputs no more either.
+        self.let_go_of_inputs();
     }
 }
 
@@ -727,28 +843,40 @@ fn stage_on(
     let stopped = handle.clone();
     let armed = stop;
     let shut = armed.clone();
+    if let (Some(passing), [input]) = (&relay, inputs.as_slice()) {
+        out.relay_from(input.clone(), passing.clone());
+    }
+    let relays = relay.is_some();
+    let mut pipe = Pipe::new(name, inputs, logic);
     // (Weakly: the output does not keep the stage's inputs.)
-    let feeds: Vec<Weak<Channel>> = inputs.iter().map(Arc::downgrade).collect();
+    let feeds: Vec<Weak<Channel>> = pipe.inputs.clone();
+    let drained = pipe.drained.clone();
     // The stop does its work once: a chain of stages stops in one pass.
-    // (Each stage abandons its inputs again as it ends, and each abandon
-    // calls the stop: done every time, the stop of every stage walked the
-    // rest of the chain again.)
+    // (Each abandon calls the stop: done every time, the stop of every
+    // stage walked the rest of the chain again.)
     let done = AtomicBool::new(false);
     // The stage's failure is dismissed as its readers let the output go,
     // not only when the stop has run (`TaskHandle::let_go`); and so for
-    // the stages that feed it, which the stop stops too. Once, as the
-    // stop: a chain is let go of in one pass.
+    // the stages that feed it and that nobody else holds: the stage lets
+    // go of its inputs here, and those it held last are let go of with
+    // the output. One that somebody else holds is theirs, and stays whole.
+    // (The channel that the function of `stream.from_fn` sends into, which
+    // its source relays, is the source's own.) Once, as the stop: a chain
+    // is let go of in one pass.
     let let_go = {
-        let (handle, feeds, once) = (handle.clone(), feeds.clone(), AtomicBool::new(false));
+        let (handle, held, once) = (handle.clone(), pipe.held.clone(), AtomicBool::new(false));
         move || match once.swap(true, Ordering::SeqCst) {
             true => Vec::new(),
             false => {
                 handle.let_go();
-                feeds.iter().filter_map(Weak::upgrade).collect()
+                let held = std::mem::take(&mut *held.lock());
+                held.into_iter()
+                    .filter(|input| relays || Arc::strong_count(input) == 1)
+                    .collect()
             }
         }
     };
-    out.stop_feeder_with(let_go, move || {
+    out.stop_feeder_with(let_go, move |cut| {
         if done.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -758,24 +886,30 @@ fn stage_on(
         if let Some(shut) = &shut {
             shut.fire();
         }
+        // What a reader that cut the output cuts with it: held from before
+        // the cancel, after which the stage may let go of its inputs at
+        // once.
+        let cuts: Vec<Arc<Channel>> = match cut {
+            true => feeds.iter().filter_map(Weak::upgrade).collect(),
+            false => Vec::new(),
+        };
         if let Some(scheduler) = scheduler.upgrade() {
             #[cfg(test)]
             scheduler.count_a_stage_stop();
             scheduler.cancel(&stopped);
-            // What feeds the stage stops now too, not when the stage
-            // looks next: one that was not waiting (it ran, or had not run
-            // yet) let its inputs' stages take on after `channel.close`
-            // had returned. (The stage abandons them again as it ends,
-            // which does nothing more.)
-            for input in feeds.iter().filter_map(Weak::upgrade) {
+            // The stage asks its inputs for nothing more, now, not when it
+            // looks next: a stream that somebody else holds computes
+            // nothing for a reader that is gone.
+            drained.over();
+            // A reader that cut the output cuts what feeds the stage too,
+            // now: one that was not waiting (it ran, or had not run yet)
+            // let its inputs' stages take on after `channel.close` had
+            // returned. Readers that let the output go cut nothing.
+            for input in &cuts {
                 input.abandon(scheduler.wake());
             }
         }
     });
-    if let (Some(passing), [input]) = (&relay, inputs.as_slice()) {
-        out.relay_from(input.clone(), passing.clone());
-    }
-    let mut pipe = Pipe::new(name, inputs, logic);
     pipe.armed = armed;
     pipe.passing = relay;
     pipe.out = Some(Arc::downgrade(&out));
@@ -783,13 +917,13 @@ fn stage_on(
     pipe.handle = Some(handle.clone());
     if drains {
         // A reader that drains the output drains every input: the
-        // stage reads them to the end for it.
-        let inputs = pipe.inputs.clone();
-        out.drain_feeder_with(move |wake| {
-            for input in &inputs {
-                input.drain(wake);
-            }
-        });
+        // stage reads them to the end for it, until its last such reader
+        // stops before the end.
+        let (drained, undrained) = (pipe.drained.clone(), pipe.drained.clone());
+        out.drain_feeder_with(
+            move |wake| drained.drain(wake),
+            move || undrained.undrain(Drains::No),
+        );
     }
     let mut child = vm.spawn_child();
     child.spawned = true;
@@ -2866,6 +3000,56 @@ after
         until("the connection was left open", || {
             stopped.load(Ordering::SeqCst)
         });
+    }
+
+    /// A stage that ends by itself before its input has ended (`take` has
+    /// all it reads) cuts the input before it closes its output: a reader
+    /// that finds the output closed finds the input cut, whatever runs in
+    /// between. (Before, the output closed first, and a caller that read
+    /// the input once the sink had returned now and then got all of it.)
+    #[test]
+    fn a_stage_that_ends_by_itself_cuts_its_input_before_its_output_closes() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let input = Channel::new(vm.next_channel_id(), 4);
+        let out = Channel::new(vm.next_channel_id(), 1);
+        let open_at_the_cut = Arc::new(AtomicBool::new(false));
+        let (flag, watched) = (open_at_the_cut.clone(), Arc::downgrade(&out));
+        input.stop_feeder_with(Vec::new, move |cut| {
+            let open = watched.upgrade().is_some_and(|out| !out.is_closed());
+            flag.store(cut && open, Ordering::SeqCst);
+        });
+        let mut pipe = Pipe::new("test.take", vec![input.clone()], |_| {
+            Ok(Next::Done(Value::Unit))
+        });
+        pipe.out = Some(Arc::downgrade(&out));
+        let step = pipe.run(&mut vm, Next::Done(Value::Unit));
+        assert!(matches!(step, Ok(Step::Done(_))));
+        assert!(input.is_closed() && out.is_closed());
+        assert!(
+            open_at_the_cut.load(Ordering::SeqCst),
+            "the output closed before the input was cut"
+        );
+    }
+
+    /// A sink that drains its input and is stopped before its end asks
+    /// for nothing more: the input is drained no more.
+    #[test]
+    fn a_draining_sink_cut_short_drains_its_input_no_more() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let input = Channel::fed(vm.next_channel_id(), 4, 0);
+        let mut sink = Pipe::new("test.sink", vec![input.clone()], |got| {
+            Ok(match got {
+                Got::Start | Got::Value(..) => Next::Take(0),
+                _ => Next::Done(Value::Unit),
+            })
+        });
+        sink.drains = true;
+        let step = sink.resume(&mut vm, Value::Unit);
+        assert!(matches!(step, Ok(Step::Park(_))));
+        assert!(input.is_draining());
+        sink.cut_short(&vm, None);
+        assert!(!input.is_draining());
+        assert!(!input.is_closed(), "a sink that was stopped cut its input");
     }
 
     /// A stage that was stopped takes nothing more from its input: a

@@ -357,6 +357,7 @@ pub(crate) mod channel {
                 callback: f.clone(),
                 state: EachState::Start,
                 fold: None,
+                drains: false,
             }))
         }
 
@@ -369,6 +370,7 @@ pub(crate) mod channel {
                     state: init.clone(),
                     taking: crate::builtins::common::Taking::of(vm),
                 }),
+                drains: false,
             }))
         }
     }
@@ -382,7 +384,8 @@ pub(crate) mod channel {
 /// So does a call that reads no further because its task is stopped, its
 /// time is over or an error passes through it, and a stream as a channel
 /// the program made: the stream is its caller's, and stays whole, less
-/// what was taken, for whoever still has it. One that nobody else has is
+/// what was taken, for whoever still has it, and is asked for nothing
+/// more (`Each::drains`). One that nobody else has is
 /// let go of with the frame, and stops (`Channel`'s `Drop`), as for a
 /// sink of `stream.*`. The workers of `task.each` are such calls.
 struct Each {
@@ -391,6 +394,18 @@ struct Each {
     state: EachState,
     /// For `channel.fold_until`: the state, between two calls.
     fold: Option<Fold>,
+    /// `channel.each` drains the channel (`Channel::drain`) from its first
+    /// take, until the call is over: one that is stopped before the end
+    /// asks for nothing more.
+    drains: bool,
+}
+
+impl Drop for Each {
+    fn drop(&mut self) {
+        if self.drains {
+            self.ch.undrain();
+        }
+    }
 }
 
 /// The state of a `channel.fold_until`, and what it takes the next
@@ -491,6 +506,7 @@ impl Native for Each {
         // `channel.each` reads the channel to the end: what feeds it
         // works ahead. A fold may stop: it asks for one message at a time.
         if first && self.fold.is_none() {
+            self.drains = true;
             self.ch.drain(vm.scheduler().wake());
         }
         match self.ch.try_receive(vm.scheduler().wake()) {
@@ -520,6 +536,7 @@ impl Native for Each {
             callback,
             state,
             fold,
+            ..
         } = self;
         let (Some(fold), Value::VmClosure(callback), EachState::Called) =
             (fold, &*callback, &state)
@@ -1301,6 +1318,7 @@ pub(crate) mod task {
                         callback: f.clone(),
                         state: EachState::Start,
                         fold: None,
+                        drains: false,
                     };
                     (Work::Frame(Box::new(worker)), Role::EachWorker, None)
                 })
