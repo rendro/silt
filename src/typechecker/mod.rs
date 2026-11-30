@@ -369,6 +369,18 @@ pub(crate) struct TypeChecker {
     /// (`settle_builtin_needs`), when what each impl's body asks is
     /// known.
     pub(super) impl_place_uses: Vec<(Type, Vec<crate::defs::ModuleId>, Origin, Option<Symbol>)>,
+    /// The decodes whose `json.Decode` bound comes from an impl's header
+    /// variable through the definitions that pass the type on
+    /// (`owe_impl_var_places`): the variable, the type the use gives it,
+    /// the modules that ask it, its place and the definition the note
+    /// names first. Judged with `impl_place_uses`.
+    pub(super) impl_var_uses: Vec<(
+        TyVar,
+        Type,
+        Vec<crate::defs::ModuleId>,
+        Origin,
+        Option<Symbol>,
+    )>,
     /// Of each of `builtin_needs`, at its place: the functions and
     /// methods the body passes the variable through to the builtin, the
     /// first first (none where it gives it to the builtin itself).
@@ -994,6 +1006,7 @@ impl TypeChecker {
             builtin_needs: HashMap::new(),
             placing_in_recursion: false,
             impl_place_uses: Vec::new(),
+            impl_var_uses: Vec::new(),
             need_paths: HashMap::new(),
             need_owners: HashMap::new(),
             need_within: HashMap::new(),

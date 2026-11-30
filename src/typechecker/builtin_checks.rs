@@ -243,8 +243,66 @@ impl TypeChecker {
         }
     }
 
-    /// [`Self::owe_impl_places`] of each decode waiting, until no more
-    /// come (`settle_builtin_needs`).
+    /// What the body of the impl whose header has the variable `var`
+    /// (`a` of `trait json.Decode for Box(a)`) asks of where its decoders
+    /// put the type `var` is given. (What else they ask of it the bound on
+    /// the variable asks.)
+    fn impl_place_needs(&self, var: TyVar) -> Vec<BuiltinCheck> {
+        (self.builtin_needs.iter())
+            .filter(|((held, _), _)| *held == var)
+            .flat_map(|(_, needs)| needs.iter().copied())
+            .filter(|need| matches!(need, BuiltinCheck::Decodes { decoding, .. } if decoding.place_only))
+            .collect()
+    }
+
+    /// The variable of an impl's header whose `json.Decode` bound
+    /// `asker` comes from, through the bounds of the definitions that
+    /// pass the type on (`fn dec(s, t) { json.parse(s, Box(t)) }`: the
+    /// `t` given to `dec` is `a` of `Box(a)`'s impl).
+    fn asking_impl_var(&self, asker: Option<crate::types::Asker>) -> Option<TyVar> {
+        let mut seen: Vec<TyVar> = Vec::new();
+        let mut by = asker?.by;
+        loop {
+            let crate::types::Asked::Bound(var) = by else {
+                return None;
+            };
+            let var = self.rigid_rep_var(var);
+            if self.impl_decode_vars.contains_key(&var) {
+                return Some(var);
+            }
+            if seen.contains(&var) {
+                return None;
+            }
+            seen.push(var);
+            by = self.bound_askers.get(&var)?.by;
+        }
+    }
+
+    /// Owe, of a decode at `origin` of `ty` whose `json.Decode` bound
+    /// `asker` asks for an impl's header variable, what that impl's body
+    /// asks of where its decoders put `ty` (`owe_impl_places`, through a
+    /// definition that passes the type on).
+    pub(super) fn owe_impl_var_places(
+        &mut self,
+        ty: &Type,
+        asker: Option<crate::types::Asker>,
+        owner: &[crate::defs::ModuleId],
+        origin: Origin,
+    ) {
+        let Some(var) = self.asking_impl_var(asker) else {
+            return;
+        };
+        let passer = asker.and_then(|asker| asker.passer);
+        let ty = self.apply(ty);
+        let known = (self.impl_var_uses.iter())
+            .any(|(v, t, _, o, _)| *v == var && *t == ty && o.span == origin.span);
+        if !known {
+            (self.impl_var_uses).push((var, ty, owner.to_vec(), origin, passer));
+        }
+    }
+
+    /// [`Self::owe_impl_places`] and [`Self::owe_impl_var_places`] of each
+    /// decode waiting, until no more come (`settle_builtin_needs`).
     pub(super) fn judge_impl_places(&mut self) {
         let mut done = 0;
         while done < self.impl_place_uses.len() {
@@ -253,6 +311,21 @@ impl TypeChecker {
                 let around = std::mem::replace(&mut self.body_owner, body);
                 self.judge_impl_places_of(&ty, &owner, origin);
                 self.body_owner = around;
+            }
+        }
+        for (var, ty, owner, origin, passer) in self.impl_var_uses.clone() {
+            let Some(&(_, target)) = self.impl_decode_vars.get(&var) else {
+                continue;
+            };
+            // (The note: `dec` passes it to `Box.decode`, which passes it
+            // to the decoder of its body.)
+            let decode = intern(&format!("{target}.decode"));
+            let (head, links) = match passer {
+                Some(passer) => (passer, vec![decode]),
+                None => (decode, Vec::new()),
+            };
+            for need in self.impl_place_needs(var) {
+                self.check_builtin_argument(need, &ty, (Some(head), &links), &owner, origin);
             }
         }
     }
@@ -323,19 +396,8 @@ impl TypeChecker {
                         continue;
                     }
                     let passer = intern(&format!("{}.decode", head.name));
-                    for ((held, _), needs) in &self.builtin_needs {
-                        if *held != var {
-                            continue;
-                        }
-                        for need in needs {
-                            // (What else its decoders ask of it the bound on
-                            // the variable asks.)
-                            if let BuiltinCheck::Decodes { decoding, .. } = need
-                                && decoding.place_only
-                            {
-                                owed.push((*need, arg.clone(), passer));
-                            }
-                        }
+                    for need in self.impl_place_needs(var) {
+                        owed.push((need, arg.clone(), passer));
                     }
                 }
             }

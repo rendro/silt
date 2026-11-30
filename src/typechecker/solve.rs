@@ -1723,6 +1723,7 @@ impl TypeChecker {
         if Self::is_decode(trait_name) {
             let owners = self.owners_at(ev);
             self.owe_impl_places(&resolved, &owners, origin);
+            self.owe_impl_var_places(&resolved, asker, &owners, origin);
         }
         // A generic type whose arguments stay unknown (`Box`) is decoded
         // by neither its structure nor its written impl: the decoder's

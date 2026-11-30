@@ -2,8 +2,8 @@
 -- exit: 1
 -- A type given to an annotated function that wraps it before handing it
 -- to another (`inner(text, W(t))`, `inner(text, List(t))`), or to a
--- generic `json.Decode` impl whose body decodes it where a field puts it
--- in a type's arguments, or to a function that decodes it at two places
+-- generic `json.Decode` impl (also through unannotated functions) whose
+-- body decodes it where a field puts it in a type's arguments, or to a function that decodes it at two places
 -- (the deeper one counts), is refused where it is given if it would be
 -- nested too deeply there, as the written type is.
 import json
@@ -38,10 +38,15 @@ fn twice(text: String, type t) -> Result(Page(W(t)), json.JsonError) where t: js
   json.parse(text, Page(W(t)))
 }
 
+fn boxed(text, t) { json.parse(text, Box(t)) }
+
+fn outer_boxed(text, t) { boxed(text, t) }
+
 fn main() {
   let a = wrapped("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
   let b = listed("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
   let c = json.parse("""{}""", Box(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
   let d = twice("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
-  println("{a} {b} {c} {d}")
+  let e = outer_boxed("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))
+  println("{a} {b} {c} {d} {e}")
 }

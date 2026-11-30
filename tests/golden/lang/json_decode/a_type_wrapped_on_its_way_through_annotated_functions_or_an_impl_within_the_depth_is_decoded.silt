@@ -28,6 +28,10 @@ fn listed(text: String, type t) -> Result(Page(List(t)), json.JsonError) where t
   inner(text, List(t))
 }
 
+fn boxed(text, t) { json.parse(text, Box(t)) }
+
+fn outer_boxed(text, t) { boxed(text, t) }
+
 fn main() {
   match wrapped("""{"k": 1, "x": {"o": null}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))) {
     Ok(p) -> println("wrapped {p.k}")
@@ -39,6 +43,10 @@ fn main() {
   }
   match json.parse("""{"k": 3, "x": {"o": null}}""", Box(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))) {
     Ok(b) -> println("impl {b.p.k}")
+    Err(e) -> println("err {e}")
+  }
+  match outer_boxed("""{"k": 4, "x": {"o": null}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))) {
+    Ok(b) -> println("impl through functions {b.p.k}")
     Err(e) -> println("err {e}")
   }
 }
