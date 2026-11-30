@@ -1356,11 +1356,14 @@ fn request_hops(
         };
         // A redirect gives one place to go: of two, which one it means
         // would be a guess (RFC 9110 10.2.2), as of two lengths. The same
-        // place twice is one place.
+        // place twice is one place, however it is written (`/ok`,
+        // `http://host/ok`, `/%6Fk`): the locations are compared where
+        // they lead.
         let two_places = |r: &ureq::http::Response<ureq::Body>| {
-            let mut locations = r.headers().get_all("location").iter();
-            let first = locations.next();
-            locations.any(|location| Some(location) != first)
+            let mut places = (r.headers().get_all("location").iter())
+                .map(|location| place_of(location.as_bytes(), &url).map(|next| next.to_string()));
+            let first = places.next();
+            places.any(|place| Some(place) != first)
         };
         if result.as_ref().is_ok_and(two_places) {
             let why = Value::string("a redirect with two locations");
@@ -1595,12 +1598,19 @@ pub(crate) fn redirect(
     response: &ureq::http::Response<ureq::Body>,
     url: &Url,
 ) -> Option<(u16, Result<Url, String>)> {
-    use std::fmt::Write;
     let status = response.status().as_u16();
     if !matches!(status, 301 | 302 | 303 | 307 | 308) {
         return None;
     }
-    let location = response.headers().get("location")?.as_bytes().trim_ascii();
+    let location = response.headers().get("location")?;
+    Some((status, place_of(location.as_bytes(), url)))
+}
+
+/// Where the `location` of a redirect from `url` leads ([`redirect`]).
+#[cfg(feature = "http")]
+fn place_of(location: &[u8], url: &Url) -> Result<Url, String> {
+    use std::fmt::Write;
+    let location = location.trim_ascii();
     let mut text = String::with_capacity(location.len());
     for &byte in location {
         match byte {
@@ -1611,10 +1621,9 @@ pub(crate) fn redirect(
         }
     }
     let base = url.with_user("").with_password("");
-    let next = crate::url::resolve(&base, &text)
+    crate::url::resolve(&base, &text)
         .map(|next| next.with_fragment(""))
-        .map_err(|_| redact_http_url_userinfo(&text));
-    Some((status, next))
+        .map_err(|_| redact_http_url_userinfo(&text))
 }
 // ── The server ──────────────────────────────────────────────────────
 //
@@ -5644,6 +5653,33 @@ mod http_body_tests {
             &[],
         ));
         assert_eq!(body, b"ok".to_vec());
+    }
+
+    /// Locations that lead to one place, written in other ways (one
+    /// relative, one with the address, one with an escape of a letter),
+    /// are one place: the redirect is followed. (Before, only the same
+    /// bytes twice were.)
+    #[test]
+    fn a_redirect_with_one_place_written_three_ways_is_followed() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+        let addr = listener.local_addr().expect("its address");
+        let redirect = format!(
+            "HTTP/1.1 302 Found\r\nLocation: /ok\r\nLocation: http://{addr}/ok\r\n\
+             Location: /%6Fk\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        );
+        let ok = b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
+        std::thread::spawn(move || {
+            for answer in [redirect.into_bytes(), ok.to_vec()] {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.read(&mut [0u8; 1024]);
+                    let _ = stream.write_all(&answer);
+                }
+            }
+        });
+        let got = do_http_request("GET", &format!("http://{addr}/"), b"", &[]);
+        let (body, _) = response(&got);
+        assert_eq!(body, b"ok".to_vec(), "the one place was not followed");
     }
 
     /// A response whose `Content-Length` headers disagree is refused,
