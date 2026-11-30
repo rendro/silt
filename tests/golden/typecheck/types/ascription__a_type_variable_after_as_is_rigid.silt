@@ -1,0 +1,34 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: let one = ({ x -> x + 1 } as Fn(a) -> a)
+-- stderr-contains: type mismatch: expected a, got Int
+-- stderr-contains: the value needs `a: Number`, and the type variable of a type written after `as` cannot have a bound
+-- stderr-contains: help: write the type the value is used at in place of `a`, or leave the `as` out
+-- stderr-contains: channel.send(c, 1)
+-- A type variable written after `as` stands for any type, as one of a
+-- `let` annotation does: a value that is of one type only is refused, and so
+-- is one that asks the variable of a trait. A value that is no syntactic
+-- value (a channel made by a call) keeps the variable rigid, as its
+-- annotation would: it cannot be sent an `Int`.
+import channel
+
+fn add_one() {
+  let one = ({ x -> x + 1 } as Fn(a) -> a)
+  println(one(1))
+}
+
+fn doubled() {
+  let twice = ({ x -> x + x } as Fn(a) -> a)
+  println(twice(1))
+}
+
+fn sends() {
+  let c = (channel.new(1) as Channel(a))
+  channel.send(c, 1)
+}
+
+fn main() {
+  add_one()
+  doubled()
+  sends()
+}

@@ -1179,6 +1179,7 @@ fn plain_value(e: &ast::Expr, defs: &DefTable) -> bool {
         | ExprKind::Unit
         | ExprKind::Ident(_)
         | ExprKind::Lambda { .. } => true,
+        ExprKind::Ascription(inner, _) => plain_value(inner, defs),
         ExprKind::FieldAccess(obj, ..) => {
             matches!(e.res, Some(Res::Def(_)))
                 || matches!(obj.res, Some(Res::Def(def))

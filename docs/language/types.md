@@ -290,3 +290,11 @@ let r = (int.parse("42") as Result(Int, int.IntError))?
 
 `as` is a compile-time assertion — if the types conflict, you get a type error.
 At runtime it's a no-op.
+
+A type variable written after `as` is read as in a `let` annotation: the
+value must have the type whatever the variable stands for. So
+`({ x -> x } as Fn(a) -> a)` is of every type `a`, and a `let` of it is
+general in `a`, as `let h: Fn(a) -> a = { x -> x }` is; `({ x -> x + 1 }
+as Fn(a) -> a)` is refused (`type mismatch: expected a, got Int`), as that
+annotation of it is. A variable of the enclosing function's signature is
+that variable.

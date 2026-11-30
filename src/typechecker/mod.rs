@@ -648,6 +648,14 @@ pub(crate) struct TypeChecker {
     /// The type variables `let` annotations introduced: no `where`
     /// clause can bound one.
     pub(super) let_vars: std::collections::HashSet<TyVar>,
+    /// Those of them a type written after `as` introduced.
+    pub(super) ascribed_vars: std::collections::HashSet<TyVar>,
+    /// The value of the `let` of no annotation being checked, while it
+    /// is: an `as` that is all of it (`let h = (e as T)`) leaves the
+    /// type variables it introduces rigid for the `let` to be general
+    /// in (`ascribed`), as an annotation does.
+    pub(super) let_value: Option<Span>,
+    pub(super) ascribed: Vec<RigidId>,
     /// Where each annotation variable was first written: a mismatch
     /// against one shows it.
     pub(super) var_written: HashMap<TyVar, Span>,
@@ -1061,6 +1069,9 @@ impl TypeChecker {
             full_type_receivers: HashMap::new(),
             rigid_of: HashMap::new(),
             let_vars: std::collections::HashSet::new(),
+            ascribed_vars: std::collections::HashSet::new(),
+            let_value: None,
+            ascribed: Vec::new(),
             var_written: HashMap::new(),
             shape_vars: HashMap::new(),
             unknown_bounds: std::collections::HashSet::new(),
@@ -2082,7 +2093,15 @@ impl TypeChecker {
         {
             self.method_value_lets.insert(value.span, *name);
         }
+        // (The type variables of an `as` that is all of the value are
+        // rigid; one that generalises is general in them, as in an
+        // annotation's.)
+        let outer = self.let_value.take();
+        if ty.is_none() {
+            self.let_value = Some(value.span);
+        }
         let mut val_ty = self.infer_expr(value, env);
+        self.let_value = outer;
         if let Some(te) = ty {
             // (A type variable the annotation introduces is rigid; a
             // `let` that generalises is general in it, like a function
