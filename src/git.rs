@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! <cache_root>/silt/git/
-//!   <url-hash>/
+//!   <repository-hash>/
 //!     <resolved-sha>/        # populated checkout at this commit
 //!       silt.toml
 //!       src/
@@ -15,9 +15,11 @@
 //!
 //! `<cache_root>` is `$XDG_CACHE_HOME` on Unix when set, else `~/.cache`
 //! when `$HOME` is set, else falls back to `/tmp`. On Windows we use
-//! `%LOCALAPPDATA%`. The `<url-hash>` is `sha256(url)` truncated to 16
-//! hex chars — short enough to keep paths sane, long enough to make
-//! collisions vanishingly unlikely.
+//! `%LOCALAPPDATA%`. The `<repository-hash>` is the sha256 of the
+//! repository the URL names ([`repository_form`](crate::package_graph::repository_form),
+//! however the URL is written: one repository has one directory per
+//! commit) truncated to 16 hex chars — short enough to keep paths sane,
+//! long enough to make collisions vanishingly unlikely.
 
 use std::fmt::{self, Write as _};
 use std::fs;
@@ -1265,9 +1267,11 @@ fn compute_cache_root() -> Result<PathBuf, GitError> {
     Ok(p)
 }
 
-/// Returns the per-(url, commit) cache directory.
+/// Returns the per-(repository, commit) cache directory.
 ///
-/// Format: `<cache_dir>/<url-sha256-prefix>/<commit>/`. The
+/// Format: `<cache_dir>/<repository-sha256-prefix>/<commit>/`, the
+/// repository being the one `url` names however it is written
+/// ([`repository_hash`]). The
 /// directory is *not* created here — callers (specifically
 /// [`fetch_to_cache`]) handle creation/atomic rename.
 ///
@@ -1284,27 +1288,66 @@ pub fn cache_for(url: &str, commit: &str) -> Result<PathBuf, GitError> {
         )));
     }
     let root = cache_dir()?;
-    Ok(root.join(url_hash(url)).join(commit.to_lowercase()))
+    Ok(root.join(repository_hash(url)).join(commit.to_lowercase()))
 }
 
 /// The checkout of `url` at the full commit id `commit` in the cache,
-/// when it is there ([`cache_for`]). Nothing is fetched, and nothing is
-/// created: the language server, which fetches nothing, reads the cache
-/// with it.
-pub(crate) fn cached_checkout(url: &str, commit: &str) -> Option<PathBuf> {
+/// when it is there ([`cache_for`]); else, when silt.lock pins its
+/// sources to `checksum`, a checkout of `commit` in the cache with that
+/// checksum, whichever repository's directory holds it. Nothing is
+/// fetched, and nothing is created: the language server, which fetches
+/// nothing, reads the cache with it.
+///
+/// The directory of a local repository is found by reading the file
+/// system ([`repository_hash`]): a repository moved, deleted or on a
+/// drive not mounted has another one than when its checkout was fetched.
+/// A commit names its content, and the checksum is what silt.lock pins,
+/// so the checkout taken is the one pinned.
+pub(crate) fn cached_checkout(url: &str, commit: &str, checksum: Option<&str>) -> Option<PathBuf> {
     if !is_full_commit_id(commit) {
         return None;
     }
-    let dir = compute_cache_root()
-        .ok()?
-        .join(url_hash(url))
-        .join(commit.to_lowercase());
-    dir.is_dir().then_some(dir)
+    let root = compute_cache_root().ok()?;
+    let commit = commit.to_lowercase();
+    let dir = root.join(repository_hash(url)).join(&commit);
+    if dir.is_dir() {
+        return Some(dir);
+    }
+    let checksum = checksum?;
+    let mut others: Vec<PathBuf> = (fs::read_dir(&root).ok()?.flatten())
+        .map(|repository| repository.path().join(&commit))
+        .filter(|dir| dir.is_dir())
+        .collect();
+    others.sort();
+    others
+        .into_iter()
+        .find(|dir| crate::lockfile::checksum_path_source(dir).is_ok_and(|found| found == checksum))
 }
 
-fn url_hash(url: &str) -> String {
+/// [`fetch_to_cache`], taking first a checkout of `commit` in the cache
+/// whose sources have `checksum`, the one silt.lock pins
+/// ([`cached_checkout`]): a pinned commit in the cache needs no fetch,
+/// also when the repository cannot be read now.
+pub(crate) fn fetch_pinned(
+    url: &str,
+    commit: &str,
+    checksum: Option<&str>,
+) -> Result<PathBuf, GitError> {
+    check_url(url)?;
+    match cached_checkout(url, commit, checksum) {
+        Some(dir) => Ok(dir),
+        None => fetch_to_cache(url, commit),
+    }
+}
+
+/// The name of the cache directory of the repository `url` names: the
+/// hash of its [`repository_form`](crate::package_graph::repository_form),
+/// so a URL written another way for one repository (`../lib` and
+/// `../lib.git`, a `file://` URL and a path, a user in it or not) finds
+/// the checkouts fetched by the other.
+fn repository_hash(url: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(url.as_bytes());
+    hasher.update(crate::package_graph::repository_form(url).as_bytes());
     let digest = hasher.finalize();
     // 16 hex chars = 64 bits. Plenty of room to avoid collisions across
     // a developer's set of git deps; short enough to keep cache paths
@@ -1529,9 +1572,9 @@ pub(crate) fn fetch_rev(url: &str, rev: &str) -> Result<(String, PathBuf), GitEr
         }
     }
 
-    // `<cache>/<url-hash>/`; the per-commit leaf directory itself is
-    // created by the rename below.
-    let url_dir = cache_dir()?.join(url_hash(url));
+    // `<cache>/<repository-hash>/`; the per-commit leaf directory
+    // itself is created by the rename below.
+    let url_dir = cache_dir()?.join(repository_hash(url));
     fs::create_dir_all(&url_dir).map_err(|e| GitError::Io {
         context: format!("create cache parent {}", url_dir.display()),
         error: e,
@@ -3514,14 +3557,34 @@ mod tests {
     }
 
     #[test]
-    fn url_hash_is_stable_and_short() {
-        let h1 = url_hash("https://example.com/foo");
-        let h2 = url_hash("https://example.com/foo");
+    fn repository_hash_is_stable_and_short() {
+        let h1 = repository_hash("https://example.com/foo");
+        let h2 = repository_hash("https://example.com/foo");
         assert_eq!(h1, h2);
         assert_eq!(h1.len(), 16);
         assert!(h1.chars().all(|c| c.is_ascii_hexdigit()));
-        let h3 = url_hash("https://example.com/bar");
+        let h3 = repository_hash("https://example.com/bar");
         assert_ne!(h1, h3);
+    }
+
+    /// One repository has one cache directory per commit, however its
+    /// URL is written. FAILS on the base: the cache was keyed by the URL
+    /// as written, and a respelled URL fetched the commit again.
+    #[test]
+    fn a_url_written_another_way_has_the_repository_s_cache_directory() {
+        let commit = "ab".repeat(20);
+        let at = |url: &str| cache_for(url, &commit).expect("cache_for succeeds");
+        let remote = at("https://example.com/r.git");
+        for other in [
+            "https://example.com/r.git/",
+            "https://ann:pw@example.com/r.git",
+        ] {
+            assert_eq!(at(other), remote, "{other}");
+        }
+        assert_ne!(at("https://example.com/s.git"), remote);
+        let dir = std::env::temp_dir().join("silt_no_such_repository_here");
+        let path = dir.display().to_string();
+        assert_eq!(at(&format!("{path}/")), at(&path));
     }
 
     #[test]
