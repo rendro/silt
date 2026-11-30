@@ -1757,7 +1757,11 @@ impl TypeChecker {
                         let variants = (info.variants.iter())
                             .map(|v| VariantInfo {
                                 name: v.name,
-                                field_types: v.field_types.iter().map(|t| expand(self, t)).collect(),
+                                field_types: v
+                                    .field_types
+                                    .iter()
+                                    .map(|t| expand(self, t))
+                                    .collect(),
                             })
                             .collect();
                         if let Some(info) = self.tables.enums.get_mut(&ty) {
@@ -1765,7 +1769,9 @@ impl TypeChecker {
                         }
                     }
                     for id in self.variant_resolutions(ty).values() {
-                        let crate::defs::Res::Def(id) = id else { continue };
+                        let crate::defs::Res::Def(id) = id else {
+                            continue;
+                        };
                         if let Some(scheme) = self.tables.schemes.get(id).cloned() {
                             let scheme = Scheme {
                                 ty: expand(self, &scheme.ty),
