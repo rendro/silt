@@ -115,6 +115,11 @@ const STRUCTURE_DEPTH: usize = 100;
 
 const TOO_DEEP: &str = "it is nested too deeply, or its definition recurs at ever larger types";
 
+/// The judgement's reason for a type holding more types at their
+/// arguments than it looks into (`decodable::INSTANCE_LIMIT`): its
+/// message names the count (`gap_message`).
+const TOO_MANY: &str = "it holds too many types at their arguments";
+
 /// What one structural judgement has gathered so far.
 #[derive(Default)]
 pub(super) struct Walk {
@@ -1997,6 +2002,14 @@ impl TypeChecker {
                 self.show_type(&self.apply(ty))
             );
         }
+        if gap.why == Some(TOO_MANY) {
+            return format!(
+                "type '{}' cannot be shown to implement trait '{tr}': it holds more than {} types \
+                 at their arguments, more than the structural traits look into",
+                self.show_type(&self.apply(ty)),
+                super::shape::thousands(super::decodable::INSTANCE_LIMIT)
+            );
+        }
         match (gap.path.is_empty(), gap.why) {
             (true, None) => format!("type '{}' does not implement trait '{tr}'", gap.full),
             (true, Some(why)) => {
@@ -2053,7 +2066,7 @@ impl TypeChecker {
             parts.into_iter().find_map(|(what, part)| {
                 this.structure_gap(tr, &part, walk, depth + 1)
                     .map(|mut gap| {
-                        if gap.why != Some(TOO_DEEP) {
+                        if gap.why != Some(TOO_DEEP) && gap.why != Some(TOO_MANY) {
                             gap.path.insert(0, what);
                         }
                         gap
@@ -2128,7 +2141,7 @@ impl TypeChecker {
                     return None;
                 }
                 if walk.seen.len() > super::decodable::INSTANCE_LIMIT {
-                    return leaf(self, Some(TOO_DEEP));
+                    return leaf(self, Some(TOO_MANY));
                 }
                 // (Arguments that grew past a size no type the program
                 // writes has, `T(Pair(a, a))` round after round: as one

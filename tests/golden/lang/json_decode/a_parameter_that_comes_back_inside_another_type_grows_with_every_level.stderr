@@ -1,4 +1,4 @@
-error[type]: `json.parse` cannot decode `T2`: field `f1` of `T2`, a record type nested in it, has type `Option(T2(List(a), Option(a)))`, which grows with every level
+error[type]: `json.parse` cannot decode `T2(t, Int)`: field `f1` of `T2`, a record type nested in it, has type `Option(T2(List(a), Option(a)))`, which grows with every level
  --> a_parameter_that_comes_back_inside_another_type_grows_with_every_level.silt:11:30
     |
  11 | fn dec(s, t) { json.parse(s, T2(t, Int)) }

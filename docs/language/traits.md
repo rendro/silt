@@ -936,7 +936,11 @@ silt ships **eight** built-in traits. Four of them — `Equal`, `Hash`,
 `Compare`, `Display` — are **structural**: the language answers them
 itself, for every type made of types that have them (what that means
 for each kind of type is listed below). Of the four only `Display` may
-be written by hand. `Number` is the
+be written by hand. The judgement looks into at most 4,096 types at their
+arguments in one type: a type whose fields each hold the next at two
+other arguments (`l: T1(L(a))`, `r: T1(R(a))`) holds twice as many with
+every level, and past that count it is refused ("it holds more than
+4,096 types at their arguments"), as the decoders refuse it. `Number` is the
 types arithmetic is on, `Int` and `Float`, and nothing else. `Functor`,
 `Applicative` and `Monad` are traits of type constructors (see
 [Functors](functors.md)).

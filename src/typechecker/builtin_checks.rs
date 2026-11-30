@@ -1166,6 +1166,12 @@ impl TypeChecker {
                 "Bytes" => format!("{decodable_types_help}{}", family.bytes_help()),
                 _ => decodable_types_help.clone(),
             };
+            // (A type with a variable of an unannotated function written in
+            // it, `T0(t)`: shown whole, its variable by that name below.)
+            let type_name = match written.is_none() && self.written_var_name(ty, span).is_some() {
+                true => self.show_type(ty),
+                false => type_name,
+            };
             return refusal(
                 Code::Undecodable,
                 format!(
