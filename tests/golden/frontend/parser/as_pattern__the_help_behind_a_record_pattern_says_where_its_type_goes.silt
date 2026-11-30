@@ -1,16 +1,17 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: .silt:19:5
+-- stderr-contains: .silt:20:5
 -- stderr-contains: help: and if nothing else gives `v` its type, write `v: P` where `v` is bound
--- stderr-contains: .silt:23:7
--- stderr-contains: help: and if nothing else gives `q` its type, give the value the type `P` where it is bound
--- stderr-contains: .silt:27:6
+-- stderr-contains: .silt:24:7
+-- stderr-contains: help: and if nothing else gives `q` its type, give the value it comes from a type that says `q` is a `P` where that value is bound
+-- stderr-contains: .silt:28:6
 -- stderr-contains: help: write `q: P`
 -- A record pattern before `as` that tests nothing may be what gave the
 -- value its type: then the name alone does not, and "write `q`" alone
 -- left a program refused for a field read whose record type is not
 -- known. Behind it the help says where the type goes: for a match on a
--- name, `v: P`; nested in a parameter, the parameter's type. A whole
+-- name, `v: P`; nested in a parameter, a type of the parameter that
+-- says `q` is a `P`. A whole
 -- parameter is written `q: P` at once.
 type P { x: Int, y: Int }
 

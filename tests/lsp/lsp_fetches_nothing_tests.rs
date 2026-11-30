@@ -143,7 +143,10 @@ fn opening_a_file_fetches_no_git_dependency() {
     let found = messages(&published);
     assert!(
         found.iter().any(|m| m.contains("git dependency `dep`")
-            && m.contains("): not fetched: run `silt check`\n")),
+            && m.contains(
+                "): not fetched or not pinned in silt.lock: run `silt check`, which fetches \
+                 it and pins its commit, or says why it cannot\n"
+            )),
         "got {published}"
     );
     client.shutdown();

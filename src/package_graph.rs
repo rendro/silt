@@ -55,7 +55,9 @@
 //! - Under [`LockPolicy::Offline`] (the language server) nothing is
 //!   fetched: no git command runs. A git dependency is taken from the
 //!   cache at the commit the lock pins (or a full `rev` names); one that
-//!   is not there is `GitDependency`, "not fetched: run `silt check`".
+//!   is not there is `GitDependency`, "not fetched: run `silt check`",
+//!   and one the lock pins no commit for is "not fetched or not pinned in
+//!   silt.lock" (a project `silt check` refuses has no lock).
 //! - A package fetched over git reaches only its own files: a path
 //!   dependency it names (or a path dependency of it names) must be
 //!   inside its checkout, and it may name no repository on this machine
@@ -542,6 +544,7 @@ impl Resolver<'_> {
                                 &key_name,
                                 &url,
                                 ref_spec,
+                                false,
                             ));
                             return None;
                         }
@@ -590,6 +593,7 @@ impl Resolver<'_> {
                                 &key_name,
                                 &url,
                                 ref_spec,
+                                true,
                             ));
                             return None;
                         }
@@ -1394,13 +1398,29 @@ fn known_refs_note(url: &str, ref_spec: &GitRef) -> Option<String> {
 }
 
 /// The git dependency `key` on `url` at `ref_spec` is not in the cache,
-/// and the language server fetches nothing.
-fn not_fetched_diagnostic(at: Span, key: &str, url: &str, ref_spec: &GitRef) -> Diagnostic {
+/// or (not `pinned`) silt.lock pins no commit for it, which the language
+/// server, fetching nothing, cannot resolve a branch or a tag to. (A
+/// project that `silt check` refuses has no lock written: its
+/// dependencies may be in the cache, unpinned.)
+fn not_fetched_diagnostic(
+    at: Span,
+    key: &str,
+    url: &str,
+    ref_spec: &GitRef,
+    pinned: bool,
+) -> Diagnostic {
+    let what = match pinned {
+        true => "not fetched: run `silt check`",
+        false => {
+            "not fetched or not pinned in silt.lock: run `silt check`, which fetches it and \
+             pins its commit, or says why it cannot"
+        }
+    };
     Diagnostic::error(
         Code::GitDependency,
         at,
         format!(
-            "git dependency `{key}` (`{}`, {} = `{}`): not fetched: run `silt check`",
+            "git dependency `{key}` (`{}`, {} = `{}`): {what}",
             crate::git::display_url(url),
             ref_spec.kind(),
             escape_for_display(ref_spec.as_ref_string())

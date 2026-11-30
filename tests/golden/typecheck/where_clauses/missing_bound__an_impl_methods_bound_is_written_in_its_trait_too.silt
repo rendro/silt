@@ -1,0 +1,53 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: write `n: Number` in place of `n: Compare + Display` in the `where` clause: `Number` brings `Compare` and `Display` too; write the same on the method in trait 'Show2': the impl's method has the bounds the trait declares for it
+-- stderr-contains: help: add `where m: Number`; write the same on the method in trait 'Grow': the impl's method has the bounds the trait declares for it
+-- stderr-contains: help: write `a: Number` in place of `a: Compare + Display` in the `where` clause: `Number` brings `Compare` and `Display` too
+-- stderr-not-contains: trait 'Twice'
+-- The bounds of an impl method's own type variables are the ones its
+-- trait's method declares: the impl may restate them, not add one. So
+-- the help of a missing bound on such a variable says to write it on
+-- the trait's method as well: written in the impl alone, the impl is
+-- refused for adding a bound the trait does not declare. A variable of
+-- the impl's header takes its bound there alone.
+type W { v: Int }
+
+type Box(a) { v: a }
+
+trait Show2 {
+  fn show2(self, a: n) -> n where n: Compare + Display
+}
+
+trait Show2 for W {
+  fn show2(self, a: n) -> n where n: Compare + Display {
+    println(a)
+    a + a
+  }
+}
+
+trait Grow {
+  fn grow(self, a: m) -> m
+}
+
+trait Grow for W {
+  fn grow(self, a: m) -> m {
+    a + a
+  }
+}
+
+trait Twice {
+  fn twice(self) -> Self
+}
+
+trait Twice for Box(a) where a: Compare + Display {
+  fn twice(self) -> Box(a) {
+    println(self.v)
+    Box { v: self.v + self.v }
+  }
+}
+
+fn main() {
+  println(Show2.show2(W { v: 1 }, 3))
+  println(Grow.grow(W { v: 1 }, 3))
+  println(Twice.twice(Box { v: 2 }).v)
+}

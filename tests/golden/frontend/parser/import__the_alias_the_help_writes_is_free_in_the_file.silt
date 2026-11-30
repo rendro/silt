@@ -6,16 +6,28 @@
 -- stderr-contains: write `import list as seq_`
 -- stderr-contains: module alias 'Pick' starts with a capital
 -- stderr-contains: write `import option as pick_`
+-- stderr-contains: module alias 'Deep' starts with a capital
+-- stderr-contains: write `import int as deep_`
+-- stderr-contains: module alias 'Text' starts with a capital
+-- stderr-contains: write `import float as text_`
+-- stderr-contains: module alias 'Map' starts with a capital
+-- stderr-contains: write `import map as map_`
 -- stderr-not-contains: write `import string as helper`
+-- stderr-not-contains: write `import map`
 -- The alias the help of a module alias with a capital writes is a name
--- the file does not bind at its top level: written as `helper`, the
--- import would be refused again, the name being bound twice (by the
--- import and by the function). So a function's, a `let`'s or another
--- import's name gets a `_`, as a builtin module's does.
+-- the file does not write: written as `helper`, the import would be
+-- refused again, the name being bound twice (by the import and by the
+-- function), and a local of that name would hide the module where the
+-- alias is used. So a function's (a `deep fn` too), a `let`'s, a
+-- local's or another import's name gets a `_`, as a builtin module's
+-- does; so does the module's own name when the file binds it.
 import string as Helper
 import list as Seq
 import math as seq
 import option as Pick
+import int as Deep
+import float as Text
+import map as Map
 
 let pick = 1
 
@@ -23,6 +35,19 @@ fn helper() -> Int {
   1
 }
 
+deep fn deep(n: Int) -> Int {
+  n
+}
+
+fn map() -> Int {
+  2
+}
+
+fn shout(text: Float) -> Float {
+  Text.abs(text)
+}
+
 fn main() {
-  println(helper() + pick)
+  println(helper() + pick + deep(1) + map())
+  println(shout(1.0))
 }

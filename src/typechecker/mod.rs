@@ -615,6 +615,10 @@ pub(crate) struct TypeChecker {
     /// While a method of an impl is checked: the type parameters of the
     /// impl's header, which no `type a` parameter can give.
     pub(super) header_params: Vec<Symbol>,
+    /// While a method of an impl is checked: its trait, whose method
+    /// declares the bounds of the method's own type variables (the impl
+    /// may restate them, not add one).
+    pub(super) impl_method_of: Option<TraitKey>,
     /// The type variables of `type a` parameters: they have a value
     /// where the code runs.
     pub(super) valued_vars: std::collections::HashSet<TyVar>,
@@ -869,6 +873,10 @@ pub(crate) struct TypeChecker {
     /// one, and a use of the trait for the type says no more (whichever
     /// impl it meant).
     pub(super) duplicated_impls: std::collections::HashSet<(TraitKey, TypeRef)>,
+    /// The impls of the module refused at their header, by the names of
+    /// the trait and of the type's head (`Program::refused_impls`): a
+    /// use of the trait for the type is no error of its own.
+    pub(super) refused_impls: std::collections::HashSet<(Symbol, Symbol)>,
     /// The trait arguments each impl of the module writes, with the
     /// names of their type variables, for a message that names them.
     pub(super) impl_written: HashMap<ImplKey, declare_traits::WrittenImpl>,
@@ -1060,6 +1068,7 @@ impl TypeChecker {
             descriptor_var: None,
             decode_params: Vec::new(),
             header_params: Vec::new(),
+            impl_method_of: None,
             valued_vars: Default::default(),
             full_type_refused: Default::default(),
             undecided_decodes: Vec::new(),
@@ -1133,6 +1142,7 @@ impl TypeChecker {
             bare_variants: HashMap::new(),
             blanket_traits: std::collections::HashSet::new(),
             duplicated_impls: std::collections::HashSet::new(),
+            refused_impls: std::collections::HashSet::new(),
             impl_written: HashMap::new(),
             impl_index: Default::default(),
             impl_met_index: HashMap::new(),
@@ -2192,6 +2202,7 @@ impl TypeChecker {
                             );
                             self.ev.methods.insert(method.body.span, bounds);
                             self.header_params = ti.target_param_names.clone();
+                            self.impl_method_of = Some(trait_key);
                             if Self::is_decode(trait_key) {
                                 self.decode_params = ti.target_param_names.clone();
                             } else if crate::defs::has_dictionary(trait_key.id)
@@ -2212,6 +2223,7 @@ impl TypeChecker {
                             self.check_method_body(method, &sig, env);
                             self.decode_params.clear();
                             self.header_params.clear();
+                            self.impl_method_of = None;
                             self.body_owner = None;
                         }
                     }
@@ -2664,6 +2676,7 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
     checker.source_text = text;
     checker.source_lines = std::cell::OnceCell::new();
     checker.refused_traits = scope.refused_traits.clone();
+    checker.refused_impls = program.refused_impls.iter().copied().collect();
     checker.refused_imports = scope.refused_imports.clone();
     for binding in scope.types.values() {
         if let names::Binding::Def(id) = binding {

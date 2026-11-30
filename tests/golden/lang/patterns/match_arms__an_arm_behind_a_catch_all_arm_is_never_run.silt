@@ -2,7 +2,15 @@
 -- reached and never run, whatever it tests and binds; the program
 -- compiles, at once, and the first arm answers. (Nested tests, bindings,
 -- or-patterns and guards behind `_` or a name once made the compiler
--- run for ever.)
+-- run for ever.) Such an arm is warned once, as one that never matches:
+-- its guard `true` or `false` is not warned as well, and one whose guard
+-- is `false` is to be removed, not moved before.
+-- stderr-not-contains: this guard is always true
+-- stderr-not-contains: its guard is `false`
+-- stderr-contains: .silt:21:5
+-- stderr-not-contains: or put it before the arm at 20:5
+-- stderr-contains: .silt:29:5
+-- stderr-not-contains: or put it before the arm at 28:5
 import list
 
 type P { a: Int, b: List(Int) }

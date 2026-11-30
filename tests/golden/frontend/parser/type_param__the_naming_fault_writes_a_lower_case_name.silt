@@ -1,0 +1,30 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: trait parameter 'T' must be a lowercase type variable
+-- stderr-contains: help: write `t_`
+-- stderr-contains: type parameter '_a' must be a lowercase type variable
+-- stderr-contains: help: write `a`
+-- stderr-contains: trait parameter '_' must be a lowercase type variable
+-- stderr-contains: help: write `b`
+-- stderr-contains: type parameter 'Elem' must be a lowercase type variable
+-- stderr-contains: help: write `elem`
+-- A type or trait parameter that is no lower-case name is refused as a
+-- naming fault (E0115), and the help writes the name in lower case, as
+-- the help of a function with a capital does: one the header does not
+-- hold already (`t` is taken, so `t_`), without the leading `_`, and
+-- for `_` the first type variable the header leaves free.
+trait Two(t, T) {
+  fn two(self) -> t
+}
+
+type Box(_a) { v: Int }
+
+trait Conv(a, _) {
+  fn conv(self) -> a
+}
+
+type Pair(Elem, b) { first: b }
+
+fn main() {
+  println(1)
+}

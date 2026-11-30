@@ -1,0 +1,53 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: .silt:24:5
+-- stderr-contains: .silt:31:7
+-- stderr-contains: help: and if nothing else gives `q` its type, give the value the type `P` where it is bound
+-- stderr-contains: .silt:39:10
+-- stderr-contains: help: and if nothing else gives `q` its type, give the value it comes from a type that says `q` is a `P` where that value is bound
+-- stderr-contains: .silt:47:5
+-- stderr-contains: help: and if nothing else gives `w` its type, write `w: P` where `w` is bound
+-- stderr-not-contains: write `v: P`
+-- The help behind a refused `P { .. } as q` in a match on a name writes
+-- `v: P` only where `v` is bound by a `let` of the bare name or is a
+-- parameter: a name bound inside a pattern (`let (v, n)`, `Some(v) ->`)
+-- takes no type there (`let (v: P, n)` is a parse error), so the help
+-- says to give the value the type. A record pattern nested in another
+-- pattern is not the type of the whole value (`Some(P { .. } as q)`
+-- matches an `Option(P)`): the help says the type of the value says
+-- `q` is a `P`.
+type P { x: Int }
+
+fn f(pair) -> Int {
+  let (v, n) = pair
+  match v {
+    P { .. } as q -> q.x + n
+  }
+}
+
+fn g(o) -> Int {
+  match o {
+    Some(v) -> match v {
+      P { .. } as q -> q.x
+    }
+    None -> 0
+  }
+}
+
+fn h(v) -> Int {
+  match v {
+    Some(P { .. } as q) -> q.x
+    None -> 0
+  }
+}
+
+fn k(o) -> Int {
+  let w = o
+  match w {
+    P { .. } as q -> q.x
+  }
+}
+
+fn main() {
+  println(f((P { x: 1 }, 2)) + g(Some(P { x: 1 })) + h(Some(P { x: 1 })) + k(P { x: 1 }))
+}

@@ -1,0 +1,29 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: trait name 'shape' must start with an uppercase letter
+-- stderr-contains: help: write `trait Shape for Box(a)`
+-- stderr-not-contains: does not implement trait 'Shape'
+-- stderr-contains: type 'Box' does not implement trait 'Other'
+-- An impl whose trait name is written in lower case is refused at the
+-- name. The refusal is the error: a use of that trait for that type is
+-- not reported again as a type that does not implement the trait (the
+-- file writes the impl). A use of another trait the type lacks still is.
+trait Shape {
+  fn area(self) -> Int
+}
+
+trait Other {
+  fn other(self) -> Int
+}
+
+type Box(a) { v: a }
+
+trait shape for Box(a)
+  where a: Display {
+  fn area(self) -> Int { 1 }
+}
+
+fn main() {
+  println(Shape.area(Box { v: 2 }))
+  println(Other.other(Box { v: 2 }))
+}

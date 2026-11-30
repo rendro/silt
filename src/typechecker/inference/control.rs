@@ -383,14 +383,47 @@ impl TypeChecker {
                 // is a cascade, not new information.
                 // So is a scrutinee of a type already reported.
                 let resolved_scrutinee_ty = self.apply(&scrutinee_ty);
+                let (mut named, mut warned) = (Vec::new(), Vec::new());
                 if !any_pattern_mismatch && resolved_scrutinee_ty != Type::Error {
-                    self.check_exhaustiveness(
+                    named = self.check_exhaustiveness(
                         arms,
                         &arm_pats,
                         &resolved_scrutinee_ty,
                         scrutinee_span,
                     );
-                    self.warn_unreachable_arms(arms, &arm_pats, &arm_alternatives);
+                    warned = self.warn_unreachable_arms(arms, &arm_pats, &arm_alternatives);
+                }
+                // A guard that is the literal `true` or `false` is a
+                // warning, as such a condition of a match without a
+                // scrutinee is: `when true` tests nothing, and an arm
+                // `when false` never runs. (A `when true` that the
+                // refusal of the match names, and a guard of an arm warned
+                // of as one that never matches, are not warned again.)
+                for arm in arms.iter() {
+                    let Some(guard) = arm.guard.as_deref() else {
+                        continue;
+                    };
+                    if warned.contains(&arm.pattern.span) {
+                        continue;
+                    }
+                    let warning = match guard.kind {
+                        ExprKind::Bool(true) if !named.contains(&guard.span) => {
+                            Diagnostic::warning(
+                                Code::ConstantCondition,
+                                guard.span,
+                                "this guard is always true: remove `when true`",
+                            )
+                            .with_help("a guard that always holds tests nothing")
+                        }
+                        ExprKind::Bool(false) => Diagnostic::warning(
+                            Code::ConstantCondition,
+                            guard.span,
+                            "this arm never runs: its guard is `false`",
+                        )
+                        .with_help("remove it"),
+                        _ => continue,
+                    };
+                    self.errors.push(warning);
                 }
 
                 if every_arm_diverges {
@@ -444,6 +477,10 @@ impl TypeChecker {
                                 format!("remove it, and write `_` in place of {condition}")
                             }
                             (true, false) => "remove it".to_string(),
+                            // (Put first, it would never run either.)
+                            (false, false) if constant(arm) == Some(false) => {
+                                "remove it".to_string()
+                            }
                             (false, false) => format!("remove it, or put it before {by}"),
                         };
                         self.errors.push(

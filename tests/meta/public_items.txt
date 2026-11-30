@@ -88,6 +88,7 @@ src/ast.rs: pub parenthesised
 src/ast.rs: pub pattern
 src/ast.rs: pub pattern
 src/ast.rs: pub pattern_lets
+src/ast.rs: pub refused_impls
 src/ast.rs: pub res
 src/ast.rs: pub res
 src/ast.rs: pub res

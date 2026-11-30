@@ -123,6 +123,7 @@ impl CellInfo {
         ast::Program {
             decls: checked.decls[self.cell_imports..].to_vec(),
             unknown: Vec::new(),
+            refused_impls: Vec::new(),
             statements: Default::default(),
             late_evidence: checked.late_evidence.clone(),
             dict_owners: checked.dict_owners.clone(),

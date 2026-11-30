@@ -886,6 +886,11 @@ pub struct Program {
     /// `let`): they are declared, and what they mean is unknown, so a
     /// use of one is no error of its own. Empty for a text that parses.
     pub unknown: Vec<Symbol>,
+    /// The impls refused at their header for a trait name in lower case
+    /// (`trait shape for Box(a)`): the trait as it would be named
+    /// (`Shape`) and the head of the type (`Box`). The refusal is the
+    /// error: a use of the trait for the type is not reported again.
+    pub refused_impls: Vec<(Symbol, Symbol)>,
     pub statements: StatementMarks,
     /// For a REPL input: the evidence of predicates earlier inputs left
     /// to it (`crate::evidence::Evidence::Pending`), which it decided;

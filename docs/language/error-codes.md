@@ -43,7 +43,7 @@ missing belong to codes that are gone.
 | `E0112` | Expressions, patterns or types nested deeper than the parser follows. |
 | `E0113` | A declaration whose parts are not allowed together (a supertrait on an impl, an annotated `type` parameter, `opaque` on an alias or on a private type, ...). |
 | `E0114` | The count of the lex and parse errors of a file that are not shown, at the last character of the last error that is shown. |
-| `E0115` | A name whose first letter breaks the naming rule: a function, a record field, a type or trait parameter or a module alias that starts with a capital, a type, an enum variant or a trait that starts with a lower-case letter. |
+| `E0115` | A name whose first letter breaks the naming rule: a function, a record field or a module alias that starts with a capital, a type or trait parameter that does not start with a lower-case letter (`T`, `_t`, `_`), a type, an enum variant or a trait that starts with a lower-case letter. |
 | `E0116` | `as` behind a name, `_` or another `as` in a pattern, or behind a pattern that tests and binds nothing (`(_, _)`, `[..]`, `P { .. }`): a name already binds the whole value. |
 | `E0117` | A map pattern without keys, `#{}`: it tests nothing and matches every map; `_` is the pattern that takes every map. |
 
@@ -165,4 +165,4 @@ line names the fix, which is the one way to silence it.
 | `W0301` | A `deep fn` the recursion check would accept without `deep`. |
 | `W0302` | A `let`-bound `_name` in scope at a tail call that ends its block: the call lets it go before it runs. |
 | `W0303` | An arm of a `match`, or an alternative of an arm's or-pattern, that never matches: the arms before it take every value it would. In a `match` without a scrutinee, an arm after one that always matches (`_`, or the condition `true`). |
-| `W0304` | In a `match` without a scrutinee, a condition that is the literal `true`, which is `_` written another way, or `false`, whose arm never runs. |
+| `W0304` | A condition or guard that is the literal `true` or `false`: in a `match` without a scrutinee, a condition `true` is `_` written another way; in a match on a value, a guard `when true` tests nothing; a condition or guard `false` is an arm that never runs. |

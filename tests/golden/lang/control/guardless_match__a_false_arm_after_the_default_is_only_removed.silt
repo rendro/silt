@@ -1,0 +1,23 @@
+-- An arm whose condition is `false` after the arm that always matches
+-- never runs, and would never run before it either: its help says to
+-- remove it, not to move it.
+-- cmd: check
+-- stderr-contains: warning[type]: this arm never runs: the arm at 14:5 always matches
+-- stderr-contains: .silt:15:5
+-- stderr-contains: help: remove it
+-- stderr-contains: .silt:16:5
+-- stderr-contains: help: remove it, or put it before the arm at 14:5
+-- stderr-not-contains: its condition is `false`
+fn pick(x: Int) -> Int {
+  match {
+    x > 1 -> 1
+    true -> 2
+    false -> 3
+    x > 0 -> 4
+    _ -> 5
+  }
+}
+
+fn main() {
+  println(pick(0))
+}

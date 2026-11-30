@@ -502,7 +502,34 @@ impl TypeChecker {
                 r.name
             ),
         )
-        .with_help(match self.default_body_of {
+        .with_help(self.bound_help(r, trait_name, &bound));
+        self.errors.push(diagnostic);
+    }
+
+    /// The help of a missing bound `trait_name` (written `bound`) of the
+    /// rigid variable `r`: the bound to add or write in the `where`
+    /// clause. A type variable of an impl's method has the bounds the
+    /// trait's method declares: the help says to write it there too.
+    fn bound_help(&self, r: RigidId, trait_name: TraitKey, bound: &str) -> String {
+        let help = self.where_help(r, trait_name, bound);
+        match self.impl_method_of {
+            Some(tr)
+                if !self.header_params.contains(&r.name)
+                    && crate::defs::builtin_trait_of_id(tr.id.0).is_none() =>
+            {
+                format!(
+                    "{help}; write the same on the method in trait '{}': the impl's method has \
+                     the bounds the trait declares for it",
+                    self.show_trait(tr)
+                )
+            }
+            _ => help,
+        }
+    }
+
+    /// [`Self::bound_help`] in the function or method at hand.
+    fn where_help(&self, r: RigidId, trait_name: TraitKey, bound: &str) -> String {
+        match self.default_body_of {
             // A default body may also have the trait from a supertrait.
             Some(own) if resolve(r.name) == "Self" => format!(
                 "add `where Self: {bound}`, or make `{bound}` a supertrait: `trait {}: {bound}`",
@@ -521,7 +548,7 @@ impl TypeChecker {
                         .iter()
                         .map(|(t, args)| self.show_bound(*t, args))
                         .collect();
-                    written.push(bound.clone());
+                    written.push(bound.to_string());
                     match covered.is_empty() {
                         true => format!(
                             "add `+ {bound}` to the bounds of `{}`: `where {}: {}`",
@@ -552,8 +579,7 @@ impl TypeChecker {
                 }
                 None => format!("add `where {}: {bound}`", r.name),
             },
-        });
-        self.errors.push(diagnostic);
+        }
     }
 
     /// `require_declared_bound` where `r` has several bounds of

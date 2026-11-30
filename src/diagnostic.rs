@@ -327,9 +327,10 @@ codes! {
     /// An arm of a `match`, or an alternative of an arm's or-pattern,
     /// that never matches: the arms before it take every value it would.
     UnreachableArm = "W0303", Type;
-    /// In a `match` without a scrutinee, a condition that is the
-    /// literal `true` (`_` written another way) or `false` (an arm
-    /// that never runs).
+    /// A condition or guard that is the literal `true` or `false`: a
+    /// condition `true` of a `match` without a scrutinee is `_` written
+    /// another way, a guard `when true` tests nothing, and an arm whose
+    /// condition or guard is `false` never runs.
     ConstantCondition = "W0304", Type;
 }
 
