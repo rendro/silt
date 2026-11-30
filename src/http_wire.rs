@@ -104,14 +104,17 @@ pub const TRANSFER_TIME: Duration = Duration::from_secs(5 * 60);
 /// after it has refused a request or given up waiting for the rest of
 /// one, before it closes the connection. A connection closed with
 /// something unread is reset, and the reset can reach a client that
-/// is still sending before the answer does.
+/// is still sending before the answer does. At [`CONNS_MAX`], a
+/// connection refused is closed at once to make room for another.
 pub const REFUSAL_TIME: Duration = Duration::from_secs(5);
 
 /// The most connections the servers of a program keep open at a time,
 /// together. A client beyond it closes the connection, of any server,
 /// that has waited longest for its next request, one that sent nothing
 /// of it; else the one that has waited longest for a request whose head
-/// has been coming for more than [`HEAD_SLOW`] (with a 408); else, of
+/// has been coming for more than [`HEAD_SLOW`] (with a 408); else the
+/// one refused longest ago, whose client may still send
+/// ([`REFUSAL_TIME`]), without a word; else, of
 /// the responses whose clients take nothing of them and the bodies
 /// whose clients send nothing of them (a body with a 408), one that has
 /// had no piece for more than [`FIRST_PIECE_SLOW`] since it began
@@ -125,9 +128,13 @@ pub(crate) const CONNS_MAX: usize = 1024;
 
 /// How long the head of a request may have been coming before its
 /// connection may be closed to make room for another, at
-/// [`CONNS_MAX`]. A client sends its head in one round trip: one that
-/// takes longer holds a connection by trickling its head.
-pub(crate) const HEAD_SLOW: Duration = Duration::from_secs(5);
+/// [`CONNS_MAX`]: as long as a response or a body may go without its
+/// first piece ([`FIRST_PIECE_SLOW`]). A client sends its head in one
+/// round trip: one that takes longer holds a connection by trickling
+/// its head, for a moment only, so a flood of clients that send a byte
+/// of a head and stop has to bring as many a second as one of clients
+/// that read nothing.
+pub(crate) const HEAD_SLOW: Duration = Duration::from_secs(1);
 
 /// How long the client of a response that waits for it may go without
 /// taking more of it before its connection may be closed to make room

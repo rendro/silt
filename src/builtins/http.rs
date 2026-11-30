@@ -1812,6 +1812,12 @@ struct Budget {
     coming: Mutex<std::collections::BTreeMap<u64, Coming>>,
     /// Where the next of `coming` is put.
     coming_keys: std::sync::atomic::AtomicU64,
+    /// The connections refused, whose clients may still send, by when
+    /// they were refused (oldest first): what comes is read and dropped
+    /// ([`Conn::drain`]).
+    refused: Mutex<std::collections::BTreeMap<u64, Refused>>,
+    /// Where the next of `refused` is put.
+    refused_keys: std::sync::atomic::AtomicU64,
 }
 
 /// The connections open ([`Budget`]).
@@ -1993,6 +1999,8 @@ impl Budget {
             unsent_keys: Default::default(),
             coming: Mutex::default(),
             coming_keys: Default::default(),
+            refused: Mutex::default(),
+            refused_keys: Default::default(),
         }
     }
 
@@ -2000,7 +2008,9 @@ impl Budget {
     /// waited longest for its next request and has had none of it,
     /// without a word; else the one that has waited longest for a
     /// request whose head has been coming for more than
-    /// [`wire::HEAD_SLOW`] at `now`, with a 408; else, of the
+    /// [`wire::HEAD_SLOW`] at `now`, with a 408; else the one refused
+    /// longest ago, whose client may still send, without a word (it has
+    /// had its answer); else, of the
     /// responses whose clients take nothing of them and the bodies whose
     /// clients send nothing of them, the one that goes first by
     /// [`Progress::rank`], if it has gone without a piece long enough
@@ -2011,7 +2021,16 @@ impl Budget {
     /// already (it ended).
     fn close_one_for_room(&self, now: std::time::Instant) -> Option<bool> {
         self.close_idle_for_room(now)
+            .or_else(|| self.close_refused_for_room())
             .or_else(|| self.close_stalled_for_room(now))
+    }
+
+    /// Of [`Budget::close_one_for_room`]: a connection refused.
+    fn close_refused_for_room(&self) -> Option<bool> {
+        let (_, refused) = self.refused.lock().pop_first()?;
+        let handed = !refused.place.swap(true, Ordering::SeqCst);
+        refused.stream.shut_down();
+        Some(handed)
     }
 
     /// Of [`Budget::close_one_for_room`]: a connection that waits for a
@@ -2321,6 +2340,36 @@ impl Drop for ComingMark {
     fn drop(&mut self) {
         *self.arriving.lock() = None;
         self.budget.coming.lock().remove(&self.key);
+    }
+}
+
+/// A connection refused, as the servers see it ([`Budget::refused`]).
+#[cfg(feature = "http")]
+struct Refused {
+    stream: Arc<TcpStreamHandle>,
+    /// The connection's place among those open ([`Opened::handed`]).
+    place: Arc<AtomicBool>,
+}
+
+/// A connection's place among those refused ([`Budget::refused`]),
+/// until this is dropped: when the client has stopped sending, or its
+/// time is over.
+#[cfg(feature = "http")]
+struct RefusedMark(Arc<Budget>, u64);
+
+#[cfg(feature = "http")]
+impl RefusedMark {
+    fn new(budget: &Arc<Budget>, refused: Refused) -> RefusedMark {
+        let key = budget.refused_keys.fetch_add(1, Ordering::Relaxed);
+        budget.refused.lock().insert(key, refused);
+        RefusedMark(budget.clone(), key)
+    }
+}
+
+#[cfg(feature = "http")]
+impl Drop for RefusedMark {
+    fn drop(&mut self) {
+        self.0.refused.lock().remove(&self.1);
     }
 }
 
@@ -2893,8 +2942,9 @@ enum ConnState {
         unsent: Unsent,
     },
     /// The server has said its last word, a refusal: what the client
-    /// still sends is read and dropped.
-    Draining(crate::vm::IoOp),
+    /// still sends is read and dropped. At the limit of connections, it
+    /// is closed to make room.
+    Draining(crate::vm::IoOp, RefusedMark),
     /// The frame has returned.
     Ended,
 }
@@ -3175,8 +3225,19 @@ impl Conn {
             },
         );
         let wait = op.wait(vm, Limit::Own(wire::REFUSAL_TIME));
-        self.state = ConnState::Draining(op);
+        self.state = ConnState::Draining(op, self.refused());
         Step::park(wait)
+    }
+
+    /// The connection's place among those refused, at the limit of
+    /// connections the first to be closed after those that wait for a
+    /// request.
+    fn refused(&self) -> RefusedMark {
+        let refused = Refused {
+            stream: self.stream.clone(),
+            place: (self.opened.as_ref()).map_or_else(Default::default, Opened::handed),
+        };
+        RefusedMark::new(&self.server.budget, refused)
     }
 
     /// The handler failed, and its task with it. The request is
@@ -3328,7 +3389,7 @@ impl Conn {
                         // heard out.
                         let _ = self.stream.write_last_in_turn(&bytes);
                         let wait = op.wait(vm, Limit::Own(wire::REFUSAL_TIME));
-                        self.state = ConnState::Draining(op);
+                        self.state = ConnState::Draining(op, self.refused());
                         Go::Step(Step::park(wait))
                     }
                 },
@@ -3374,9 +3435,9 @@ impl Conn {
                 }
             }
             // The client has stopped sending, or its time is over.
-            ConnState::Draining(op) => {
+            ConnState::Draining(op, refused) => {
                 vm.woken()?;
-                drop(op);
+                drop((op, refused));
                 Conn::END
             }
             ConnState::Ended => {
@@ -4647,9 +4708,9 @@ mod conns_max_tests {
         }
         assert!(
             server
-                .room_for_one_more(began + Duration::from_secs(1))
+                .room_for_one_more(began + Duration::from_millis(500))
                 .is_err(),
-            "a head that has come for a second is closed"
+            "a head that has come for half a second is closed"
         );
         assert!(!slow.stream.is_closed());
         let late = began + wire::HEAD_SLOW + Duration::from_secs(1);
@@ -4661,6 +4722,47 @@ mod conns_max_tests {
         );
         assert!(answer.contains("Connection: close\r\n"), "{answer}");
         drop(slow);
+    }
+
+    /// At the limit of connections, with none that waits for a request
+    /// or trickles its head, a connection refused, whose client may still
+    /// send, is closed at once to make room: it has had its answer. A
+    /// flood of clients that are refused holds no connection for the
+    /// time the server reads what they still send. Its place is the new
+    /// one's.
+    #[test]
+    fn at_the_limit_a_connection_refused_is_closed_at_once() {
+        use std::io::Write;
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 1);
+        let (mut refused, mut client) = connection_of(&mut vm, &server);
+        opened(&server, &mut refused);
+        let step = refused.resume(&mut vm, Value::Unit);
+        assert!(matches!(step, Ok(Step::Park(_))), "it did not wait");
+        client.write_all(b"GE").expect("a part of a request");
+        let limit = Instant::now() + Duration::from_secs(10);
+        while !refused.heard.load(Ordering::SeqCst) {
+            assert!(Instant::now() < limit, "the bytes did not come");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Its time is over: it is answered 408, and what its client
+        // still sends is read and dropped.
+        vm.woken = Some(Fired::Deadline);
+        let step = refused.resume(&mut vm, Value::Unit);
+        assert!(matches!(step, Ok(Step::Park(_))), "it did not wait");
+        assert!(matches!(refused.state, ConnState::Draining(..)));
+        let made = server.room_for_one_more(Instant::now());
+        assert!(made.is_ok(), "no room was made");
+        assert!(server.budget.refused.lock().is_empty());
+        let answer = all_of(client);
+        assert!(
+            answer.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{answer}"
+        );
+        // Its place was handed on: the new connection's, counted once.
+        assert_eq!(server.budget.open.lock().count, 1);
+        drop((refused, made));
+        assert_eq!(server.budget.open.lock().count, 0);
     }
 
     /// The bytes of responses that wait for their clients are held
