@@ -43,7 +43,7 @@ missing belong to codes that are gone.
 | `E0112` | Expressions, patterns or types nested deeper than the parser follows. |
 | `E0113` | A declaration whose parts are not allowed together (a supertrait on an impl, an annotated `type` parameter, `opaque` on an alias or on a private type, ...). |
 | `E0114` | The count of the lex and parse errors of a file that are not shown, at the last character of the last error that is shown. |
-| `E0115` | A name whose first letter breaks the naming rule: a function, a record field, a type or trait parameter or a module alias that starts with a capital, a type, an enum variant or a trait that starts with a lower-case letter. |
+| `E0115` | A name whose first letter breaks the naming rule: a function, a record field or a module alias that starts with a capital, a type or trait parameter that does not start with a lower-case letter (`T`, `_t`, `_`), a type, an enum variant or a trait that starts with a lower-case letter. |
 | `E0116` | `as` behind a name, `_` or another `as` in a pattern, or behind a pattern that tests and binds nothing (`(_, _)`, `[..]`, `P { .. }`): a name already binds the whole value. |
 | `E0117` | A map pattern without keys, `#{}`: it tests nothing and matches every map; `_` is the pattern that takes every map. |
 

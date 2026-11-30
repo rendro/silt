@@ -3,3 +3,4 @@ error[parse]: type parameter 'T' must be a lowercase type variable
    |
  4 | type Cell(T) { value: T }
    |           ^ type parameter 'T' must be a lowercase type variable
+  = help: write `t`

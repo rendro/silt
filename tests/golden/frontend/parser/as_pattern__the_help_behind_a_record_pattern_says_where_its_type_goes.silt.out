@@ -1,0 +1,22 @@
+error[parse]: `P { .. }` tests nothing and binds nothing: the name alone binds the whole value
+ --> ../../../../../../silt-wt/r13-p5/tests/golden/frontend/parser/as_pattern__the_help_behind_a_record_pattern_says_where_its_type_goes.silt:19:5
+    |
+ 19 |     P { .. } as q -> q.x
+    |     ^^^^^^^^^^^^^ `P { .. }` tests nothing and binds nothing: the name alone binds the whole value
+  = help: write `q`
+  = help: and if nothing else gives `v` its type, write `v: P` where `v` is bound
+
+error[parse]: `P { .. }` tests nothing and binds nothing: the name alone binds the whole value
+ --> ../../../../../../silt-wt/r13-p5/tests/golden/frontend/parser/as_pattern__the_help_behind_a_record_pattern_says_where_its_type_goes.silt:23:7
+    |
+ 23 | fn g((P { .. } as q, n)) -> Int {
+    |       ^^^^^^^^^^^^^ `P { .. }` tests nothing and binds nothing: the name alone binds the whole value
+  = help: write `q`
+  = help: and if nothing else gives `q` its type, give the value it comes from a type that says `q` is a `P` where that value is bound
+
+error[parse]: `P { .. }` tests nothing and binds nothing: the name alone binds the whole value
+ --> ../../../../../../silt-wt/r13-p5/tests/golden/frontend/parser/as_pattern__the_help_behind_a_record_pattern_says_where_its_type_goes.silt:27:6
+    |
+ 27 | fn h(P { .. } as q) -> Int {
+    |      ^^^^^^^^^^^^^ `P { .. }` tests nothing and binds nothing: the name alone binds the whole value
+  = help: write `q: P`

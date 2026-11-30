@@ -1053,6 +1053,37 @@ fn four_times_the_refused_record_as_parameters_take_about_four_times_as_long() {
     }
 }
 
+/// A module of `n` imports with an alias that starts with a capital
+/// and `n` functions: `n` refusals, of which the first 50 are shown.
+fn refused_aliases_of(n: usize) -> String {
+    let mut source = String::new();
+    for i in 0..n {
+        source.push_str(&format!(
+            "import string as Str{i}\nfn f{i}() -> Int {{ {i} }}\n"
+        ));
+    }
+    source.push_str("fn main() { println(1) }\n");
+    source
+}
+
+/// Four times the refused module aliases take about four times as long:
+/// at most six times. (The help of each refusal, also of those only
+/// counted, collected the names of the file from its first token:
+/// 10,000 of them took 15 s to check in a release build where 2,500 took
+/// 1 s.)
+#[test]
+fn four_times_the_refused_module_aliases_take_about_four_times_as_long() {
+    let (small, large) = (refused_aliases_of(2_000), refused_aliases_of(8_000));
+    if let Err(over) = refused_grows_within("refused_aliases", small, large, 6.0) {
+        panic!(
+            "`silt check` of 8,000 refused `import string as StrK` took more than six times \
+             as long as that of 2,000 in each of three measurements ({}): the help of a \
+             refusal collects the names of the file again",
+            shown(&over)
+        );
+    }
+}
+
 /// A module with a map literal of `n` string keys.
 fn map_of_keys(n: usize) -> String {
     let keys: Vec<String> = (0..n).map(|i| format!("\"k{i}\": 0")).collect();

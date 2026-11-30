@@ -413,6 +413,13 @@ pub struct Parser<'src> {
     /// name: the index of the `type` of its first `type Name(`. Taken
     /// on first use (`declared_type_params`).
     type_decls: std::cell::OnceCell<std::collections::HashMap<Symbol, usize>>,
+    /// How often each name stands in the file's tokens. Taken on first
+    /// use (`file_names`).
+    file_names: std::cell::OnceCell<std::collections::HashMap<Symbol, usize>>,
+    /// Each name a pattern binds, in source order, and whether its
+    /// pattern is the bare name of a `let` or a parameter, which may
+    /// take a type (`simply_bound`).
+    binders: Vec<(Symbol, bool)>,
 }
 
 /// Where a function header is parsed, which says whether it may stand
@@ -493,6 +500,8 @@ impl<'src> Parser<'src> {
             signatures: false,
             when_value_depth: None,
             type_decls: std::cell::OnceCell::new(),
+            file_names: std::cell::OnceCell::new(),
+            binders: Vec::new(),
         }
     }
 
@@ -2177,6 +2186,7 @@ impl<'src> Parser<'src> {
     /// `pattern: Type`.
     fn parse_data_param(&mut self) -> Result<Param> {
         let pattern = self.parse_param_pattern()?;
+        self.bound_simply(&pattern);
         if self.peek() != &Token::Colon {
             self.annotate_record_as_help(&pattern);
             self.record_as_type_helps(&pattern, false, None);
@@ -2203,6 +2213,28 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// Mark the name of `pattern`, just parsed as the pattern of a `let`
+    /// or a parameter, as one that may take a type there, when
+    /// `pattern` is that bare name.
+    fn bound_simply(&mut self, pattern: &Pattern) {
+        if let PatternKind::Ident(name) = pattern.kind
+            && let Some(last) = self.binders.last_mut()
+            && last.0 == name
+        {
+            last.1 = true;
+        }
+    }
+
+    /// Whether the last pattern before here to bind `name` is the bare
+    /// name of a `let` or a parameter, where a type may be written
+    /// (`v: P`): a name bound inside a larger pattern (`let (v, n)`,
+    /// `Some(v) ->`) takes none.
+    fn simply_bound(&self, name: Symbol) -> bool {
+        (self.binders.iter().rev())
+            .find(|(bound, _)| *bound == name)
+            .is_some_and(|(_, simple)| *simple)
+    }
+
     /// Each `P { .. } as q` in `pattern` (`pattern` itself too when `top`)
     /// whose value may have no other type: the refusal of the `as` says,
     /// behind its "write `q`", that the record pattern gave the value its
@@ -2227,7 +2259,7 @@ impl<'src> Parser<'src> {
             let Some((kept, name, ty)) = self.record_as(one) else {
                 continue;
             };
-            let help = match bound.filter(|_| is_top) {
+            let help = match bound.filter(|&value| is_top && self.simply_bound(value)) {
                 Some(value) => {
                     let value = intern::resolve(value);
                     format!(
@@ -2235,9 +2267,13 @@ impl<'src> Parser<'src> {
                          `{value}` is bound"
                     )
                 }
-                None => format!(
+                None if is_top => format!(
                     "and if nothing else gives `{name}` its type, give the value the type `{ty}` \
                      where it is bound"
+                ),
+                None => format!(
+                    "and if nothing else gives `{name}` its type, give the value it comes from \
+                     a type that says `{name}` is a `{ty}` where that value is bound"
                 ),
             };
             self.errors[kept].help.push(help);
@@ -2358,46 +2394,19 @@ impl<'src> Parser<'src> {
             .collect()
     }
 
-    /// The names the file binds at its top level by a `fn`, a `let` of
-    /// a name, or an import: its alias, its items, or its module.
-    fn top_level_names(&self) -> HashSet<Symbol> {
-        let tokens = &self.tokens;
-        let kind = |i: usize| tokens.get(i).map(|tok| &tok.kind);
-        let mut names = HashSet::new();
-        for i in 0..tokens.len() {
-            if self.delim_depth[i] != 0 {
-                continue;
-            }
-            let starts = self.starts_line[i] || (i > 0 && tokens[i - 1].kind == Token::Pub);
-            match (&tokens[i].kind, kind(i + 1)) {
-                (Token::Fn | Token::Let, Some(Token::Ident(name))) if starts => {
-                    names.insert(*name);
+    /// How often each name stands in the file's tokens: a name the
+    /// file writes anywhere (a function, a local, a field) is not free
+    /// for a name the file is told to write. Taken once per file.
+    fn file_names(&self) -> &std::collections::HashMap<Symbol, usize> {
+        self.file_names.get_or_init(|| {
+            let mut names = std::collections::HashMap::new();
+            for tok in &self.tokens {
+                if let Token::Ident(name) = tok.kind {
+                    *names.entry(name).or_insert(0) += 1;
                 }
-                (Token::Import, Some(Token::Ident(module))) if self.starts_line[i] => {
-                    match (kind(i + 2), kind(i + 3)) {
-                        (Some(Token::As), Some(Token::Ident(alias))) => {
-                            names.insert(*alias);
-                        }
-                        (Some(Token::Dot), Some(Token::LBrace)) => {
-                            for tok in &tokens[i + 4..] {
-                                match tok.kind {
-                                    Token::Ident(item) => {
-                                        names.insert(item);
-                                    }
-                                    Token::Comma => {}
-                                    _ => break,
-                                }
-                            }
-                        }
-                        _ => {
-                            names.insert(*module);
-                        }
-                    }
-                }
-                _ => {}
             }
-        }
-        names
+            names
+        })
     }
 
     /// The lower-case names written in the header around the parameter
@@ -2539,14 +2548,16 @@ impl<'src> Parser<'src> {
                     "a type without parameters is declared `type {name}`",
                 );
             }
-            for (param, param_span) in written {
+            for &(param, param_span) in &written {
                 let text = intern::resolve(param);
                 if !text.starts_with(char::is_lowercase) {
+                    let others = written.iter().map(|(other, _)| *other);
                     return Err(Diagnostic::error(
                         Code::NameCase,
                         param_span,
                         format!("type parameter '{text}' must be a lowercase type variable"),
-                    ));
+                    )
+                    .with_help(type_param_fix(&text, others)));
                 }
                 if !seen.insert(param) {
                     return Err(Diagnostic::error(
@@ -3064,11 +3075,16 @@ impl<'src> Parser<'src> {
                 let arg_str = intern::resolve(*arg_sym);
                 let first_char = arg_str.chars().next().unwrap_or('A');
                 if !first_char.is_lowercase() {
+                    let others = trait_args.iter().filter_map(|other| match &other.kind {
+                        TypeExprKind::Named { name, .. } => Some(*name),
+                        _ => None,
+                    });
                     return Err(Diagnostic::error(
                         Code::NameCase,
                         arg_span,
                         format!("trait parameter '{arg_str}' must be a lowercase type variable"),
-                    ));
+                    )
+                    .with_help(type_param_fix(&arg_str, others)));
                 }
                 if !seen.insert(*arg_sym) {
                     return Err(Diagnostic::error(
@@ -3346,31 +3362,38 @@ impl<'src> Parser<'src> {
             if text.starts_with(char::is_uppercase) {
                 let module = intern::resolve(name);
                 let lower = lower_name(&text);
-                // (The alias the help writes is a free name: no builtin
-                // module's, and none the file binds at its top level,
-                // else written as the help writes it the import would
-                // be refused again.)
-                let fix = if lower == module {
-                    format!("import {module}")
-                } else {
-                    let taken = self.top_level_names();
-                    let mut free = lower;
-                    while crate::module::is_builtin_module(&free)
-                        || taken.contains(&intern::intern(&free))
-                    {
-                        free.push('_');
-                    }
-                    format!("import {module} as {free}")
-                };
-                return Err(Diagnostic::error(
+                let refused = Diagnostic::error(
                     Code::NameCase,
                     alias_span,
                     format!(
                         "module alias '{text}' starts with a capital: a module's name starts with \
                          a lower-case letter"
                     ),
-                )
-                .with_help(format!("write `{fix}`")));
+                );
+                // (Only a refusal that is kept gets the help: one behind
+                // the first `MAX_SYNTAX_ERRORS` is only counted.)
+                if self.errors.len() >= MAX_SYNTAX_ERRORS {
+                    return Err(refused);
+                }
+                // The name the help writes is free: no builtin module's,
+                // and none the file writes anywhere (a function, a
+                // local that would hide the module where it is used),
+                // else written as the help writes it the import would be
+                // refused again. The module's own name stands once in
+                // this import.
+                let names = self.file_names();
+                let fix = if lower == module && names.get(&name).copied().unwrap_or(0) <= 1 {
+                    format!("import {module}")
+                } else {
+                    let mut free = lower;
+                    while crate::module::is_builtin_module(&free)
+                        || names.contains_key(&intern::intern(&free))
+                    {
+                        free.push('_');
+                    }
+                    format!("import {module} as {free}")
+                };
+                return Err(refused.with_help(format!("write `{fix}`")));
             }
             Ok(Decl::Import(
                 ImportTarget::Alias(name, alias, alias_span),
@@ -4464,6 +4487,7 @@ impl<'src> Parser<'src> {
     fn parse_let_stmt(&mut self) -> Result<Stmt> {
         self.expect(&Token::Let)?;
         let pattern = self.parse_pattern()?;
+        self.bound_simply(&pattern);
         let ty = if self.peek() == &Token::Colon {
             self.advance();
             Some(self.parse_type_expr()?)
@@ -4481,6 +4505,7 @@ impl<'src> Parser<'src> {
         let doc = self.doc_for_span(span);
         self.expect(&Token::Let)?;
         let pattern = self.parse_pattern()?;
+        self.bound_simply(&pattern);
         // Capture the binding's name-identifier span when the pattern is a
         // bare `Ident` — needed by LSP rename / references / definition
         // (without it, the `let` keyword span would be the edit range and
@@ -5720,6 +5745,12 @@ impl<'src> Parser<'src> {
         let result = self.parse_pattern_inner();
         self.pattern_depth -= 1;
         self.depth -= 1;
+        if self.pattern_depth == 0
+            && let Ok(pattern) = &result
+        {
+            let binders = &mut self.binders;
+            pattern.for_each_binder(&mut |name, _, _| binders.push((name, false)));
+        }
         result
     }
 
@@ -6434,6 +6465,23 @@ pub(crate) fn continues_after_braces(token: &Token, crossed_newline: bool) -> bo
 }
 
 /// The first of `a`..`z`, then `a1`.., that `taken` does not hold.
+/// The help of a type or trait parameter `text` that is no lower-case
+/// name, which writes `t` for `T` or `_t`: a name the header's
+/// `params` do not hold (`trait Two(t, T)` writes `t_`); for `_`, the
+/// first free type variable.
+fn type_param_fix(text: &str, params: impl Iterator<Item = Symbol>) -> String {
+    let taken: HashSet<Symbol> = params.collect();
+    let bare = text.trim_start_matches('_');
+    let mut free = match bare.starts_with(char::is_alphabetic) {
+        true => lower_name(bare),
+        false => intern::resolve(fresh_type_var(&taken)).to_string(),
+    };
+    while taken.contains(&intern::intern(&free)) {
+        free.push('_');
+    }
+    format!("write `{free}`")
+}
+
 fn fresh_type_var(taken: &HashSet<Symbol>) -> Symbol {
     (1..)
         .flat_map(|n: u32| {
