@@ -726,6 +726,12 @@ pub(crate) struct Runtime {
     pub(crate) refusals: parking_lot::RwLock<
         Vec<[Option<Option<String>>; crate::builtins::registry::decoding::Family::ALL.len()]>,
     >,
+    /// As `refusals`, of a type given to a decoder that is no record or
+    /// enum type without parameters (`Box(Int)`, `List(Box(Int))`):
+    /// decided once per type and family, the type found by its shape
+    /// (`crate::builtins::decode::KnownRefusals`), and forgotten with
+    /// `refusals`.
+    pub(crate) value_refusals: parking_lot::RwLock<crate::builtins::decode::KnownRefusals>,
 
     // ── Per-VM generators ───────────────────────────────────────
     /// The state of `math.random`; `None` until the first call seeds it

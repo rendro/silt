@@ -309,6 +309,7 @@ impl Vm {
                 newest: Default::default(),
                 types: Default::default(),
                 refusals: Default::default(),
+                value_refusals: Default::default(),
                 rng: parking_lot::Mutex::new(None),
                 uuid_v7: std::sync::Mutex::new(uuid::ContextV7::new()),
                 regex_cache: parking_lot::Mutex::new(RegexCache::new()),
@@ -668,6 +669,7 @@ impl Vm {
         // (A description taken in anew may differ from the one a decoder
         // was decided by.)
         self.runtime.refusals.write().clear();
+        self.runtime.value_refusals.write().clear();
         self.view.table = program.globals.clone();
         self.view.entry = program.globals.clone();
         self.settled = program.settled.clone();

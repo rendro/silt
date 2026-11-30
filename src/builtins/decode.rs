@@ -1270,31 +1270,45 @@ use crate::builtins::registry::decoding::{
 };
 
 impl Seen {
+    /// The shape `field_type` for `family` is found by in
+    /// `Runtime::value_refusals`.
+    fn shape_of(field_type: &FieldType, family: Family) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        family.hash(&mut h);
+        Self::walk(field_type, &mut h);
+        h.finish()
+    }
+
+    /// Hash `ty`'s shape into `h`.
+    fn walk(ty: &FieldType, h: &mut std::collections::hash_map::DefaultHasher) {
+        use std::hash::Hash;
+        let walk = Self::walk;
+        std::mem::discriminant(ty).hash(h);
+        match ty {
+            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => walk(t, h),
+            FieldType::KeyedMap(at, t) => {
+                at.hash(h);
+                walk(t, h)
+            }
+            FieldType::Tuple(ts) => ts.iter().for_each(|t| walk(t, h)),
+            FieldType::Applied(id, ts) => {
+                id.hash(h);
+                ts.iter().for_each(|t| walk(t, h))
+            }
+            FieldType::Record(id) | FieldType::Enum(id) => id.hash(h),
+            FieldType::Param(at) => at.hash(h),
+            _ => {}
+        }
+    }
+
     /// The shape `id` at `args` for `family` is found by in `looked`.
     fn shape(id: TypeId, args: &[FieldType], family: Family) -> u64 {
         use std::hash::{Hash, Hasher};
-        fn walk(ty: &FieldType, h: &mut std::collections::hash_map::DefaultHasher) {
-            std::mem::discriminant(ty).hash(h);
-            match ty {
-                FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => walk(t, h),
-                FieldType::KeyedMap(at, t) => {
-                    at.hash(h);
-                    walk(t, h)
-                }
-                FieldType::Tuple(ts) => ts.iter().for_each(|t| walk(t, h)),
-                FieldType::Applied(id, ts) => {
-                    id.hash(h);
-                    ts.iter().for_each(|t| walk(t, h))
-                }
-                FieldType::Record(id) | FieldType::Enum(id) => id.hash(h),
-                FieldType::Param(at) => at.hash(h),
-                _ => {}
-            }
-        }
         let mut h = std::collections::hash_map::DefaultHasher::new();
         id.hash(&mut h);
         family.hash(&mut h);
-        args.iter().for_each(|arg| walk(arg, &mut h));
+        args.iter().for_each(|arg| Self::walk(arg, &mut h));
         h.finish()
     }
 
@@ -1578,13 +1592,43 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
         Target::Record(ty) => record_refusal(rt, family, ty, &[]),
         Target::Value(FieldType::Enum(id)) => record_refusal(rt, family, &*rt.type_info(*id)?, &[]),
         Target::Value(field_type) => {
-            let (place, declared) = lacking(rt, family, field_type, &mut Seen::default())?;
-            // (A type argument that is no record or enum is one the
-            // family decodes: `target` took it.)
-            place.map(|place| place.message(&declared))
+            let decide = || {
+                let (place, declared) = lacking(rt, family, field_type, &mut Seen::default())?;
+                // (A type argument that is no record or enum is one the
+                // family decodes: `target` took it.)
+                place.map(|place| place.message(&declared))
+            };
+            // (Walked once per type and family, as `record_refusal` walks
+            // a record type: a generic type's walk looks into every
+            // instance its fields hold, each at its arguments. Not with
+            // the impls a program wrote, which the cache does not say.)
+            if rt.impls.is_some() {
+                return decide();
+            }
+            let shape = Seen::shape_of(field_type, family);
+            let known = (rt.value_refusals.read().get(&shape).into_iter().flatten())
+                .find(|(ty, f, _)| ty == field_type && *f == family)
+                .map(|(.., found)| found.clone());
+            if let Some(found) = known {
+                return found;
+            }
+            let found = decide();
+            (rt.value_refusals.write().entry(shape).or_default()).push((
+                field_type.clone(),
+                family,
+                found.clone(),
+            ));
+            found
         }
     }
 }
+
+/// What the decoders decided of the types given to them that are no
+/// record or enum type without parameters (`Runtime::value_refusals`):
+/// by the type's shape (`Seen::shape_of`), each type with its family and
+/// the message of the refusal, or `None`.
+pub(crate) type KnownRefusals =
+    std::collections::HashMap<u64, Vec<(FieldType, Family, Option<std::string::String>)>>;
 
 /// The error a decoder of the format of `rules` gives for `target`, if
 /// a field no decoder fills is in the type ([`refusal`]).
@@ -2065,6 +2109,36 @@ mod tests {
     /// of the same kind at the same path. Where the formats differ on
     /// purpose (a whole float, a datetime literal, null, `json.Value`)
     /// each does what its documentation says.
+    /// A decoder decides of a type given to it that is no record or enum
+    /// type without parameters once per family
+    /// (`Runtime::value_refusals`): the walk of a generic type looks
+    /// into every instance its fields hold, at its arguments, and a
+    /// program may decode one such type on every call.
+    #[test]
+    fn a_decoder_decides_of_a_generic_type_once() {
+        use crate::defs::DefId;
+        use FieldType as F;
+        let vm = crate::vm::Vm::new(crate::vm::HostIo::process());
+        let rt = &Reader::new(&vm.runtime);
+        let boxed =
+            TypeInfo::new_record(TypeId(DefId(9010)), "Box", vec![("v".into(), F::Param(0))]);
+        rt.types.lock().insert(boxed.clone());
+        for (arg, refused) in [(F::Int, false), (F::Bytes, true)] {
+            let target = Target::Value(F::Applied(boxed.id, vec![arg]));
+            let first = refusal(rt, Family::Json, &target);
+            assert_eq!(first.is_some(), refused, "{first:?}");
+            assert_eq!(refusal(rt, Family::Json, &target), first);
+            assert_eq!(refusal(rt, Family::Toml, &target), first);
+        }
+        let known = rt
+            .value_refusals
+            .read()
+            .values()
+            .map(Vec::len)
+            .sum::<usize>();
+        assert_eq!(known, 4);
+    }
+
     #[test]
     fn json_and_toml_decode_a_document_of_one_shape_alike() {
         use crate::defs::DefId;
