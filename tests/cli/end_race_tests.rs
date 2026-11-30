@@ -85,25 +85,25 @@ fn a_stop_that_runs_after_the_end_dismisses_no_failure() {
     assert_eq!(code, Some(1), "stderr: {stderr}");
 }
 
-/// A task (the feed of a `stream.from_fn`) lets go of the stream `s`,
-/// whose stop closes `ends`, on which main waits
+/// A task (a piece of `task.map`) lets go of the stream `s`, and main
+/// waits in `task.map` for the stop of its stage, as a call waits for
+/// the stages of the streams its tasks let go of
 /// (fix/rv-zb/probes/g2_stop_at_start_many.silt, once). The task asks `s`
 /// for a value first, so its stage waits on its input, not
 /// to be asked: nothing but its stop ends that wait (a stage waiting to be
-/// asked ends by itself when its output is gone), and without the stop
-/// main is deadlocked.
+/// asked ends by itself when its output is gone), and while the stop is
+/// pending main is not deadlocked.
 const LEFT_BY_A_TASK: &str = r#"import channel
 import stream
+import task
 
 fn main() {
-  let never: Channel(Int) = channel.new(0)
-  let ends = stream.map(never) { x -> x }
-  let _t: Channel(Int) = stream.from_fn { _ ->
-    let s = stream.map(ends) { x -> x }
+  let _ = task.map([1], 1) { _ ->
+    let never: Channel(Int) = channel.new(0)
+    let s = stream.map(never) { x -> x }
     let _ = channel.try_receive(s)
     ()
   }
-  let _ = channel.receive(ends)
   println("stopped")
 }
 "#;
