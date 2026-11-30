@@ -1730,30 +1730,52 @@ impl TypeChecker {
                 self.register_type_decl(td, &mut env);
             }
         }
-        // A record's fields are read from the tables wherever a value of
-        // the record is used: with every alias of the module declared,
-        // an alias a field's type names (declared before or after the
-        // record) is written out.
+        // A record's fields and an enum's variants are read from the
+        // tables wherever a value of the type is used (and a variant's
+        // constructor from its scheme): with every alias of the module
+        // declared, an alias a field's type names (declared before or
+        // after the type) is written out.
         for decl in &program.decls {
-            if let Decl::Type(td) = decl
-                && matches!(td.body, TypeBody::Record(_))
-            {
-                let ty = self.own_type(td.name);
-                if let Some(info) = self.tables.records.get(&ty).cloned() {
-                    let fields = info
-                        .fields
-                        .iter()
-                        .map(|(n, t)| {
-                            (
-                                *n,
-                                crate::types::canonical::canonicalize(&self.tables.resolver, t),
-                            )
-                        })
-                        .collect();
-                    if let Some(info) = self.tables.records.get_mut(&ty) {
-                        info.fields = fields;
+            let Decl::Type(td) = decl else { continue };
+            let ty = self.own_type(td.name);
+            let expand = |checker: &Self, t: &Type| {
+                crate::types::canonical::canonicalize(&checker.tables.resolver, t)
+            };
+            match td.body {
+                TypeBody::Record(_) => {
+                    if let Some(info) = self.tables.records.get(&ty).cloned() {
+                        let fields = (info.fields.iter())
+                            .map(|(n, t)| (*n, expand(self, t)))
+                            .collect();
+                        if let Some(info) = self.tables.records.get_mut(&ty) {
+                            info.fields = fields;
+                        }
                     }
                 }
+                TypeBody::Enum(_) => {
+                    if let Some(info) = self.tables.enums.get(&ty).cloned() {
+                        let variants = (info.variants.iter())
+                            .map(|v| VariantInfo {
+                                name: v.name,
+                                field_types: v.field_types.iter().map(|t| expand(self, t)).collect(),
+                            })
+                            .collect();
+                        if let Some(info) = self.tables.enums.get_mut(&ty) {
+                            info.variants = variants;
+                        }
+                    }
+                    for id in self.variant_resolutions(ty).values() {
+                        let crate::defs::Res::Def(id) = id else { continue };
+                        if let Some(scheme) = self.tables.schemes.get(id).cloned() {
+                            let scheme = Scheme {
+                                ty: expand(self, &scheme.ty),
+                                ..scheme
+                            };
+                            self.tables.schemes.insert(*id, scheme);
+                        }
+                    }
+                }
+                TypeBody::Alias(_) => {}
             }
         }
 

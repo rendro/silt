@@ -1,0 +1,27 @@
+-- An alias declared after an enum stands for its type in the enum's
+-- variants, as in a record's fields: declaration order does not matter.
+import json
+
+type Q(a) { Q1(S(a)), Q2(P), Q3(R) }
+type S(b) = List(b)
+type P = (Int, String)
+type R = Float
+
+fn first(q: Q(Int)) -> Int {
+  match q {
+    Q1([x, ..]) -> x
+    Q1([]) -> 0
+    Q2((n, _)) -> n
+    Q3(_) -> -1
+  }
+}
+
+fn main() {
+  println(first(Q1([5, 6])))
+  println(first(Q2((7, "x"))))
+  let text = json.stringify(Q3(1.5))
+  match json.parse(text, Q(Int)) {
+    Ok(q) -> println(first(q))
+    Err(e) -> println("err {e}")
+  }
+}
