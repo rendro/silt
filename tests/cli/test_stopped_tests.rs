@@ -193,9 +193,10 @@ fn a_stopped_run_names_the_test_it_was_in_and_fails() {
     }
 }
 
-/// A run stopped in a file's top-level code names the file, and counts
-/// the file's tests as stopped (a skipped one as skipped). FAILS on the
-/// base: "0 tests", the file's tests not counted.
+/// A run stopped in a file's top-level code names the file, and the
+/// summary says its top-level code was stopped; the file's tests, which
+/// never started, are not counted. FAILS on the base: "2 tests: 0
+/// passed, 0 failed, 1 skipped, 1 stopped", as if they had run.
 #[test]
 fn a_run_stopped_in_the_top_level_code_names_the_file() {
     let source = "import test
@@ -228,7 +229,28 @@ fn skip_test_later() {
     );
     assert_eq!(
         lines.last().map(String::as_str),
-        Some("2 tests: 0 passed, 0 failed, 1 skipped, 1 stopped"),
+        Some("0 tests: 0 passed, 0 failed, 0 skipped (the top-level code of 1 file was stopped)"),
+        "{lines:?}"
+    );
+}
+
+/// A run stopped in a test counts only the tests that ran: the file's
+/// later tests (a skipped one too), which never started, are not
+/// counted, as in a run stopped in the top-level code.
+#[test]
+fn a_run_stopped_in_a_test_counts_only_the_tests_that_ran() {
+    let source = format!(
+        "{SPINS}\nfn test_c() {{\n  test.assert(true)\n}}\n\nfn skip_test_d() {{\n  test.assert(true)\n}}\n"
+    );
+    let mut run = start("later", &source);
+    run.wait_for("spinning");
+    run.signal(libc::SIGTERM);
+    let (status, lines) = run.finish();
+    assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?} {lines:?}");
+    assert!(stopped_line(&lines, "test_b").is_some(), "{lines:?}");
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some("2 tests: 1 passed, 0 failed, 0 skipped, 1 stopped"),
         "{lines:?}"
     );
 }

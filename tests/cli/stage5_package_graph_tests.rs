@@ -1321,6 +1321,101 @@ fn a_file_url_with_a_host_names_the_repository_of_its_path() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// A local repository by a spelling that git opens as the same one, as
+/// git looks a local URL up (`../bare` for `../bare.git`, a working
+/// repository for its `.git`), is that repository: two commits of it
+/// are refused. FAILS on the base: the program held two copies of it.
+#[test]
+fn the_spellings_git_opens_as_one_repository_are_one() {
+    let ws = fresh_workspace("git_lookup_spellings");
+    if !git_installed() {
+        return;
+    }
+    let first = sibling_repository(&ws, "pub fn v() { 1 }\n");
+    let repo = ws.join("lib");
+    git(&ws, &repo, &["tag", "v0.1.0"]);
+    fs::write(repo.join("src").join("lib.silt"), "pub fn v() { 2 }\n").unwrap();
+    let second = commit_all(&ws, &repo, "two");
+    git(&ws, &repo, &["tag", "v0.2.0"]);
+    git(&ws, &ws, &["clone", "--quiet", "--bare", "lib", "bare.git"]);
+    let app = ws.join("app");
+    for (a, b) in [("../bare.git", "../bare"), ("../lib", "../lib/.git")] {
+        let a = format!("a = {{ git = \"{a}\", tag = \"v0.2.0\" }}");
+        let b = format!("b = {{ git = \"{b}\", tag = \"v0.1.0\" }}");
+        write_package(&app, "app", &[&a, &b], "main.silt", "fn main() {}\n");
+        let out = silt(&ws, &app, &["check"]);
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(1), "{b}: {err}");
+        assert!(
+            err.starts_with(&format!(
+                "error[package]: `remote` is required at two commits: {} (dependency `a` of \
+                 `app`, tag `v0.2.0`) and {} (dependency `b` of `app`, tag `v0.1.0`)\n",
+                &second[..7],
+                &first[..7]
+            )),
+            "{b}: {err}"
+        );
+        assert!(!app.join("silt.lock").exists(), "{b}");
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// A git dependency whose URL is written another way for the same
+/// repository keeps the commit silt.lock pins, though its tag moved;
+/// the lock then writes the manifest's spelling, and `silt update` says
+/// that the tag moved. FAILS on the base: the pin was lost, the moved
+/// tag was taken silently and `silt update` said the lock was up to
+/// date.
+#[test]
+fn a_pin_holds_however_the_url_is_written() {
+    let ws = fresh_workspace("pin_respelled");
+    if !git_installed() {
+        return;
+    }
+    let first = sibling_repository(&ws, "pub fn v() -> Int { 1 }\n");
+    let repo = ws.join("lib");
+    git(&ws, &repo, &["tag", "v1"]);
+    let app = ws.join("app");
+    let main = "import remote\nfn main() { println(remote.v()) }\n";
+    let dep = |url: &str| format!("remote = {{ git = \"{url}\", tag = \"v1\" }}");
+    write_package(&app, "app", &[&dep("../lib")], "main.silt", main);
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "1\n", "{}", stderr(&out));
+
+    // The tag moves in the repository; the manifest names it absolute.
+    fs::write(
+        repo.join("src").join("lib.silt"),
+        "pub fn v() -> Int { 2 }\n",
+    )
+    .unwrap();
+    let second = commit_all(&ws, &repo, "two");
+    git(&ws, &repo, &["tag", "-f", "v1"]);
+    let canonical = fs::canonicalize(&repo).unwrap().display().to_string();
+    let absolute = (canonical.strip_prefix(r"\\?\").unwrap_or(&canonical)).replace('\\', "/");
+    write_package(&app, "app", &[&dep(&absolute)], "main.silt", main);
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "1\n", "{}", stderr(&out));
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+    assert!(
+        lock.contains(&format!(
+            "git = \"{absolute}\", tag = \"v1\", rev = \"{first}\""
+        )),
+        "{lock}"
+    );
+
+    let out = silt(&ws, &app, &["update"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "remote: {} -> {} (tag `v1` now names another commit)\n",
+            &first[..7],
+            &second[..7]
+        )
+    );
+    let _ = fs::remove_dir_all(&ws);
+}
+
 /// One repository at two commits, one of them by two spellings of its
 /// URL: it is required at two commits, and the help asks for one ref.
 /// FAILS on the base: "its URL written in different ways", help "write
