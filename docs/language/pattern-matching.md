@@ -311,6 +311,13 @@ match n {
 Guard expressions are checked after the pattern matches. Pattern bindings
 are available in the guard.
 
+A guard that is the literal `true` tests nothing, and an arm whose guard
+is the literal `false` never runs: both are warnings (`W0304`), as such
+conditions of a match without a scrutinee are. As any arm with a guard,
+an arm `when true` covers no value, so a match whose last arm is
+`_ when true` does not cover every value; the error's help says to
+remove the guard.
+
 A guard on an or-pattern is tried with each alternative that matches, in
 order, until one passes: `(x, _) | (_, x) when x > 3` on `(1, 5)` takes
 the arm with `x` = 5.

@@ -383,6 +383,7 @@ impl TypeChecker {
                 // is a cascade, not new information.
                 // So is a scrutinee of a type already reported.
                 let resolved_scrutinee_ty = self.apply(&scrutinee_ty);
+                let before = self.errors.len();
                 if !any_pattern_mismatch && resolved_scrutinee_ty != Type::Error {
                     self.check_exhaustiveness(
                         arms,
@@ -391,6 +392,34 @@ impl TypeChecker {
                         scrutinee_span,
                     );
                     self.warn_unreachable_arms(arms, &arm_pats, &arm_alternatives);
+                }
+                // A guard that is the literal `true` or `false` is a
+                // warning, as such a condition of a match without a
+                // scrutinee is: `when true` tests nothing, and an arm
+                // `when false` never runs. (A `when true` of a match
+                // that is refused is named by the refusal's help.)
+                let refused =
+                    (self.errors[before..].iter()).any(|error| error.code == Code::NonExhaustive);
+                for arm in arms.iter() {
+                    let Some(guard) = arm.guard.as_deref() else {
+                        continue;
+                    };
+                    let warning = match guard.kind {
+                        ExprKind::Bool(true) if !refused => Diagnostic::warning(
+                            Code::ConstantCondition,
+                            guard.span,
+                            "this guard is always true: remove `when true`",
+                        )
+                        .with_help("a guard that always holds tests nothing"),
+                        ExprKind::Bool(false) => Diagnostic::warning(
+                            Code::ConstantCondition,
+                            guard.span,
+                            "this arm never runs: its guard is `false`",
+                        )
+                        .with_help("remove it"),
+                        _ => continue,
+                    };
+                    self.errors.push(warning);
                 }
 
                 if every_arm_diverges {
@@ -444,6 +473,10 @@ impl TypeChecker {
                                 format!("remove it, and write `_` in place of {condition}")
                             }
                             (true, false) => "remove it".to_string(),
+                            // (Put first, it would never run either.)
+                            (false, false) if constant(arm) == Some(false) => {
+                                "remove it".to_string()
+                            }
                             (false, false) => format!("remove it, or put it before {by}"),
                         };
                         self.errors.push(

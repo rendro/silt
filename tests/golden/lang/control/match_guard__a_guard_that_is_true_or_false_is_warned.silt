@@ -1,0 +1,41 @@
+-- A guard that is the literal `true` tests nothing, and an arm whose
+-- guard is the literal `false` never runs: both are warned (W0304), as
+-- such conditions of a match without a scrutinee are. An arm with a
+-- guard covers no value, `when true` too: a match whose arms cover
+-- every value only without the guard is refused, and the help names
+-- the guard to remove (it is then not warned as well).
+-- cmd: check
+-- exit: 1
+-- stderr-contains: warning[type]: this guard is always true: remove `when true`
+-- stderr-contains: .silt:19:12
+-- stderr-contains: help: a guard that always holds tests nothing
+-- stderr-contains: warning[type]: this arm never runs: its guard is `false`
+-- stderr-contains: .silt:26:12
+-- stderr-contains: error[type]: non-exhaustive match: `1` is not covered
+-- stderr-contains: help: remove `when true` at 35:12: the guard always holds, and an arm with a guard covers no value
+-- stderr-not-contains: .silt:35:12
+fn always(x: Int) -> Int {
+  match x {
+    n when true -> n
+    _ -> 0
+  }
+}
+
+fn never(x: Int) -> Int {
+  match x {
+    n when false -> n
+    0 -> 1
+    _ -> 2
+  }
+}
+
+fn refused(x: Int) -> Int {
+  match x {
+    0 -> 1
+    _ when true -> 2
+  }
+}
+
+fn main() {
+  println(always(1) + never(1) + refused(1))
+}

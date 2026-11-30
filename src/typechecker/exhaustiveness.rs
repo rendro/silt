@@ -780,10 +780,30 @@ impl TypeChecker {
                 // Arms that all have a guard cover nothing: the help says
                 // why.
                 let guarded = !arms.is_empty() && rows.is_empty();
-                let help = guarded.then(|| {
-                    "every arm has a guard, and guards are not counted for coverage; end \
+                // (An arm `when true` would count, written without it.)
+                let when_true = arms.iter().find(|arm| {
+                    matches!(
+                        arm.guard.as_deref().map(|guard| &guard.kind),
+                        Some(ExprKind::Bool(true))
+                    )
+                });
+                let help = when_true.map(|arm| {
+                    let guard = arm.guard.as_deref().map_or(arm.pattern.span, |g| g.span);
+                    let at = match self.line_col(guard) {
+                        Some((line, col)) => format!(" at {line}:{col}"),
+                        None => String::new(),
+                    };
+                    format!(
+                        "remove `when true`{at}: the guard always holds, and an arm with a \
+                         guard covers no value"
+                    )
+                });
+                let help = help.or_else(|| {
+                    guarded.then(|| {
+                        "every arm has a guard, and guards are not counted for coverage; end \
                      with an arm without one (`_ -> ...`)"
-                        .to_string()
+                            .to_string()
+                    })
                 });
                 // (Variants this module cannot write, of a type of a
                 // module no import here reaches: matched by `_` only.)
