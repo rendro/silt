@@ -1,0 +1,77 @@
+-- A row type past a decoder's limits that reaches `postgres.query` on a
+-- route passes the check, and the query returns its `Err`, naming the
+-- type and the limit: through an annotated function, an unannotated
+-- one, a generic `json.Decode` impl of a field's type, and a function
+-- that calls itself with its type wrapped once more each round. Within
+-- the limits the same routes decode the row.
+import env
+import json
+import list
+import postgres
+
+type W(a) { v: a }
+type N(c) { o: Option(c) }
+type Page(c) { id: Int, x: N(c) }
+type Box(a) { p: Page(a) }
+type Boxed(c) { id: Int, x: Box(c) }
+
+trait json.Decode for Box(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, Page(a)) {
+      Ok(p) -> Ok(Box { p: p })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+fn url() -> String {
+  match env.get("SILT_TEST_POSTGRES_URL") {
+    Some(url) -> url
+    None -> ""
+  }
+}
+
+fn sql() -> String { """SELECT 1 AS id, '{"o": null}'::jsonb AS x""" }
+
+fn boxed_sql() -> String { """SELECT 1 AS id, '{"id": 2, "x": {"o": null}}'::jsonb AS x""" }
+
+fn annotated(db: postgres.PgPool, type t) -> String where t: json.Decode {
+  said(postgres.query(db, sql(), (), Page(t)))
+}
+
+fn unannotated(db, t) { said(postgres.query(db, sql(), (), Page(t))) }
+
+fn boxed(db: postgres.PgPool, type t) -> String where t: json.Decode {
+  said(postgres.query(db, boxed_sql(), (), Boxed(t)))
+}
+
+fn wrapping(db: postgres.PgPool, n: Int, type a) -> String where a: json.Decode {
+  match {
+    n == 0 -> said(postgres.query(db, sql(), (), Page(a)))
+    _ -> wrapping(db, n - 1, W(a))
+  }
+}
+
+fn said(result: Result(List(a), postgres.PostgresError)) -> String {
+  match result {
+    Ok(rows) -> "Ok {list.length(rows)}"
+    Err(e) -> "Err {e}"
+  }
+}
+
+fn main() {
+  match postgres.connect(url()) {
+    Ok(db) -> {
+      println(annotated(db, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))
+      println(annotated(db, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+      println(unannotated(db, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))
+      println(unannotated(db, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+      println(boxed(db, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))
+      println(boxed(db, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+      println(wrapping(db, 31, Int))
+      println(wrapping(db, 32, Int))
+      postgres.close(db)
+    }
+    Err(e) -> println("{e}")
+  }
+}

@@ -1,0 +1,60 @@
+-- cmd: run
+-- A type past a decoder's limits that reaches `toml.parse` on a route
+-- passes the check, and the decoder returns its `Err`, naming the type
+-- and the limit: through an annotated function, an unannotated one, a
+-- generic `json.Decode` impl, and a function that calls itself with its
+-- type wrapped once more each round. Within the limits the same routes
+-- decode.
+import json
+import toml
+type W(a) { v: a }
+type N(c) { o: Option(c) }
+type Page(c) { k: Int, x: N(c) }
+type Box(a) { p: Page(a) }
+
+trait json.Decode for Box(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, Page(a)) {
+      Ok(p) -> Ok(Box { p: p })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+fn annotated(text: String, type t) -> Result(Page(t), toml.TomlError) where t: json.Decode {
+  toml.parse(text, Page(t))
+}
+
+fn unannotated(text, t) { toml.parse(text, Page(t)) }
+
+fn wrapping(text: String, n: Int, type a) -> String where a: json.Decode {
+  match {
+    n == 0 -> match toml.parse(text, Page(a)) {
+      Ok(p) -> "Ok {p.k}"
+      Err(e) -> "Err {e}"
+    }
+    _ -> wrapping(text, n - 1, W(a))
+  }
+}
+
+fn said(result: Result(a, toml.TomlError)) -> String {
+  match result {
+    Ok(_) -> "Ok"
+    Err(e) -> "Err {e}"
+  }
+}
+
+fn main() {
+  let text = """
+k = 1
+[x]
+"""
+  println(said(annotated(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(said(annotated(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(said(unannotated(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(said(unannotated(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(said(toml.parse(text, Box(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(said(toml.parse(text, Box(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))))
+  println(wrapping(text, 31, Int))
+  println(wrapping(text, 32, Int))
+}

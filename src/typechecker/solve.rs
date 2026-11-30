@@ -1723,24 +1723,6 @@ impl TypeChecker {
             self.refuse_opaque(origin.span, refusal);
             return;
         }
-        // (What the body of a written impl in it asks of where its
-        // decoders put the types its header's variables are given.)
-        if Self::is_decode(trait_name) {
-            let owners = self.owners_at(ev);
-            self.owe_impl_places(&resolved, &owners, origin);
-            self.owe_impl_var_places(&resolved, asker, &owners, origin);
-            // (A type made of a definition's own variables that reaches a
-            // written impl, `Box(W(t))` or `List(Box(t))` of an
-            // unannotated function: each use judges it whole at the types
-            // it gives, as one with impls for some instantiations is.)
-            if !self.impl_decode_vars.is_empty()
-                && !free_vars_in(&resolved).is_empty()
-                && !self.written_impls_reached(&resolved).is_empty()
-                && !(self.by_structure(trait_name, type_name) && self.held_instance_in(&resolved))
-            {
-                self.owe_held_decode(&resolved, origin);
-            }
-        }
         // A generic type whose arguments stay unknown (`Box`) is decoded
         // by neither its structure nor its written impl: the decoder's
         // refusal, once the module's bodies are checked. (So is one
@@ -1803,7 +1785,6 @@ impl TypeChecker {
                 };
                 self.owe_option_around_rigid(&resolved, decoder_origin, &owners);
                 self.owe_option_around_variables(&resolved, decoder_origin, &owners);
-                self.owe_depth_room_around_variables(&resolved, decoder_origin, &owners);
                 // What a type variable in a decoded list, option, map or
                 // tuple stands for is decoded too. (Not of a type written
                 // alone, `Map`: refused as one.)

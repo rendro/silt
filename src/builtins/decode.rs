@@ -425,6 +425,98 @@ pub(crate) fn shown(rt: &Runtime, field_type: &FieldType) -> std::string::String
     })
 }
 
+/// How many characters of a type a run-time error past a decoder's
+/// limit writes ([`shown_short`]).
+const SHORT_TYPE: usize = 200;
+
+/// `field_type` as silt writes it, short, for the error of a type past a
+/// decoder's limit: a run of three or more of one wrapper (`W(W(W(..)))`,
+/// `List(List(List(..)))`) as `W^3(..)`, and the text cut after
+/// [`SHORT_TYPE`] characters with `…`, so a type that doubles with every
+/// level makes no long message (nor a long walk to write it).
+pub(crate) fn shown_short(rt: &Runtime, field_type: &FieldType) -> std::string::String {
+    /// The wrapper `ty` is with the one type it holds: a list, an
+    /// option, or a generic type at one argument.
+    fn wrapper(ty: &FieldType) -> Option<(u8, TypeId, &FieldType)> {
+        match ty {
+            FieldType::List(t) => Some((0, TypeId(crate::defs::DefId(0)), t)),
+            FieldType::Option(t) => Some((1, TypeId(crate::defs::DefId(0)), t)),
+            FieldType::Applied(id, args) if args.len() == 1 => Some((2, *id, &args[0])),
+            _ => None,
+        }
+    }
+    fn write(rt: &Runtime, ty: &FieldType, out: &mut std::string::String) {
+        if out.len() > SHORT_TYPE {
+            return;
+        }
+        let name = |id: TypeId| {
+            rt.type_info(id)
+                .map_or_else(Default::default, |info| info.name.clone())
+        };
+        if let Some((kind, id, mut inner)) = wrapper(ty) {
+            let mut run = 1;
+            while let Some((k, i, next)) = wrapper(inner)
+                && (k, i) == (kind, id)
+            {
+                run += 1;
+                inner = next;
+            }
+            out.push_str(&match kind {
+                0 => "List".into(),
+                1 => "Option".into(),
+                _ => name(id),
+            });
+            match run {
+                1 | 2 => {
+                    // (Too short a run to count: each written.)
+                    out.push('(');
+                    if let Some((_, _, t)) = wrapper(ty) {
+                        write(rt, t, out);
+                    }
+                    out.push(')');
+                }
+                run => {
+                    out.push_str(&format!("^{run}("));
+                    write(rt, inner, out);
+                    out.push(')');
+                }
+            }
+            return;
+        }
+        let parts = |open: &str, ts: &[FieldType], out: &mut std::string::String| {
+            out.push_str(open);
+            for (at, t) in ts.iter().enumerate() {
+                if at > 0 {
+                    out.push_str(", ");
+                }
+                write(rt, t, out);
+                if out.len() > SHORT_TYPE {
+                    return;
+                }
+            }
+            out.push(')');
+        };
+        match ty {
+            FieldType::Map(t) => parts("Map(String, ", std::slice::from_ref(&**t), out),
+            FieldType::KeyedMap(_, t) => parts("Map(_, ", std::slice::from_ref(&**t), out),
+            FieldType::Tuple(ts) => parts("(", ts, out),
+            FieldType::Applied(id, ts) => parts(&format!("{}(", name(*id)), ts, out),
+            leaf => out.push_str(&shown(rt, leaf)),
+        }
+    }
+    let mut out = std::string::String::new();
+    write(rt, field_type, &mut out);
+    if out.len() > SHORT_TYPE {
+        let mut end = SHORT_TYPE;
+        while !out.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.truncate(end);
+        out.push('…');
+    }
+    out
+}
+
 /// The path of record fields from the top of a document to a part: what
 /// a key of the map of `json.parse_with` and `toml.parse_with` names
 /// (`package.default_features`). A list, an option, a map, a tuple or a
@@ -1046,11 +1138,68 @@ enum Place {
 
 impl Place {
     /// The message of the error of a decoder for the field here, whose
-    /// type (as silt writes it, `declared`) has no decoder.
-    fn message(&self, declared: &str) -> std::string::String {
+    /// type has no decoder (`lack`).
+    fn message(&self, lack: &Lack) -> std::string::String {
+        let declared = match lack {
+            Lack::Part(declared) => declared,
+            Lack::Limit(declared, limit) => {
+                let reason = limit.reason(declared);
+                return match self {
+                    Place::Field(record, field) => {
+                        format!("cannot decode field `{field}` of `{record}`: {reason}")
+                    }
+                    Place::Variant(ty, variant) => {
+                        format!("cannot decode a field of variant `{variant}` of `{ty}`: {reason}")
+                    }
+                };
+            }
+        };
         match self {
             Place::Field(record, field) => unsupported_field_type_message(record, field, declared),
             Place::Variant(ty, variant) => variant_field_message(ty, variant, declared),
+        }
+    }
+}
+
+/// Why a field's type has no decoder: it holds a part none has (the
+/// field's type as silt writes it), or a type past a limit of what a
+/// decoder reads (the type, and the limit). The checker keeps the limits
+/// of a type written at a decoder's call; a type a function, an impl, a
+/// bound or a recursion hands on meets them here.
+enum Lack {
+    Part(std::string::String),
+    Limit(std::string::String, Limit),
+}
+
+/// A limit of what a decoder reads of a type nested in the decoded one.
+#[derive(Clone, Copy)]
+enum Limit {
+    /// Type arguments past [`ARGUMENT_DEPTH_LIMIT`] levels or
+    /// [`ARGUMENT_SIZE_LIMIT`] types.
+    Deep,
+    /// A type inside [`GROWTH_LIMIT`] instances of itself at smaller
+    /// arguments, whose definition gives it ever larger ones.
+    Grows,
+    /// More than [`INSTANCE_LIMIT`] types at their arguments in one
+    /// decoded type.
+    Many,
+}
+
+impl Limit {
+    /// What the error says of `declared`, a field's type past the limit.
+    fn reason(self, declared: &str) -> std::string::String {
+        match self {
+            Limit::Deep => format!(
+                "its type {declared} is nested too deeply: a decoder reads type arguments \
+                 {ARGUMENT_DEPTH_LIMIT} levels deep and {} types in all",
+                crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
+            ),
+            Limit::Grows => format!("its type {declared} grows with every level"),
+            Limit::Many => format!(
+                "its type {declared} is nested too deeply: a decoder reads {} types at their \
+                 arguments in one decoded type",
+                crate::typechecker::shape::thousands(INSTANCE_LIMIT)
+            ),
         }
     }
 }
@@ -1110,10 +1259,11 @@ struct Seen {
     constant: bool,
 }
 
-// (The checker's limits: a type nested past them is refused here as
-// there.)
+// (The decoders' limits: a type nested past them is refused here,
+// wherever it comes from; the checker keeps them of a type written at a
+// decoder's call.)
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT, INSTANCE_LIMIT,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT, INSTANCE_LIMIT, size_of, too_deep,
 };
 
 impl Seen {
@@ -1164,42 +1314,6 @@ impl Seen {
         bucket.push((id, args.to_vec(), family));
         self.count += 1;
     }
-}
-
-/// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
-fn size_of(args: &[FieldType]) -> usize {
-    fn count(ty: &FieldType, left: &mut usize) {
-        if *left == 0 {
-            return;
-        }
-        *left -= 1;
-        match ty {
-            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => count(t, left),
-            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
-                ts.iter().for_each(|t| count(t, left))
-            }
-            _ => {}
-        }
-    }
-    let mut left = ARGUMENT_SIZE_LIMIT + 1;
-    args.iter().for_each(|arg| count(arg, &mut left));
-    ARGUMENT_SIZE_LIMIT + 1 - left
-}
-
-/// Whether the type arguments `args` are deeper than
-/// [`ARGUMENT_DEPTH_LIMIT`] or hold more types than
-/// [`ARGUMENT_SIZE_LIMIT`].
-fn too_deep(args: &[FieldType]) -> bool {
-    fn depth(ty: &FieldType) -> usize {
-        1 + match ty {
-            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => depth(t),
-            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
-                ts.iter().map(depth).max().unwrap_or(0)
-            }
-            _ => 0,
-        }
-    }
-    size_of(args) > ARGUMENT_SIZE_LIMIT || args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
 /// Whether `id` at `args`, met on the way of `seen`, is inside
@@ -1314,9 +1428,9 @@ fn lacking(
     family: Family,
     field_type: &FieldType,
     seen: &mut Seen,
-) -> Option<(Option<Place>, std::string::String)> {
+) -> Option<(Option<Place>, Lack)> {
     if lacks_here(rt, family, field_type) {
-        return Some((None, shown(rt, field_type)));
+        return Some((None, Lack::Part(shown(rt, field_type))));
     }
     let mut named = Vec::new();
     field_type.instances(&mut named);
@@ -1326,17 +1440,25 @@ fn lacking(
         };
         // (A type nested in another whose arguments are past what a
         // decoder reads, or that grows on the way, as the checker
-        // refuses it: no decoder fills it.)
-        // (Nor one past the types at their arguments a decoder looks
-        // into, as the checker counts them.)
+        // judges a type written at the call: no decoder fills it. Nor
+        // one past the types at their arguments a decoder looks into,
+        // as the checker counts them. Here the limits are kept of a type
+        // that reached the decoder through a function, an impl or a
+        // bound too, `Decoding::routed`.)
         let family_in = family.nested();
-        if !seen.way.is_empty()
-            && !rt.written(id, args)
-            && ((seen.count >= INSTANCE_LIMIT && !seen.looked_at(id, args, family_in))
-                || too_deep(args)
-                || (!seen.constant && grows(rt, seen, id, args)))
-        {
-            return Some((None, shown(rt, field_type)));
+        if !seen.way.is_empty() && !rt.written(id, args) {
+            let limit = if seen.count >= INSTANCE_LIMIT && !seen.looked_at(id, args, family_in) {
+                Some(Limit::Many)
+            } else if too_deep(args) {
+                Some(Limit::Deep)
+            } else if !seen.constant && grows(rt, seen, id, args) {
+                Some(Limit::Grows)
+            } else {
+                None
+            };
+            if let Some(limit) = limit {
+                return Some((None, Lack::Limit(shown_short(rt, field_type), limit)));
+            }
         }
         if let Some((place, declared)) = lacking_in(rt, family.nested(), &info, args, seen) {
             return Some((Some(place), declared));
@@ -1355,7 +1477,7 @@ fn lacking_in(
     ty: &TypeInfo,
     args: &[FieldType],
     seen: &mut Seen,
-) -> Option<(Place, std::string::String)> {
+) -> Option<(Place, Lack)> {
     // (However deep the decoded type itself is written, its fields are
     // looked into: `lacking` refuses what is too deep below it.)
     if seen.looked_at(ty.id, args, family) || rt.written(ty.id, args) {
@@ -1376,7 +1498,7 @@ fn lacking_fields(
     ty: &TypeInfo,
     args: &[FieldType],
     seen: &mut Seen,
-) -> Option<(Place, std::string::String)> {
+) -> Option<(Place, Lack)> {
     let fields: Vec<(Place, &FieldType)> = match &ty.shape {
         Shape::Record(fields) => (fields.iter())
             .map(|(name, field)| (Place::Field(ty.name.clone(), name.clone()), field))

@@ -1,0 +1,15 @@
+error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> an_option_in_an_option_a_chain_of_functions_makes_names_each_of_them.silt:21:24
+    |
+ 21 |   let a = f2("""{}""", Option(Int))
+    |                        ^^^^^^^^^^^ `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `f2` passes it to `f1`, which passes it to `f0`, which passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Page(Option(Int))`: field `o` of `N(Option(Int))`, a record type nested in it, has type `Option(Option(Int))`, and an Option in an Option has no decoder
+ --> an_option_in_an_option_a_chain_of_functions_makes_names_each_of_them.silt:22:24
+    |
+ 22 |   let b = g2("""{}""", Option(Int))
+    |                        ^^^^^^^^^^^ here
+  = note: `g2` passes it to `g1`, which passes it to `g0`, which passes it to `json.parse`
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type

@@ -1,0 +1,105 @@
+-- cmd: run
+-- A type past a decoder's limits that reaches `json.parse` or
+-- `json.decode` on a route passes the check, and the decoder returns
+-- its `Err`, naming the type and the limit: through an annotated
+-- function, an unannotated one, a generic `json.Decode` impl, and a
+-- function that calls itself with its type wrapped once more each
+-- round; also a type that grows with every level, and one that holds
+-- more types at their arguments than a decoder reads, given to a
+-- function. Within the limits the same routes decode.
+import json
+type W(a) { v: a }
+type N(c) { o: Option(c) }
+type Page(c) { k: Int, x: N(c) }
+type Box(a) { p: Page(a) }
+type T(a) {
+  Leaf(a),
+  Node(T(List(a))),
+}
+type L(a) { v: a }
+type R(a) { v: a }
+type T0x(a) { l: T1x(L(a)), r: T1x(R(a)) }
+type T1x(a) { l: T2x(L(a)), r: T2x(R(a)) }
+type T2x(a) { l: T3x(L(a)), r: T3x(R(a)) }
+type T3x(a) { l: T4x(L(a)), r: T4x(R(a)) }
+type T4x(a) { l: T5x(L(a)), r: T5x(R(a)) }
+type T5x(a) { l: T6x(L(a)), r: T6x(R(a)) }
+type T6x(a) { l: T7x(L(a)), r: T7x(R(a)) }
+type T7x(a) { l: T8x(L(a)), r: T8x(R(a)) }
+type T8x(a) { l: T9x(L(a)), r: T9x(R(a)) }
+type T9x(a) { l: T10x(L(a)), r: T10x(R(a)) }
+type T10x(a) { l: T11x(L(a)), r: T11x(R(a)) }
+type T11x(a) { l: T12x(L(a)), r: T12x(R(a)) }
+type T12x(a) { l: T13x(L(a)), r: T13x(R(a)) }
+type T13x(a) { l: T14x(L(a)), r: T14x(R(a)) }
+type T14x(a) { l: T15x(L(a)), r: T15x(R(a)) }
+type T15x(a) { l: T16x(L(a)), r: T16x(R(a)) }
+type T16x(a) { l: T17x(L(a)), r: T17x(R(a)) }
+type T17x(a) { l: T18x(L(a)), r: T18x(R(a)) }
+type T18x(a) { l: T19x(L(a)), r: T19x(R(a)) }
+type T19x(a) { l: T20x(L(a)), r: T20x(R(a)) }
+type T20x(a) { l: T21x(L(a)), r: T21x(R(a)) }
+type T21x(a) { l: T22x(L(a)), r: T22x(R(a)) }
+type T22x(a) { l: T23x(L(a)), r: T23x(R(a)) }
+type T23x(a) { l: T24x(L(a)), r: T24x(R(a)) }
+type T24x(a) { v: a }
+
+trait json.Decode for Box(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, Page(a)) {
+      Ok(p) -> Ok(Box { p: p })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+fn annotated(text: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode {
+  json.parse(text, Page(t))
+}
+
+fn unannotated(text, t) { json.parse(text, Page(t)) }
+
+fn from_value(value: json.Value, type t) -> Result(Page(t), json.JsonError) where t: json.Decode {
+  json.decode(value, Page(t))
+}
+
+fn whole(text: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(text, t)
+}
+
+fn wrapping(text: String, n: Int, type a) -> String where a: json.Decode {
+  match {
+    n == 0 -> match json.parse(text, Page(a)) {
+      Ok(p) -> "Ok {p.k}"
+      Err(e) -> "Err {e}"
+    }
+    _ -> wrapping(text, n - 1, W(a))
+  }
+}
+
+fn said(result: Result(a, json.JsonError)) -> String {
+  match result {
+    Ok(_) -> "Ok"
+    Err(e) -> "Err {e}"
+  }
+}
+
+fn main() {
+  let text = """{"k": 1, "x": {"o": null}}"""
+  let value = match json.parse(text, json.Value) {
+    Ok(v) -> v
+    Err(_) -> json.Null
+  }
+  println(said(annotated(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(said(annotated(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(said(unannotated(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(said(unannotated(text, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(said(json.parse(text, Box(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(said(json.parse(text, Box(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))))
+  println(said(from_value(value, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(said(from_value(value, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+  println(wrapping(text, 31, Int))
+  println(wrapping(text, 32, Int))
+  println(said(whole("""{"Leaf": 1}""", T(Int))))
+  println(said(whole("""{}""", T0x(Int))))
+}

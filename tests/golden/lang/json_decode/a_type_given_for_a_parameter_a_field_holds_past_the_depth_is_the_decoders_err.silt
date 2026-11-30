@@ -1,9 +1,10 @@
--- exit: 1
--- What a type parameter stands for is refused at the use where a field
--- holds it itself, or in a list, a tuple or a map's values, and it is a
--- type whose own type arguments are deeper than a decoder reads: `W` 33
--- times around `Int` there, as the written `Page(W(...))` is. Through
--- an unannotated function (json, toml) and an annotated one.
+-- What a type parameter stands for, where a field holds it itself, or in
+-- a list, a tuple or a map's values, and it is a type whose own type
+-- arguments are deeper than a decoder reads (`W` 33 times around `Int`
+-- there): the check passes it through an unannotated function (json,
+-- toml) and an annotated one, and the decoder returns its `Err`, naming
+-- the field, its type and the limit, as the checker does for the written
+-- `Page(W(...))`.
 import json
 import toml
 

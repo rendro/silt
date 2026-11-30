@@ -1,10 +1,10 @@
--- exit: 1
--- What a type parameter stands for is refused at the use where the
--- decoded type puts it deeper than a decoder reads: `c` of
--- `next: N(c)` given `W` 32 times around `Int` makes `N`'s type
--- arguments 33 levels deep, which the written `Page(W(...))` is refused
--- for. Through an unannotated function (json, toml), an annotated one,
--- a trait method and a function calling it through a bound.
+-- What a type parameter stands for, put deeper than a decoder reads where
+-- the decoded type puts it (`c` of `next: N(c)` given `W` 32 times around
+-- `Int` makes `N`'s type arguments 33 levels deep): the check passes it
+-- through an unannotated function (json, toml), an annotated one, a
+-- trait method and a function calling it through a bound, and the
+-- decoder returns its `Err` for it, as the checker refuses the written
+-- `Page(W(...))`.
 import json
 import toml
 

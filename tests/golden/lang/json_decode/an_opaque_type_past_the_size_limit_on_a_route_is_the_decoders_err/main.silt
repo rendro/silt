@@ -1,0 +1,52 @@
+-- A type whose nested arguments hold more than 4,096 types counted as
+-- the checker counts them (the `String` key of a map is a type), with an
+-- opaque type of another module past that point, given to a function
+-- that hands it to `json.parse` or `toml.parse` (annotated and
+-- unannotated): the check leaves it to the decoder, and the decoder
+-- counts the same and returns its `Err`; it never decodes the opaque
+-- type.
+import json
+import mail
+import toml
+type T0(a, b) { n: T1((a, a), b) }
+type T1(a, b) { n: T2((a, a), b) }
+type T2(a, b) { n: T3((a, a), b) }
+type T3(a, b) { n: T4((a, a), b) }
+type T4(a, b) { n: T5((a, a), b) }
+type T5(a, b) { n: T6((a, a), b) }
+type T6(a, b) { n: T7((a, a), b) }
+type T7(a, b) { n: T8((a, a), b) }
+type T8(a, b) { n: T9((a, a), b) }
+type T9(a, b) { n: T10((a, a), b) }
+type T10(a, b) { m: Option(a), e: b }
+
+fn go(text: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(text, t)
+}
+
+fn go2(text, t) { json.parse(text, t) }
+
+fn tgo(text: String, type t) -> Result(t, toml.TomlError) where t: json.Decode {
+  toml.parse(text, t)
+}
+
+fn tgo2(text, t) { toml.parse(text, t) }
+
+fn said(result: Result(a, e)) -> String where e: Display {
+  match result {
+    Ok(_) -> "Ok"
+    Err(e) -> "Err {e}"
+  }
+}
+
+fn main() {
+  let text = """{"n": {"n": {"n": {"n": {"n": {"n": {"n": {"n": {"n": {"n": {"m": null, "e": {"addr": "x"}}}}}}}}}}}}"""
+  let doc = """
+[n.n.n.n.n.n.n.n.n.n.e]
+addr = "x"
+"""
+  println(said(go(text, T0(Map(String, Map(String, Int)), mail.Email))))
+  println(said(go2(text, T0(Map(String, Map(String, Int)), mail.Email))))
+  println(said(tgo(doc, T0(Map(String, Map(String, Int)), mail.Email))))
+  println(said(tgo2(doc, T0(Map(String, Map(String, Int)), mail.Email))))
+}

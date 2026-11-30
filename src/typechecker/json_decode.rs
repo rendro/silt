@@ -347,49 +347,6 @@ impl TypeChecker {
         self.owing_within = around;
     }
 
-    /// Owe, of each type variable that `ty`, a type the decode at
-    /// `origin` gives `json.Decode`, puts in the type arguments of a
-    /// record or enum type in a field (`c` of `next: N(c)` in `Page(c)`),
-    /// that what it stands for leaves that type's arguments within the
-    /// levels a decoder reads (`Decoding::depth_room`): `c` given
-    /// `W` 32 times around `Int` makes `N`'s 33 deep, which the written
-    /// `Page(W(...))` is refused for.
-    pub(super) fn owe_depth_room_around_variables(
-        &mut self,
-        ty: &Type,
-        origin: Origin,
-        owners: &[crate::defs::ModuleId],
-    ) {
-        let (levels, grew) = self.var_levels_of(ty);
-        // (A type that grows is refused where it is decoded: no use owes
-        // more of it.)
-        if grew {
-            return;
-        }
-        let mut owed: Vec<(Type, Decoding)> = Vec::new();
-        for (var, level) in levels {
-            match owed.iter_mut().find(|(v, _)| *v == var) {
-                Some((_, held)) => *held = held.with_place(level),
-                None => {
-                    let place_only = Decoding {
-                        place_only: true,
-                        ..Decoding::JSON
-                    };
-                    owed.push((var, place_only.with_place(level)))
-                }
-            }
-        }
-        for (var, decoding) in owed {
-            let check = crate::types::BuiltinCheck::Decodes {
-                // (The decoder's key in the registry: not a text)
-                builtin: origin.callee.unwrap_or_else(|| intern("json.parse")),
-                decoding,
-                written: None,
-            };
-            self.owe_for_variable(check, var, ty, None, owners, origin);
-        }
-    }
-
     /// Owe, of each type variable directly in an `Option` in `ty`, a type
     /// the decode at `origin` gives `json.Decode`, or in a field of a type
     /// in it (`x: Option(a)` of `R(t)`), that it is no `Option` there:
@@ -1331,6 +1288,16 @@ impl TypeChecker {
                 // (The decoder's key in the registry: not a text)
                 (decoder.or(passer).or(gap.origin.callee)).unwrap_or_else(|| intern("json.decode"));
             let written = self.decode_aliases.get(&gap.origin.span).copied();
+            // (A type a decoder's own call is given is judged with the
+            // decoder's limits; one a bound, a function or a trait method
+            // hands on is not: the decoder keeps them at run time.)
+            let routed = !matches!(
+                gap.asker,
+                Some(Asker {
+                    by: Asked::Builtin(_),
+                    passer: None
+                })
+            );
             if let Some(callee) = gap.origin.callee {
                 self.use_callees.insert(gap.origin.span, callee);
             }
@@ -1363,9 +1330,12 @@ impl TypeChecker {
                 }
                 continue;
             }
-            let Some(mut diagnostic) =
-                self.json_decode_refusal(&resolve(named), written, &ty, (&owners, gap.origin.span))
-            else {
+            let Some(mut diagnostic) = self.json_decode_refusal(
+                &resolve(named),
+                written,
+                &ty,
+                (&owners, gap.origin.span, routed),
+            ) else {
                 continue;
             };
             // (Needed in full: named as a later use decided it, by the
@@ -1386,7 +1356,7 @@ impl TypeChecker {
                     &resolve(named),
                     None,
                     whole,
-                    (&owners, gap.origin.span),
+                    (&owners, gap.origin.span, routed),
                 )
             {
                 diagnostic = refusal;
@@ -1429,14 +1399,20 @@ impl TypeChecker {
     /// value of the type: json's decoders' judgement, a type with a
     /// written `json.Decode` impl not looked into.
     /// A definition of `owner` decodes that module's opaque types,
-    /// wherever it is called from, in any part of the type.
+    /// wherever it is called from, in any part of the type. A type that
+    /// came on a route (`routed`) is judged without the decoder's limits
+    /// (`Decoding::routed`).
     pub(super) fn json_decode_refusal(
         &self,
         builtin: &str,
         written: Option<Symbol>,
         ty: &Type,
-        (owner, span): (&[crate::defs::ModuleId], Span),
+        (owner, span, routed): (&[crate::defs::ModuleId], Span, bool),
     ) -> Option<Diagnostic> {
+        let decoding = match routed {
+            true => Decoding::JSON.routed(),
+            false => Decoding::JSON,
+        };
         match ty {
             Type::Var(_) | Type::Rigid(_) | Type::Error | Type::Never => None,
             Type::Generic(..)
@@ -1445,7 +1421,7 @@ impl TypeChecker {
             | Type::String
             | Type::Bool
             | Type::Container(_) => {
-                self.decode_refusal(builtin, Decoding::JSON, written, ty, owner, span)
+                self.decode_refusal(builtin, decoding, written, ty, owner, span)
             }
             // A type no type argument names (a function): what a
             // decoder's type argument may be.
@@ -1811,38 +1787,13 @@ impl TypeChecker {
 /// else. `constant`: the walk is in a field whose declared type names no
 /// parameter of its type, whose instances do not grow.
 /// What the walks for type variables found of each decoded type walked,
-/// found by its shape: the levels of its variables in fields, with
-/// whether it grows; the variables directly in an Option.
+/// found by its shape: the variables directly in an Option.
 #[derive(Default, Clone)]
 pub(crate) struct VarWalks {
-    levels: HashMap<u64, Vec<(Type, Vec<(Type, usize)>, bool)>>,
     options: HashMap<u64, Vec<(Type, Vec<Type>)>>,
 }
 
 impl TypeChecker {
-    /// `var_levels_in_fields` of `ty` on a walk of its own, and whether
-    /// the walk met a type that grows: walked once per type.
-    pub(super) fn var_levels_of(&self, ty: &Type) -> (Vec<(Type, usize)>, bool) {
-        let ty = self.apply(ty);
-        let key = super::builtin_needs::shape_hash(&[&ty]);
-        if let Some((_, levels, grew)) = (self.var_walks.borrow().levels.get(&key))
-            .and_then(|known| known.iter().find(|(t, ..)| *t == ty))
-        {
-            return (levels.clone(), *grew);
-        }
-        let mut levels = Vec::new();
-        let walk = &mut FieldWalk::default();
-        self.var_levels_in_fields(&ty, &mut levels, walk);
-        let grew = walk.grew;
-        let mut walks = self.var_walks.borrow_mut();
-        walks
-            .levels
-            .entry(key)
-            .or_default()
-            .push((ty, levels.clone(), grew));
-        (levels, grew)
-    }
-
     /// `vars_in_options` of `ty` on a walk of its own: walked once per
     /// type.
     pub(super) fn vars_under_options(&self, ty: &Type) -> Vec<Type> {

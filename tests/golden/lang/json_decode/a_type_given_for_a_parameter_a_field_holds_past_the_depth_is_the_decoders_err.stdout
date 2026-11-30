@@ -1,0 +1,5 @@
+Err(cannot decode field `x` of `Page`: its type W^33(Int) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all)
+Err(cannot decode field `x` of `Page`: its type W^33(Int) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all)
+Err(cannot decode field `x` of `Listed`: its type List(W^33(Int)) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all)
+Err(cannot decode field `x` of `Paired`: its type (W^33(Int), Int) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all)
+Err(cannot decode field `x` of `Mapped`: its type Map(String, W^33(Int)) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all)
