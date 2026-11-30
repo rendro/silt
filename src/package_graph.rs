@@ -365,7 +365,7 @@ struct Resolver<'a> {
     /// The keys of the project's own dependencies that are resolved
     /// again although the lock pins them (`silt update <name>`).
     refresh: HashSet<Symbol>,
-    /// The repositories and refs of those dependencies, each with the
+    /// The repositories ([`repository_form`]) and refs of those dependencies, each with the
     /// commit it was resolved to again: another package's dependency on
     /// the same repository and ref takes that commit too, so that the
     /// graph holds the source once, as after `silt update`.
@@ -501,6 +501,10 @@ impl Resolver<'_> {
                 // relative local URL relative to the project's directory,
                 // so a package moved together with it keeps its pin.
                 let lock_url = locked_git_url(written, &url, &self.nodes[0].root);
+                // A pin is found by the repository, however the lock and
+                // the manifest write its URL; the lock then writes the
+                // manifest's spelling.
+                let repository = repository_form(&url);
                 // `silt update` resolves it again: every one, or this
                 // dependency of the project named.
                 let afresh = self.policy == LockPolicy::Refresh
@@ -508,12 +512,12 @@ impl Resolver<'_> {
                 // (The project's dependencies come first: a dependency's
                 // dependency on a source named is met after it.)
                 let refreshed = (self.refreshed.iter())
-                    .find(|(u, r, _)| *u == lock_url && same_ref(ref_spec, r))
+                    .find(|(u, r, _)| *u == repository && same_ref(ref_spec, r))
                     .map(|(_, _, commit)| commit.clone());
                 let pinned = match (afresh, refreshed) {
                     (true, _) => None,
                     (false, Some(commit)) => Some(commit),
-                    (false, None) => self.pinned_commit(&lock_url, ref_spec),
+                    (false, None) => self.pinned_commit(&repository, ref_spec),
                 };
                 let commit = match pinned {
                     Some(commit) => commit,
@@ -553,7 +557,7 @@ impl Resolver<'_> {
                 };
                 if afresh && self.policy != LockPolicy::Refresh {
                     self.refreshed
-                        .push((lock_url.clone(), ref_spec.clone(), commit.clone()));
+                        .push((repository.clone(), ref_spec.clone(), commit.clone()));
                 }
                 // A source met before is that package (not fetched
                 // again: under `silt update` that would remove the
@@ -573,10 +577,10 @@ impl Resolver<'_> {
                     // (`LockPolicy::Refresh` fetches every one afresh.)
                     LockPolicy::Update | LockPolicy::ReadOnly | LockPolicy::Refresh => (
                         git::fetch_to_cache(&url, &commit),
-                        self.locked_checksum(&lock_url, &commit),
+                        self.locked_checksum(&repository, &commit),
                     ),
                     LockPolicy::Offline => match git::cached_checkout(&url, &commit) {
-                        Some(dir) => (Ok(dir), self.locked_checksum(&lock_url, &commit)),
+                        Some(dir) => (Ok(dir), self.locked_checksum(&repository, &commit)),
                         None => {
                             self.diagnostics.push(not_fetched_diagnostic(
                                 entry.value,
@@ -728,30 +732,44 @@ impl Resolver<'_> {
         Some(id)
     }
 
-    /// The checksum the existing lock pins the checkout of `url` at
-    /// `commit` to.
-    fn locked_checksum(&self, url: &str, commit: &str) -> Option<String> {
+    /// Whether the existing lock's git URL `locked` names `repository`
+    /// (a [`repository_form`]), however each is written.
+    fn locks_repository(&self, locked: &str, repository: &str) -> bool {
+        crate::lockfile::repository_from(locked, &self.nodes[0].root) == repository
+    }
+
+    /// The checksum the existing lock pins the checkout of `repository`
+    /// (a [`repository_form`]) at `commit` to.
+    fn locked_checksum(&self, repository: &str, commit: &str) -> Option<String> {
         let lock = self.existing.as_ref()?;
         lock.packages.iter().find_map(|p| match &p.source {
             LockedSource::Git {
                 url: locked_url,
                 resolved_sha,
                 ..
-            } if locked_url == url && resolved_sha == commit => Some(p.checksum.clone()),
+            } if resolved_sha == commit && self.locks_repository(locked_url, repository) => {
+                Some(p.checksum.clone())
+            }
             _ => None,
         })
     }
 
-    /// The commit the existing lock pins `url` at `ref_spec` to, when the
-    /// lock has an entry with that URL and a matching ref.
-    fn pinned_commit(&self, url: &str, ref_spec: &GitRef) -> Option<String> {
+    /// The commit the existing lock pins `repository` (a
+    /// [`repository_form`]) at `ref_spec` to, when the lock has an entry
+    /// for that repository, by any spelling of its URL, with a matching
+    /// ref.
+    fn pinned_commit(&self, repository: &str, ref_spec: &GitRef) -> Option<String> {
         let lock = self.existing.as_ref()?;
         lock.packages.iter().find_map(|p| match &p.source {
             LockedSource::Git {
                 url: locked_url,
                 ref_spec: locked_ref,
                 resolved_sha,
-            } if locked_url == url && same_ref(ref_spec, locked_ref) => Some(resolved_sha.clone()),
+            } if same_ref(ref_spec, locked_ref)
+                && self.locks_repository(locked_url, repository) =>
+            {
+                Some(resolved_sha.clone())
+            }
             _ => None,
         })
     }
@@ -1150,9 +1168,11 @@ fn and_list(items: &[String]) -> String {
 }
 
 /// The git URL `url` (a local one made absolute) in one form for each
-/// repository: a local one by its canonical path, whether written as a
-/// path or a `file://` URL (with a host and a user or not, which git
-/// does not read: [`file_url_path`]), with or without a `/` at its end;
+/// repository: a local one by the canonical path of the git directory
+/// git opens for it ([`git_directory`]: `r` for `r.git`, a working
+/// repository for its `.git`), whether written as a path or a
+/// `file://` URL (with a host and a user or not, which git does not
+/// read: [`file_url_path`]), with or without a `/` at its end;
 /// any other without a user and password (`https://ann@host/r.git` is
 /// `https://host/r.git`) and without a `/` at its end.
 pub(crate) fn repository_form(url: &str) -> String {
@@ -1164,11 +1184,59 @@ pub(crate) fn repository_form(url: &str) -> String {
         None => url.to_string(),
     };
     let canonical = crate::source::canonical_path_lenient(Path::new(&path));
+    let canonical = git_directory(&canonical).unwrap_or(canonical);
     let shown = canonical.display().to_string();
     match shown.trim_end_matches(['/', '\\']) {
         "" => shown,
         trimmed => trimmed.to_string(),
     }
+}
+
+/// The git directory that git opens for the local repository at the
+/// canonical `path`, canonical: the first of `<path>/.git`, `<path>`,
+/// `<path>.git/.git` and `<path>.git` that is one, in the order git
+/// looks a local URL up. A `.git` file (of a linked worktree, of a
+/// submodule) names the directory, and a linked worktree's directory
+/// that of its repository (its `commondir`), whose branches and tags
+/// it shares. `None` when none of them is a git directory.
+fn git_directory(path: &Path) -> Option<PathBuf> {
+    let with_git = |path: &Path| {
+        let mut text = path.as_os_str().to_owned();
+        text.push(".git");
+        PathBuf::from(text)
+    };
+    let candidates = [
+        path.join(".git"),
+        path.to_path_buf(),
+        with_git(path).join(".git"),
+        with_git(path),
+    ];
+    let found = candidates.into_iter().find_map(|candidate| {
+        let metadata = std::fs::metadata(&candidate).ok()?;
+        if metadata.is_file() {
+            // `gitdir: <dir>`, relative to the file's directory.
+            let text = std::fs::read_to_string(&candidate).ok()?;
+            let named = text.strip_prefix("gitdir:")?.trim();
+            let dir = candidate.parent()?.join(named);
+            return common_git_directory(&dir);
+        }
+        common_git_directory(&candidate)
+    })?;
+    Some(crate::source::canonical_path_lenient(&found))
+}
+
+/// The directory that holds the objects and refs of the git directory
+/// `dir` (its `commondir` for a linked worktree's, else `dir`), when
+/// `dir` is a git directory: a `HEAD` file and those two directories.
+fn common_git_directory(dir: &Path) -> Option<PathBuf> {
+    if !dir.join("HEAD").is_file() {
+        return None;
+    }
+    let common = match std::fs::read_to_string(dir.join("commondir")) {
+        Ok(text) => dir.join(text.trim()),
+        Err(_) => dir.to_path_buf(),
+    };
+    (common.join("objects").is_dir() && common.join("refs").is_dir()).then_some(common)
 }
 
 /// The path that a `file://` URL names, `rest` the part after its
@@ -1506,6 +1574,29 @@ mod tests {
             and_list(&["a".into(), "b".into(), "c".into()]),
             "a, b and c"
         );
+    }
+
+    /// A local repository has the form of the git directory git opens
+    /// for it: `r` for `r.git`, and a linked worktree (a `.git` file)
+    /// that of its repository.
+    #[test]
+    fn a_local_repository_has_the_form_of_its_git_directory() {
+        let base = std::env::temp_dir().join(format!("silt_repo_form_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let bare = base.join("r.git");
+        for dir in ["objects", "refs", "worktrees/w"] {
+            std::fs::create_dir_all(bare.join(dir)).unwrap();
+        }
+        std::fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(bare.join("worktrees/w/HEAD"), "ref: refs/heads/w\n").unwrap();
+        std::fs::write(bare.join("worktrees/w/commondir"), "../..\n").unwrap();
+        std::fs::create_dir_all(base.join("w")).unwrap();
+        std::fs::write(base.join("w/.git"), "gitdir: ../r.git/worktrees/w\n").unwrap();
+        let form = |path: &str| repository_form(&base.join(path).display().to_string());
+        assert_eq!(form("r"), form("r.git"));
+        assert_eq!(form("w"), form("r.git"));
+        assert_ne!(form("w"), form("w/.."));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

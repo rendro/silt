@@ -374,8 +374,10 @@ One repository at two commits is an error (E0604, "`utils` is required at
 two commits"), and so is one commit reached by URLs written in different
 ways (`../utils` and a `file://` URL of it, with a host such as
 `localhost` or a user in it or not, which git does not read, or with an
-escape in its path such as `%61` for `a`, which git reads; an `https://`
-URL with a user in it and without): a program holds one copy of a repository.
+escape in its path such as `%61` for `a`, which git reads; `../utils` for
+the repository `../utils.git`, and a working repository and its `.git`,
+which git opens as one; an `https://` URL with a user in it and without): a
+program holds one copy of a repository.
 
 A package consumed as a dependency exposes `src/lib.silt` instead of
 `src/main.silt` (`silt init --lib` creates one). Such a library-only package has nothing to execute — `silt
