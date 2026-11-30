@@ -885,7 +885,7 @@ pub(crate) struct TypeChecker {
     /// the type each would be for: a use of the trait for such a type is
     /// no error of its own.
     pub(super) refused_written: Vec<RefusedImpl>,
-    pub(super) refused_impls: HashMap<(TraitKey, TypeRef), Vec<Type>>,
+    pub(super) refused_impls: HashMap<(TraitKey, TypeRef), Vec<(Vec<Type>, Type)>>,
     /// The trait arguments each impl of the module writes, with the
     /// names of their type variables, for a message that names them.
     pub(super) impl_written: HashMap<ImplKey, declare_traits::WrittenImpl>,

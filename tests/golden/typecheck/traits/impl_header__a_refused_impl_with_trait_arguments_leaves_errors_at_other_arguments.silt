@@ -1,0 +1,51 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: write `trait Conv(Int) for Box`
+-- stderr-contains: help: write `trait Conv(Int) for Crate`
+-- stderr-contains: impl_header__a_refused_impl_with_trait_arguments_leaves_errors_at_other_arguments.silt:44:29
+-- stderr-contains: type 'Box' does not implement trait 'Conv(String)': the matched impl is 'Conv(Float)'
+-- stderr-contains: impl_header__a_refused_impl_with_trait_arguments_leaves_errors_at_other_arguments.silt:48:30
+-- stderr-contains: type 'Crate' does not implement trait 'Conv(String)'
+-- stderr-not-contains: Conv(Int)'
+-- An impl of a trait with arguments refused at its trait name
+-- (`trait conv(Int) for Box`) leaves no error at a use of the trait at
+-- those arguments for that type, beside an impl at others or not; a use
+-- at other arguments it would not be for is still reported.
+trait Conv(t) {
+  fn conv(self) -> t
+}
+
+type Box { w: Int }
+
+type Crate { w: Int }
+
+trait Conv(Float) for Box {
+  fn conv(self) -> Float { 1.5 }
+}
+
+trait conv(Int) for Box {
+  fn conv(self) -> Int { self.w }
+}
+
+trait Conv(Float) for Crate {
+  fn conv(self) -> Float { 1.5 }
+}
+
+trait Conv(Bool) for Crate {
+  fn conv(self) -> Bool { true }
+}
+
+trait conv(Int) for Crate {
+  fn conv(self) -> Int { self.w }
+}
+
+fn main() {
+  let b = Box { w: 3 }
+  let s: String = Conv.conv(b)
+  let i: Int = Conv.conv(b)
+  println("{s} {i}")
+  let c = Crate { w: 4 }
+  let s2: String = Conv.conv(c)
+  let i2: Int = Conv.conv(c)
+  println("{s2} {i2}")
+}

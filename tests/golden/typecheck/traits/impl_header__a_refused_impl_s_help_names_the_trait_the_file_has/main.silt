@@ -3,13 +3,25 @@
 -- stderr-contains: error[parse]: trait name 'my_shape' must start with an uppercase letter
 -- stderr-contains: help: write `trait MyShape for Box`
 -- stderr-contains: help: write `trait Sized_thing for Box`
+-- stderr-contains: help: write `trait geo.MyArea for Box`
 -- stderr-not-contains: does not implement trait
 -- A lower-case trait name in an impl's header is refused; the help
 -- writes the trait the file declares under that name but for case and
 -- `_` (`MyShape` of `my_shape`, declared after the impl or before it),
 -- and the uses of that trait for the type are not reported again. With
--- no such trait, the help writes the name with a capital.
+-- no such trait, the help writes the name with a capital. Of another
+-- module's trait (`geo.my_area`), the help writes the name as the naming
+-- rule does (`geo.MyArea`), and the module's trait of that name but for
+-- case and `_` is the one whose uses are not reported again.
+import geo
+
 type Box { w: Int }
+
+trait geo.my_area for Box {
+  fn area2(self) -> Int {
+    self.w
+  }
+}
 
 trait my_shape for Box {
   fn area(self) -> Int {
@@ -34,4 +46,5 @@ fn total(b: Box) -> Int {
 fn main() {
   println(total(Box { w: 2 }))
   println(MyShape.area(Box { w: 3 }))
+  println(geo.MyArea.area2(Box { w: 4 }))
 }

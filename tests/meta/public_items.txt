@@ -134,6 +134,7 @@ src/ast.rs: pub target_type_args
 src/ast.rs: pub target_type_span
 src/ast.rs: pub trait_args
 src/ast.rs: pub trait_args
+src/ast.rs: pub trait_args
 src/ast.rs: pub trait_module
 src/ast.rs: pub trait_module
 src/ast.rs: pub trait_module

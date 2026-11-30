@@ -443,6 +443,8 @@ pub struct RefusedImpl {
     pub trait_name_span: Span,
     /// What the trait's name names; filled in by the resolver.
     pub trait_res: Option<Res>,
+    /// The trait arguments the header writes (`Int` of `conv(Int)`).
+    pub trait_args: Vec<TypeExpr>,
     /// The type the impl is for (`Box(a)`, `geo.Box`, `(Int, Int)`),
     /// its names filled in by the resolver.
     pub target: TypeExpr,

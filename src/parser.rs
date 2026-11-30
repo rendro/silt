@@ -3217,13 +3217,19 @@ impl<'src> Parser<'src> {
                     None => self.trait_spelled(&text),
                     Some(_) => None,
                 };
-                let meant = meant.unwrap_or_else(|| capitalized(&text));
+                // (Of another module's trait, the name as the naming rule
+                // writes it: `geo.my_shape` is `geo.MyShape`.)
+                let meant = meant.unwrap_or_else(|| match trait_module {
+                    None => capitalized(&text),
+                    Some(_) => camel_cased(&text),
+                });
                 if let Some(target) = target {
                     self.refused_impls.push(RefusedImpl {
                         trait_module,
                         trait_name: intern::intern(&meant),
                         trait_name_span: name_span,
                         trait_res: None,
+                        trait_args: trait_args.clone(),
                         target,
                     });
                 }
@@ -6641,6 +6647,12 @@ fn folded(name: &str) -> String {
         .filter(|c| *c != '_')
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// `name` with each of its `_`-separated parts capitalised and the `_`
+/// left out: `my_shape` is `MyShape`.
+fn camel_cased(name: &str) -> String {
+    name.split('_').map(capitalized).collect()
 }
 
 /// `name` with its first character in upper case, for "did you mean"

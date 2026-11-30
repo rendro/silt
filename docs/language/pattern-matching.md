@@ -317,7 +317,7 @@ conditions of a match without a scrutinee are. Like any arm with a guard,
 an arm `when true` covers no value, so a match whose last arm is
 `_ when true` does not cover every value; when the arms would cover
 every value without such guards, the error's help says to remove them
-(those whose arms would still be reached, and each arm that would then
+(those whose arms would still be reached, and each such arm that would then
 never match).
 An arm behind one that takes every value is warned as an arm that never
 matches (`W0303`), and its guard is not warned again.
