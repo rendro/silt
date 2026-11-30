@@ -1,0 +1,20 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: trait 'dep.Twice' declares no bound `a: Number` on this method, and an impl's method has only the bounds its trait declares: the body cannot need it
+-- stderr-not-contains: add `where
+-- A missing bound on a type variable of an impl's method, whose trait
+-- is a dependency's: the trait's method is not this program's to change,
+-- and the impl's method cannot add a bound its trait does not declare.
+import dep
+
+type Box { w: Int }
+
+trait dep.Twice for Box {
+  fn twice(self, x: a) -> a {
+    x + x
+  }
+}
+
+fn main() {
+  println(dep.Twice.twice(Box { w: 1 }, 2))
+}
