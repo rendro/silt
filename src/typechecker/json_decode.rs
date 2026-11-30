@@ -219,8 +219,8 @@ impl TypeChecker {
         walk: &mut FieldWalk,
         mut each: impl FnMut(&Type, &mut FieldWalk) -> Option<R>,
     ) -> Option<R> {
-        let (fields, size) = self.structure_fields(head, args, walk)?;
-        walk.way.push((head.id, size));
+        let (fields, applied) = self.structure_fields(head, args, walk)?;
+        walk.way.push(super::decodable::step(head.id, &applied));
         let around = (walk.below_top, walk.constant);
         walk.below_top = true;
         let found = fields.iter().find_map(|(field, constant)| {
@@ -234,8 +234,8 @@ impl TypeChecker {
 
     /// The types of the fields a decoder reads of `head` at the type
     /// arguments `args` by its structure: a record type's fields, the
-    /// fields of each variant of an enum type; with the size of the
-    /// arguments. None of a builtin type, of a type with a written
+    /// fields of each variant of an enum type; with the arguments as the
+    /// walk sees them. None of a builtin type, of a type with a written
     /// `json.Decode` impl (the impl reads it), of one at these arguments
     /// the walk `walk` looked into already (a type may hold itself;
     /// `W(Int)` and `W(a)` of one type are two), and none once the walk
@@ -249,7 +249,7 @@ impl TypeChecker {
         head: TypeRef,
         args: &[Type],
         walk: &mut FieldWalk,
-    ) -> Option<(Vec<(Type, bool)>, usize)> {
+    ) -> Option<(Vec<(Type, bool)>, Vec<Type>)> {
         let builtin = crate::defs::builtin_types()
             .get(head.id.0.0 as usize)
             .is_some();
@@ -268,7 +268,7 @@ impl TypeChecker {
             return None;
         }
         let fields = self.tables.decoded_fields(head, &args);
-        Some((fields, super::decodable::size_of(&args)))
+        Some((fields, args))
     }
 
     /// Owe, of each use of the definition the decode of `ty` at `origin`

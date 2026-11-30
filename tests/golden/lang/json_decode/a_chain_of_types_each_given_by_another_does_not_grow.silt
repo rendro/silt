@@ -1,0 +1,43 @@
+-- Nine record types, each holding the next in a generic type, the last
+-- one holding that type three deep (`W(W(W(Int)))`), and a chain of
+-- generic types giving each other ever deeper written arguments: each
+-- instance of `W` is given by another type, none is made of an earlier
+-- one, so nothing grows, and every decoder decodes a document of them.
+import json
+import toml
+type W(a) { v: a }
+type R0 { w: W(R1) }
+type R1 { w: W(R2) }
+type R2 { w: W(R3) }
+type R3 { w: W(R4) }
+type R4 { w: W(R5) }
+type R5 { w: W(R6) }
+type R6 { w: W(R7) }
+type R7 { w: W(R8) }
+type R8 { w: W(W(W(Int))) }
+type T(a) { x: a }
+type D1(b) { t: Option(T(W(W(b)))) }
+type D2(b) { t: Option(T(W(W(W(W(b)))))) }
+type D3(b) { t: Option(T(W(W(W(W(W(W(b)))))))) }
+type D4(b) { t: Option(T(W(W(W(W(W(W(W(W(b)))))))))) }
+
+fn dec(text, t) { json.parse(text, T(D1(D2(D3(D4(t)))))) }
+
+fn main() {
+  match json.parse("""{"w": {"v": {"w": {"v": {"w": {"v": {"w": {"v": {"w": {"v": {"w": {"v": {"w": {"v": {"w": {"v": {"w": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}""", R0) {
+    Ok(r) -> println("json {r.w.v.w.v.w.v.w.v.w.v.w.v.w.v.w.v.w.v.v.v}")
+    Err(e) -> println("err {e}")
+  }
+  match toml.parse("w.v.w.v.w.v.w.v.w.v.w.v.w.v.w.v.w.v.v.v = 2", R0) {
+    Ok(r) -> println("toml {r.w.v.w.v.w.v.w.v.w.v.w.v.w.v.w.v.w.v.v.v}")
+    Err(e) -> println("err {e}")
+  }
+  match json.parse("""{"x": {"t": null}}""", T(D1(D2(D3(D4(Int)))))) {
+    Ok(_) -> println("chain written")
+    Err(e) -> println("err {e}")
+  }
+  match dec("""{"x": {"t": null}}""", Int) {
+    Ok(_) -> println("chain through a function")
+    Err(e) -> println("err {e}")
+  }
+}

@@ -38,10 +38,14 @@ pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
 /// level. Two fields that each grow (`kids: List(T(List(a)))`, `p:
 /// Option(T(Pair(a, a)))`) make an instance of `T` for every way of
 /// taking them, twice as many with every level, though each stays small:
-/// this ends them in a few levels. A type that does not grow meets itself
-/// at larger arguments once at most (`T(List(Int))` in `T(a)`); its
-/// fields of one type at many arguments (`f0: Box(R0)`, ...) are beside
-/// each other, not inside each other, and do not count.
+/// this ends them in a few levels. Only an instance made of an earlier
+/// one counts (each argument of the earlier one is a part of the later
+/// one's: `T(List(a))` of `T(a)`): a type that does not grow meets
+/// itself so once at most (`T(List(Int))` in `T(a)`); its fields of one
+/// type at many arguments (`f0: Box(R0)`, ...) are beside each other,
+/// not inside each other, and a chain of types that each give it other
+/// arguments (`R1 { w: W(R2) }`, ..., `R8 { w: W(W(Int)) }`) makes no
+/// instance of it of an earlier one: neither counts.
 pub(crate) const GROWTH_LIMIT: usize = 8;
 
 /// What the compile error says of `json.Value` given to a family that

@@ -1098,7 +1098,7 @@ fn lacks_here(rt: &Reader, family: Family, field_type: &FieldType) -> bool {
 #[derive(Default)]
 struct Seen {
     looked: Vec<(TypeId, Vec<FieldType>, Family)>,
-    way: Vec<(TypeId, usize)>,
+    way: Vec<(TypeId, usize, Vec<FieldType>)>,
     /// The walk is in a field whose declared type names no parameter of
     /// its type (`f: Option(T(W(Int)))`), whose instances do not grow.
     constant: bool,
@@ -1147,13 +1147,31 @@ fn too_deep(args: &[FieldType]) -> bool {
 }
 
 /// Whether `id` at `args`, met on the way of `seen`, is inside
-/// [`GROWTH_LIMIT`] instances of itself at smaller arguments.
+/// [`GROWTH_LIMIT`] instances of itself at smaller arguments made of
+/// its own, as the checker counts them (`decodable::grows_on`).
 fn grows(seen: &Seen, id: TypeId, args: &[FieldType]) -> bool {
     let size = size_of(args);
     (seen.way.iter())
-        .filter(|(at_id, at)| *at_id == id && *at < size)
+        .filter(|(at_id, at, earlier)| {
+            *at_id == id
+                && *at < size
+                && (earlier.iter()).all(|part| args.iter().any(|arg| holds(arg, part)))
+        })
         .count()
         >= GROWTH_LIMIT
+}
+
+/// Whether `ty` is `part` or holds it.
+fn holds(ty: &FieldType, part: &FieldType) -> bool {
+    ty == part
+        || match ty {
+            FieldType::List(t)
+            | FieldType::Option(t)
+            | FieldType::Map(t)
+            | FieldType::KeyedMap(_, t) => holds(t, part),
+            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => ts.iter().any(|t| holds(t, part)),
+            _ => false,
+        }
 }
 
 /// The first field of a field of type `field_type` that `family` has no
@@ -1209,7 +1227,7 @@ fn lacking_in(
         return None;
     }
     seen.looked.push(instance);
-    seen.way.push((ty.id, size_of(args)));
+    seen.way.push((ty.id, size_of(args), args.to_vec()));
     let found = lacking_fields(rt, family, ty, args, seen);
     seen.way.pop();
     found

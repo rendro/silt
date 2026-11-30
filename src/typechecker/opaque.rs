@@ -142,7 +142,7 @@ impl TypeChecker {
         if !walk.seen.insert(Type::Generic(head, args.to_vec())) {
             return None;
         }
-        walk.way.push((head.id, super::decodable::size_of(args)));
+        walk.way.push(super::decodable::step(head.id, args));
         let found = self.opaque_decoded_in(head, args, walk, viewer);
         walk.way.pop();
         found

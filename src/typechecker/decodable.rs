@@ -16,8 +16,17 @@ pub(crate) use crate::builtins::registry::decoding::{
 };
 
 /// The instances a walk through the fields of a type is inside, the
-/// outermost first: each type with the size of its arguments.
-pub(crate) type Way = Vec<(crate::defs::TypeId, usize)>;
+/// outermost first: each type with the size of its arguments, and the
+/// arguments.
+pub(crate) type Way = Vec<(crate::defs::TypeId, usize, Vec<Type>)>;
+
+/// The step of a [`Way`] into `head` at the type arguments `args`.
+pub(crate) fn step(
+    head: crate::defs::TypeId,
+    args: &[Type],
+) -> (crate::defs::TypeId, usize, Vec<Type>) {
+    (head, size_of(args), args.to_vec())
+}
 
 /// The types a walk through the fields of decoded types looked into,
 /// each found by its shape (`builtin_needs::shape_hash`): a wide type
@@ -59,17 +68,34 @@ pub(crate) fn size_of(args: &[Type]) -> usize {
 }
 
 /// Whether `head` at `args`, met on the way `way`, is inside
-/// [`GROWTH_LIMIT`] instances of itself at smaller arguments.
-pub(crate) fn grows_on(
-    way: &[(crate::defs::TypeId, usize)],
-    head: crate::defs::TypeId,
-    args: &[Type],
-) -> bool {
+/// [`GROWTH_LIMIT`] instances of itself at smaller arguments made of
+/// its own (each of their arguments a part of `args`): what a type
+/// that gives itself ever larger arguments meets (`T(List(List(a)))`
+/// inside `T(List(a))` inside `T(a)`). Instances of one type at other
+/// arguments, each given by another type (`W(R1)`, `W(R2)`, ... and
+/// `W(W(Int))`), are not a growth, however many.
+pub(crate) fn grows_on(way: &Way, head: crate::defs::TypeId, args: &[Type]) -> bool {
     let size = size_of(args);
     (way.iter())
-        .filter(|(id, at)| *id == head && *at < size)
+        .filter(|(id, at, earlier)| {
+            *id == head
+                && *at < size
+                && (earlier.iter()).all(|part| args.iter().any(|arg| holds(arg, part)))
+        })
         .count()
         >= GROWTH_LIMIT
+}
+
+/// Whether `ty` is `part` or holds it, a map by its values (as the
+/// run-time decoder sees a map: its keys are text).
+fn holds(ty: &Type, part: &Type) -> bool {
+    ty == part
+        || match ty {
+            Type::Generic(_, ts) => ts.iter().any(|t| holds(t, part)),
+            Type::Container(Container::Map(_, v)) => holds(v, part),
+            Type::Container(c) => c.parts().any(|t| holds(t, part)),
+            _ => false,
+        }
 }
 
 /// What of [`ARGUMENT_SIZE_LIMIT`] `args` leave: none past it.

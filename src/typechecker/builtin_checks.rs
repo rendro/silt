@@ -1282,7 +1282,7 @@ impl TypeChecker {
             return None;
         }
         seen.push(instance);
-        way.push((record.id, super::decodable::size_of(args)));
+        way.push(super::decodable::step(record.id, args));
         let found = self.undecodable_field_in(record, args, family, seen, way);
         way.pop();
         found

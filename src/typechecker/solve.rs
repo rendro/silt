@@ -2163,7 +2163,7 @@ impl TypeChecker {
                 } else {
                     Vec::new()
                 };
-                walk.way.push((head.id, super::decodable::size_of(&args)));
+                walk.way.push(super::decodable::step(head.id, &args));
                 let around = walk.constant;
                 let gap = (parts.into_iter().enumerate()).find_map(|(at, part)| {
                     walk.constant = constants.get(at).copied().unwrap_or(false);
