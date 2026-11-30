@@ -104,8 +104,9 @@ pub const TRANSFER_TIME: Duration = Duration::from_secs(5 * 60);
 /// after it has refused a request or given up waiting for the rest of
 /// one, before it closes the connection. A connection closed with
 /// something unread is reset, and the reset can reach a client that
-/// is still sending before the answer does. At [`CONNS_MAX`], a
-/// connection refused is closed at once to make room for another.
+/// is still sending before the answer does. At the limit of
+/// connections, a connection refused is closed at once to make room for
+/// another.
 pub const REFUSAL_TIME: Duration = Duration::from_secs(5);
 
 /// The most connections the servers of a program keep open at a time,
