@@ -44,11 +44,14 @@
 //!   `../x`), resolve against the directory of the manifest that names
 //!   them, never against the working directory.
 //! - The graph is built from the manifests. The lockfile only supplies
-//!   the commit a git dependency was pinned to, and only when its URL and
-//!   ref are the manifest's; any other entry is stale. Under
-//!   [`LockPolicy::Update`] a stale lock is rewritten; under
-//!   [`LockPolicy::ReadOnly`] a stale entry is `LockfileStale`. The lock
-//!   lives next to the project's `silt.toml`.
+//!   the commit a git dependency was pinned to, and only when its
+//!   repository ([`repository_form`], however the lock and the manifest
+//!   write its URL) and ref are the manifest's; any other entry is stale.
+//!   Under [`LockPolicy::Update`] a stale lock is rewritten, and an entry
+//!   whose URL the manifest writes another way takes the manifest's
+//!   spelling; under [`LockPolicy::ReadOnly`] a stale entry, or one so
+//!   respelled, is `LockfileStale`. The lock lives next to the
+//!   project's `silt.toml`.
 //! - Under [`LockPolicy::Offline`] (the language server) nothing is
 //!   fetched: no git command runs. A git dependency is taken from the
 //!   cache at the commit the lock pins (or a full `rev` names); one that
@@ -64,7 +67,7 @@
 //! - Under [`LockPolicy::Update`], [`LockPolicy::ReadOnly`] and
 //!   [`LockPolicy::Offline`], the
 //!   checkout of a git dependency must have the checksum the lock pins
-//!   for its URL and commit, whether it came from the cache or was just
+//!   for its repository (by any spelling of its URL) and commit, whether it came from the cache or was just
 //!   fetched, or it is `LockfileChecksum`. [`LockPolicy::Refresh`]
 //!   fetches every git dependency afresh (a checkout in the cache is
 //!   not taken) and pins what it fetched; `refresh_packages` does so for
