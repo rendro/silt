@@ -3398,6 +3398,20 @@ impl<'src> Parser<'src> {
         // anything else there starts the next declaration.
         if self.at(&Token::Dot) {
             self.advance();
+            // `import shapes.circle`: a module path is one name, and the
+            // items of a module are imported in braces.
+            if let Token::Ident(item) = self.peek() {
+                let (module, item) = (intern::resolve(name), intern::resolve(*item));
+                return Err(Diagnostic::error(
+                    Code::UnsupportedSyntax,
+                    self.span(),
+                    format!("a module path is one name: there is no module `{module}.{item}`"),
+                )
+                .with_help(format!(
+                    "a file in a subdirectory of src/ is not a module; to import `{item}` of \
+                     module '{module}', write `import {module}.{{ {item} }}`"
+                )));
+            }
             let open = self.expect(&Token::LBrace)?.span;
             let items = self.comma_list(
                 "selective import list",
