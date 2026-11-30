@@ -1,0 +1,18 @@
+-- cmd: lsp
+-- The editor judges a decoded type as `silt check` does: a type past a
+-- decoder's limits written at the decoder's call is refused there, one
+-- given to a function that hands it on is not (the decoder returns its
+-- `Err` when the program runs).
+import json
+type W(a) { v: a }
+type N(c) { o: Option(c) }
+type Page(c) { k: Int, x: N(c) }
+
+fn load(text: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode {
+  json.parse(text, Page(t))
+}
+
+fn main() {
+  println(load("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  println(json.parse("""{}""", Page(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))
+}

@@ -274,4 +274,5 @@ cases!(
     a_connection_goes_back_to_the_pool_reset,
     a_session_the_reset_refuses_is_never_handed_out,
     a_copy_or_a_deallocate_leaves_no_harm_for_the_next_statement,
+    a_row_type_past_the_limits_on_a_route_is_the_querys_err,
 );

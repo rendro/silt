@@ -297,6 +297,10 @@ refuses it, with the function that passes it on in a note:
   = note: `load` passes it to `json.parse`
 ```
 
+A type past the limits of what a decoder reads (see [Decodable
+types](#decodable-types)) given that way is not refused at the call: the
+decoder returns its `Err` when the program decodes.
+
 Write `trait json.Decode for T` to replace the structural form of `T`, in
 the module that declares `T` (as a `json.Encode` impl is written; an impl
 for a builtin type is an error, a builtin type keeps its own form). An

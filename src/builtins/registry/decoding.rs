@@ -20,8 +20,9 @@ pub(crate) const OPTION_IN_OPTION: &str = "an Option in an Option";
 
 /// How deep the type arguments of an instance of a generic type nested
 /// in a decoded type may be: past it, the decoded type is refused as
-/// nested too deeply, by the checker and by the run-time decoder alike
-/// (no walk lets a type pass there). A walk of a type that does not grow
+/// nested too deeply, by the run-time decoder wherever the type comes
+/// from, and by the checker where it is written at the decoder's call
+/// (`Decoding::routed`; no walk lets a type pass there). A walk of a type that does not grow
 /// looks into it to its end otherwise.
 pub(crate) const ARGUMENT_DEPTH_LIMIT: usize = 32;
 
@@ -49,7 +50,8 @@ pub(crate) const GROWTH_LIMIT: usize = 8;
 /// How many types at their arguments (`T(L(Int))`, `T(R(Int))`, ...) a
 /// decoded type may hold for a walk through its fields to look into:
 /// past it, the decoded type is refused as nested too deeply, by the
-/// checker and by the run-time decoder alike. Types that each hold two
+/// run-time decoder, and by the checker where it is written at the
+/// decoder's call (`Decoding::routed`). Types that each hold two
 /// others at other arguments make twice as many with every level,
 /// though none grows and none is deep.
 pub(crate) const INSTANCE_LIMIT: usize = 4096;
@@ -328,21 +330,14 @@ pub struct Decoding {
     /// in `Option(a)` stands for): an `Option` there is an Option in an
     /// Option.
     pub(crate) in_option: bool,
-    /// How deep the type may be, where the decoded type puts what a type
-    /// variable stands for inside the type arguments of a type in a
-    /// field (`c` of `next: N(c)` in `Page(c)`): past it that type's
-    /// arguments are past [`ARGUMENT_DEPTH_LIMIT`]. `None`: no such
-    /// place.
-    pub(crate) depth_room: Option<u8>,
-    /// Whether the type is put where a field holds it through builtin
-    /// types only (`x: c`, `x: List(c)`): a record or enum type it is,
-    /// or holds so, must have its type arguments within
-    /// [`ARGUMENT_DEPTH_LIMIT`] there.
-    pub(crate) own_args_limited: bool,
-    /// Whether the check asks only that the type fits where it is put
-    /// (`depth_room`, `own_args_limited`): what else a decoder asks of it
-    /// another check of the variable asks.
-    pub(crate) place_only: bool,
+    /// Whether the type reached the decoder on a route (through a
+    /// function, a `json.Decode` impl, a bound or a recursion) and is
+    /// judged where the route is given it: the decoder's limits
+    /// ([`ARGUMENT_DEPTH_LIMIT`], [`ARGUMENT_SIZE_LIMIT`],
+    /// [`GROWTH_LIMIT`], [`INSTANCE_LIMIT`]) are then the run-time
+    /// decoder's to keep, which returns its `Err` past them. The checker
+    /// keeps them only of a type written at the decoder's call.
+    pub(crate) routed: bool,
 }
 
 impl Decoding {
@@ -351,9 +346,7 @@ impl Decoding {
         family: Family::Json,
         primitives: true,
         in_option: false,
-        depth_room: None,
-        own_args_limited: false,
-        place_only: false,
+        routed: false,
     };
     /// `toml.parse`: a document is a table, a record or a variant with
     /// fields.
@@ -361,18 +354,14 @@ impl Decoding {
         family: Family::Toml,
         primitives: false,
         in_option: false,
-        depth_room: None,
-        own_args_limited: false,
-        place_only: false,
+        routed: false,
     };
     /// `toml.parse_list`, `toml.parse_map`.
     pub const TOML: Decoding = Decoding {
         family: Family::Toml,
         primitives: true,
         in_option: false,
-        depth_room: None,
-        own_args_limited: false,
-        place_only: false,
+        routed: false,
     };
     /// The postgres functions that decode rows: a row is a record of its
     /// columns, or a `json.Value`.
@@ -380,18 +369,14 @@ impl Decoding {
         family: Family::Postgres,
         primitives: false,
         in_option: false,
-        depth_room: None,
-        own_args_limited: false,
-        place_only: false,
+        routed: false,
     };
     /// `csv.parse`: a row is a record of its columns.
     pub const CSV: Decoding = Decoding {
         family: Family::Csv,
         primitives: false,
         in_option: false,
-        depth_room: None,
-        own_args_limited: false,
-        place_only: false,
+        routed: false,
     };
     /// What a type variable in a field of a CSV row stands for (`a` of
     /// `Row(a)` whose field is `x: a`): a cell, one leaf or an `Option`
@@ -400,9 +385,7 @@ impl Decoding {
         family: Family::Csv,
         primitives: true,
         in_option: false,
-        depth_room: None,
-        own_args_limited: false,
-        place_only: false,
+        routed: false,
     };
 
     /// The decoding of a type a need of a type variable in it is judged
@@ -411,13 +394,13 @@ impl Decoding {
     pub(crate) fn of_whole(self) -> Decoding {
         let whole = Decoding {
             in_option: false,
-            depth_room: None,
-            own_args_limited: false,
-            place_only: false,
             ..self
         };
-        match whole == Decoding::CSV_CELL {
-            true => Decoding::CSV,
+        match whole.unrouted() == Decoding::CSV_CELL {
+            true => Decoding {
+                routed: whole.routed,
+                ..Decoding::CSV
+            },
             false => whole,
         }
     }
@@ -431,32 +414,21 @@ impl Decoding {
         }
     }
 
-    /// The decoding of what a type variable stands for where the decoded
-    /// type puts it `level` levels into the type arguments of a type in
-    /// a field (`depth_room`), the least room of two places kept.
-    pub(crate) fn with_depth_room(self, level: Option<usize>) -> Decoding {
-        let Some(level) = level else {
-            return self;
-        };
-        let room = (ARGUMENT_DEPTH_LIMIT + 1).saturating_sub(level);
-        let room = u8::try_from(room).unwrap_or(u8::MAX);
+    /// The decoding of a type that reached the decoder on a route
+    /// (`routed`).
+    pub(crate) fn routed(self) -> Decoding {
         Decoding {
-            depth_room: Some(self.depth_room.map_or(room, |held| held.min(room))),
+            routed: true,
             ..self
         }
     }
 
-    /// The decoding of what a type variable stands for where a field puts
-    /// it `level` levels into the type arguments of a record or enum type
-    /// (`with_depth_room`), or, at 0, through builtin types only
-    /// (`own_args_limited`).
-    pub(crate) fn with_place(self, level: usize) -> Decoding {
-        match level {
-            0 => Decoding {
-                own_args_limited: true,
-                ..self
-            },
-            level => self.with_depth_room(Some(level)),
+    /// The decoding without whether the type came on a route: what a
+    /// decoder decodes, wherever the type comes from.
+    pub(crate) fn unrouted(self) -> Decoding {
+        Decoding {
+            routed: false,
+            ..self
         }
     }
 
@@ -490,7 +462,7 @@ impl Decoding {
                 .collect(),
             false => [record].into_iter().chain(json_value).collect(),
         };
-        if self == Decoding::TOML_RECORD {
+        if self.unrouted() == Decoding::TOML_RECORD {
             // (A toml document is a table: of an enum, a variant with
             // fields.)
             types.push("an enum type that has a variant with fields".to_string());

@@ -1,12 +1,8 @@
--- cmd: check
--- exit: 1
 -- A type that a chain of functions wraps on its way to the decoder (each
 -- giving `W(t)` to the one below), too deep where the decoded type puts
--- it, is refused at the use with a note that names each function on the
--- way and the decoder itself: unannotated and annotated alike. A
--- function that wraps its variable too deep is refused where it does,
--- the variable named as written (`t`); a type too deep in itself, given
--- to an annotated chain, names the decoder, not a function.
+-- it, passes the check, unannotated and annotated alike, and the decoder
+-- returns its `Err`; so does a function that wraps its variable too deep
+-- (`deep`), and a type too deep in itself given to an annotated chain.
 import json
 type W(a) { v: a }
 type N(c) { o: Option(c) }
@@ -27,5 +23,6 @@ fn main() {
   let a = f3("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))
   let b = g2("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))
   let c = g2("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
-  println("{a} {b} {c}")
+  let d = deep("""{}""", Int)
+  println("{a} {b} {c} {d}")
 }

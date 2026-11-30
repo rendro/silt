@@ -1,0 +1,8 @@
+-- cmd: repl
+-- stdout-contains: nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+-- stderr-contains: which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+-- stdin: import json\ntype W(a) { v: a }\ntype N(c) { o: Option(c) }\ntype Page(c) { k: Int, x: N(c) }\nfn load(text: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode { json.parse(text, Page(t)) }\nload("""{"k": 1, "x": {}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))\njson.parse("""{"k": 1, "x": {}}""", Page(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))\n:quit\n
+-- In the REPL, as in a file, a type past a decoder's limits given to a
+-- function that hands it to the decoder passes the check, and the
+-- decoder returns its `Err`; the type written at the decoder's call is
+-- refused by the checker.

@@ -238,42 +238,6 @@ impl TypeChecker {
         (span, format!("builtin argument {}", shown(&ty)))
     }
 
-    /// Of each type with a written `json.Decode` impl that decoding `ty`
-    /// reaches (itself, or one in a field), at its type
-    /// arguments: what the impl's body asks of where its decoders put the
-    /// type its header's variable is given (`json.decode(value, Page(a))`
-    /// of `trait json.Decode for Box(a)`, with a field `x: N(a)` of
-    /// `Page(a)`), asked of the argument at the use at `origin`.
-    pub(super) fn owe_impl_places(
-        &mut self,
-        ty: &Type,
-        owner: &[crate::defs::ModuleId],
-        origin: Origin,
-    ) {
-        if self.impl_decode_vars.is_empty() {
-            return;
-        }
-        let ty = self.apply(ty);
-        let body = self.body_owner;
-        let known = (self.impl_place_uses.iter())
-            .any(|(t, _, o, at)| *t == ty && o.span == origin.span && *at == body);
-        if !known {
-            (self.impl_place_uses).push((ty, owner.to_vec(), origin, body));
-        }
-    }
-
-    /// What the body of the impl whose header has the variable `var`
-    /// (`a` of `trait json.Decode for Box(a)`) asks of where its decoders
-    /// put the type `var` is given. (What else they ask of it the bound on
-    /// the variable asks.)
-    fn impl_place_needs(&self, var: TyVar) -> Vec<BuiltinCheck> {
-        (self.builtin_needs.iter())
-            .filter(|((held, _), _)| *held == var)
-            .flat_map(|(_, needs)| needs.iter().copied())
-            .filter(|need| matches!(need, BuiltinCheck::Decodes { decoding, .. } if decoding.place_only))
-            .collect()
-    }
-
     /// The decoder a `json.Decode` bound's `asker` leads to through the
     /// bounds of the definitions that pass the type on, if it leads to
     /// one (`f0`'s bound on the `t` it gives `json.parse`).
@@ -300,165 +264,6 @@ impl TypeChecker {
         }
     }
 
-    /// The variable of an impl's header whose `json.Decode` bound
-    /// `asker` comes from, through the bounds of the definitions that
-    /// pass the type on (`fn dec(s, t) { json.parse(s, Box(t)) }`: the
-    /// `t` given to `dec` is `a` of `Box(a)`'s impl).
-    fn asking_impl_var(&self, asker: Option<crate::types::Asker>) -> Option<TyVar> {
-        let mut seen: Vec<TyVar> = Vec::new();
-        let mut by = asker?.by;
-        loop {
-            let crate::types::Asked::Bound(var) = by else {
-                return None;
-            };
-            let var = self.rigid_rep_var(var);
-            if self.impl_decode_vars.contains_key(&var) {
-                return Some(var);
-            }
-            if seen.contains(&var) {
-                return None;
-            }
-            seen.push(var);
-            by = self.bound_askers.get(&var)?.by;
-        }
-    }
-
-    /// Owe, of a decode at `origin` of `ty` whose `json.Decode` bound
-    /// `asker` asks for an impl's header variable, what that impl's body
-    /// asks of where its decoders put `ty` (`owe_impl_places`, through a
-    /// definition that passes the type on).
-    pub(super) fn owe_impl_var_places(
-        &mut self,
-        ty: &Type,
-        asker: Option<crate::types::Asker>,
-        owner: &[crate::defs::ModuleId],
-        origin: Origin,
-    ) {
-        let Some(var) = self.asking_impl_var(asker) else {
-            return;
-        };
-        let passer = asker.and_then(|asker| asker.passer);
-        let ty = self.apply(ty);
-        let known = (self.impl_var_uses.iter())
-            .any(|(v, t, _, o, _)| *v == var && *t == ty && o.span == origin.span);
-        if !known {
-            (self.impl_var_uses).push((var, ty, owner.to_vec(), origin, passer));
-        }
-    }
-
-    /// [`Self::owe_impl_places`] and [`Self::owe_impl_var_places`] of each
-    /// decode waiting, until no more come (`settle_builtin_needs`).
-    pub(super) fn judge_impl_places(&mut self) {
-        let mut done = 0;
-        while done < self.impl_place_uses.len() {
-            done = self.impl_place_uses.len();
-            for (ty, owner, origin, body) in self.impl_place_uses.clone() {
-                let around = std::mem::replace(&mut self.body_owner, body);
-                self.judge_impl_places_of(&ty, &owner, origin);
-                self.body_owner = around;
-            }
-        }
-        for (var, ty, owner, origin, passer) in self.impl_var_uses.clone() {
-            let Some(&(_, target)) = self.impl_decode_vars.get(&var) else {
-                continue;
-            };
-            // (The note: `dec` passes it to `Box.decode`, which passes it
-            // to the decoder of its body.)
-            let decode = intern(&format!("{target}.decode"));
-            let (head, links) = match passer {
-                Some(passer) => (passer, vec![decode]),
-                None => (decode, Vec::new()),
-            };
-            for need in self.impl_place_needs(var) {
-                self.check_builtin_argument(need, &ty, (Some(head), &links), &owner, origin);
-            }
-        }
-    }
-
-    /// [`Self::owe_impl_places`] of one decode, now.
-    /// The types with a written `json.Decode` impl that decoding `ty`
-    /// reaches (itself, or one in a field), each at its type arguments.
-    pub(super) fn written_impls_reached(&self, ty: &Type) -> Vec<(TypeRef, Vec<Type>)> {
-        fn reached(
-            checker: &TypeChecker,
-            ty: &Type,
-            walk: &mut super::json_decode::FieldWalk,
-            out: &mut Vec<(TypeRef, Vec<Type>)>,
-        ) {
-            match ty {
-                Type::Generic(head, args) if is_builtin_type(*head) => {
-                    args.iter().for_each(|arg| reached(checker, arg, walk, out))
-                }
-                Type::Generic(head, args) => {
-                    if checker.has_decode_impl_at(*head, args) {
-                        let at = (*head, args.clone());
-                        if !out.contains(&at) {
-                            out.push(at);
-                        }
-                        return;
-                    }
-                    let _ = checker.through_structure(*head, args, walk, |field, walk| {
-                        reached(checker, field, walk, out);
-                        None::<()>
-                    });
-                }
-                Type::Container(c) => c.parts().for_each(|part| reached(checker, part, walk, out)),
-                _ => {}
-            }
-        }
-        let mut found = Vec::new();
-        reached(
-            self,
-            ty,
-            &mut super::json_decode::FieldWalk::default(),
-            &mut found,
-        );
-        found
-    }
-
-    fn judge_impl_places_of(&mut self, ty: &Type, owner: &[crate::defs::ModuleId], origin: Origin) {
-        // (Each variable of an impl's header with the type the use gives
-        // it, by the impl's type: `Box(a)` at `Box(W(Int))`.)
-        fn bind(pattern: &Type, ty: &Type, out: &mut Vec<(TyVar, Type)>) {
-            match (pattern, ty) {
-                (Type::Var(v), ty) => out.push((*v, ty.clone())),
-                (Type::Generic(p, ps), Type::Generic(t, ts)) if p == t && ps.len() == ts.len() => {
-                    ps.iter().zip(ts).for_each(|(p, t)| bind(p, t, out))
-                }
-                (Type::Container(p), Type::Container(t)) => {
-                    p.parts().zip(t.parts()).for_each(|(p, t)| bind(p, t, out))
-                }
-                _ => {}
-            }
-        }
-        let found = self.written_impls_reached(ty);
-        let tr = TraitKey::builtin("Decode");
-        let mut owed: Vec<(BuiltinCheck, Type, Symbol)> = Vec::new();
-        for (head, args) in found {
-            let subject = Type::Generic(head, args);
-            for key in self.impls_fitting(tr, head, Some(&subject), &[]) {
-                let Some(pattern) = self.tables.impl_self_types.get(&key) else {
-                    continue;
-                };
-                let mut given = Vec::new();
-                bind(&self.apply(pattern), &subject, &mut given);
-                for (var, arg) in given {
-                    let var = self.rigid_rep_var(var);
-                    if !self.impl_decode_vars.contains_key(&var) {
-                        continue;
-                    }
-                    let passer = intern(&format!("{}.decode", head.name));
-                    for need in self.impl_place_needs(var) {
-                        owed.push((need, arg.clone(), passer));
-                    }
-                }
-            }
-        }
-        for (need, arg, passer) in owed {
-            self.check_builtin_argument(need, &arg, (Some(passer), &[]), owner, origin);
-        }
-    }
-
     /// Check `subject`, the type of an argument of a builtin, as `check`
     /// says, for a use at `origin`. The function or method that passes
     /// the type on to the builtin, `passer`, is named in a note, with
@@ -478,19 +283,12 @@ impl TypeChecker {
         // its function asks of the type it gives (`settle_builtin_needs`).
         if let Type::Rigid(r) = ty {
             let key = (self.rigid_rep_var(r.var), self.body_owner);
-            let needs = self.builtin_needs.entry(key);
-            let needs = needs.or_default();
-            // (A need met again only where its type is put is the one
-            // need, at the tighter place of the two; but as a body that
-            // calls itself at a list of its type meets it round after
-            // round, there the place first found is the one owed.)
-            let place_kept = self.placing_in_recursion;
-            let held_at = (needs.iter()).position(|held| same_need(*held, check.unwritten()));
-            if let Some(at) = held_at
-                && (place_kept || tighter_place(needs[at], check.unwritten()) == needs[at])
-            {
+            let need = unrouted(check.unwritten());
+            let needs = self.builtin_needs.entry(key).or_default();
+            if needs.contains(&need) {
                 return;
             }
+            needs.push(need);
             // (Given to another module's definition, which gives it to
             // the builtin: that definition is a link, and its module
             // decodes its own opaque types there.)
@@ -508,32 +306,18 @@ impl TypeChecker {
                 None => Vec::new(),
             };
             let within = self.owing_within.clone();
-            match held_at {
-                // (The tighter place, with the way it was found on.)
-                Some(at) => {
-                    needs[at] = tighter_place(needs[at], check.unwritten());
-                    if let Some(slot) = (self.need_paths.get_mut(&key)).and_then(|l| l.get_mut(at))
-                    {
-                        *slot = path;
-                    }
-                    if let Some(slot) = (self.need_owners.get_mut(&key)).and_then(|l| l.get_mut(at))
-                    {
-                        *slot = owners;
-                    }
-                    if let Some(slot) = (self.need_within.get_mut(&key)).and_then(|l| l.get_mut(at))
-                    {
-                        *slot = within;
-                    }
-                }
-                None => {
-                    needs.push(check.unwritten());
-                    self.need_paths.entry(key).or_default().push(path);
-                    self.need_owners.entry(key).or_default().push(owners);
-                    self.need_within.entry(key).or_default().push(within);
-                }
-            }
+            self.need_paths.entry(key).or_default().push(path);
+            self.need_owners.entry(key).or_default().push(owners);
+            self.need_within.entry(key).or_default().push(within);
             return;
         }
+        // (A type a function, an impl or a bound hands on to the builtin
+        // is judged where it is given, the decoder's limits aside: those
+        // the decoder keeps at run time, `Decoding::routed`.)
+        let check = match passer {
+            Some(_) => routed(check),
+            None => check,
+        };
         if matches!(ty, Type::Var(_) | Type::Error | Type::Never) {
             return;
         }
@@ -577,70 +361,24 @@ impl TypeChecker {
                 builtin, decoding, ..
             } = check
             {
-                self.owe_impl_places(&ty, owner, origin);
                 let nested = match decoding.family {
                     Family::Csv => Decoding::CSV_CELL,
                     family => Decoding {
                         family: family.nested(),
                         primitives: true,
                         in_option: false,
-                        depth_room: None,
-                        own_args_limited: false,
-                        place_only: false,
+                        routed: false,
                     },
                 };
-                let (outer_room, outer_held) = (decoding.depth_room, decoding.own_args_limited);
                 // (The whole way the type took, which the variable's need
                 // takes on: `f2` passes it to `f1`, which passes it to
                 // `f0`, ...)
                 let passer = passer.map(|head| join_passer_path(head, through));
-                let outer_place_only = decoding.place_only;
-                for (var, in_option, levels) in self.decoded_variables_at(&ty, decoding.family) {
-                    // (What else a decoder asks of what the variable stands
-                    // for, unless this check asks only where it is put.)
-                    if !outer_place_only {
-                        let decoding = match in_option {
-                            true => nested.in_an_option(),
-                            false => nested,
-                        };
-                        let check = BuiltinCheck::Decodes {
-                            builtin,
-                            decoding,
-                            written: None,
-                        };
-                        self.owe_for_variable(check, var.clone(), &ty, passer, owner, origin);
-                    }
-                    // (Where the decoded type puts it, as a check of its own:
-                    // a body that calls itself at a list of its type meets it
-                    // again one level deeper, and that is the one need.)
-                    let unplaced = Decoding {
-                        place_only: true,
-                        ..nested
+                for (var, in_option) in self.decoded_variables_at(&ty, decoding.family) {
+                    let decoding = match in_option {
+                        true => nested.in_an_option(),
+                        false => nested,
                     };
-                    let mut decoding =
-                        (levels.iter()).fold(unplaced, |d, level| d.with_place(*level));
-                    // (This type is held by a field through builtin types: `u`
-                    // of `List(u)` given for it is too, `u` of `R(u)` is put
-                    // in `R`'s arguments.)
-                    if outer_held {
-                        let mut places = Vec::new();
-                        super::decodable::var_places(&ty, &mut places);
-                        for (_, level) in places.iter().filter(|(v, _)| *v == var) {
-                            decoding = decoding.with_place(*level);
-                        }
-                    }
-                    // (Where it is put in a field's type arguments, and where
-                    // this type is put in turn: `List(u)` given for a `t`
-                    // with room 32 leaves `u` 31.)
-                    let outer = outer_room.map(|room| {
-                        let at = (super::decodable::ARGUMENT_DEPTH_LIMIT + 1)
-                            .saturating_sub(usize::from(room));
-                        at + super::decodable::level_of(&ty, &var)
-                    });
-                    let decoding = decoding.with_depth_room(outer);
-                    if decoding.depth_room.is_none() && !decoding.own_args_limited {
-                        continue;
-                    }
                     let check = BuiltinCheck::Decodes {
                         builtin,
                         decoding,
@@ -827,40 +565,9 @@ impl TypeChecker {
         }
         // What a type variable in a field of a CSV row stands for: a
         // cell of the row.
-        // (What a type variable stands for, put deep in the type arguments
-        // of a type in a field: past the levels a decoder reads there.)
-        if (decoding.depth_room).is_some_and(|room| super::decodable::depth(ty) > usize::from(room))
-            || (decoding.own_args_limited && super::decodable::holds_too_deep(ty))
-        {
-            return Some(
-                Diagnostic::error(
-                    Code::Undecodable,
-                    span,
-                    format!(
-                        "`{shown_builtin}` cannot decode `{}` where the decoded type puts it: \
-                         there it is nested too deeply: a decoder reads type arguments {} levels \
-                         deep and {} types in all",
-                        self.show_type(ty),
-                        super::decodable::ARGUMENT_DEPTH_LIMIT,
-                        super::shape::thousands(super::decodable::ARGUMENT_SIZE_LIMIT)
-                    ),
-                )
-                .with_help(format!(
-                    "write a part of it as `{}` in a field, and decode that value on its own",
-                    self.written_builtin("json.Value")
-                )),
-            );
-        }
-        // (The rest is another check's.)
-        if decoding.place_only {
-            return None;
-        }
         if (Decoding {
             in_option: false,
-            depth_room: None,
-            own_args_limited: false,
-            place_only: false,
-            ..decoding
+            ..decoding.unrouted()
         }) == Decoding::CSV_CELL
         {
             return self.cell_refusal(&shown_builtin, ty, span);
@@ -1099,7 +806,7 @@ impl TypeChecker {
             // A toml document is a table: of an enum, only a variant
             // with fields is one.
             if enum_type
-                && decoding == Decoding::TOML_RECORD
+                && decoding.unrouted() == Decoding::TOML_RECORD
                 && (self.tables.enums.get(&head))
                     .is_some_and(|info| info.variants.iter().all(|v| v.field_types.is_empty()))
             {
@@ -1114,9 +821,9 @@ impl TypeChecker {
                 );
             }
             let found = self.undecodable_field(
-                head,
-                args,
+                (head, args),
                 family,
+                decoding.routed,
                 &mut Default::default(),
                 &mut Vec::new(),
             )?;
@@ -1405,9 +1112,7 @@ impl TypeChecker {
                     family,
                     primitives: true,
                     in_option: false,
-                    depth_room: None,
-                    own_args_limited: false,
-                    place_only: false,
+                    routed: decoding.routed,
                 };
                 let refusal = self.decode_refusal(builtin, decoding, None, part, owner, span)?;
                 // (Needed in full: the whole type the use gives, its list
@@ -1462,22 +1167,14 @@ impl TypeChecker {
     /// `Option` there or in a field of a type in it (`x: Option(a)` of
     /// `R(t)`). Of a CSV row, the variables its fields are, or are an
     /// `Option` of: each is a cell.
-    /// With each, how many levels into the type arguments of a type in a
-    /// field the decoded type puts it at most (`2` of `c` in `next:
-    /// N(List(c))`), if it puts it in any.
-    fn decoded_variables_at(&self, ty: &Type, family: Family) -> Vec<(Type, bool, Vec<usize>)> {
+    fn decoded_variables_at(&self, ty: &Type, family: Family) -> Vec<(Type, bool)> {
         fn is_var(ty: &Type) -> bool {
             matches!(ty, Type::Var(_) | Type::Rigid(_))
         }
-        let mut out: Vec<(Type, bool, Vec<usize>)> = Vec::new();
-        let mut add = |var: &Type, in_option: bool, levels: Vec<usize>| match (out.iter_mut())
-            .find(|(v, ..)| v == var)
-        {
-            Some((_, flag, held)) => {
-                *flag |= in_option;
-                held.extend(levels);
-            }
-            None => out.push((var.clone(), in_option, levels)),
+        let mut out: Vec<(Type, bool)> = Vec::new();
+        let mut add = |var: &Type, in_option: bool| match (out.iter_mut()).find(|(v, _)| v == var) {
+            Some((_, flag)) => *flag |= in_option,
+            None => out.push((var.clone(), in_option)),
         };
         if family == Family::Csv {
             if let Type::Generic(head, args) = ty {
@@ -1485,11 +1182,11 @@ impl TypeChecker {
                 let (fields, _) = (self.structure_fields(*head, args, walk)).unwrap_or_default();
                 for (field, _) in fields {
                     match self.apply(&field) {
-                        var if is_var(&var) => add(&var, false, Vec::new()),
+                        var if is_var(&var) => add(&var, false),
                         Type::Generic(option, inner) if option.is_builtin("Option") => (inner
                             .iter())
                         .filter(|t| is_var(t))
-                        .for_each(|var| add(var, true, Vec::new())),
+                        .for_each(|var| add(var, true)),
                         _ => {}
                     }
                 }
@@ -1497,67 +1194,11 @@ impl TypeChecker {
             return out;
         }
         let under = self.vars_under_options(ty);
-        let (mut levels, grew) = self.var_levels_of(ty);
-        // (A type that grows is refused where it is decoded: no use owes
-        // more of it.)
-        if grew {
-            levels.clear();
-        }
         for var in self.read_variables(ty) {
             let in_option = under.contains(&var);
-            let mut placed: Vec<usize> = (levels.iter())
-                .filter(|(v, _)| *v == var)
-                .map(|(_, level)| *level)
-                .collect();
-            placed.sort_unstable();
-            placed.dedup();
-            add(&var, in_option, placed);
+            add(&var, in_option);
         }
         out
-    }
-
-    /// Each type variable in `ty`, a decoded type, that it puts in the
-    /// type arguments of a record or enum type in a field (its own or of
-    /// a type nested in it), with how many levels in (`1` of `c` in
-    /// `next: N(c)`), into `out`: what `undecodable_field`'s depth
-    /// limit counts once the variable is given.
-    pub(super) fn var_levels_in_fields(
-        &self,
-        ty: &Type,
-        out: &mut Vec<(Type, usize)>,
-        seen: &mut super::json_decode::FieldWalk,
-    ) {
-        // (A type that names no variable puts none anywhere.)
-        if !super::decodable::holds_variable(ty) {
-            return;
-        }
-        match self.apply(ty) {
-            Type::Generic(head, args) => {
-                let top = seen.at_top();
-                if !top && !is_builtin_type(head) && !self.has_decode_impl(head) {
-                    for arg in &args {
-                        super::decodable::var_levels(&self.apply(arg), 1, out);
-                    }
-                }
-                for arg in &args {
-                    match top {
-                        true => self.var_levels_in_fields(arg, out, &mut Default::default()),
-                        false => self.var_levels_in_fields(arg, out, seen),
-                    }
-                }
-                self.through_structure(head, &args, seen, |field, seen| {
-                    // (Where the field itself puts a variable: `x: c`,
-                    // `x: List(c)`, `x: N(c)`.)
-                    super::decodable::var_places(&self.apply(field), out);
-                    self.var_levels_in_fields(field, out, seen);
-                    None::<()>
-                });
-            }
-            Type::Container(c) => c
-                .parts()
-                .for_each(|part| self.var_levels_in_fields(part, out, seen)),
-            _ => {}
-        }
     }
 
     /// The type variables directly in an `Option` in `ty`, a decoded
@@ -1639,11 +1280,14 @@ impl TypeChecker {
     /// into, and an enum type with one is decoded where a family
     /// decodes no enum (a postgres row's field).
     /// `way`: the instances the walk is inside (`decodable::Way`).
+    /// Of a type that came on a route (`routed`), a part past the
+    /// decoder's limits is not looked into and not refused: the
+    /// decoder refuses it at run time.
     fn undecodable_field(
         &self,
-        record: TypeRef,
-        args: &[Type],
+        (record, args): (TypeRef, &[Type]),
         family: Family,
+        routed: bool,
         seen: &mut super::decodable::Instances,
         way: &mut super::decodable::Way,
     ) -> Option<UndecodableField> {
@@ -1651,7 +1295,7 @@ impl TypeChecker {
             return None;
         }
         way.push(super::decodable::step(record.id, args));
-        let found = self.undecodable_field_in(record, args, family, seen, way);
+        let found = self.undecodable_field_in((record, args), family, routed, seen, way);
         way.pop();
         found
     }
@@ -1660,9 +1304,9 @@ impl TypeChecker {
     /// `way` ending with it.
     fn undecodable_field_in(
         &self,
-        record: TypeRef,
-        args: &[Type],
+        (record, args): (TypeRef, &[Type]),
         family: Family,
+        routed: bool,
         seen: &mut super::decodable::Instances,
         way: &mut super::decodable::Way,
     ) -> Option<UndecodableField> {
@@ -1765,6 +1409,15 @@ impl TypeChecker {
                         &nested_args,
                         self.type_grows(nested_record),
                     );
+                // (Past the decoder's limits, a type that came on a route
+                // is the run-time decoder's to refuse.)
+                let past = (seen.len() >= super::decodable::INSTANCE_LIMIT
+                    && !seen.contains(nested_record.id, &nested_args, family))
+                    || super::decodable::too_deep(&nested_args)
+                    || grows;
+                if routed && past {
+                    continue;
+                }
                 // A type holding more types at their arguments than a
                 // decoder looks into: the field that passed the count.
                 if seen.len() >= super::decodable::INSTANCE_LIMIT
@@ -1818,7 +1471,7 @@ impl TypeChecker {
                     });
                 }
                 if let Some(found) =
-                    self.undecodable_field(nested_record, &nested_args, family, seen, way)
+                    self.undecodable_field((nested_record, &nested_args), family, routed, seen, way)
                 {
                     return Some(UndecodableField {
                         nested: true,
@@ -1831,60 +1484,8 @@ impl TypeChecker {
     }
 }
 
-/// Whether the need `held` of a variable stands for `check`: the same
-/// check, also where they differ only in where a field puts the type
-/// (`unplaced`), if both ask only that (`Decoding::place_only`) or
-/// neither does. (A need that asks the type whole asks nothing of where
-/// it is put: a need of the place beside it is one of its own.)
-pub(super) fn same_need(
-    held: crate::types::BuiltinCheck,
-    check: crate::types::BuiltinCheck,
-) -> bool {
-    let place_only = |check| match check {
-        crate::types::BuiltinCheck::Decodes { decoding, .. } => decoding.place_only,
-        _ => false,
-    };
-    unplaced(held) == unplaced(check) && place_only(held) == place_only(check)
-}
-
-/// Of two needs that are one (`same_need`), the one at the tighter
-/// place: the least depth room of the two, its own arguments limited if
-/// either's are.
-pub(super) fn tighter_place(
-    held: crate::types::BuiltinCheck,
-    check: crate::types::BuiltinCheck,
-) -> crate::types::BuiltinCheck {
-    use crate::types::BuiltinCheck::Decodes;
-    match (held, check) {
-        (
-            Decodes {
-                builtin,
-                decoding,
-                written,
-            },
-            Decodes { decoding: new, .. },
-        ) => {
-            let depth_room = match (decoding.depth_room, new.depth_room) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
-            Decodes {
-                builtin,
-                decoding: Decoding {
-                    depth_room,
-                    own_args_limited: decoding.own_args_limited || new.own_args_limited,
-                    ..decoding
-                },
-                written,
-            }
-        }
-        (held, _) => held,
-    }
-}
-
-/// `check` without where a field puts its type (`Decoding::depth_room`,
-/// `own_args_limited`): two needs that differ only there are one.
-pub(super) fn unplaced(check: crate::types::BuiltinCheck) -> crate::types::BuiltinCheck {
+/// `check` of a type that came on a route (`Decoding::routed`).
+pub(super) fn routed(check: crate::types::BuiltinCheck) -> crate::types::BuiltinCheck {
     match check {
         crate::types::BuiltinCheck::Decodes {
             builtin,
@@ -1892,12 +1493,25 @@ pub(super) fn unplaced(check: crate::types::BuiltinCheck) -> crate::types::Built
             written,
         } => crate::types::BuiltinCheck::Decodes {
             builtin,
-            decoding: Decoding {
-                depth_room: None,
-                own_args_limited: false,
-                place_only: false,
-                ..decoding
-            },
+            decoding: decoding.routed(),
+            written,
+        },
+        other => other,
+    }
+}
+
+/// `check` without whether its type came on a route
+/// (`Decoding::routed`): what a variable's need asks, wherever its uses
+/// are.
+pub(super) fn unrouted(check: crate::types::BuiltinCheck) -> crate::types::BuiltinCheck {
+    match check {
+        crate::types::BuiltinCheck::Decodes {
+            builtin,
+            decoding,
+            written,
+        } => crate::types::BuiltinCheck::Decodes {
+            builtin,
+            decoding: decoding.unrouted(),
             written,
         },
         other => other,

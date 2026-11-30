@@ -1,0 +1,24 @@
+-- cmd: check
+-- exit: 1
+-- An Option in an Option that a chain of functions makes on its way to
+-- the decoder (each handing its type to the one below, the last putting
+-- it in an `Option` field) is refused at the use with a note that names
+-- each function on the way and the decoder itself: unannotated and
+-- annotated alike.
+import json
+type N(c) { o: Option(c) }
+type Page(c) { k: Int, x: N(c) }
+
+fn f0(s, t) { json.parse(s, Page(t)) }
+fn f1(s, t) { f0(s, t) }
+fn f2(s, t) { f1(s, t) }
+
+fn g0(s: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode { json.parse(s, Page(t)) }
+fn g1(s: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode { g0(s, t) }
+fn g2(s: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode { g1(s, t) }
+
+fn main() {
+  let a = f2("""{}""", Option(Int))
+  let b = g2("""{}""", Option(Int))
+  println("{a} {b}")
+}

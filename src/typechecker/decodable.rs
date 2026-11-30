@@ -275,16 +275,6 @@ pub(crate) fn too_deep(args: &[Type]) -> bool {
     too_large(args) || args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
-/// How deep `ty` is: 1 for a type of no parts, one more than its
-/// deepest part for another (as [`too_deep`] counts).
-pub(crate) fn depth(ty: &Type) -> usize {
-    1 + match ty {
-        Type::Generic(_, ts) => ts.iter().map(depth).max().unwrap_or(0),
-        Type::Container(c) => c.parts().map(depth).max().unwrap_or(0),
-        _ => 0,
-    }
-}
-
 /// Whether `ty` names a type variable (one the checker may know more of
 /// too): a type that names none has no part a use gives.
 pub(crate) fn holds_variable(ty: &Type) -> bool {
@@ -295,66 +285,6 @@ pub(crate) fn holds_variable(ty: &Type) -> bool {
         Type::Fun(..) => true,
         _ => false,
     }
-}
-
-/// Each type variable in `ty` with the level it is at, `level` being
-/// `ty`'s own: one more inside each type's arguments, into `out`.
-pub(crate) fn var_levels(ty: &Type, level: usize, out: &mut Vec<(Type, usize)>) {
-    match ty {
-        Type::Var(_) | Type::Rigid(_) => out.push((ty.clone(), level)),
-        Type::Generic(_, ts) => ts.iter().for_each(|t| var_levels(t, level + 1, out)),
-        Type::Container(c) => c.parts().for_each(|t| var_levels(t, level + 1, out)),
-        _ => {}
-    }
-}
-
-/// Whether `t` is a builtin type (`Option`, `List`, ...), no record or
-/// enum type of the program.
-fn builtin_head(t: crate::types::TypeRef) -> bool {
-    crate::defs::builtin_types()
-        .get(t.id.0.0 as usize)
-        .is_some()
-}
-
-/// Each type variable in `ty`, a field's type, with where the field
-/// puts it (`Decoding::with_place`): 0 where only builtin types hold it
-/// (`c` of `x: c`, `x: List(c)`, `x: (c, Int)`), else how many levels
-/// into the type arguments of the outermost record or enum type it is
-/// in (`1` of `N(c)`, `2` of `N(List(c))`), into `out`.
-pub(crate) fn var_places(ty: &Type, out: &mut Vec<(Type, usize)>) {
-    match ty {
-        Type::Var(_) | Type::Rigid(_) => out.push((ty.clone(), 0)),
-        Type::Generic(t, ts) if !builtin_head(*t) => {
-            ts.iter().for_each(|arg| var_levels(arg, 1, out))
-        }
-        Type::Generic(_, ts) => ts.iter().for_each(|t| var_places(t, out)),
-        Type::Container(c) => c.parts().for_each(|t| var_places(t, out)),
-        _ => {}
-    }
-}
-
-/// Whether a record or enum type that `ty` holds through builtin types
-/// only (`ty` itself, `List(W(...))`) has type arguments past the limits
-/// (`too_deep`): what a type given for a variable that a field holds so
-/// makes (`Decoding::own_args_limited`).
-pub(crate) fn holds_too_deep(ty: &Type) -> bool {
-    match ty {
-        Type::Generic(t, ts) if !builtin_head(*t) => too_deep(ts),
-        Type::Generic(_, ts) => ts.iter().any(holds_too_deep),
-        Type::Container(c) => c.parts().any(holds_too_deep),
-        _ => false,
-    }
-}
-
-/// The deepest level `var` is at in `ty` (0 for `ty` itself).
-pub(crate) fn level_of(ty: &Type, var: &Type) -> usize {
-    let mut out = Vec::new();
-    var_levels(ty, 0, &mut out);
-    (out.into_iter())
-        .filter(|(v, _)| v == var)
-        .map(|(_, level)| level)
-        .max()
-        .unwrap_or(0)
 }
 
 /// Whether the type arguments `args` hold more types than
