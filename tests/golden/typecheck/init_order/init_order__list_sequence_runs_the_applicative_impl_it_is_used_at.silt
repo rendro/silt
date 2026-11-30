@@ -1,0 +1,22 @@
+-- list.sequence and list.traverse call the Applicative impl of the
+-- constructor they are used at: a top-level `let` they make is initialised
+-- after what that impl reads (`later`, through `rd`).
+import list
+fn idd(n: Int) -> Int { n }
+type W(a) { W(a, Fn(Int) -> Int) }
+trait Functor for W(_) {
+  fn map(w, f) { match w { W(x, h) -> W(f(x), h) } }
+}
+trait Applicative for W(_) {
+  fn pure(x) { match rd() { 0 -> W(x, idd)
+    _ -> W(x, idd) } }
+  fn map2(xs, ys, f) { match (xs, ys) { (W(x, _), W(y, _)) -> W(f(x, y), idd) } }
+}
+let w = list.sequence([W(1, idd)])
+let v = list.traverse([1, 2]) { x -> W(x, idd) }
+fn rd() -> Int { list.length(later) }
+let later = list.map([1, 2]) { x -> x + 1 }
+fn main() {
+  match w { W(xs, _) -> println(xs) }
+  match v { W(xs, _) -> println(xs) }
+}

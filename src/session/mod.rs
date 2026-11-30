@@ -15,6 +15,8 @@
 
 mod analysis;
 mod cells;
+#[cfg(test)]
+pub(crate) use cells::reach_steps;
 mod entry;
 mod graph;
 mod host;

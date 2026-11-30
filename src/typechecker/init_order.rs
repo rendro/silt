@@ -42,8 +42,13 @@
 //!    receiver decided where the code runs; or calls a method whose
 //!    impl or default method is not this module's. Each of those is an
 //!    edge to [`OUTSIDE`]. The builtin functions themselves call only
-//!    the function values they are given; the sealed traits (Equal,
-//!    Compare, Hash) have no code a program writes.
+//!    the function values they are given, the impls of rule 4, and,
+//!    when one is bounded by a trait of type constructors
+//!    (`list.sequence`: `where m: Applicative`), the methods of the
+//!    module's impls of those traits for the constructor it is used at
+//!    (of one not known there, every such impl, and code outside); the
+//!    sealed traits (Equal, Compare, Hash) have no code a program
+//!    writes.
 //!
 //! 4. A `Display` impl the formatter calls. Showing a value
 //!    (interpolation, a builtin whose signature asks `Display` of its
@@ -456,6 +461,45 @@ impl TypeChecker {
         found
     }
 
+    /// For each bound of the builtin function `def` by a trait of type
+    /// constructors (`list.sequence`'s `where m: Applicative`), the type
+    /// whose constructor the bound variable stands for where `def` is
+    /// used at the type `used`: `W` of `W(List(Int))`, none when that is
+    /// not known there.
+    fn constructors_called(
+        &self,
+        def: &crate::defs::Def,
+        used: Option<&Type>,
+    ) -> Vec<Option<crate::types::TypeRef>> {
+        let Some(scheme) = builtin_scheme(def) else {
+            return Vec::new();
+        };
+        let used = used.map(|ty| self.apply(ty));
+        (scheme.preds.iter())
+            .filter_map(|pred| match pred {
+                Pred::Trait {
+                    tr,
+                    subject: Type::Var(v),
+                    ..
+                } if (crate::defs::CONSTRUCTOR_TRAITS.iter()).any(|name| tr.is_builtin(name)) => {
+                    Some(*v)
+                }
+                _ => None,
+            })
+            .map(|v| {
+                let at = used
+                    .as_ref()
+                    .and_then(|used| standing_for(&scheme.ty, used, v));
+                match at {
+                    Some(Type::Generic(name, _)) => {
+                        Some(canonical_head(&self.tables.resolver, name))
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
     /// The module's top-level `let`s, by the span of each, in the order
     /// they are initialised in. Reports each `let` that reaches itself.
     pub(super) fn init_order(&mut self, decls: &[Decl], env: &TypeEnv) -> Vec<Span> {
@@ -588,6 +632,9 @@ impl TypeChecker {
         let display = TraitKey::builtin("Display");
         let encode = TraitKey::builtin("Encode");
         let decode = TraitKey::builtin("Decode");
+        let constructor_traits: Vec<TraitId> = (crate::defs::CONSTRUCTOR_TRAITS.iter())
+            .map(|name| TraitKey::builtin(name).id)
+            .collect();
         // The method of each trait whose written impls showing, writing
         // or decoding a value calls, at any depth.
         let method_of = |tr: TraitKey| {
@@ -716,6 +763,41 @@ impl TypeChecker {
                                 if let Some(param) = params.get(i) {
                                     show(tr, param);
                                 }
+                            }
+                            // A builtin bounded by a trait of type
+                            // constructors (`list.sequence`) calls the
+                            // methods of the impl for the constructor it
+                            // is used at; of one not known here, any
+                            // impl's, and code outside.
+                            for at in self.constructors_called(&def, expr.ty.as_ref()) {
+                                let own = at.filter(|ty| {
+                                    self.def(ty.id.0).is_some_and(|d| d.module == self.module)
+                                });
+                                let mut found: Vec<usize> = match (own, at) {
+                                    (Some(ty), _) => (of_impl.iter())
+                                        .filter(|((tr, of, _), _)| {
+                                            *of == ty.id && constructor_traits.contains(tr)
+                                        })
+                                        .map(|(_, &node)| node)
+                                        .collect(),
+                                    // (A builtin type's impls are builtin.)
+                                    (None, Some(ty))
+                                        if self
+                                            .def(ty.id.0)
+                                            .is_some_and(|d| d.module.is_builtin()) =>
+                                    {
+                                        Vec::new()
+                                    }
+                                    (None, _) => {
+                                        add(OUTSIDE);
+                                        (of_trait.iter())
+                                            .filter(|((tr, _), _)| constructor_traits.contains(tr))
+                                            .flat_map(|(_, nodes)| nodes.iter().copied())
+                                            .collect()
+                                    }
+                                };
+                                found.sort_unstable();
+                                found.into_iter().for_each(add);
                             }
                         }
                     }
@@ -1167,5 +1249,30 @@ impl TypeChecker {
         }
         debug_assert_eq!(order.len(), lets.len(), "the rings are out of the order");
         order
+    }
+}
+
+/// The part of `used` that stands where `scheme` applies the variable
+/// `v` (`m(List(a))` against `W(List(Int))`: `W(List(Int))`).
+fn standing_for(scheme: &Type, used: &Type, v: TyVar) -> Option<Type> {
+    let each = |xs: &mut dyn Iterator<Item = (&Type, &Type)>| {
+        for (s, u) in xs {
+            if let Some(found) = standing_for(s, u, v) {
+                return Some(found);
+            }
+        }
+        None
+    };
+    match (scheme, used) {
+        (Type::App(head, _), _) if matches!(**head, Type::Var(h) if h == v) => Some(used.clone()),
+        (Type::Fun(ps, r), Type::Fun(qs, s)) => {
+            each(&mut ps.iter().zip(qs.iter()).chain([(&**r, &**s)]))
+        }
+        (Type::Container(c), Type::Container(d)) => each(&mut c.parts().zip(d.parts())),
+        (Type::Generic(_, xs), Type::Generic(_, ys)) | (Type::Con(_, xs), Type::Con(_, ys)) => {
+            each(&mut xs.iter().zip(ys.iter()))
+        }
+        (Type::App(h, a), Type::App(k, b)) => each(&mut [(&**h, &**k), (&**a, &**b)].into_iter()),
+        _ => None,
     }
 }

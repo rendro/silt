@@ -231,6 +231,19 @@ pub(super) enum NodeBody {
     Value(Arc<ast::Expr>, bool),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The methods `Cells::trait_reaches` added to a walk on this
+    /// thread: what a walk costs, for a test.
+    static REACH_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// See `REACH_STEPS`.
+#[cfg(test)]
+pub(crate) fn reach_steps() -> usize {
+    REACH_STEPS.with(|steps| steps.get())
+}
+
 /// The walk of what the initialiser of a value ran (`note_let_node`):
 /// the nodes it holds and has followed, those left to follow, and what
 /// it holds of what they named (`EarlierNode::reaches`).
@@ -239,6 +252,10 @@ struct ReachWalk {
     followed: HashSet<*const EarlierNode>,
     queue: Vec<Arc<EarlierNode>>,
     reaches: Vec<(Span, Symbol, Arc<EarlierNode>)>,
+    /// Whether the methods that code no cell writes can run (the
+    /// cells' impls of a trait no cell declares) are held already: the
+    /// first place that runs such code holds them all.
+    outside_held: bool,
 }
 
 impl Cells {
@@ -598,7 +615,10 @@ impl Cells {
 
     /// Whether `e`, which can run the methods `found` of the cells,
     /// can run code no cell writes (a module's): it names a function or
-    /// a `let` of a module that is no builtin one, or calls a method of
+    /// a `let` of a module that is no builtin one, or a builtin that runs
+    /// the impls a program writes (a decoder, `json.parse`, runs the
+    /// `json.Decode` impls of what it decodes into; `list.sequence` the
+    /// Applicative impl it is passed), or calls a method of
     /// a trait no cell declares that is not one of `found` (the
     /// trait's default, a module's impl, or one found where the code
     /// runs). Such code can call back into the cells only through the
@@ -614,7 +634,13 @@ impl Cells {
                 DefKind::Fn | DefKind::Let | DefKind::Host
             )
         {
-            return !defs.get(def).module.is_builtin() && !of_cells(def);
+            let module = defs.get(def).module;
+            return match module.builtin_name() {
+                Some(name) => (crate::builtins::registry::registry().module(name))
+                    .and_then(|module| module.row(&resolve(defs.get(def).name)))
+                    .is_some_and(|row| row.runs_program_impls()),
+                None => !module.is_builtin() && !of_cells(def),
+            };
         }
         match Self::trait_of(e, defs) {
             Some((tr, _, dynamic)) => !of_cells(tr.0) && (dynamic || found.is_empty()),
@@ -629,22 +655,31 @@ impl Cells {
     /// method of the cells' impls of a trait no cell declares where
     /// `body` runs code no cell writes (`runs_outside`), at that call,
     /// named by what it calls (`tm.Mk.run`, `tm.mk`).
+    /// (Those are held once in a walk, at the first such call: a walk
+    /// costs what the bodies it follows are, however many calls run
+    /// code outside.)
     fn trait_reaches(&self, body: &ast::Expr, via: Symbol, defs: &DefTable, walk: &mut ReachWalk) {
-        let outside: Vec<Arc<EarlierNode>> = (self.methods.iter())
-            .filter(|((tr, _), _)| !self.info.contains_key(&defs.get(tr.0).module))
-            .flat_map(|(_, methods)| methods.iter().map(|(_, node)| node.clone()))
-            .collect();
         body.for_each_expr(&mut |e| {
             let found = self.methods_named(e, defs);
             let mut reached: Vec<(Symbol, Arc<EarlierNode>)> =
                 found.iter().map(|method| (via, method.clone())).collect();
-            if !outside.is_empty()
+            if !walk.outside_held
                 && self.runs_outside(e, defs, &found)
                 && let Some(called) = written_name(e)
             {
-                reached.extend(outside.iter().map(|method| (called, method.clone())));
+                walk.outside_held = true;
+                let mut outside: Vec<Arc<EarlierNode>> = (self.methods.iter())
+                    .filter(|((tr, _), _)| !self.info.contains_key(&defs.get(tr.0).module))
+                    .flat_map(|(_, methods)| methods.iter().map(|(_, node)| node.clone()))
+                    .collect();
+                // (In the order the cells wrote them: what is said of
+                // the call is the same each time.)
+                outside.sort_by_key(|method| (method.n, method.span.start));
+                reached.extend(outside.into_iter().map(|method| (called, method)));
             }
             for (via, method) in reached {
+                #[cfg(test)]
+                REACH_STEPS.with(|steps| steps.set(steps.get() + 1));
                 let ptr = Arc::as_ptr(&method);
                 if walk.held.insert(ptr) {
                     walk.reaches.push((e.span, via, method.clone()));
@@ -764,6 +799,7 @@ impl Cells {
                 followed,
                 queue: made_of.iter().map(|(_, node)| node.clone()).collect(),
                 reaches: Vec::new(),
+                outside_held: false,
             };
             // (A plain value, `let h = Mk.mk`, ran nothing.)
             if let NodeBody::Value(_, true) = body {
