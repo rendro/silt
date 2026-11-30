@@ -176,6 +176,10 @@ impl TypeChecker {
 
     /// [`Self::held_instance_in`], on the walk `walk`.
     fn held_instance_within(&self, ty: &Type, seen: &mut FieldWalk) -> bool {
+        // (A type that names no variable holds none a use gives.)
+        if !super::decodable::holds_variable(ty) {
+            return false;
+        }
         let tr = TraitKey::builtin("Decode");
         match ty {
             Type::Generic(head, args) => {
@@ -253,7 +257,12 @@ impl TypeChecker {
         let builtin = crate::defs::builtin_types()
             .get(head.id.0.0 as usize)
             .is_some();
-        if builtin || self.has_decode_impl(head) {
+        if builtin
+            || *walk
+                .impls
+                .entry(head.id)
+                .or_insert_with(|| self.has_decode_impl(head))
+        {
             return None;
         }
         let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
@@ -265,6 +274,13 @@ impl TypeChecker {
             return None;
         }
         if !walk.seen.insert(Type::Generic(head, args.clone())) {
+            return None;
+        }
+        // (A type that holds more types at their arguments than a decoder
+        // looks into is refused where it is decoded, `undecodable_field`:
+        // the walk ends a while past the count.)
+        if walk.seen.len() > super::decodable::WALK_LIMIT {
+            walk.grew = true;
             return None;
         }
         let fields = self.tables.decoded_fields(head, &args);
@@ -1798,6 +1814,9 @@ pub(super) struct FieldWalk {
     grew: bool,
     below_top: bool,
     constant: bool,
+    /// Of each type met, whether it has a written `json.Decode` impl
+    /// (asked once: a type may be met at thousands of arguments).
+    impls: HashMap<crate::defs::TypeId, bool>,
 }
 
 impl FieldWalk {

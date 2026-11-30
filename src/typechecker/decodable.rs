@@ -12,7 +12,7 @@ use crate::types::canonical::canonicalize;
 // (The one set of limits every walk of a decoded type's fields uses,
 // the checker's and the run-time decoder's.)
 pub(crate) use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT, INSTANCE_LIMIT,
 };
 
 /// The instances a walk through the fields of a type is inside, the
@@ -36,6 +36,7 @@ pub(crate) fn step(
 pub(crate) struct TypeSet {
     few: Vec<Type>,
     by_shape: HashMap<u64, Vec<Type>>,
+    len: usize,
 }
 
 /// How many types a [`TypeSet`] looks through in turn.
@@ -49,6 +50,7 @@ impl TypeSet {
         }
         if self.few.len() < FEW_TYPES {
             self.few.push(ty);
+            self.len += 1;
             return true;
         }
         let bucket = (self.by_shape)
@@ -58,7 +60,90 @@ impl TypeSet {
             return false;
         }
         bucket.push(ty);
+        self.len += 1;
         true
+    }
+
+    /// How many types it holds.
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+}
+
+/// How many types at their arguments a walk through the fields of a
+/// decoded type other than `undecodable_field` looks into: past
+/// [`INSTANCE_LIMIT`], which that one refuses the type at, by a margin
+/// for what they count otherwise.
+pub(crate) const WALK_LIMIT: usize = 2 * INSTANCE_LIMIT;
+
+/// The instances a walk for the field a decoder has no decoder for
+/// looked into (`undecodable_field`), each a type at its arguments for a
+/// family, found by their shape: a type may hold thousands
+/// ([`INSTANCE_LIMIT`]).
+#[derive(Default)]
+pub(crate) struct Instances {
+    by_shape: HashMap<
+        u64,
+        Vec<(
+            crate::defs::TypeId,
+            Vec<Type>,
+            crate::builtins::registry::decoding::Family,
+        )>,
+    >,
+    len: usize,
+}
+
+impl Instances {
+    fn shape(
+        id: crate::defs::TypeId,
+        args: &[Type],
+        family: crate::builtins::registry::decoding::Family,
+    ) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut h);
+        family.hash(&mut h);
+        super::builtin_needs::shape_hash(&args.iter().collect::<Vec<_>>()).hash(&mut h);
+        h.finish()
+    }
+
+    /// Whether `id` at `args` for `family` is in it.
+    pub(crate) fn contains(
+        &self,
+        id: crate::defs::TypeId,
+        args: &[Type],
+        family: crate::builtins::registry::decoding::Family,
+    ) -> bool {
+        (self
+            .by_shape
+            .get(&Self::shape(id, args, family))
+            .into_iter()
+            .flatten())
+        .any(|(i, a, f)| *i == id && a == args && *f == family)
+    }
+
+    /// Add `id` at `args` for `family`: whether it is new.
+    pub(crate) fn insert(
+        &mut self,
+        id: crate::defs::TypeId,
+        args: &[Type],
+        family: crate::builtins::registry::decoding::Family,
+    ) -> bool {
+        if self.contains(id, args, family) {
+            return false;
+        }
+        let bucket = self
+            .by_shape
+            .entry(Self::shape(id, args, family))
+            .or_default();
+        bucket.push((id, args.to_vec(), family));
+        self.len += 1;
+        true
+    }
+
+    /// How many it holds.
+    pub(crate) fn len(&self) -> usize {
+        self.len
     }
 }
 
@@ -138,6 +223,18 @@ pub(crate) fn depth(ty: &Type) -> usize {
         Type::Generic(_, ts) => ts.iter().map(depth).max().unwrap_or(0),
         Type::Container(c) => c.parts().map(depth).max().unwrap_or(0),
         _ => 0,
+    }
+}
+
+/// Whether `ty` names a type variable (one the checker may know more of
+/// too): a type that names none has no part a use gives.
+pub(crate) fn holds_variable(ty: &Type) -> bool {
+    match ty {
+        Type::Var(_) | Type::Rigid(_) | Type::App(..) => true,
+        Type::Generic(_, ts) => ts.iter().any(holds_variable),
+        Type::Container(c) => c.parts().any(holds_variable),
+        Type::Fun(..) => true,
+        _ => false,
     }
 }
 

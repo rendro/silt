@@ -14,7 +14,6 @@ use super::*;
 use crate::builtins::registry::decoding::{
     Decoding, Family, JSON_VALUE_ELSEWHERE, OPTION_IN_OPTION, ROW_TYPE_HELP,
 };
-use crate::defs::TypeId;
 use crate::types::canonical::canonicalize;
 
 /// Why a map whose keys are no `String`s has no decoder: the keys of a
@@ -131,6 +130,10 @@ struct UndecodableField {
     /// what a decoder looks into (`decodable::too_deep`), though it does
     /// not grow.
     deep: bool,
+    /// The decoded type holds more types at their arguments than a
+    /// decoder looks into (`decodable::INSTANCE_LIMIT`): this field's
+    /// passed it.
+    many: bool,
 }
 
 /// The note that names the way a type takes to the builtin `builtin`
@@ -898,8 +901,13 @@ impl TypeChecker {
                     record_help,
                 );
             }
-            let found =
-                self.undecodable_field(head, args, family, &mut Vec::new(), &mut Vec::new())?;
+            let found = self.undecodable_field(
+                head,
+                args,
+                family,
+                &mut Default::default(),
+                &mut Vec::new(),
+            )?;
             let (place, has, kind) = match found.in_variant {
                 true => ("variant", "a field of type", "an enum"),
                 false => ("field", "type", "a record"),
@@ -918,6 +926,12 @@ impl TypeChecker {
                     super::decodable::ARGUMENT_DEPTH_LIMIT,
                     super::shape::thousands(super::decodable::ARGUMENT_SIZE_LIMIT)
                 )
+            } else if found.many {
+                format!(
+                    "{NESTED_TOO_DEEPLY}: a decoder reads {} types at their arguments in one \
+                     decoded type",
+                    super::shape::thousands(super::decodable::INSTANCE_LIMIT)
+                )
             } else if found.part == found.field_type {
                 "which has no decoder".to_string()
             } else if found.part.starts_with("a ") || found.part.starts_with("an ") {
@@ -933,7 +947,7 @@ impl TypeChecker {
             };
             let help = match found.part.as_str() {
                 OPTION_IN_OPTION => OPTION_IN_OPTION_HELP.to_string(),
-                _ if found.deep => format!(
+                _ if found.deep || found.many => format!(
                     "write a part of it as `{}` in a field, and decode that value on its own",
                     self.written_builtin("json.Value")
                 ),
@@ -1298,6 +1312,10 @@ impl TypeChecker {
         out: &mut Vec<(Type, usize)>,
         seen: &mut super::json_decode::FieldWalk,
     ) {
+        // (A type that names no variable puts none anywhere.)
+        if !super::decodable::holds_variable(ty) {
+            return;
+        }
         match self.apply(ty) {
             Type::Generic(head, args) => {
                 let top = seen.at_top();
@@ -1335,6 +1353,10 @@ impl TypeChecker {
         out: &mut Vec<Type>,
         seen: &mut super::json_decode::FieldWalk,
     ) {
+        // (A type that names no variable has none in an Option.)
+        if !super::decodable::holds_variable(ty) {
+            return;
+        }
         match self.apply(ty) {
             Type::Generic(head, args) => {
                 if head.is_builtin("Option") {
@@ -1407,14 +1429,12 @@ impl TypeChecker {
         record: TypeRef,
         args: &[Type],
         family: Family,
-        seen: &mut Vec<(TypeId, Vec<Type>, Family)>,
+        seen: &mut super::decodable::Instances,
         way: &mut super::decodable::Way,
     ) -> Option<UndecodableField> {
-        let instance = (record.id, args.to_vec(), family);
-        if seen.contains(&instance) {
+        if !seen.insert(record.id, args, family) {
             return None;
         }
-        seen.push(instance);
         way.push(super::decodable::step(record.id, args));
         let found = self.undecodable_field_in(record, args, family, seen, way);
         way.pop();
@@ -1428,7 +1448,7 @@ impl TypeChecker {
         record: TypeRef,
         args: &[Type],
         family: Family,
-        seen: &mut Vec<(TypeId, Vec<Type>, Family)>,
+        seen: &mut super::decodable::Instances,
         way: &mut super::decodable::Way,
     ) -> Option<UndecodableField> {
         let in_variant = self.tables.is_enum(record);
@@ -1493,6 +1513,7 @@ impl TypeChecker {
                     nested: false,
                     grows: false,
                     deep: false,
+                    many: false,
                 });
             }
             for (nested_record, nested_args) in nested {
@@ -1514,10 +1535,29 @@ impl TypeChecker {
                         nested: false,
                         grows: false,
                         deep: false,
+                        many: false,
                     });
                 }
                 let grows =
                     !constant && super::decodable::grows_on(way, nested_record.id, &nested_args);
+                // A type holding more types at their arguments than a
+                // decoder looks into: the field that passed the count.
+                if seen.len() >= super::decodable::INSTANCE_LIMIT
+                    && !seen.contains(nested_record.id, &nested_args, family)
+                {
+                    return Some(UndecodableField {
+                        record: record_shown,
+                        field: resolve(field),
+                        in_variant,
+                        field_type: self.show_type(&ty),
+                        part: String::new(),
+                        map_key: false,
+                        nested: false,
+                        grows: false,
+                        deep: false,
+                        many: true,
+                    });
+                }
                 // A type written deeper than a decoder looks: the field
                 // at the type's arguments.
                 if super::decodable::too_deep(&nested_args) && !grows {
@@ -1531,6 +1571,7 @@ impl TypeChecker {
                         nested: false,
                         grows: false,
                         deep: true,
+                        many: false,
                     });
                 }
                 // This field gives a type ever deeper arguments: the type
@@ -1548,6 +1589,7 @@ impl TypeChecker {
                         nested: false,
                         grows: true,
                         deep: false,
+                        many: false,
                     });
                 }
                 if let Some(found) =

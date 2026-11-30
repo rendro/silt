@@ -48,6 +48,14 @@ pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
 /// instance of it of an earlier one: neither counts.
 pub(crate) const GROWTH_LIMIT: usize = 8;
 
+/// How many types at their arguments (`T(L(Int))`, `T(R(Int))`, ...) a
+/// decoded type may hold for a walk through its fields to look into:
+/// past it, the decoded type is refused as nested too deeply, by the
+/// checker and by the run-time decoder alike. Types that each hold two
+/// others at other arguments make twice as many with every level,
+/// though none grows and none is deep.
+pub(crate) const INSTANCE_LIMIT: usize = 4096;
+
 /// What the compile error says of `json.Value` given to a family that
 /// does not decode it.
 pub(crate) const JSON_VALUE_ELSEWHERE: &str = "a type of the json decoders";

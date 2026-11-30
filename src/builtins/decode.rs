@@ -1097,7 +1097,10 @@ fn lacks_here(rt: &Reader, family: Family, field_type: &FieldType) -> bool {
 /// the outermost first, each with the size of its arguments.
 #[derive(Default)]
 struct Seen {
-    looked: Vec<(TypeId, Vec<FieldType>, Family)>,
+    /// (By their shape: a type may hold thousands, `INSTANCE_LIMIT`.)
+    looked: std::collections::HashMap<u64, Vec<(TypeId, Vec<FieldType>, Family)>>,
+    /// How many `looked` holds.
+    count: usize,
     way: Vec<(TypeId, usize, Vec<FieldType>)>,
     /// The walk is in a field whose declared type names no parameter of
     /// its type (`f: Option(T(W(Int)))`), whose instances do not grow.
@@ -1107,8 +1110,58 @@ struct Seen {
 // (The checker's limits: a type nested past them is refused here as
 // there.)
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT, INSTANCE_LIMIT,
 };
+
+impl Seen {
+    /// The shape `id` at `args` for `family` is found by in `looked`.
+    fn shape(id: TypeId, args: &[FieldType], family: Family) -> u64 {
+        use std::hash::{Hash, Hasher};
+        fn walk(ty: &FieldType, h: &mut std::collections::hash_map::DefaultHasher) {
+            std::mem::discriminant(ty).hash(h);
+            match ty {
+                FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => walk(t, h),
+                FieldType::KeyedMap(at, t) => {
+                    at.hash(h);
+                    walk(t, h)
+                }
+                FieldType::Tuple(ts) => ts.iter().for_each(|t| walk(t, h)),
+                FieldType::Applied(id, ts) => {
+                    id.hash(h);
+                    ts.iter().for_each(|t| walk(t, h))
+                }
+                FieldType::Record(id) | FieldType::Enum(id) => id.hash(h),
+                FieldType::Param(at) => at.hash(h),
+                _ => {}
+            }
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut h);
+        family.hash(&mut h);
+        args.iter().for_each(|arg| walk(arg, &mut h));
+        h.finish()
+    }
+
+    /// Whether `id` at `args` for `family` was looked into.
+    fn looked_at(&self, id: TypeId, args: &[FieldType], family: Family) -> bool {
+        (self
+            .looked
+            .get(&Self::shape(id, args, family))
+            .into_iter()
+            .flatten())
+        .any(|(i, a, f)| *i == id && a == args && *f == family)
+    }
+
+    /// Add `id` at `args` for `family` to `looked`.
+    fn look_at(&mut self, id: TypeId, args: &[FieldType], family: Family) {
+        let bucket = self
+            .looked
+            .entry(Self::shape(id, args, family))
+            .or_default();
+        bucket.push((id, args.to_vec(), family));
+        self.count += 1;
+    }
+}
 
 /// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
 fn size_of(args: &[FieldType]) -> usize {
@@ -1196,9 +1249,14 @@ fn lacking(
         // (A type nested in another whose arguments are past what a
         // decoder reads, or that grows on the way, as the checker
         // refuses it: no decoder fills it.)
+        // (Nor one past the types at their arguments a decoder looks
+        // into, as the checker counts them.)
+        let family_in = family.nested();
         if !seen.way.is_empty()
             && !rt.written(id, args)
-            && (too_deep(args) || (!seen.constant && grows(seen, id, args)))
+            && ((seen.count >= INSTANCE_LIMIT && !seen.looked_at(id, args, family_in))
+                || too_deep(args)
+                || (!seen.constant && grows(seen, id, args)))
         {
             return Some((None, shown(rt, field_type)));
         }
@@ -1220,13 +1278,12 @@ fn lacking_in(
     args: &[FieldType],
     seen: &mut Seen,
 ) -> Option<(Place, std::string::String)> {
-    let instance = (ty.id, args.to_vec(), family);
     // (However deep the decoded type itself is written, its fields are
     // looked into: `lacking` refuses what is too deep below it.)
-    if seen.looked.contains(&instance) || rt.written(ty.id, args) {
+    if seen.looked_at(ty.id, args, family) || rt.written(ty.id, args) {
         return None;
     }
-    seen.looked.push(instance);
+    seen.look_at(ty.id, args, family);
     seen.way.push((ty.id, size_of(args), args.to_vec()));
     let found = lacking_fields(rt, family, ty, args, seen);
     seen.way.pop();

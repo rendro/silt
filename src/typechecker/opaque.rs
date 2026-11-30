@@ -142,6 +142,12 @@ impl TypeChecker {
         if !walk.seen.insert(Type::Generic(head, args.to_vec())) {
             return None;
         }
+        // (Past the types a decoder looks into, refused where it is
+        // decoded: the walk ends a while past the count.)
+        if walk.seen.len() > super::decodable::WALK_LIMIT {
+            walk.grew = true;
+            return None;
+        }
         walk.way.push(super::decodable::step(head.id, args));
         let found = self.opaque_decoded_in(head, args, walk, viewer);
         walk.way.pop();

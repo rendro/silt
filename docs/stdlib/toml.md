@@ -123,7 +123,8 @@ An `Option` directly inside an `Option` (`Option(Option(Int))`, at any
 depth) has no decoder either: `None` and `Some(None)` are both written by
 leaving the key out, so `Some(None)` would never read back. Nor has a type
 that grows with every level, or one with a record or enum type in a field
-whose type arguments are nested more than 32 levels deep, as for
+whose type arguments are nested more than 32 levels deep, or one that
+holds more than 4,096 types at their arguments in all, as for
 [`json.parse`](json.md).
 
 As for [`json.parse`](json.md), the check follows a type into a trait

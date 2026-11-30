@@ -111,7 +111,11 @@ writes out (`f: Option(T(W(Int)))`) do not make it grow. Nor is a type
 decoded that has, in a field (its own, or one of a type nested in it), a
 record or enum type whose type arguments are nested more than 32 levels
 deep or hold more than 4,096 types: `W` written 34 times around `Int`
-is refused, 33 times is decoded (its field holds `W` 32 times). The
+is refused, 33 times is decoded (its field holds `W` 32 times); nor
+one that holds more than 4,096 types at their arguments in all (types
+whose fields each hold the next at two other arguments, `l: T1(L(a))`
+and `r: T1(R(a))`, make twice as many with every level, though none
+grows and none is deep). The
 type given to the decoder is not counted itself; a type given for a type
 parameter is counted where the decoded type puts it (`Page(t)` with a
 field `next: N(t)`, given `W` 32 times, is refused as the written
