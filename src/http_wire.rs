@@ -111,10 +111,13 @@ pub const REFUSAL_TIME: Duration = Duration::from_secs(5);
 /// together. A client beyond it closes the connection, of any server,
 /// that has waited longest for its next request, one that sent nothing
 /// of it; else the one that has waited longest for a request whose head
-/// has been coming for more than [`HEAD_SLOW`] (with a 408); else the
-/// one whose client has taken nothing of its response for the longest,
-/// if that is more than [`SEND_SLOW`]; if there is none of these, it is
-/// not accepted until a connection ends. Each open
+/// has been coming for more than [`HEAD_SLOW`] (with a 408); else, of
+/// the responses whose clients take nothing of them and the bodies
+/// whose clients send nothing of them (a body with a 408), one that has
+/// had no piece for more than [`FIRST_PIECE_SLOW`] since it began
+/// (oldest first), or else the one that has gone longest without a
+/// piece, if that is more than [`SEND_SLOW`]; if there is none of
+/// these, it is not accepted until a connection ends. Each open
 /// connection may have one I/O operation in flight, of the program's
 /// 4,096 (`IO_POOL_THREADS_MAX`): the rest of the program keeps 3,072
 /// of them, whoever connects and however many servers it has.
@@ -132,8 +135,19 @@ pub(crate) const HEAD_SLOW: Duration = Duration::from_secs(5);
 /// 30 KB/s or more is seen taking within the time (measured on Linux
 /// with the client's default buffers, whose system lets more come in
 /// steps of about 128 KiB): one that takes none holds a connection by
-/// not reading.
+/// not reading. So for the client of a body that comes: 16 KiB of it
+/// within the time keep its connection.
 pub(crate) const SEND_SLOW: Duration = Duration::from_secs(5);
+
+/// How long a response that waits for its client, or the body of a
+/// request, may have gone without its first piece before its
+/// connection may be closed to make room for another, at [`CONNS_MAX`]
+/// ([`SEND_SLOW`] is for one that has had pieces). A client that reads
+/// its answer, or sends its body, has its first piece within a round
+/// trip or two: one that has none holds a connection for a moment only,
+/// so a flood of clients that read or send nothing has to bring five
+/// times as many a second to hold every connection.
+pub(crate) const FIRST_PIECE_SLOW: Duration = Duration::from_secs(1);
 
 /// The most bytes of responses that the servers of a program hold for
 /// clients that have yet to take them, together: each response of which
