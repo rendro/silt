@@ -951,11 +951,11 @@ impl Cells {
 /// committed (`Cells::commit`).
 pub(super) struct CellTables<'a> {
     /// Whether the `let` of the definition can hold a function.
-    pub holds_fn: &'a dyn Fn(DefId) -> bool,
+    pub(super) holds_fn: &'a dyn Fn(DefId) -> bool,
     /// Whether the `let` of the definition is of a function type.
-    pub is_fn: &'a dyn Fn(DefId) -> bool,
+    pub(super) is_fn: &'a dyn Fn(DefId) -> bool,
     /// The type an impl is for, as its methods are keyed.
-    pub impl_type: &'a dyn Fn(&ast::TraitImpl) -> Option<TypeId>,
+    pub(super) impl_type: &'a dyn Fn(&ast::TraitImpl) -> Option<TypeId>,
 }
 
 /// The top-level `let`s of a committed cell, by the name each binds
