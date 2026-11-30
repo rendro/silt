@@ -1939,6 +1939,25 @@ impl Progress {
             last => (true, self.began + Duration::from_nanos(last)),
         }
     }
+
+    /// Where a response stands among those that may be closed to make
+    /// room for another ([`Unsent::hold`]), first first: as by
+    /// [`Progress::rank`], but what its client took within
+    /// [`wire::FIRST_PIECE_SLOW`] of when it began to wait is no sign
+    /// that it reads: the system took what the client's buffers hold, a
+    /// client that reads nothing as well. So one that has taken no piece
+    /// since then goes first, by when it began (oldest first), whether
+    /// it took much at the start or nothing; a client that reads, whose
+    /// first piece may come only after seconds, goes after those that
+    /// came before it.
+    fn room_rank(&self) -> (bool, std::time::Instant) {
+        match self.rank() {
+            (true, last) if last.saturating_duration_since(self.began) > wire::FIRST_PIECE_SLOW => {
+                (true, last)
+            }
+            _ => (false, self.began),
+        }
+    }
 }
 
 /// Whether what stands at `rank` ([`Progress::rank`]) has gone without
@@ -2141,14 +2160,14 @@ struct Unsent(Arc<Budget>, u64, Arc<Progress>);
 impl Unsent {
     /// Count `bytes` of the response on `stream`, whose connection has
     /// `place` among those open. Where they do not fit, the connections
-    /// whose responses go first by [`Progress::rank`] are closed until
-    /// they do: one whose client has taken no piece yet, then the one
-    /// whose client has taken nothing for the longest. A client that
-    /// reads its answer at 30 KB/s or more (see [`wire::SEND_SLOW`])
-    /// takes a piece of it now and then and keeps it, one that reads none
-    /// goes first, however much the system took of its answer at the
-    /// start, and however lately it came. (A response larger than the
-    /// room waits alone.)
+    /// whose responses go first by [`Progress::room_rank`] are closed
+    /// until they do: one whose client has taken no piece since its
+    /// start, the oldest first, then the one whose client has taken
+    /// nothing for the longest. A client that reads its answer at 30 KB/s
+    /// or more (see [`wire::SEND_SLOW`]) takes a piece of it now and then
+    /// and keeps it, one that reads none goes first, however much the
+    /// system took of its answer at the start, and however lately it
+    /// came. (A response larger than the room waits alone.)
     fn hold(
         budget: &Arc<Budget>,
         stream: &Arc<TcpStreamHandle>,
@@ -2162,7 +2181,7 @@ impl Unsent {
             let mut unsent = budget.unsent.lock();
             while unsent.bytes.saturating_add(bytes) > wire::UNSENT_MAX {
                 let stalled = (unsent.responses.iter())
-                    .map(|(key, waiting)| (waiting.progress.rank(), *key))
+                    .map(|(key, waiting)| (waiting.progress.room_rank(), *key))
                     .min()
                     .map(|(_, key)| key);
                 let Some(waiting) = stalled.and_then(|key| unsent.responses.remove(&key)) else {
@@ -5005,7 +5024,8 @@ mod conns_max_tests {
         let (fresh, _c2) = connection_of(&mut vm, &server);
         let (late, _c3) = connection_of(&mut vm, &server);
         let a = Unsent::hold(budget, &reading.stream, no_place(), wire::UNSENT_MAX / 2);
-        a.progress().took(Instant::now());
+        let began = a.progress().began;
+        a.progress().took(began + Duration::from_secs(2));
         std::thread::sleep(Duration::from_millis(5));
         let b = Unsent::hold(budget, &fresh.stream, no_place(), wire::UNSENT_MAX / 2);
         let c = Unsent::hold(budget, &late.stream, no_place(), 10);
@@ -5018,6 +5038,53 @@ mod conns_max_tests {
         drop((a, b, c));
         assert_eq!(budget.unsent.lock().bytes, 0);
         drop((reading, fresh, late));
+    }
+
+    /// At the room's end, what a client took in its first second is no
+    /// sign that it reads (the system took what its buffers hold): one
+    /// that took pieces then and none since goes first, by when it came,
+    /// before a client that came after it and has taken no piece yet. A
+    /// client that reads at 30 KB/s with its default buffers is seen
+    /// taking its first piece only after seconds. (Before, the fresh
+    /// client went first, and clients that took a large window at once
+    /// and stopped cut readers as they came.)
+    #[test]
+    fn at_the_room_s_end_what_a_client_took_at_its_start_does_not_keep_it() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 8);
+        let budget = &server.budget;
+        let (stopped, _c1) = connection_of(&mut vm, &server);
+        let (fresh, _c2) = connection_of(&mut vm, &server);
+        let (late, _c3) = connection_of(&mut vm, &server);
+        let (later, _c4) = connection_of(&mut vm, &server);
+        let a = Unsent::hold(budget, &stopped.stream, no_place(), wire::UNSENT_MAX / 2);
+        let began = a.progress().began;
+        for piece in 0..60 {
+            a.progress().took(began + Duration::from_millis(piece));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        let b = Unsent::hold(budget, &fresh.stream, no_place(), wire::UNSENT_MAX / 2);
+        let c = Unsent::hold(budget, &late.stream, no_place(), 10);
+        assert!(
+            stopped.stream.is_closed(),
+            "the one that took pieces only at its start was kept"
+        );
+        assert!(!fresh.stream.is_closed(), "the fresh client was closed");
+        assert!(!late.stream.is_closed());
+        // Once it has taken a piece after its start, it reads: the one
+        // that has taken nothing since its start (c) goes before it.
+        b.progress()
+            .took(b.progress().began + Duration::from_secs(2));
+        let d = Unsent::hold(budget, &later.stream, no_place(), wire::UNSENT_MAX / 2);
+        assert!(
+            late.stream.is_closed(),
+            "the one that took nothing was kept"
+        );
+        assert!(!fresh.stream.is_closed(), "the one that reads was closed");
+        assert!(!later.stream.is_closed());
+        drop((a, b, c, d));
+        assert_eq!(budget.unsent.lock().bytes, 0);
+        drop((stopped, fresh, late, later));
     }
 
     /// A server at its limit of connections, none of which waits for a

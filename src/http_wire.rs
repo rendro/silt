@@ -153,8 +153,10 @@ pub(crate) const FIRST_PIECE_SLOW: Duration = Duration::from_secs(1);
 /// clients that have yet to take them, together: each response of which
 /// the system did not take all at once, counted whole (the server holds
 /// it whole until the client has taken the rest). A response that does
-/// not fit closes the connections whose clients have taken nothing of
-/// their responses for the longest, until it does.
+/// not fit closes the connections whose clients have not been seen
+/// reading (no piece of their responses since their first second), the
+/// oldest first, then those whose clients have taken nothing for the
+/// longest, until it does.
 pub(crate) const UNSENT_MAX: usize = 256 * 1024 * 1024;
 
 /// How long the server waits before it accepts again after an accept
