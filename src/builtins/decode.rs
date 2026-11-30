@@ -822,7 +822,7 @@ impl Keys {
                 )));
             }
             if !named {
-                let ty = shown(rt, expected);
+                let ty = shown_short(rt, expected);
                 let place = match up.is_empty() {
                     true => "of that name",
                     false => "at that path",
@@ -1433,7 +1433,7 @@ fn lacking(
     seen: &mut Seen,
 ) -> Option<(Option<Place>, Lack)> {
     if lacks_here(rt, family, field_type) {
-        return Some((None, Lack::Part(shown(rt, field_type))));
+        return Some((None, Lack::Part(shown_short(rt, field_type))));
     }
     let mut named = Vec::new();
     field_type.instances(&mut named);
