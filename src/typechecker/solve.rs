@@ -1718,6 +1718,12 @@ impl TypeChecker {
             self.refuse_opaque(origin.span, refusal);
             return;
         }
+        // (What the body of a written impl in it asks of where its
+        // decoders put the types its header's variables are given.)
+        if Self::is_decode(trait_name) {
+            let owners = self.owners_at(ev);
+            self.owe_impl_places(&resolved, &owners, origin);
+        }
         // A generic type whose arguments stay unknown (`Box`) is decoded
         // by neither its structure nor its written impl: the decoder's
         // refusal, once the module's bodies are checked. (So is one

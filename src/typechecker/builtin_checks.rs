@@ -216,6 +216,132 @@ impl TypeChecker {
         (span, format!("builtin argument {}", shown(&ty)))
     }
 
+    /// Of each type with a written `json.Decode` impl that decoding `ty`
+    /// reaches (itself, or one in a field), at its type
+    /// arguments: what the impl's body asks of where its decoders put the
+    /// type its header's variable is given (`json.decode(value, Page(a))`
+    /// of `trait json.Decode for Box(a)`, with a field `x: N(a)` of
+    /// `Page(a)`), asked of the argument at the use at `origin`.
+    pub(super) fn owe_impl_places(
+        &mut self,
+        ty: &Type,
+        owner: &[crate::defs::ModuleId],
+        origin: Origin,
+    ) {
+        if self.impl_decode_vars.is_empty() {
+            return;
+        }
+        let ty = self.apply(ty);
+        let body = self.body_owner;
+        let known = (self.impl_place_uses.iter())
+            .any(|(t, _, o, at)| *t == ty && o.span == origin.span && *at == body);
+        if !known {
+            (self.impl_place_uses).push((ty, owner.to_vec(), origin, body));
+        }
+    }
+
+    /// [`Self::owe_impl_places`] of each decode waiting, until no more
+    /// come (`settle_builtin_needs`).
+    pub(super) fn judge_impl_places(&mut self) {
+        let mut done = 0;
+        while done < self.impl_place_uses.len() {
+            done = self.impl_place_uses.len();
+            for (ty, owner, origin, body) in self.impl_place_uses.clone() {
+                let around = std::mem::replace(&mut self.body_owner, body);
+                self.judge_impl_places_of(&ty, &owner, origin);
+                self.body_owner = around;
+            }
+        }
+    }
+
+    /// [`Self::owe_impl_places`] of one decode, now.
+    fn judge_impl_places_of(&mut self, ty: &Type, owner: &[crate::defs::ModuleId], origin: Origin) {
+        fn reached(
+            checker: &TypeChecker,
+            ty: &Type,
+            walk: &mut super::json_decode::FieldWalk,
+            out: &mut Vec<(TypeRef, Vec<Type>)>,
+        ) {
+            match ty {
+                Type::Generic(head, args) if is_builtin_type(*head) => {
+                    args.iter().for_each(|arg| reached(checker, arg, walk, out))
+                }
+                Type::Generic(head, args) => {
+                    if checker.has_decode_impl_at(*head, args) {
+                        let at = (*head, args.clone());
+                        if !out.contains(&at) {
+                            out.push(at);
+                        }
+                        return;
+                    }
+                    let _ = checker.through_structure(*head, args, walk, |field, walk| {
+                        reached(checker, field, walk, out);
+                        None::<()>
+                    });
+                }
+                Type::Container(c) => c.parts().for_each(|part| reached(checker, part, walk, out)),
+                _ => {}
+            }
+        }
+        // (Each variable of an impl's header with the type the use gives
+        // it, by the impl's type: `Box(a)` at `Box(W(Int))`.)
+        fn bind(pattern: &Type, ty: &Type, out: &mut Vec<(TyVar, Type)>) {
+            match (pattern, ty) {
+                (Type::Var(v), ty) => out.push((*v, ty.clone())),
+                (Type::Generic(p, ps), Type::Generic(t, ts)) if p == t && ps.len() == ts.len() => {
+                    ps.iter().zip(ts).for_each(|(p, t)| bind(p, t, out))
+                }
+                (Type::Container(p), Type::Container(t)) => {
+                    p.parts().zip(t.parts()).for_each(|(p, t)| bind(p, t, out))
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        reached(
+            self,
+            ty,
+            &mut super::json_decode::FieldWalk::default(),
+            &mut found,
+        );
+        let tr = TraitKey::builtin("Decode");
+        let mut owed: Vec<(BuiltinCheck, Type, Symbol)> = Vec::new();
+        for (head, args) in found {
+            let subject = Type::Generic(head, args);
+            for key in self.impls_fitting(tr, head, Some(&subject), &[]) {
+                let Some(pattern) = self.tables.impl_self_types.get(&key) else {
+                    continue;
+                };
+                let mut given = Vec::new();
+                bind(&self.apply(pattern), &subject, &mut given);
+                for (var, arg) in given {
+                    let var = self.rigid_rep_var(var);
+                    if !self.impl_decode_vars.contains_key(&var) {
+                        continue;
+                    }
+                    let passer = intern(&format!("{}.decode", head.name));
+                    for ((held, _), needs) in &self.builtin_needs {
+                        if *held != var {
+                            continue;
+                        }
+                        for need in needs {
+                            // (What else its decoders ask of it the bound on
+                            // the variable asks.)
+                            if let BuiltinCheck::Decodes { decoding, .. } = need
+                                && decoding.place_only
+                            {
+                                owed.push((*need, arg.clone(), passer));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (need, arg, passer) in owed {
+            self.check_builtin_argument(need, &arg, (Some(passer), &[]), owner, origin);
+        }
+    }
+
     /// Check `subject`, the type of an argument of a builtin, as `check`
     /// says, for a use at `origin`. The function or method that passes
     /// the type on to the builtin, `passer`, is named in a note, with
@@ -237,11 +363,17 @@ impl TypeChecker {
             let key = (self.rigid_rep_var(r.var), self.body_owner);
             let needs = self.builtin_needs.entry(key);
             let needs = needs.or_default();
-            // (A need met again only where its type is put, as a body
-            // that calls itself at a list of its type does round after
-            // round, is the one need: the place first found is the one
-            // owed.)
-            if !(needs.iter()).any(|held| unplaced(*held) == unplaced(check.unwritten())) {
+            // (A need met again only where its type is put is the one
+            // need, at the tighter place of the two; but as a body that
+            // calls itself at a list of its type meets it round after
+            // round, there the place first found is the one owed.)
+            let place_kept = self.placing_in_recursion;
+            if let Some(held) = (needs.iter_mut()).find(|held| same_need(**held, check.unwritten()))
+            {
+                if !place_kept {
+                    *held = tighter_place(*held, check.unwritten());
+                }
+            } else {
                 needs.push(check.unwritten());
                 // (Given to another module's definition, which gives it to
                 // the builtin: that definition is a link, and its module
@@ -303,6 +435,7 @@ impl TypeChecker {
                 builtin, decoding, ..
             } = check
             {
+                self.owe_impl_places(&ty, owner, origin);
                 let nested = match decoding.family {
                     Family::Csv => Decoding::CSV_CELL,
                     family => Decoding {
@@ -1428,6 +1561,57 @@ impl TypeChecker {
             }
         }
         None
+    }
+}
+
+/// Whether the need `held` of a variable stands for `check`: the same
+/// check, also where they differ only in where a field puts the type
+/// (`unplaced`), if both ask only that (`Decoding::place_only`) or
+/// neither does. (A need that asks the type whole asks nothing of where
+/// it is put: a need of the place beside it is one of its own.)
+pub(super) fn same_need(
+    held: crate::types::BuiltinCheck,
+    check: crate::types::BuiltinCheck,
+) -> bool {
+    let place_only = |check| match check {
+        crate::types::BuiltinCheck::Decodes { decoding, .. } => decoding.place_only,
+        _ => false,
+    };
+    unplaced(held) == unplaced(check) && place_only(held) == place_only(check)
+}
+
+/// Of two needs that are one (`same_need`), the one at the tighter
+/// place: the least depth room of the two, its own arguments limited if
+/// either's are.
+pub(super) fn tighter_place(
+    held: crate::types::BuiltinCheck,
+    check: crate::types::BuiltinCheck,
+) -> crate::types::BuiltinCheck {
+    use crate::types::BuiltinCheck::Decodes;
+    match (held, check) {
+        (
+            Decodes {
+                builtin,
+                decoding,
+                written,
+            },
+            Decodes { decoding: new, .. },
+        ) => {
+            let depth_room = match (decoding.depth_room, new.depth_room) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            Decodes {
+                builtin,
+                decoding: Decoding {
+                    depth_room,
+                    own_args_limited: decoding.own_args_limited || new.own_args_limited,
+                    ..decoding
+                },
+                written,
+            }
+        }
+        (held, _) => held,
     }
 }
 

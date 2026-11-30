@@ -1,0 +1,44 @@
+-- A type wrapped on its way through annotated functions, or given to a
+-- generic `json.Decode` impl that decodes it where a field puts it in a
+-- type's arguments, one level short of too deep, is decoded.
+import json
+type W(a) { v: a }
+type N(c) { o: Option(c) }
+type Page(c) { k: Int, x: N(c) }
+type Box(a) { p: Page(a) }
+
+trait json.Decode for Box(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, Page(a)) {
+      Ok(p) -> Ok(Box { p: p })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+fn inner(text: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode {
+  json.parse(text, Page(t))
+}
+
+fn wrapped(text: String, type t) -> Result(Page(W(t)), json.JsonError) where t: json.Decode {
+  inner(text, W(t))
+}
+
+fn listed(text: String, type t) -> Result(Page(List(t)), json.JsonError) where t: json.Decode {
+  inner(text, List(t))
+}
+
+fn main() {
+  match wrapped("""{"k": 1, "x": {"o": null}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))) {
+    Ok(p) -> println("wrapped {p.k}")
+    Err(e) -> println("err {e}")
+  }
+  match listed("""{"k": 2, "x": {"o": null}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))) {
+    Ok(p) -> println("listed {p.k}")
+    Err(e) -> println("err {e}")
+  }
+  match json.parse("""{"k": 3, "x": {"o": null}}""", Box(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))) {
+    Ok(b) -> println("impl {b.p.k}")
+    Err(e) -> println("err {e}")
+  }
+}

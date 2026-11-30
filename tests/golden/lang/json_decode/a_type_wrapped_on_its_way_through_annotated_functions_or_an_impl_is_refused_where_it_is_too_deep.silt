@@ -1,0 +1,47 @@
+-- cmd: check
+-- exit: 1
+-- A type given to an annotated function that wraps it before handing it
+-- to another (`inner(text, W(t))`, `inner(text, List(t))`), or to a
+-- generic `json.Decode` impl whose body decodes it where a field puts it
+-- in a type's arguments, or to a function that decodes it at two places
+-- (the deeper one counts), is refused where it is given if it would be
+-- nested too deeply there, as the written type is.
+import json
+type W(a) { v: a }
+type N(c) { o: Option(c) }
+type Page(c) { k: Int, x: N(c) }
+type Box(a) { p: Page(a) }
+
+trait json.Decode for Box(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, Page(a)) {
+      Ok(p) -> Ok(Box { p: p })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+fn inner(text: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode {
+  json.parse(text, Page(t))
+}
+
+fn wrapped(text: String, type t) -> Result(Page(W(t)), json.JsonError) where t: json.Decode {
+  inner(text, W(t))
+}
+
+fn listed(text: String, type t) -> Result(Page(List(t)), json.JsonError) where t: json.Decode {
+  inner(text, List(t))
+}
+
+fn twice(text: String, type t) -> Result(Page(W(t)), json.JsonError) where t: json.Decode {
+  let _ = json.parse(text, Page(t))
+  json.parse(text, Page(W(t)))
+}
+
+fn main() {
+  let a = wrapped("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
+  let b = listed("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
+  let c = json.parse("""{}""", Box(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+  let d = twice("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
+  println("{a} {b} {c} {d}")
+}
