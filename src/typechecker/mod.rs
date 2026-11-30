@@ -615,6 +615,10 @@ pub(crate) struct TypeChecker {
     /// While a method of an impl is checked: the type parameters of the
     /// impl's header, which no `type a` parameter can give.
     pub(super) header_params: Vec<Symbol>,
+    /// While a method of an impl is checked: its trait, whose method
+    /// declares the bounds of the method's own type variables (the impl
+    /// may restate them, not add one).
+    pub(super) impl_method_of: Option<TraitKey>,
     /// The type variables of `type a` parameters: they have a value
     /// where the code runs.
     pub(super) valued_vars: std::collections::HashSet<TyVar>,
@@ -1052,6 +1056,7 @@ impl TypeChecker {
             descriptor_var: None,
             decode_params: Vec::new(),
             header_params: Vec::new(),
+            impl_method_of: None,
             valued_vars: Default::default(),
             full_type_refused: Default::default(),
             undecided_decodes: Vec::new(),
@@ -2173,6 +2178,7 @@ impl TypeChecker {
                             );
                             self.ev.methods.insert(method.body.span, bounds);
                             self.header_params = ti.target_param_names.clone();
+                            self.impl_method_of = Some(trait_key);
                             if Self::is_decode(trait_key) {
                                 self.decode_params = ti.target_param_names.clone();
                             } else if crate::defs::has_dictionary(trait_key.id)
@@ -2193,6 +2199,7 @@ impl TypeChecker {
                             self.check_method_body(method, &sig, env);
                             self.decode_params.clear();
                             self.header_params.clear();
+                            self.impl_method_of = None;
                             self.body_owner = None;
                         }
                     }
