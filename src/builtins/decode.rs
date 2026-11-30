@@ -822,7 +822,7 @@ impl Keys {
                 )));
             }
             if !named {
-                let ty = shown_short(rt, expected);
+                let ty = shown(rt, expected);
                 let place = match up.is_empty() {
                     true => "of that name",
                     false => "at that path",
@@ -1578,43 +1578,13 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
         Target::Record(ty) => record_refusal(rt, family, ty, &[]),
         Target::Value(FieldType::Enum(id)) => record_refusal(rt, family, &*rt.type_info(*id)?, &[]),
         Target::Value(field_type) => {
-            let decide = || {
-                let (place, declared) = lacking(rt, family, field_type, &mut Seen::default())?;
-                // (A type argument that is no record or enum is one the
-                // family decodes: `target` took it.)
-                place.map(|place| place.message(&declared))
-            };
-            // (Walked once per type and family, as `record_refusal` walks
-            // a record type: a generic type's walk looks into every
-            // instance its fields hold, each at its arguments. Not with
-            // the impls a program wrote, which the cache does not say.)
-            if rt.impls.is_some() {
-                return decide();
-            }
-            let shape = Seen::shape_of(field_type, family);
-            let known = (rt.value_refusals.read().get(&shape).into_iter().flatten())
-                .find(|(ty, f, _)| ty == field_type && *f == family)
-                .map(|(.., found)| found.clone());
-            if let Some(found) = known {
-                return found;
-            }
-            let found = decide();
-            (rt.value_refusals.write().entry(shape).or_default()).push((
-                field_type.clone(),
-                family,
-                found.clone(),
-            ));
-            found
+            let (place, declared) = lacking(rt, family, field_type, &mut Seen::default())?;
+            // (A type argument that is no record or enum is one the
+            // family decodes: `target` took it.)
+            place.map(|place| place.message(&declared))
         }
     }
 }
-
-/// What the decoders decided of the types given to them that are no
-/// record or enum type without parameters (`Runtime::value_refusals`):
-/// by the type's shape (`Seen::shape_of`), each type with its family and
-/// the message of the refusal, or `None`.
-pub(crate) type KnownRefusals =
-    std::collections::HashMap<u64, Vec<(FieldType, Family, Option<std::string::String>)>>;
 
 /// The error a decoder of the format of `rules` gives for `target`, if
 /// a field no decoder fills is in the type ([`refusal`]).

@@ -50,7 +50,7 @@ use crate::value::Value;
 use crate::vm::{Source, Step, Vm, VmError};
 
 use super::data::{self, Data, Format};
-use super::decode::{self, Decoder, Numbers, Rules, seed};
+use super::decode::{self, Decoder, Numbers, Rules, seed, shown};
 use super::typed::{self, Type, builtins};
 use crate::typeinfo::FieldType;
 
@@ -946,7 +946,7 @@ builtins! {
 
     fn parse_list(vm, s: &str, ty: Type) -> Result<Step, VmError> {
         let element = decode::target(&PARSE_LIST, ty)?.element();
-        let shown = decode::shown_short(&vm.runtime, &element);
+        let shown = shown(&vm.runtime, &element);
         let keys = |n: usize| not_one_key(&shown, n);
         let read = |r: &decode::Reader, element: &FieldType, parts: &seed::Parts| {
             read_text(r, &seed::Top::List(element, &keys), s, parts)
