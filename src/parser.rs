@@ -2894,8 +2894,6 @@ impl<'src> Parser<'src> {
             .collect())
     }
 
-    /// The text of `span` as written, when it stands on one line (for a
-    /// help that repeats what the program wrote).
     /// The trait the file declares or imports whose name is `text` but
     /// for case and `_` (`MyShape` of `my_shape`), if there is one such
     /// name: read from the tokens, as the declaration may come later
@@ -2935,6 +2933,8 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// The text of `span` as written, when it stands on one line (for a
+    /// help that repeats what the program wrote).
     fn written(&self, span: Span) -> Option<&'src str> {
         (self.source)
             .get(span.start as usize..span.end as usize)
@@ -6634,8 +6634,6 @@ fn field_fix(field: &str, ty: Option<&str>) -> String {
     }
 }
 
-/// `name` with its first character in upper case, for "did you mean"
-/// suggestions.
 /// A name folded for a comparison that does not see case or `_`:
 /// `my_shape`, `MyShape` and `My_Shape` are one.
 fn folded(name: &str) -> String {
@@ -6645,6 +6643,8 @@ fn folded(name: &str) -> String {
         .collect()
 }
 
+/// `name` with its first character in upper case, for "did you mean"
+/// suggestions.
 fn capitalized(name: &str) -> String {
     // `_red` and `_Red` both suggest `Red`: a leading underscore does not
     // make a name start with an upper-case letter.
