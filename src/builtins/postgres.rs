@@ -1787,7 +1787,9 @@ fn do_connect_with(url: String, opts: ConnectOpts) -> Value {
             // reads as an option of its own, as a piece of a password in
             // the query of a URL with an `&` in it does, so there only an
             // option whose value is no good is named, which shows no
-            // value.
+            // value. So also in a URL with a password before its host: an
+            // `@` in it ends the credentials there, and what followed it
+            // in the password, up to a `?`, can be read as the query.
             let cause = std::error::Error::source(&e).map(ToString::to_string);
             let password_in_query = || {
                 connection_options(&stripped_url)
@@ -1795,7 +1797,9 @@ fn do_connect_with(url: String, opts: ConnectOpts) -> Value {
                     .any(|option| option.key == "password")
             };
             let shown = cause.filter(|cause| {
-                (url_query(&stripped_url).is_some() && !password_in_query())
+                (url_query(&stripped_url).is_some()
+                    && !password_in_query()
+                    && !password_in_credentials(&stripped_url))
                     || cause.starts_with("invalid value for option")
             });
             let why = match shown {
@@ -1880,6 +1884,34 @@ struct ConnOption {
     key: String,
     value: String,
     span: std::ops::Range<usize>,
+}
+
+/// Whether the connection string `s`, a `postgres://` or
+/// `postgresql://` URL, may have a piece of a password after where its
+/// parser ends the credentials, at the first `@`: it has another `@`
+/// after that one, and a `:` before the last. (Of a password with an
+/// `@` in it, the rest reads as the host and the query.)
+fn password_in_credentials(s: &str) -> bool {
+    let Some(rest) = url_rest(s) else {
+        return false;
+    };
+    rest.find('@') != rest.rfind('@') && password_before_host(s)
+}
+
+/// Whether the connection string `s`, a `postgres://` or
+/// `postgresql://` URL, holds credentials with a password: a `:`
+/// before the last `@` after the scheme.
+fn password_before_host(s: &str) -> bool {
+    url_rest(s).is_some_and(|rest| {
+        rest.rfind('@')
+            .is_some_and(|last| rest[..last].contains(':'))
+    })
+}
+
+/// What follows the scheme of the connection string `s`, if it is a
+/// `postgres://` or `postgresql://` URL.
+fn url_rest(s: &str) -> Option<&str> {
+    (s.strip_prefix("postgresql://")).or_else(|| s.strip_prefix("postgres://"))
 }
 
 /// The query of the connection string `s` if it is a `postgres://` or
@@ -2032,6 +2064,12 @@ fn without_ssl_options(s: &str) -> Result<(String, SslUrlParams), String> {
                     "require" => EffectiveSslMode::Require,
                     "verify-ca" => EffectiveSslMode::VerifyCa,
                     "verify-full" => EffectiveSslMode::VerifyFull,
+                    // (Of a password with an `@` in it, a piece can read
+                    // as the query: in a URL with a password the value
+                    // is not shown.)
+                    _ if password_before_host(s) => {
+                        return Err("unknown sslmode".to_string());
+                    }
                     other => {
                         return Err(format!("unknown sslmode: {other}"));
                     }
@@ -4676,6 +4714,18 @@ mod tests {
                 Some("unknown sslmode: allow".to_string())
             );
         }
+        // In a URL with a password the value is not shown: of a password
+        // with an `@` in it, a piece reads as the query.
+        for s in [
+            "postgres://u:p@ss?sslmode=Secret9@127.0.0.1:1/db",
+            "postgres://u:p@h/db?sslmode=allow",
+        ] {
+            assert_eq!(
+                without_ssl_options(s).err(),
+                Some("unknown sslmode".to_string()),
+                "{s}"
+            );
+        }
         // What is left parses.
         let (kept, _) = without_ssl_options("host=h sslmode=verify-full dbname=d").expect("ok");
         assert!(kept.parse::<Config>().is_ok(), "{kept}");
@@ -4729,12 +4779,18 @@ mod tests {
         );
         // In the key=value form an unknown option may be a piece of a
         // password: it is not shown. Nor in a URL whose query holds a
-        // password, of which an `&` makes a piece an option.
+        // password, of which an `&` makes a piece an option, nor in one
+        // whose password has an `@` in it.
         for url in [
             "host=127.0.0.1 user=u password=ab cd=ef sslmode=disable",
             "postgres://u@127.0.0.1:1/db?sslmode=disable&password=ab&cd=ef",
             "postgresql://u@127.0.0.1:1/db?sslmode=disable&password=Hunter2&Secret2=1",
             "postgres://u@127.0.0.1:1/db?sslmode=disable&pass%77ord=ab&cd=ef",
+            // An `@` in the password ends the credentials early: what
+            // followed it reads as the host, and from a `?` on as the
+            // query.
+            "postgres://u:p@ss?Secret=1@127.0.0.1:1/db?sslmode=disable",
+            "postgres://u:p@ss?word&x=1@127.0.0.1:1/db?sslmode=disable",
         ] {
             let result = do_connect(url.into());
             assert_eq!(

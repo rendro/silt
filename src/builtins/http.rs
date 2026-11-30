@@ -1356,11 +1356,14 @@ fn request_hops(
         };
         // A redirect gives one place to go: of two, which one it means
         // would be a guess (RFC 9110 10.2.2), as of two lengths. The same
-        // place twice is one place.
+        // place twice is one place, however it is written (`/ok`,
+        // `http://host/ok`, `/%6Fk`): the locations are compared where
+        // they lead.
         let two_places = |r: &ureq::http::Response<ureq::Body>| {
-            let mut locations = r.headers().get_all("location").iter();
-            let first = locations.next();
-            locations.any(|location| Some(location) != first)
+            let mut places = (r.headers().get_all("location").iter())
+                .map(|location| place_of(location.as_bytes(), &url).map(|next| next.to_string()));
+            let first = places.next();
+            places.any(|place| Some(place) != first)
         };
         if result.as_ref().is_ok_and(two_places) {
             let why = Value::string("a redirect with two locations");
@@ -1595,12 +1598,19 @@ pub(crate) fn redirect(
     response: &ureq::http::Response<ureq::Body>,
     url: &Url,
 ) -> Option<(u16, Result<Url, String>)> {
-    use std::fmt::Write;
     let status = response.status().as_u16();
     if !matches!(status, 301 | 302 | 303 | 307 | 308) {
         return None;
     }
-    let location = response.headers().get("location")?.as_bytes().trim_ascii();
+    let location = response.headers().get("location")?;
+    Some((status, place_of(location.as_bytes(), url)))
+}
+
+/// Where the `location` of a redirect from `url` leads ([`redirect`]).
+#[cfg(feature = "http")]
+fn place_of(location: &[u8], url: &Url) -> Result<Url, String> {
+    use std::fmt::Write;
+    let location = location.trim_ascii();
     let mut text = String::with_capacity(location.len());
     for &byte in location {
         match byte {
@@ -1611,10 +1621,9 @@ pub(crate) fn redirect(
         }
     }
     let base = url.with_user("").with_password("");
-    let next = crate::url::resolve(&base, &text)
+    crate::url::resolve(&base, &text)
         .map(|next| next.with_fragment(""))
-        .map_err(|_| redact_http_url_userinfo(&text));
-    Some((status, next))
+        .map_err(|_| redact_http_url_userinfo(&text))
 }
 // ── The server ──────────────────────────────────────────────────────
 //
@@ -1798,6 +1807,11 @@ struct Budget {
     unsent: Mutex<Unsents>,
     /// Where the next of `unsent`'s responses is put.
     unsent_keys: std::sync::atomic::AtomicU64,
+    /// The requests whose bodies are coming, by when they began to come
+    /// (oldest first).
+    coming: Mutex<std::collections::BTreeMap<u64, Coming>>,
+    /// Where the next of `coming` is put.
+    coming_keys: std::sync::atomic::AtomicU64,
 }
 
 /// The connections open ([`Budget`]).
@@ -1835,19 +1849,23 @@ struct Untaken {
     place: Arc<AtomicBool>,
 }
 
-/// How a response that waits for its client goes: when it began to
-/// wait, and when the client last took a piece of it ([`SEND_PIECE`]).
+/// How a response that waits for its client goes, or the body of a
+/// request that comes from it: when it began to wait, and when the
+/// client last took a piece of the response, or sent one of the body
+/// ([`SEND_PIECE`]).
 #[cfg(feature = "http")]
 struct Progress {
     began: std::time::Instant,
-    /// When the client last took a piece, as nanoseconds after `began`
-    /// (0 if it has taken none).
+    /// When the client last took or sent a piece, as nanoseconds after
+    /// `began` (0 if it has none).
     last: std::sync::atomic::AtomicU64,
-    /// The connection, and how many bytes of what was written on it the
-    /// system held when last looked at, where it says
+    /// Of a response: the connection, and how many bytes of what was
+    /// written on it the system held when last looked at, where it says
     /// ([`TcpStreamHandle::unsent_bytes`]; `usize::MAX` where not).
-    stream: Arc<TcpStreamHandle>,
+    stream: Option<Arc<TcpStreamHandle>>,
     held: AtomicUsize,
+    /// Of a body: the bytes of it that have come since its last piece.
+    coming: AtomicUsize,
 }
 
 #[cfg(feature = "http")]
@@ -1856,8 +1874,30 @@ impl Progress {
         Progress {
             began,
             last: Default::default(),
-            stream: stream.clone(),
+            stream: Some(stream.clone()),
             held: AtomicUsize::new(stream.unsent_bytes().unwrap_or(usize::MAX)),
+            coming: Default::default(),
+        }
+    }
+
+    /// Of the body of a request, that began to come at `began`.
+    fn of_body(began: std::time::Instant) -> Progress {
+        Progress {
+            began,
+            last: Default::default(),
+            stream: None,
+            held: AtomicUsize::new(usize::MAX),
+            coming: Default::default(),
+        }
+    }
+
+    /// `bytes` of a body have come: a piece, once [`SEND_PIECE`] of
+    /// them have since the last one. (A byte now and then is no piece:
+    /// it does not keep a connection that sends its body so.)
+    fn came(&self, bytes: usize) {
+        if self.coming.fetch_add(bytes, Ordering::Relaxed) + bytes >= SEND_PIECE {
+            self.coming.store(0, Ordering::Relaxed);
+            self.took(std::time::Instant::now());
         }
     }
 
@@ -1866,7 +1906,11 @@ impl Progress {
     /// a large queue has gone), less than when last looked at means the
     /// client has taken some since: it is counted as taken now.
     fn look(&self) {
-        let Some(held) = self.stream.unsent_bytes() else {
+        let Some(held) = self
+            .stream
+            .as_ref()
+            .and_then(|stream| stream.unsent_bytes())
+        else {
             return;
         };
         if held < self.held.swap(held, Ordering::Relaxed) {
@@ -1874,19 +1918,40 @@ impl Progress {
         }
     }
 
-    /// The client has taken a piece at `at`.
+    /// The client has taken (or sent) a piece at `at`.
     fn took(&self, at: std::time::Instant) {
         let after = at.saturating_duration_since(self.began).as_nanos();
-        let after = u64::try_from(after).unwrap_or(u64::MAX);
+        // (At least one: 0 is none.)
+        let after = u64::try_from(after).unwrap_or(u64::MAX).max(1);
         self.last.fetch_max(after, Ordering::Relaxed);
     }
 
-    /// When the client last took a piece: when the response began to
-    /// wait, if it has taken none.
-    fn last(&self) -> std::time::Instant {
+    /// Where it stands among those that may be closed to make room,
+    /// first first: one that has had no piece since it began to wait, by
+    /// when it began (oldest first), before every one that has, by when
+    /// it had its last piece (oldest first). A client that reads (or
+    /// sends) takes its first piece within a round trip or two: one
+    /// that has none yet is not seen to read, whenever it came.
+    fn rank(&self) -> (bool, std::time::Instant) {
         self.look();
-        self.began + Duration::from_nanos(self.last.load(Ordering::Relaxed))
+        match self.last.load(Ordering::Relaxed) {
+            0 => (false, self.began),
+            last => (true, self.began + Duration::from_nanos(last)),
+        }
     }
+}
+
+/// Whether what stands at `rank` ([`Progress::rank`]) has gone without
+/// a piece for long enough at `now` to be closed for a place: more than
+/// [`wire::FIRST_PIECE_SLOW`] since it began, if it has had none; more
+/// than [`wire::SEND_SLOW`] since its last piece, if it has.
+#[cfg(feature = "http")]
+fn stalled((had, last): (bool, std::time::Instant), now: std::time::Instant) -> bool {
+    let grace = match had {
+        false => wire::FIRST_PIECE_SLOW,
+        true => wire::SEND_SLOW,
+    };
+    now.saturating_duration_since(last) > grace
 }
 
 /// The servers of the program share one [`Budget`].
@@ -1907,6 +1972,8 @@ impl Budget {
             idle_keys: Default::default(),
             unsent: Mutex::default(),
             unsent_keys: Default::default(),
+            coming: Mutex::default(),
+            coming_keys: Default::default(),
         }
     }
 
@@ -1914,10 +1981,12 @@ impl Budget {
     /// waited longest for its next request and has had none of it,
     /// without a word; else the one that has waited longest for a
     /// request whose head has been coming for more than
-    /// [`wire::HEAD_SLOW`] at `now`, with a 408; else the one whose
-    /// client has taken nothing of its response for the longest, if
-    /// that is more than [`wire::SEND_SLOW`], without a word. Its task
-    /// ends as one whose client went away. `None` if no connection is
+    /// [`wire::HEAD_SLOW`] at `now`, with a 408; else, of the
+    /// responses whose clients take nothing of them and the bodies whose
+    /// clients send nothing of them, the one that goes first by
+    /// [`Progress::rank`], if it has gone without a piece long enough
+    /// ([`stalled`]): a response without a word, a body with a 408. Its
+    /// task ends as one whose client went away. `None` if no connection is
     /// any of these; `Some(true)` if its place is handed to the new
     /// connection, and `Some(false)` if it had given its place back
     /// already (it ended).
@@ -1948,23 +2017,42 @@ impl Budget {
     }
 
     /// Of [`Budget::close_one_for_room`]: a connection whose client
-    /// takes nothing of its response. (A client that reads its answer
-    /// takes a piece of it now and then; one that reads none has taken
-    /// nothing since the system's buffers filled.)
+    /// takes nothing of its response, or sends nothing of its body. (A
+    /// client that reads its answer takes a piece of it now and then; one
+    /// that reads none has taken nothing since the system's buffers
+    /// filled. So with a client that sends its body.)
     fn close_stalled_for_room(&self, now: std::time::Instant) -> Option<bool> {
-        let mut unsent = self.unsent.lock();
-        let (last, key) = (unsent.responses.iter())
-            .map(|(key, waiting)| (waiting.progress.last(), *key))
-            .min()?;
-        if now.saturating_duration_since(last) <= wire::SEND_SLOW {
-            return None;
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        enum Stalled {
+            Response(u64),
+            Body(u64),
         }
-        let waiting = unsent.responses.remove(&key)?;
-        unsent.bytes -= waiting.bytes;
-        drop(unsent);
-        let handed = !waiting.place.swap(true, Ordering::SeqCst);
-        // (Its send fails, and its task ends.)
-        waiting.stream.shut_down();
+        let mut unsent = self.unsent.lock();
+        let mut coming = self.coming.lock();
+        let responses = (unsent.responses.iter())
+            .map(|(key, waiting)| (waiting.progress.rank(), Stalled::Response(*key)));
+        let bodies = (coming.iter()).map(|(key, body)| (body.progress.rank(), Stalled::Body(*key)));
+        let (_, first) = (responses.chain(bodies))
+            .filter(|(rank, _)| stalled(*rank, now))
+            .min()?;
+        let (stream, place, refused) = match first {
+            Stalled::Response(key) => {
+                let waiting = unsent.responses.remove(&key)?;
+                unsent.bytes -= waiting.bytes;
+                (waiting.stream, waiting.place, false)
+            }
+            Stalled::Body(key) => {
+                let body = coming.remove(&key)?;
+                (body.stream, body.place, true)
+            }
+        };
+        drop((unsent, coming));
+        let handed = !place.swap(true, Ordering::SeqCst);
+        // (A send fails, as a read does, and the task ends.)
+        if refused {
+            let _ = stream.write_last_in_turn(&timed_out());
+        }
+        stream.shut_down();
         Some(handed)
     }
 }
@@ -2053,12 +2141,14 @@ struct Unsent(Arc<Budget>, u64, Arc<Progress>);
 impl Unsent {
     /// Count `bytes` of the response on `stream`, whose connection has
     /// `place` among those open. Where they do not fit, the connections
-    /// whose clients have taken nothing of their responses for the
-    /// longest are closed until they do: a client that reads its answer
-    /// at 30 KB/s or more (see [`wire::SEND_SLOW`]) takes a piece of it
-    /// now and then and keeps it, one that reads none goes first, however
-    /// much the system took of its answer at the start. (A response larger than the room waits
-    /// alone.)
+    /// whose responses go first by [`Progress::rank`] are closed until
+    /// they do: one whose client has taken no piece yet, then the one
+    /// whose client has taken nothing for the longest. A client that
+    /// reads its answer at 30 KB/s or more (see [`wire::SEND_SLOW`])
+    /// takes a piece of it now and then and keeps it, one that reads none
+    /// goes first, however much the system took of its answer at the
+    /// start, and however lately it came. (A response larger than the
+    /// room waits alone.)
     fn hold(
         budget: &Arc<Budget>,
         stream: &Arc<TcpStreamHandle>,
@@ -2072,7 +2162,7 @@ impl Unsent {
             let mut unsent = budget.unsent.lock();
             while unsent.bytes.saturating_add(bytes) > wire::UNSENT_MAX {
                 let stalled = (unsent.responses.iter())
-                    .map(|(key, waiting)| (waiting.progress.last(), *key))
+                    .map(|(key, waiting)| (waiting.progress.rank(), *key))
                     .min()
                     .map(|(_, key)| key);
                 let Some(waiting) = stalled.and_then(|key| unsent.responses.remove(&key)) else {
@@ -2156,6 +2246,62 @@ impl IdleMark {
 impl Drop for IdleMark {
     fn drop(&mut self) {
         self.0.idle.lock().remove(&self.1);
+    }
+}
+
+/// A request whose body is coming, as the servers see it
+/// ([`Budget::coming`]).
+#[cfg(feature = "http")]
+struct Coming {
+    stream: Arc<TcpStreamHandle>,
+    progress: Arc<Progress>,
+    /// The connection's place among those open ([`Opened::handed`]).
+    place: Arc<AtomicBool>,
+}
+
+/// A request's place among those whose bodies are coming
+/// ([`Budget::coming`]), until this is dropped: when its body has come,
+/// or it is given up. Meanwhile the pieces of the body that the
+/// connection reads are counted in `arriving` ([`Reads`]).
+#[cfg(feature = "http")]
+struct ComingMark {
+    budget: Arc<Budget>,
+    key: u64,
+    arriving: Arc<Mutex<Option<Arc<Progress>>>>,
+}
+
+#[cfg(feature = "http")]
+impl ComingMark {
+    /// The body of the request on `stream` begins to come now; its
+    /// pieces are counted in `arriving`.
+    fn new(
+        budget: &Arc<Budget>,
+        stream: &Arc<TcpStreamHandle>,
+        place: Arc<AtomicBool>,
+        arriving: &Arc<Mutex<Option<Arc<Progress>>>>,
+    ) -> ComingMark {
+        let progress = Arc::new(Progress::of_body(std::time::Instant::now()));
+        *arriving.lock() = Some(progress.clone());
+        let key = budget.coming_keys.fetch_add(1, Ordering::Relaxed);
+        let body = Coming {
+            stream: stream.clone(),
+            progress,
+            place,
+        };
+        budget.coming.lock().insert(key, body);
+        ComingMark {
+            budget: budget.clone(),
+            key,
+            arriving: arriving.clone(),
+        }
+    }
+}
+
+#[cfg(feature = "http")]
+impl Drop for ComingMark {
+    fn drop(&mut self) {
+        *self.arriving.lock() = None;
+        self.budget.coming.lock().remove(&self.key);
     }
 }
 
@@ -2444,9 +2590,14 @@ pub(crate) fn request_url(target: &str, headers: &[(String, String)], local: &st
 
 /// The read half of a connection, for the reader of its requests.
 /// The second is set when bytes come: the connection was heard from
-/// ([`Idler::heard`]).
+/// ([`Idler::heard`]). The third counts them, while a body comes
+/// ([`ComingMark`]).
 #[cfg(feature = "http")]
-struct Reads(Arc<TcpStreamHandle>, Arc<AtomicBool>);
+struct Reads(
+    Arc<TcpStreamHandle>,
+    Arc<AtomicBool>,
+    Arc<Mutex<Option<Arc<Progress>>>>,
+);
 
 #[cfg(feature = "http")]
 impl std::io::Read for Reads {
@@ -2454,6 +2605,9 @@ impl std::io::Read for Reads {
         let n = self.0.read(buf)?;
         if n > 0 {
             self.1.store(true, Ordering::SeqCst);
+            if let Some(body) = self.2.lock().as_ref() {
+                body.came(n);
+            }
         }
         Ok(n)
     }
@@ -2659,6 +2813,8 @@ struct Conn {
     /// Bytes have come since the wait for the next request began
     /// ([`Reads`]).
     heard: Arc<AtomicBool>,
+    /// Where the pieces of a body that comes are counted ([`Reads`]).
+    arriving: Arc<Mutex<Option<Arc<Progress>>>>,
     /// The connection's place among those that wait for their next
     /// request, while it waits for one.
     idle: Option<IdleMark>,
@@ -2684,6 +2840,9 @@ enum ConnState {
         got: Arc<Mutex<Option<Got>>>,
         /// Its head is there, and its body is being read.
         in_body: bool,
+        /// The request's place among those whose bodies are coming,
+        /// while its body is being read.
+        body: Option<ComingMark>,
         /// Completed when the head is there and a body follows.
         body_follows: Arc<Cell<()>>,
         /// When the wait for the head, or for the body, is over.
@@ -2913,6 +3072,7 @@ impl Conn {
             op,
             got,
             in_body: false,
+            body: None,
             body_follows,
             deadline,
         };
@@ -3028,6 +3188,7 @@ impl Conn {
             begun: self.begun.clone(),
             pending: self.pending.clone(),
             heard: self.heard.clone(),
+            arriving: self.arriving.clone(),
             idle: None,
             opened: self.opened.take(),
             served: 0,
@@ -3072,6 +3233,7 @@ impl Conn {
                 op,
                 got,
                 in_body,
+                body,
                 body_follows,
                 deadline,
             } => match vm.woken()? {
@@ -3093,27 +3255,35 @@ impl Conn {
                             op,
                             got,
                             in_body,
+                            body,
                             body_follows,
                             deadline,
                         };
                         Go::Step(Step::park(wait))
                     }
                 },
-                // The head is there: the body has its own time.
+                // The head is there: the body has its own time. At the
+                // limit of connections, one whose client sends nothing
+                // of it is closed to make room.
                 Fired::Arm(1, _) if !in_body => {
                     let deadline = vm.runtime.io.deadline_after(wire::TRANSFER_TIME);
                     let wait = op.wait(vm, Limit::None).deadline(deadline);
+                    let place =
+                        (self.opened.as_ref()).map_or_else(Default::default, Opened::handed);
+                    let body =
+                        ComingMark::new(&self.server.budget, &self.stream, place, &self.arriving);
                     self.state = ConnState::Reading {
                         op,
                         got,
                         in_body: true,
+                        body: Some(body),
                         body_follows,
                         deadline,
                     };
                     Go::Step(Step::park(wait))
                 }
                 Fired::Arm(..) => {
-                    drop(op);
+                    drop((op, body));
                     let got = got.lock().take();
                     match got {
                         Some(got) => self.serve(vm, got),
@@ -3345,7 +3515,8 @@ impl Serve {
         let pending = Arc::new(AtomicUsize::new(0));
         let heard = Arc::new(AtomicBool::new(false));
         let (server, counted) = (self.server.clone(), pending.clone());
-        let reads = Reads(stream.clone(), heard.clone());
+        let arriving = Arc::new(Mutex::new(None));
+        let reads = Reads(stream.clone(), heard.clone(), arriving.clone());
         let reader =
             wire::Reader::with_room(reads, move |bytes| Held::reserve(&server, &counted, bytes));
         let begun = reader.begun();
@@ -3368,6 +3539,7 @@ impl Serve {
             begun,
             pending,
             heard,
+            arriving,
             idle: None,
             opened: Some(opened),
             served: 0,
@@ -3829,7 +4001,8 @@ mod serve_tests {
         let pending = Arc::new(AtomicUsize::new(0));
         let heard = Arc::new(AtomicBool::new(false));
         let (held_by, counted) = (server.clone(), pending.clone());
-        let reads = Reads(stream.clone(), heard.clone());
+        let arriving = Arc::new(Mutex::new(None));
+        let reads = Reads(stream.clone(), heard.clone(), arriving.clone());
         let reader =
             wire::Reader::with_room(reads, move |bytes| Held::reserve(&held_by, &counted, bytes));
         let conn = Conn {
@@ -3841,6 +4014,7 @@ mod serve_tests {
             reader: Arc::new(Mutex::new(reader)),
             pending,
             heard,
+            arriving,
             idle: None,
             opened: None,
             served: 0,
@@ -4587,7 +4761,7 @@ mod conns_max_tests {
         });
         let (began, mut longest) = (Instant::now(), Duration::ZERO);
         while began.elapsed() < reading {
-            longest = longest.max(Instant::now().saturating_duration_since(progress.last()));
+            longest = longest.max(Instant::now().saturating_duration_since(progress.rank().1));
             std::thread::sleep(Duration::from_millis(20));
         }
         let client = reader.join().expect("the reader");
@@ -4660,7 +4834,7 @@ mod conns_max_tests {
             .set_read_timeout(Some(Duration::from_secs(20)))
             .expect("a read timeout");
         let mut piece = vec![0; SEND_PIECE];
-        while taking.last() == taking.began {
+        while !taking.rank().0 {
             let read = reading_client.read(&mut piece).expect("a piece");
             assert!(read > 0, "the answer ended unseen");
         }
@@ -4678,6 +4852,172 @@ mod conns_max_tests {
         drop((stalled, made));
         assert_eq!(server.budget.open.lock().count, 1);
         drop((reading, reading_client));
+    }
+
+    /// Wait until the head of the request that `conn` reads is there and
+    /// a body follows, and go on with the body, as the task does.
+    fn body_comes(vm: &mut Vm, conn: &mut Conn) {
+        let ConnState::Reading { body_follows, .. } = &conn.state else {
+            panic!("no request is being read");
+        };
+        let body_follows = body_follows.clone();
+        let limit = Instant::now() + Duration::from_secs(10);
+        while body_follows.get().is_none() {
+            assert!(Instant::now() < limit, "the head did not come");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        vm.woken = Some(Fired::Arm(1, Outcome::Done));
+        let step = conn.resume(vm, Value::Unit);
+        assert!(matches!(step, Ok(Step::Park(_))), "it did not wait");
+        assert!(
+            matches!(conn.state, ConnState::Reading { in_body: true, .. }),
+            "the body is not being read"
+        );
+    }
+
+    /// At the limit of connections, with none that waits for a request
+    /// or trickles its head, a request whose body comes no further is
+    /// answered 408 and closed to make room: once it has had no piece of
+    /// its body for more than `wire::FIRST_PIECE_SLOW` since the head,
+    /// or none for more than `wire::SEND_SLOW` since its last piece. A
+    /// client that announces a body, sends two bytes of it and then
+    /// nothing holds no connection for long; one that sends its body
+    /// keeps it. Its place is the new one's.
+    #[test]
+    fn at_the_limit_a_body_that_comes_no_further_is_answered_408_and_closed() {
+        use std::io::Write;
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 1);
+        let (mut slow, mut slow_client) = connection_of(&mut vm, &server);
+        opened(&server, &mut slow);
+        let step = slow.resume(&mut vm, Value::Unit);
+        assert!(matches!(step, Ok(Step::Park(_))), "it did not wait");
+        slow_client
+            .write_all(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 100000\r\n\r\nab")
+            .expect("a head and a part of a body");
+        body_comes(&mut vm, &mut slow);
+        let progress = match server.budget.coming.lock().values().next() {
+            Some(body) => body.progress.clone(),
+            None => panic!("the body is not counted among those that come"),
+        };
+        let began = progress.began;
+        assert!(
+            server
+                .room_for_one_more(began + Duration::from_millis(500))
+                .is_err(),
+            "a body was closed in its first moment"
+        );
+        // A piece of the body comes: the connection is kept past the
+        // first second.
+        slow_client
+            .write_all(&vec![b'b'; SEND_PIECE])
+            .expect("a piece of the body");
+        let limit = Instant::now() + Duration::from_secs(10);
+        while !progress.rank().0 {
+            assert!(Instant::now() < limit, "the piece was not seen");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let last = progress.rank().1;
+        assert!(
+            server
+                .room_for_one_more(last + Duration::from_secs(2))
+                .is_err(),
+            "a body that comes was closed"
+        );
+        assert!(!slow.stream.is_closed());
+        let late = last + wire::SEND_SLOW + Duration::from_secs(1);
+        let made = server.room_for_one_more(late);
+        assert!(made.is_ok(), "no room was made");
+        assert!(server.budget.coming.lock().is_empty());
+        let answer = all_of(slow_client);
+        assert!(
+            answer.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{answer}"
+        );
+        assert!(answer.contains("Connection: close\r\n"), "{answer}");
+        // Its place was handed on: the new connection's, counted once.
+        assert_eq!(server.budget.open.lock().count, 1);
+        drop((slow, made));
+        assert_eq!(server.budget.open.lock().count, 0);
+    }
+
+    /// Responses whose clients take nothing and bodies whose clients
+    /// send nothing are closed for room by one ranking: those that have
+    /// had no piece yet, oldest first, once that is more than
+    /// `wire::FIRST_PIECE_SLOW`; then one that has had pieces, once its
+    /// last is more than `wire::SEND_SLOW` ago. A flood of clients that
+    /// read nothing frees each place after a second, not five.
+    #[test]
+    fn at_the_limit_one_that_has_had_no_piece_is_closed_after_a_second() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 8);
+        let budget = &server.budget;
+        let (fresh, _c1) = connection_of(&mut vm, &server);
+        let (sending, _c2) = connection_of(&mut vm, &server);
+        let (taking, _c3) = connection_of(&mut vm, &server);
+        let a = Unsent::hold(budget, &fresh.stream, no_place(), 10);
+        let oldest = a.progress().began;
+        let arriving = Arc::default();
+        let body = ComingMark::new(budget, &sending.stream, no_place(), &arriving);
+        let b = Unsent::hold(budget, &taking.stream, no_place(), 10);
+        let began = b.progress().began;
+        b.progress().took(began + Duration::from_millis(1));
+        let closed = |conns: [&Conn; 3]| conns.map(|conn| conn.stream.is_closed());
+        let all = || [&fresh, &sending, &taking];
+        assert_eq!(
+            budget.close_one_for_room(oldest + Duration::from_millis(900)),
+            None
+        );
+        let soon = began + Duration::from_secs(2);
+        assert_eq!(budget.close_one_for_room(soon), Some(true));
+        assert_eq!(
+            closed(all()),
+            [true, false, false],
+            "not the oldest without a piece"
+        );
+        assert_eq!(budget.close_one_for_room(soon), Some(true));
+        assert_eq!(closed(all()), [true, true, false], "the body was kept");
+        assert_eq!(
+            budget.close_one_for_room(soon),
+            None,
+            "one that has taken a piece was closed within its time"
+        );
+        let late = began + wire::SEND_SLOW + Duration::from_secs(1);
+        assert_eq!(budget.close_one_for_room(late), Some(true));
+        assert_eq!(closed(all()), [true, true, true]);
+        drop((a, body, b));
+        assert_eq!(budget.unsent.lock().bytes, 0);
+        assert!(budget.coming.lock().is_empty() && arriving.lock().is_none());
+        drop((fresh, sending, taking));
+    }
+
+    /// At the room's end, a client that has taken a piece of its answer
+    /// keeps it while clients come that read nothing of theirs: one that
+    /// has taken no piece yet goes first, though it came after the
+    /// reader's last piece. (Before, it counted as having taken one as it
+    /// came, and ten a second cut a reader of 30 KB/s.)
+    #[test]
+    fn at_the_room_s_end_a_fresh_client_that_reads_nothing_goes_before_a_reader() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 8);
+        let budget = &server.budget;
+        let (reading, _c1) = connection_of(&mut vm, &server);
+        let (fresh, _c2) = connection_of(&mut vm, &server);
+        let (late, _c3) = connection_of(&mut vm, &server);
+        let a = Unsent::hold(budget, &reading.stream, no_place(), wire::UNSENT_MAX / 2);
+        a.progress().took(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+        let b = Unsent::hold(budget, &fresh.stream, no_place(), wire::UNSENT_MAX / 2);
+        let c = Unsent::hold(budget, &late.stream, no_place(), 10);
+        assert!(
+            fresh.stream.is_closed(),
+            "the one that took nothing was kept"
+        );
+        assert!(!reading.stream.is_closed(), "the one that reads was closed");
+        assert!(!late.stream.is_closed());
+        drop((a, b, c));
+        assert_eq!(budget.unsent.lock().bytes, 0);
+        drop((reading, fresh, late));
     }
 
     /// A server at its limit of connections, none of which waits for a
@@ -5314,6 +5654,33 @@ mod http_body_tests {
             &[],
         ));
         assert_eq!(body, b"ok".to_vec());
+    }
+
+    /// Locations that lead to one place, written in other ways (one
+    /// relative, one with the address, one with an escape of a letter),
+    /// are one place: the redirect is followed. (Before, only the same
+    /// bytes twice were.)
+    #[test]
+    fn a_redirect_with_one_place_written_three_ways_is_followed() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+        let addr = listener.local_addr().expect("its address");
+        let redirect = format!(
+            "HTTP/1.1 302 Found\r\nLocation: /ok\r\nLocation: http://{addr}/ok\r\n\
+             Location: /%6Fk\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        );
+        let ok = b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok";
+        std::thread::spawn(move || {
+            for answer in [redirect.into_bytes(), ok.to_vec()] {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.read(&mut [0u8; 1024]);
+                    let _ = stream.write_all(&answer);
+                }
+            }
+        });
+        let got = do_http_request("GET", &format!("http://{addr}/"), b"", &[]);
+        let (body, _) = response(&got);
+        assert_eq!(body, b"ok".to_vec(), "the one place was not followed");
     }
 
     /// A response whose `Content-Length` headers disagree is refused,
