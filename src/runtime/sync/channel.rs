@@ -84,17 +84,20 @@ pub enum TryReceive {
 pub struct Channel {
     id: usize,
     capacity: usize,
-    /// What its only reader does when it gives the channel up
-    /// ([`Channel::abandon`]): tell whoever feeds it to stop.
-    on_abandon: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// What is done when its readers give the channel up: tell whoever
+    /// feeds it to stop. `true` when a reader cut it
+    /// ([`Channel::abandon`]), `false` when the last one let it go
+    /// (`Channel`'s `Drop`).
+    on_abandon: OnceLock<Box<dyn Fn(bool) + Send + Sync>>,
     /// What is done at once where its readers let it go (it is
     /// dropped), before the stop of its feeder, which is deferred: it
     /// gives the channels that feed the feeder, which are let go of
     /// with it ([`Channel::let_go_of_feeders`]).
     on_let_go: OnceLock<Box<dyn Fn() -> Vec<Arc<Channel>> + Send + Sync>>,
-    /// What its reader does when it drains the channel
-    /// ([`Channel::drain`]): drain what feeds it.
-    on_drain: OnceLock<Box<dyn Fn(&dyn Wake) + Send + Sync>>,
+    /// What its readers do when they start to drain the channel
+    /// ([`Channel::drain`]), and when the last of them stops before its
+    /// end ([`Channel::undrain`]): drain what feeds it, and no more.
+    on_drain: OnceLock<(Undrain, Box<dyn Fn(&dyn Wake) + Send + Sync>)>,
     /// The timer that is to close it (`channel.timeout`), and its
     /// entry there: set once, when the timer is told. The timer does
     /// not hold the channel; a channel that is dropped before its time
@@ -115,6 +118,10 @@ pub struct Channel {
     pub(super) state: Mutex<State>,
 }
 
+/// What a channel's feeder does when the last reader that drained the
+/// channel stops ([`Channel::drain_feeder_with`]).
+type Undrain = Box<dyn Fn() + Send + Sync>;
+
 pub(super) struct State {
     capacity: usize,
     buf: VecDeque<Value>,
@@ -133,9 +140,9 @@ pub(super) struct State {
     /// receive found the channel empty, and the value it asked for has
     /// not been sent since.
     asked: bool,
-    /// Whether its reader reads it to the end ([`Channel::drain`]): a
-    /// feeder may fill the buffer without being asked.
-    draining: bool,
+    /// How many of its readers read it to the end ([`Channel::drain`]):
+    /// while one does, a feeder may fill the buffer without being asked.
+    drainers: usize,
     /// How many values a feeder may hold in the buffer without being
     /// asked, when the reader does not drain the channel: the capacity
     /// for `stream.buffered`, none for any other stream stage.
@@ -243,9 +250,9 @@ impl State {
         if let Some(close) = &self.closed {
             return Some(Outcome::Closed(close.clone()));
         }
-        let room = match self.draining {
-            true => self.capacity,
-            false => self.ahead,
+        let room = match self.drainers {
+            0 => self.ahead,
+            _ => self.capacity,
         };
         (self.asked || self.buf.len() < room).then_some(Outcome::Asked)
     }
@@ -311,7 +318,7 @@ impl Drop for Channel {
         // lock is done here (`Channel::let_go_of_feeders`).
         self.let_go_of_feeders();
         if let Some(stop) = self.on_abandon.take() {
-            crate::scheduler::defer(stop);
+            crate::scheduler::defer(move || stop(false));
         }
     }
 }
@@ -492,7 +499,7 @@ impl Channel {
                 sendq: VecDeque::new(),
                 demandq: VecDeque::new(),
                 asked: false,
-                draining: false,
+                drainers: 0,
                 ahead,
                 stale: 0,
             }),
@@ -599,15 +606,17 @@ impl Channel {
     }
 
     /// The channel is the output of something that is to stop when
-    /// nobody reads the output any more: `stop` tells it to. Where the
-    /// channel is dropped, `let_go` is done at once and `stop` is
-    /// deferred. `let_go` takes no lock, and gives the channels that
-    /// feed the feeder (none after its first call). Set once, when the
-    /// channel is made.
+    /// nobody reads the output any more: `stop` tells it to, with `true`
+    /// when a reader cut the channel ([`Channel::abandon`]) and `false`
+    /// when its readers let it go. Where the channel is dropped, `let_go`
+    /// is done at once and `stop` is deferred. `let_go` takes no lock
+    /// that is held where a channel is dropped, and gives the channels
+    /// that feed the feeder that it held last, which are let go of with
+    /// it (none after its first call). Set once, when the channel is made.
     pub fn stop_feeder_with(
         &self,
         let_go: impl Fn() -> Vec<Arc<Channel>> + Send + Sync + 'static,
-        stop: impl Fn() + Send + Sync + 'static,
+        stop: impl Fn(bool) + Send + Sync + 'static,
     ) {
         let _ = self.on_let_go.set(Box::new(let_go));
         let _ = self.on_abandon.set(Box::new(stop));
@@ -627,11 +636,12 @@ impl Channel {
 
     /// Every reader has let the channel go: what its feeder does at once
     /// (`Channel::stop_feeder_with`), and so for each channel that feeds
-    /// it, up the chain, in one pass and without a lock. The stop that
-    /// follows stops them all (it abandons the feeder's inputs), so they
-    /// are let go of now, as the channel is. (A stage holds its inputs
-    /// until it has stopped: let go of only then, a failure up the chain
-    /// stayed unread for as long as the stop waited.)
+    /// it and that nobody else holds, up the chain, in one pass. The
+    /// feeder lets go of its hold of them here, so they are let go of now,
+    /// as the channel is, and their stops follow. (A stage holds its
+    /// inputs until it has stopped: let go of only then, a failure up the
+    /// chain stayed unread for as long as the stop waited.) A channel that
+    /// somebody else holds is left to them, whole.
     fn let_go_of_feeders(&self) {
         let Some(let_go) = self.on_let_go.get() else {
             return;
@@ -653,7 +663,7 @@ impl Channel {
     pub fn abandon(&self, wake: &dyn Wake) {
         if let Some(stop) = self.on_abandon.get() {
             self.close(Close::default(), wake);
-            stop();
+            stop(true);
         }
     }
 
@@ -661,15 +671,17 @@ impl Channel {
         self.state.lock().closed.is_some()
     }
 
-    /// The reader of the channel reads it to the end: its feeder may
-    /// fill the buffer without waiting to be asked for each value.
-    /// The first drain of a channel that a feeder set up with
-    /// [`Channel::drain_feeder_with`] drains what feeds it.
+    /// A reader of the channel reads it to the end: its feeder may fill
+    /// the buffer without waiting to be asked for each value, until
+    /// every such reader has ended or stopped ([`Channel::undrain`]).
+    /// The first of them drains what feeds the channel, for a channel
+    /// that a feeder set up with [`Channel::drain_feeder_with`].
     pub fn drain(&self, wake: &dyn Wake) {
         let mut wakes = Wakes::default();
         {
             let mut state = self.state.lock();
-            if std::mem::replace(&mut state.draining, true) {
+            state.drainers += 1;
+            if state.drainers > 1 {
                 return;
             }
             if state.demand().is_some() {
@@ -677,21 +689,46 @@ impl Channel {
             }
         }
         wakes.send(wake);
-        if let Some(drain) = self.on_drain.get() {
+        if let Some((_, drain)) = self.on_drain.get() {
             drain(wake);
         }
     }
 
-    /// The channel is the output of something that reads its own
-    /// inputs to the end when its reader reads the channel to the
-    /// end: `drain` drains them. Set once, when the channel is made.
-    pub fn drain_feeder_with(&self, drain: impl Fn(&dyn Wake) + Send + Sync + 'static) {
-        let _ = self.on_drain.set(Box::new(drain));
+    /// A reader that drains the channel stopped before its end: it asks
+    /// for nothing more. When it was the last, the feeder goes back to
+    /// waiting to be asked for each value, and so does what feeds it.
+    /// (Asking less wakes nobody.)
+    pub(crate) fn undrain(&self) {
+        {
+            let mut state = self.state.lock();
+            if state.drainers == 0 {
+                return;
+            }
+            state.drainers -= 1;
+            if state.drainers > 0 {
+                return;
+            }
+        }
+        if let Some((undrain, _)) = self.on_drain.get() {
+            undrain();
+        }
     }
 
-    /// Whether the reader of the channel reads it to the end.
+    /// The channel is the output of something that reads its own
+    /// inputs to the end while a reader reads the channel to the end:
+    /// `drain` drains them, and `undrain` drains them no more. Set once,
+    /// when the channel is made.
+    pub fn drain_feeder_with(
+        &self,
+        drain: impl Fn(&dyn Wake) + Send + Sync + 'static,
+        undrain: impl Fn() + Send + Sync + 'static,
+    ) {
+        let _ = self.on_drain.set((Box::new(undrain), Box::new(drain)));
+    }
+
+    /// Whether a reader of the channel reads it to the end.
     pub fn is_draining(&self) -> bool {
-        self.state.lock().draining
+        self.state.lock().drainers > 0
     }
 
     /// Whether a feeder may take a value for the channel's reader now:

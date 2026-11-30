@@ -258,17 +258,21 @@ import task
 import time
 
 fn main() {
-  -- Left by main inside a loop, and by tasks.
+  -- Left by main inside a loop, and by tasks: the call waits for the
+  -- stops of the stages its tasks let go of.
   1..20 |> list.each { _ ->
     let never: Channel(Int) = channel.new(0)
-    let ends = stream.map(never) { x -> x }
+    let mine = stream.map(never) { x -> x }
+    let _ = channel.try_receive(mine)
+    let left: Channel(Int) = channel.new(1)
     let leaver = { ->
-      let s = stream.map(ends) { x -> x }
-      let _ = s
-      ()
+      let gone: Channel(Int) = channel.new(0)
+      let s = stream.map(gone) { x -> x }
+      let _ = channel.try_receive(s)
+      channel.send(left, 1)
     }
     task.background([leaver]) { ->
-      let _ = channel.receive(ends)
+      let _ = channel.receive(left)
     }
   }
   println("left: stopped 20 times")
@@ -297,17 +301,27 @@ fn main() {
     None -> println("ended: None")
   }
   -- A deadline that ends a function of a task lets go of the stream it
-  -- held, whose stop wakes main.
-  let never2: Channel(Int) = channel.new(0)
-  let ends2 = stream.map(never2) { x -> x }
+  -- held: the deadline returns when the stage's stop has run.
+  let done: Channel(String) = channel.new(1)
   let holder = { ->
-    let _ = task.deadline(time.ms(5)) { ->
-      let held = stream.map(ends2) { x -> x }
+    let r = task.deadline(time.ms(5)) { ->
+      let never2: Channel(Int) = channel.new(0)
+      let held = stream.map(never2) { x -> x }
+      let _ = channel.try_receive(held)
       let _ = channel.receive(never2)
       held
     }
+    match r {
+      Some(_) -> channel.send(done, "ran out")
+      None -> channel.send(done, "None")
+    }
   }
-  task.background([holder]) { -> println(channel.receive(ends2)) }
+  task.background([holder]) { ->
+    match channel.receive(done) {
+      Some(text) -> println(text)
+      None -> ()
+    }
+  }
   -- A failure in a stream main leaves is not reported.
   let a = stream.from_list([1, 2, 3]) |> stream.map { x -> 10 / (x - 2) }
   let _b = stream.buffered(a, 4)
