@@ -213,13 +213,19 @@ fn collect_local_bindings_in_expr(expr: &Expr, scope_end: usize, out: &mut Colle
                     None => arm.body.span.start as usize,
                 };
                 let arm_end = arm.body.span.end as usize;
-                collect_pattern_bindings(
-                    &arm.pattern,
-                    arm_start,
-                    expr.as_ref().and_then(|e| e.ty.as_ref()),
-                    arm_end,
-                    out,
-                );
+                // (The pattern of a condition's arm, in a match without
+                // a scrutinee, is a placeholder `_` the parser puts over
+                // the condition: it names nothing, and hover on a name
+                // in the condition is the name's.)
+                if expr.is_some() || arm.guard.is_none() {
+                    collect_pattern_bindings(
+                        &arm.pattern,
+                        arm_start,
+                        expr.as_ref().and_then(|e| e.ty.as_ref()),
+                        arm_end,
+                        out,
+                    );
+                }
                 if let Some(ref g) = arm.guard {
                     collect_local_bindings_in_expr(g, arm_end, out);
                 }
