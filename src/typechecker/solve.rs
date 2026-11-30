@@ -1774,9 +1774,7 @@ impl TypeChecker {
                 // tuple stands for is decoded too. (Not of a type written
                 // alone, `Map`: refused as one.)
                 let open = self.holds_open_vars(&resolved);
-                for part in (super::builtin_checks::decoded_variables(&resolved).into_iter())
-                    .filter(|_| !open)
-                {
+                for part in (self.read_variables(&resolved).into_iter()).filter(|_| !open) {
                     let pred = Pred::Trait {
                         tr: trait_name,
                         args: Vec::new(),

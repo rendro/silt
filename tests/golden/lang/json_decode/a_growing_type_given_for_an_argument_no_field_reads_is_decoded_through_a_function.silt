@@ -1,0 +1,26 @@
+-- A type that grows with every level, given for a type argument no field
+-- reads (`a` of `type P(a, b) { x: b }`), is not decoded: written, and
+-- given to an unannotated function that decodes `P(t, Int)`, alike.
+import json
+type G(a) { v: a, kids: List(G(List(a))) }
+type P(a, b) { x: b }
+type Q(a, b) { p: P(a, b) }
+
+fn dec(s, t) { json.parse(s, P(t, Int)) }
+
+fn nested(s, t) { json.parse(s, Q(t, Int)) }
+
+fn main() {
+  match json.parse("""{"x": 1}""", P(G(Int), Int)) {
+    Ok(p) -> println("written {p.x}")
+    Err(e) -> println("err {e}")
+  }
+  match dec("""{"x": 2}""", G(Int)) {
+    Ok(p) -> println("through a function {p.x}")
+    Err(e) -> println("err {e}")
+  }
+  match nested("""{"p": {"x": 3}}""", G(Int)) {
+    Ok(q) -> println("in a field {q.p.x}")
+    Err(e) -> println("err {e}")
+  }
+}

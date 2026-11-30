@@ -1288,7 +1288,7 @@ impl TypeChecker {
         if walk.grew() {
             levels.clear();
         }
-        for var in decoded_variables(ty) {
+        for var in self.read_variables(ty) {
             let in_option = under.contains(&var);
             let mut placed: Vec<usize> = (levels.iter())
                 .filter(|(v, _)| *v == var)
@@ -1761,22 +1761,89 @@ pub(super) fn decoded_parts(ty: &Type) -> Option<Vec<&Type>> {
     }
 }
 
-/// The type variables among the types a list, an option, a map with
-/// String keys or a tuple `ty` holds, or a generic record or enum type
-/// of the program is given (`Box(a)`), at any depth through these.
-pub(super) fn decoded_variables(ty: &Type) -> Vec<Type> {
-    let parts = match ty {
-        Type::Generic(t, args) if !args.is_empty() && !is_builtin_type(*t) => args.iter().collect(),
-        _ => decoded_parts(ty).unwrap_or_default(),
-    };
-    let mut out = Vec::new();
-    for part in parts {
-        match part {
-            Type::Var(_) | Type::Rigid(_) => out.push(part.clone()),
-            _ => out.extend(decoded_variables(part)),
+impl TypeChecker {
+    /// The type variables among the types a list, an option, a map with
+    /// String keys or a tuple `ty` holds, or a generic record or enum
+    /// type of the program is given (`Box(a)`) at a parameter a field
+    /// reads (`b` of `type P(a, b) { x: b }`; `a` is no part of what is
+    /// decoded), at any depth through these.
+    pub(super) fn read_variables(&self, ty: &Type) -> Vec<Type> {
+        let parts: Vec<&Type> = match ty {
+            Type::Generic(t, args) if !args.is_empty() && !is_builtin_type(*t) => {
+                let read = self.read_params(*t, &mut Vec::new());
+                (args.iter().enumerate())
+                    .filter(|(at, _)| read.get(*at).copied().unwrap_or(true))
+                    .map(|(_, arg)| arg)
+                    .collect()
+            }
+            _ => decoded_parts(ty).unwrap_or_default(),
+        };
+        let mut out = Vec::new();
+        for part in parts {
+            match part {
+                Type::Var(_) | Type::Rigid(_) => out.push(part.clone()),
+                _ => out.extend(self.read_variables(part)),
+            }
         }
+        out
     }
-    out
+
+    /// Of each parameter of the record or enum type `head`, whether a
+    /// decoder of it reads what the parameter is given: whether a field
+    /// names it where a decoder reads it (itself, in a list, an option, a
+    /// map or a tuple, or at a parameter of a type of the program that
+    /// reads it). All of a type with a written `json.Decode` impl, which
+    /// reads what it reads, or one met again on the way (`visiting`).
+    fn read_params(&self, head: TypeRef, visiting: &mut Vec<TypeRef>) -> Vec<bool> {
+        fn mark(
+            checker: &TypeChecker,
+            ty: &Type,
+            params: &[TyVar],
+            read: &mut [bool],
+            visiting: &mut Vec<TypeRef>,
+        ) {
+            match ty {
+                Type::Var(v) => {
+                    if let Some(at) = params.iter().position(|p| p == v) {
+                        read[at] = true;
+                    }
+                }
+                Type::Generic(t, args) if !is_builtin_type(*t) && !args.is_empty() => {
+                    let inner = checker.read_params(*t, visiting);
+                    for (at, arg) in args.iter().enumerate() {
+                        if inner.get(at).copied().unwrap_or(true) {
+                            mark(checker, arg, params, read, visiting);
+                        }
+                    }
+                }
+                Type::Generic(_, args) => args
+                    .iter()
+                    .for_each(|arg| mark(checker, arg, params, read, visiting)),
+                Type::Container(c) => c
+                    .parts()
+                    .for_each(|part| mark(checker, part, params, read, visiting)),
+                // (Any other type naming a parameter: as read.)
+                other => {
+                    for var in free_vars_in(other) {
+                        if let Some(at) = params.iter().position(|p| *p == var) {
+                            read[at] = true;
+                        }
+                    }
+                }
+            }
+        }
+        let params = self.tables.type_params(head);
+        if visiting.contains(&head) || self.has_decode_impl(head) {
+            return vec![true; params.len()];
+        }
+        visiting.push(head);
+        let mut read = vec![false; params.len()];
+        for (field, _) in self.tables.decoded_fields(head, &[]) {
+            mark(self, &field, &params, &mut read, visiting);
+        }
+        visiting.pop();
+        read
+    }
 }
 
 /// The head of `ty`, a type named by one: `Box` of `Box(Int)`, `List` of
