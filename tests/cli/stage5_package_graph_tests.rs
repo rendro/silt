@@ -1487,6 +1487,54 @@ fn a_respelled_url_under_a_read_only_lock_leads_to_a_check() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// A checkout of a pinned commit in the cache is read from there when
+/// the repository cannot be read: moved away after `silt check`, its
+/// local URL names no git directory, but the commit and the checksum
+/// silt.lock pins find the checkout. FAILS on the branch before this
+/// fix: the cache directory of a local repository depends on the git
+/// directory found, so the commit was fetched again, and git failed.
+#[test]
+fn a_pinned_checkout_is_read_when_the_repository_has_moved() {
+    let ws = fresh_workspace("pinned_moved");
+    if !git_installed() {
+        return;
+    }
+    sibling_repository(&ws, "pub fn v() -> Int { 1 }\n");
+    let repo = ws.join("lib");
+    git(&ws, &repo, &["tag", "v1"]);
+    let app = ws.join("app");
+    let main = "import remote\nfn main() { println(remote.v()) }\n";
+    let dep = "remote = { git = \"../lib\", tag = \"v1\" }";
+    write_package(&app, "app", &[dep], "main.silt", main);
+    let out = silt(&ws, &app, &["check"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+
+    fs::rename(&repo, ws.join("lib.away")).unwrap();
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "1\n", "{}", stderr(&out));
+    let out = silt(&ws, &app, &["disasm"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(fs::read_to_string(app.join("silt.lock")).unwrap(), lock);
+
+    // A checkout whose checksum is not the pinned one is never taken.
+    let checkouts: Vec<PathBuf> = fs::read_dir(git_cache(&ws))
+        .unwrap()
+        .flatten()
+        .flat_map(|repository| fs::read_dir(repository.path()).unwrap().flatten())
+        .map(|checkout| checkout.path())
+        .collect();
+    assert_eq!(checkouts.len(), 1, "{checkouts:?}");
+    overwrite_read_only(
+        &checkouts[0].join("src").join("lib.silt"),
+        "pub fn v() -> Int { 3 }\n",
+    );
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "", "{}", stderr(&out));
+    let _ = fs::remove_dir_all(&ws);
+}
+
 /// One repository at two commits, one of them by two spellings of its
 /// URL: it is required at two commits, and the help asks for one ref.
 /// FAILS on the base: "its URL written in different ways", help "write

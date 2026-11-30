@@ -583,11 +583,16 @@ impl Resolver<'_> {
                 let (fetched, expected) = match self.policy {
                     _ if afresh => (git::fetch_afresh(&url, &commit), None),
                     // (`LockPolicy::Refresh` fetches every one afresh.)
-                    LockPolicy::Update | LockPolicy::ReadOnly | LockPolicy::Refresh => (
-                        git::fetch_to_cache(&url, &commit),
-                        self.locked_checksum(&repository, &commit),
-                    ),
-                    LockPolicy::Offline => match git::cached_checkout(&url, &commit) {
+                    LockPolicy::Update | LockPolicy::ReadOnly | LockPolicy::Refresh => {
+                        let expected = self.locked_checksum(&repository, &commit);
+                        let fetched = git::fetch_pinned(&url, &commit, expected.as_deref());
+                        (fetched, expected)
+                    }
+                    LockPolicy::Offline => match git::cached_checkout(
+                        &url,
+                        &commit,
+                        self.locked_checksum(&repository, &commit).as_deref(),
+                    ) {
                         Some(dir) => (Ok(dir), self.locked_checksum(&repository, &commit)),
                         None => {
                             self.diagnostics.push(not_fetched_diagnostic(

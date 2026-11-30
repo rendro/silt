@@ -260,6 +260,22 @@ fn a_respelled_url_finds_its_checkout_in_the_cache() {
         "got {published}"
     );
     client.shutdown();
+
+    // The repository moved away: the server reads the pinned checkout
+    // from the cache still (its directory found by commit and checksum).
+    // (By the spelling without `.git`, whose repository is found by
+    // looking for its `.git`.)
+    fs::write(app.join("silt.toml"), manifest(&url)).unwrap();
+    check();
+    fs::rename(&repo, ws.join("dep.away")).unwrap();
+    let mut client = LspClient::spawn_with_root_and_env(Some(&path_to_uri(&app)), &env);
+    let published = client.did_open_and_wait(&main_uri, main);
+    assert_eq!(
+        messages(&published),
+        Vec::<String>::new(),
+        "after the move, got {published}"
+    );
+    client.shutdown();
     let _ = fs::remove_dir_all(&ws);
 }
 

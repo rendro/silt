@@ -1292,18 +1292,52 @@ pub fn cache_for(url: &str, commit: &str) -> Result<PathBuf, GitError> {
 }
 
 /// The checkout of `url` at the full commit id `commit` in the cache,
-/// when it is there ([`cache_for`]). Nothing is fetched, and nothing is
-/// created: the language server, which fetches nothing, reads the cache
-/// with it.
-pub(crate) fn cached_checkout(url: &str, commit: &str) -> Option<PathBuf> {
+/// when it is there ([`cache_for`]); else, when silt.lock pins its
+/// sources to `checksum`, a checkout of `commit` in the cache with that
+/// checksum, whichever repository's directory holds it. Nothing is
+/// fetched, and nothing is created: the language server, which fetches
+/// nothing, reads the cache with it.
+///
+/// The directory of a local repository is found by reading the file
+/// system ([`repository_hash`]): a repository moved, deleted or on a
+/// drive not mounted has another one than when its checkout was fetched.
+/// A commit names its content, and the checksum is what silt.lock pins,
+/// so the checkout taken is the one pinned.
+pub(crate) fn cached_checkout(url: &str, commit: &str, checksum: Option<&str>) -> Option<PathBuf> {
     if !is_full_commit_id(commit) {
         return None;
     }
-    let dir = compute_cache_root()
-        .ok()?
-        .join(repository_hash(url))
-        .join(commit.to_lowercase());
-    dir.is_dir().then_some(dir)
+    let root = compute_cache_root().ok()?;
+    let commit = commit.to_lowercase();
+    let dir = root.join(repository_hash(url)).join(&commit);
+    if dir.is_dir() {
+        return Some(dir);
+    }
+    let checksum = checksum?;
+    let mut others: Vec<PathBuf> = (fs::read_dir(&root).ok()?.flatten())
+        .map(|repository| repository.path().join(&commit))
+        .filter(|dir| dir.is_dir())
+        .collect();
+    others.sort();
+    others
+        .into_iter()
+        .find(|dir| crate::lockfile::checksum_path_source(dir).is_ok_and(|found| found == checksum))
+}
+
+/// [`fetch_to_cache`], taking first a checkout of `commit` in the cache
+/// whose sources have `checksum`, the one silt.lock pins
+/// ([`cached_checkout`]): a pinned commit in the cache needs no fetch,
+/// also when the repository cannot be read now.
+pub(crate) fn fetch_pinned(
+    url: &str,
+    commit: &str,
+    checksum: Option<&str>,
+) -> Result<PathBuf, GitError> {
+    check_url(url)?;
+    match cached_checkout(url, commit, checksum) {
+        Some(dir) => Ok(dir),
+        None => fetch_to_cache(url, commit),
+    }
 }
 
 /// The name of the cache directory of the repository `url` names: the
