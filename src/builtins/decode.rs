@@ -1598,16 +1598,14 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
                 // family decodes: `target` took it.)
                 place.map(|place| place.message(&declared))
             };
-            // (Walked once per type and family, as `record_refusal` walks
-            // a record type: a generic type's walk looks into every
-            // instance its fields hold, each at its arguments. Not with
-            // the impls a program wrote, which the cache does not say.)
-            if rt.impls.is_some() {
-                return decide();
-            }
+            // (Walked once per type and family, and with or without the
+            // impls the program wrote, which are its own until a program is
+            // taken in anew: a generic type's walk looks into every
+            // instance its fields hold, each at its arguments.)
+            let impls = rt.impls.is_some();
             let shape = Seen::shape_of(field_type, family);
             let known = (rt.value_refusals.read().get(&shape).into_iter().flatten())
-                .find(|(ty, f, _)| ty == field_type && *f == family)
+                .find(|(ty, f, with, _)| ty == field_type && *f == family && *with == impls)
                 .map(|(.., found)| found.clone());
             if let Some(found) = known {
                 return found;
@@ -1616,6 +1614,7 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
             (rt.value_refusals.write().entry(shape).or_default()).push((
                 field_type.clone(),
                 family,
+                impls,
                 found.clone(),
             ));
             found
@@ -1625,10 +1624,11 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
 
 /// What the decoders decided of the types given to them that are no
 /// record or enum type without parameters (`Runtime::value_refusals`):
-/// by the type's shape (`Seen::shape_of`), each type with its family and
-/// the message of the refusal, or `None`.
+/// by the type's shape (`Seen::shape_of`), each type with its family,
+/// whether the decoder had the impls the program wrote, and the message
+/// of the refusal, or `None`.
 pub(crate) type KnownRefusals =
-    std::collections::HashMap<u64, Vec<(FieldType, Family, Option<std::string::String>)>>;
+    std::collections::HashMap<u64, Vec<(FieldType, Family, bool, Option<std::string::String>)>>;
 
 /// The error a decoder of the format of `rules` gives for `target`, if
 /// a field no decoder fills is in the type ([`refusal`]).
