@@ -21,13 +21,14 @@
 //!   output with the failure. The next stage fails with it in turn,
 //!   and the sink at the end raises it.
 //! - A stage or a sink that ends by itself before its input does
-//!   (`take`, `first`, a `Stop` of `fold_until`) cuts what feeds it: the
+//!   (`take`, `first`, a `Stop` of `fold_until`, a `zip` whose other
+//!   input ended) cuts what feeds it: the
 //!   stage that feeds it is stopped, which stops the one before it, and
 //!   so on, before it closes its own output. A channel that no stage
 //!   feeds is left alone.
 //! - A stage or a sink that is stopped before its end (its task is
-//!   stopped, an error passes through it, its readers let it go) cuts
-//!   nothing: it asks its inputs for nothing more (`Drained`) and lets
+//!   stopped, an error passes through it, its readers let it go, a write
+//!   of a writing sink fails: `Next::Failed`) cuts nothing: it asks its inputs for nothing more (`Drained`) and lets
 //!   go of them. A stream is its caller's: one that somebody else holds
 //!   stays whole, less what was taken, and one that nobody else holds is
 //!   let go of, and stops (`Channel`'s `Drop`).
@@ -193,6 +194,10 @@ enum Next {
     Io(Box<dyn FnOnce() -> Value + Send>, On),
     /// It is finished. A sink's value; a stage's is ignored.
     Done(Value),
+    /// A sink is finished by a failure of its own (a write that failed):
+    /// its value, as `Done`'s, but it leaves its input as a sink that is
+    /// stopped does. The stream is its caller's.
+    Failed(Value),
 }
 
 /// The part of a stage or sink that is its own: given what happened,
@@ -655,6 +660,10 @@ impl Pipe {
                         armed.disarm();
                     }
                     self.finish(vm, None, true);
+                    return Ok(Step::Done(value));
+                }
+                Next::Failed(value) => {
+                    self.finish(vm, None, false);
                     return Ok(Step::Done(value));
                 }
             };
@@ -1571,7 +1580,9 @@ fn bytes_to_write(v: Value, name: &str) -> Result<Result<Arc<Vec<u8>>, Value>, V
 
 /// A sink that writes every item of `ch` with `write` (which blocks)
 /// and ends with `finish`. Its value is `Ok(())`, or the first
-/// `Err(_)`: of a write, or an item that is one.
+/// `Err(_)`: of a write, or an item that is one. A sink that ends with
+/// an `Err` leaves its input whole for whoever holds it, less what it
+/// took (`Next::Failed`).
 fn writing(
     name: &'static str,
     ch: Arc<Channel>,
@@ -1598,13 +1609,14 @@ fn writing(
             Got::Start => run(Some(Arc::new(Vec::new()))),
             Got::Value(_, v) => match bytes_to_write(v, name)? {
                 Ok(bytes) => run(Some(bytes)),
-                Err(e) => Next::Done(e),
+                Err(e) => Next::Failed(e),
             },
             Got::End => {
                 ended = true;
                 run(None)
             }
-            Got::Io(result) if ended || ok_inner(&result).is_none() => Next::Done(result),
+            Got::Io(result) if ok_inner(&result).is_none() => Next::Failed(result),
+            Got::Io(result) if ended => Next::Done(result),
             Got::Io(_) => Next::Take(0),
             _ => return unexpected(),
         })

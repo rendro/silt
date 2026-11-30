@@ -1,0 +1,3 @@
+source: first Err(folder not found: no_such_folder), fallback Ok(()), 40 lines of 40
+map: first Err(folder not found: no_such_folder), fallback Ok(()), 40 lines of 40
+filter: first Err(folder not found: no_such_folder), fallback Ok(()), 40 lines of 40

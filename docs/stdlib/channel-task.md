@@ -34,7 +34,9 @@ channel.close(ch: Channel(a)) -> ()
 
 Closes the channel. Subsequent sends will fail. Once all buffered messages
 are consumed, `channel.receive` gives `None` (and `channel.try_receive`
-`Closed`).
+`Closed`). Closing the output of a [stream](stream.md) stage stops the
+stages that feed it, up to the source, as `stream.take` does: a stream
+that the caller holds and that one of them reads is cut there too.
 
 ```silt
 import channel
