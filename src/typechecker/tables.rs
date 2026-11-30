@@ -787,10 +787,22 @@ impl Tables {
                     return holds;
                 }
                 // (One on the way to itself holds what the rest of it
-                // holds: `type Tree { kids: List(Tree) }`.)
-                if !seen.path.insert(*r) {
+                // holds: `type Tree { kids: List(Tree) }`. One reached
+                // again with other open arguments, `T(_, ())` inside
+                // `T((), _)` of `type T(a, b) { V(T(b, a)), C(Channel(a))
+                // }`, holds no more than it does with every argument open:
+                // it is judged so, which keeps a type on the way twice at
+                // most for each choice of `vars`, not once for each choice
+                // of open arguments.)
+                let on_way = seen.path.entry(*r).or_default();
+                if on_way.contains(&(open.clone(), vars)) {
                     return false;
                 }
+                if on_way.iter().any(|(_, at)| *at == vars) && open.iter().any(|open| !open) {
+                    let all = params.iter().map(|param| Type::Var(*param)).collect();
+                    return self.holds_fn(&Type::Generic(*r, all), vars, seen);
+                }
+                on_way.push((open.clone(), vars));
                 // The fields with the arguments for the parameters: a
                 // variable an argument leaves open counts where a field
                 // puts it under a `Channel` (`Box(_)` of `type Box(a) { ch:
@@ -809,7 +821,9 @@ impl Tables {
                     }
                     false => fields.any(|t| self.holds_fn(&t, Vars::Params, seen)),
                 };
-                seen.path.remove(r);
+                if let Some(on_way) = seen.path.get_mut(r) {
+                    on_way.pop();
+                }
                 (seen.judged.entry(*r).or_default()).push((open, vars, holds));
                 holds
             }
@@ -1002,7 +1016,9 @@ impl Tables {
 #[cfg(feature = "repl")]
 #[derive(Default)]
 struct Judged {
-    path: std::collections::HashSet<TypeRef>,
+    /// The types on the way, each with the open arguments and `vars`
+    /// it is judged with there.
+    path: HashMap<TypeRef, Vec<(Vec<bool>, Vars)>>,
     judged: HashMap<TypeRef, Vec<(Vec<bool>, Vars, bool)>>,
 }
 
