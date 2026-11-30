@@ -116,6 +116,7 @@ src/ast.rs: pub struct Pattern
 src/ast.rs: pub struct Program
 src/ast.rs: pub struct Qualifier
 src/ast.rs: pub struct RecordField
+src/ast.rs: pub struct RefusedImpl
 src/ast.rs: pub struct StatementMarks
 src/ast.rs: pub struct TraitDecl
 src/ast.rs: pub struct TraitImpl
@@ -124,6 +125,7 @@ src/ast.rs: pub struct TypeDecl
 src/ast.rs: pub struct TypeExpr
 src/ast.rs: pub struct WhereClause
 src/ast.rs: pub supertraits
+src/ast.rs: pub target
 src/ast.rs: pub target_module
 src/ast.rs: pub target_param_names
 src/ast.rs: pub target_res
@@ -134,10 +136,14 @@ src/ast.rs: pub trait_args
 src/ast.rs: pub trait_args
 src/ast.rs: pub trait_module
 src/ast.rs: pub trait_module
+src/ast.rs: pub trait_module
+src/ast.rs: pub trait_name
 src/ast.rs: pub trait_name
 src/ast.rs: pub trait_name
 src/ast.rs: pub trait_name_span
 src/ast.rs: pub trait_name_span
+src/ast.rs: pub trait_name_span
+src/ast.rs: pub trait_res
 src/ast.rs: pub trait_res
 src/ast.rs: pub trait_res
 src/ast.rs: pub ty
