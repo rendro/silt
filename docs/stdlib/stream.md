@@ -213,7 +213,8 @@ fn write_rows(rows: Channel(Result(String, String)), path: String) -> Result(Int
     }
     channel.send(outcome, pass(0))
   }
-  -- A write that fails reads no further, and the relay is stopped.
+  -- A write that fails reads no further; the relay stops when `lines`
+  -- goes, as write_rows returns.
   match stream.write_to_file(lines, path) {
     Ok(()) -> match channel.receive(outcome) {
       Some(sent) -> sent
@@ -343,8 +344,10 @@ fn main() {
   stopped where it is.
 - **A pipeline that is cut short stops.** When a stage or a sink ends
   before its input does because the code says so (`take`, `take_while`,
-  `first`, a `Stop` of `fold_until`), the stage that feeds it is stopped,
-  and so on up to the source, before the call returns. So
+  `first`, a `Stop` of `fold_until`, a `zip` whose other input ended),
+  the stage that feeds it is stopped, and so on up to the source, before
+  the call returns. `channel.close` of a stage's output stops the stages
+  that feed it in the same way. So
   `stream.repeat(x) |> stream.take(3)` leaves nothing running, and a
   caller that reads the stream afterwards finds it cut. The output
   of a stage is closed by this: read it with one consumer. A channel that
@@ -361,10 +364,13 @@ fn main() {
 - **A read that is stopped leaves its stream whole.** A sink that is
   stopped before its end (its task is stopped, for example when its time
   under `task.deadline` runs out, or a call of its function fails) cuts
-  nothing, and neither does a stage that is stopped, that fails, or
+  nothing, and neither does a write of `write_to_file` or `write_to_tcp`
+  that fails, nor a stage that is stopped, that fails, or
   whose readers let it go: the stream is its caller's, and stays whole,
-  less what was taken (what the sink took, and the value that a stage
-  between them was on), for whoever still has it. So it is the same
+  less what was taken (what the sink took, and what a stage between them
+  held: the value it was on, the values of a `stream.chunks` list not
+  yet full, what `stream.buffered` read ahead), for whoever still has
+  it. So it is the same
   whether the stream is read directly or through stages:
   `channel.each(s |> stream.map(f), g)` leaves `s` whole as
   `channel.each(s, g)` does. A read that is stopped asks for nothing
@@ -422,7 +428,10 @@ fn main() {
   behind (the connection, held by nothing else, closes: the client sees
   the end), and neither does a loop that reads one value of each of a
   million streams. A stream that a later stage reads, or that
-  a channel or a task holds, is not left.
+  a channel or a task holds, is not left. So a stream that is sent into
+  a channel which feeds one of its own stages is never freed: the
+  channel holds the stream, and the stream holds the channel it reads.
+  Its stages and the values they hold stay until the program ends.
 - **Errors flow through the stream.** File sources emit
   `Channel(Result(_, IoError))`; TCP sources emit
   `Channel(Result(_, TcpError))`. Each chunk can fail independently;
@@ -928,7 +937,7 @@ fn main() {
 stream.zip(a: Channel(a), b: Channel(b)) -> Channel((a, b))
 ```
 
-Pairs of a value of `a` and a value of `b`, in order; it closes when either closes.
+Pairs of a value of `a` and a value of `b`, in order; it closes when either closes. Then it cuts the other, as `take` cuts what it reads: a stream the caller holds is cut there too.
 
 ```silt
 import stream
@@ -1063,7 +1072,7 @@ stream.write_to_file(ch: Channel(Bytes), path: String) -> Result((), IoError)
 ```
 
 Writes the bytes of `ch` to the file at `path`, which it creates or empties, until `ch` closes. A failure to write is an `Err`: into a folder that does not
-exist, `Err(FolderNotFound(folder))`, as for `io.write_file`.
+exist, `Err(FolderNotFound(folder))`, as for `io.write_file`. A write that fails leaves the rest of `ch` to whoever holds it: the values it had not taken are still there for another write.
 
 ```silt
 import bytes
@@ -1084,7 +1093,7 @@ fn main() {
 stream.write_to_tcp(ch: Channel(Bytes), stream: TcpStream) -> Result((), TcpError)
 ```
 
-Writes the bytes of `ch` to a TCP connection until `ch` closes. A failure to write is an `Err`.
+Writes the bytes of `ch` to a TCP connection until `ch` closes. A failure to write is an `Err`, and leaves the rest of `ch` to whoever holds it, as for `stream.write_to_file`.
 
 ```silt
 import bytes

@@ -1,0 +1,34 @@
+import bytes
+import io
+import list
+import stream
+import string
+
+-- A write_to_file that fails (here: its folder does not exist) took
+-- nothing from the stream its caller holds: a second write of the same
+-- stream writes every line, read directly or through stages.
+
+fn lines_of(kind: String) -> Channel(Bytes) {
+  let source = stream.from_list(1..40)
+  let shaped = match kind {
+    "source" -> source
+    "map" -> source |> stream.map { x -> x }
+    _ -> source |> stream.filter { _ -> true }
+  }
+  shaped |> stream.map { x -> bytes.from_string("{x}\n") }
+}
+
+fn trial(kind: String) -> String {
+  let s = lines_of(kind)
+  let first = stream.write_to_file(s, "no_such_folder/out.txt")
+  let second = stream.write_to_file(s, "fallback_{kind}.txt")
+  let written = match io.read_file("fallback_{kind}.txt") {
+    Ok(text) -> text |> string.lines |> list.length
+    Err(_) -> -1
+  }
+  "{kind}: first {first}, fallback {second}, {written} lines of 40"
+}
+
+fn main() {
+  ["source", "map", "filter"] |> list.each { kind -> println(trial(kind)) }
+}
