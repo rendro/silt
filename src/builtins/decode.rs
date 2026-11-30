@@ -1101,7 +1101,10 @@ struct Seen {
     looked: std::collections::HashMap<u64, Vec<(TypeId, Vec<FieldType>, Family)>>,
     /// How many `looked` holds.
     count: usize,
-    way: Vec<(TypeId, usize, Vec<FieldType>)>,
+    way: Vec<(TypeId, usize)>,
+    /// Of each type met, whether its definition gives it ever larger
+    /// type arguments (`type_grows`).
+    growing: std::collections::HashMap<TypeId, bool>,
     /// The walk is in a field whose declared type names no parameter of
     /// its type (`f: Option(T(W(Int)))`), whose instances do not grow.
     constant: bool,
@@ -1200,31 +1203,106 @@ fn too_deep(args: &[FieldType]) -> bool {
 }
 
 /// Whether `id` at `args`, met on the way of `seen`, is inside
-/// [`GROWTH_LIMIT`] instances of itself at smaller arguments made of
-/// its own, as the checker counts them (`decodable::grows_on`).
-fn grows(seen: &Seen, id: TypeId, args: &[FieldType]) -> bool {
+/// [`GROWTH_LIMIT`] instances of itself at smaller arguments, `id` being
+/// a type whose definition gives itself ever larger arguments, as the
+/// checker counts them (`decodable::grows_on`).
+fn grows(rt: &Reader, seen: &mut Seen, id: TypeId, args: &[FieldType]) -> bool {
+    if !type_grows(rt, seen, id) {
+        return false;
+    }
     let size = size_of(args);
     (seen.way.iter())
-        .filter(|(at_id, at, earlier)| {
-            *at_id == id
-                && *at < size
-                && (earlier.iter()).all(|part| args.iter().any(|arg| holds(arg, part)))
-        })
+        .filter(|(at_id, at)| *at_id == id && *at < size)
         .count()
         >= GROWTH_LIMIT
 }
 
-/// Whether `ty` is `part` or holds it.
-fn holds(ty: &FieldType, part: &FieldType) -> bool {
-    ty == part
-        || match ty {
-            FieldType::List(t)
-            | FieldType::Option(t)
-            | FieldType::Map(t)
-            | FieldType::KeyedMap(_, t) => holds(t, part),
-            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => ts.iter().any(|t| holds(t, part)),
-            _ => false,
+/// Whether the definition of the type `id` puts a parameter of it, through
+/// the fields of the types it names, at last back in its own place inside
+/// another type (`kids: List(T(List(a)))`), as the checker judges it
+/// (`TypeChecker::type_grows`). Asked once per walk.
+fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
+    if let Some(&known) = seen.growing.get(&id) {
+        return known;
+    }
+    // (Of the type `at`'s parameter `i`, each place `(type, j)` a field
+    // puts it in, and whether inside another type there.)
+    let edges = |at: TypeId| -> Vec<(u16, (TypeId, usize), bool)> {
+        fn params_in(ty: &FieldType, out: &mut Vec<u16>) {
+            match ty {
+                FieldType::Param(i) => out.push(*i),
+                FieldType::KeyedMap(i, t) => {
+                    out.push(*i);
+                    params_in(t, out)
+                }
+                FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => params_in(t, out),
+                FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
+                    ts.iter().for_each(|t| params_in(t, out))
+                }
+                _ => {}
+            }
         }
+        fn walk(ty: &FieldType, out: &mut Vec<(u16, (TypeId, usize), bool)>) {
+            match ty {
+                FieldType::Applied(u, args) => {
+                    for (j, arg) in args.iter().enumerate() {
+                        let mut found = Vec::new();
+                        params_in(arg, &mut found);
+                        for i in found {
+                            out.push((i, (*u, j), *arg != FieldType::Param(i)));
+                        }
+                        walk(arg, out);
+                    }
+                }
+                FieldType::List(t)
+                | FieldType::Option(t)
+                | FieldType::Map(t)
+                | FieldType::KeyedMap(_, t) => walk(t, out),
+                FieldType::Tuple(ts) => ts.iter().for_each(|t| walk(t, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(info) = rt.type_info(at) {
+            match &info.shape {
+                Shape::Record(fields) => fields.iter().for_each(|(_, field)| walk(field, &mut out)),
+                Shape::Enum(variants) => (variants.iter())
+                    .flat_map(|v| v.fields.iter())
+                    .for_each(|field| walk(field, &mut out)),
+                Shape::Opaque | Shape::Applied(_) => {}
+            }
+        }
+        out
+    };
+    let mut starts: Vec<u16> = Vec::new();
+    for (i, ..) in edges(id) {
+        if !starts.contains(&i) {
+            starts.push(i);
+        }
+    }
+    let mut grows = false;
+    'each: for start in starts {
+        let mut looked: Vec<((TypeId, usize), bool)> = Vec::new();
+        let mut todo = vec![((id, usize::from(start)), false)];
+        while let Some(((at, i), grew)) = todo.pop() {
+            for (from, (to, j), wraps) in edges(at) {
+                if usize::from(from) != i {
+                    continue;
+                }
+                let grew = grew || wraps;
+                if to == id && j == usize::from(start) && grew {
+                    grows = true;
+                    break 'each;
+                }
+                if !looked.contains(&((to, j), grew)) {
+                    looked.push(((to, j), grew));
+                    todo.push(((to, j), grew));
+                }
+            }
+        }
+    }
+    seen.growing.insert(id, grows);
+    grows
 }
 
 /// The first field of a field of type `field_type` that `family` has no
@@ -1256,7 +1334,7 @@ fn lacking(
             && !rt.written(id, args)
             && ((seen.count >= INSTANCE_LIMIT && !seen.looked_at(id, args, family_in))
                 || too_deep(args)
-                || (!seen.constant && grows(seen, id, args)))
+                || (!seen.constant && grows(rt, seen, id, args)))
         {
             return Some((None, shown(rt, field_type)));
         }
@@ -1284,7 +1362,7 @@ fn lacking_in(
         return None;
     }
     seen.look_at(ty.id, args, family);
-    seen.way.push((ty.id, size_of(args), args.to_vec()));
+    seen.way.push((ty.id, size_of(args)));
     let found = lacking_fields(rt, family, ty, args, seen);
     seen.way.pop();
     found

@@ -1,0 +1,26 @@
+-- cmd: check
+-- exit: 1
+-- A field that gives the type its first parameter in a list, and its
+-- second built again from the first (`T2(List(a), Option(a))`), makes
+-- ever larger instances: the type grows with every level, and is refused
+-- at once, by json and toml, written and through an unannotated function.
+import json
+import toml
+type T2(a, b) { f1: Option(T2(List(a), Option(a))), f2: b }
+
+fn dec(s, t) { json.parse(s, T2(t, Int)) }
+
+fn main() {
+  match json.parse("1", T2(Int, Int)) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+  match toml.parse("", T2(Int, Int)) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+  match dec("1", Int) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+}

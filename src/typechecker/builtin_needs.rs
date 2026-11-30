@@ -2230,7 +2230,12 @@ impl TypeChecker {
         if self.decodes_whole_refused(check, &whole, &owners) {
             let passer = (note.then_some(use_.passer), &use_.through[..]);
             self.check_builtin_argument(check, &whole, passer, &owners, use_.origin);
+            return;
         }
+        // (What the bodies of written impls in it ask of where they put
+        // the types the use gives.)
+        self.owe_impl_places(&whole, &owners, use_.origin);
+        self.judge_impl_places();
     }
 
     /// Refuse, at the use `use_`, the decoded type `whole` of a held need

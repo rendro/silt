@@ -139,7 +139,13 @@ impl TypeChecker {
         if walk.grew {
             return None;
         }
-        if !walk.constant && super::decodable::grows_on(&walk.way, head.id, args) {
+        // (Nor past arguments holding more types than a decoder reads,
+        // which may double with every level: refused so where the type is
+        // decoded. However deep, an opaque type is still found.)
+        if (!walk.way.is_empty() && super::decodable::too_large(args))
+            || (!walk.constant
+                && super::decodable::grows_on(&walk.way, head.id, args, self.type_grows(head)))
+        {
             walk.grew = true;
             return None;
         }

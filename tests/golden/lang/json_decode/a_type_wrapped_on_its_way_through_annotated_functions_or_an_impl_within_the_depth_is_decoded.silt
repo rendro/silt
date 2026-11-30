@@ -32,6 +32,12 @@ fn boxed(text, t) { json.parse(text, Box(t)) }
 
 fn outer_boxed(text, t) { boxed(text, t) }
 
+fn boxed_wrapped(text, t) { json.parse(text, Box(W(t))) }
+
+fn boxed_on(text, t) { boxed(text, W(t)) }
+
+fn boxed_list(text, t) { json.parse(text, List(Box(t))) }
+
 fn main() {
   match wrapped("""{"k": 1, "x": {"o": null}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))) {
     Ok(p) -> println("wrapped {p.k}")
@@ -47,6 +53,18 @@ fn main() {
   }
   match outer_boxed("""{"k": 4, "x": {"o": null}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))) {
     Ok(b) -> println("impl through functions {b.p.k}")
+    Err(e) -> println("err {e}")
+  }
+  match boxed_wrapped("""{"k": 5, "x": {"o": null}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))) {
+    Ok(b) -> println("impl wrapped {b.p.k}")
+    Err(e) -> println("err {e}")
+  }
+  match boxed_on("""{"k": 6, "x": {"o": null}}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))) {
+    Ok(b) -> println("impl wrapped on the way {b.p.k}")
+    Err(e) -> println("err {e}")
+  }
+  match boxed_list("""[{"k": 7, "x": {"o": null}}]""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))) {
+    Ok(_) -> println("impl in a list")
     Err(e) -> println("err {e}")
   }
 }

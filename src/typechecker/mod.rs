@@ -363,6 +363,13 @@ pub(crate) struct TypeChecker {
     /// found, as the rounds would put it ever deeper. Elsewhere the
     /// tighter place of two is kept.
     pub(super) placing_in_recursion: bool,
+    /// What the walks for type variables in decoded types found, by the
+    /// type walked (`TypeChecker::var_levels_of`, `vars_under_options`):
+    /// one decoded type is walked for each need it owes.
+    pub(super) var_walks: std::cell::RefCell<json_decode::VarWalks>,
+    /// Of each record or enum type asked, whether its definition gives
+    /// it ever larger type arguments (`type_grows`).
+    pub(super) growing_types: std::cell::RefCell<HashMap<crate::defs::TypeId, bool>>,
     /// The decodes of a type that may reach a written `json.Decode` impl
     /// (`owe_impl_places`), each with the modules that ask it, its place
     /// and the body it is in: judged once the module's bodies are
@@ -1005,6 +1012,8 @@ impl TypeChecker {
             decode_aliases: HashMap::new(),
             builtin_needs: HashMap::new(),
             placing_in_recursion: false,
+            var_walks: Default::default(),
+            growing_types: Default::default(),
             impl_place_uses: Vec::new(),
             impl_var_uses: Vec::new(),
             need_paths: HashMap::new(),

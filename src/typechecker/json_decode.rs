@@ -265,11 +265,17 @@ impl TypeChecker {
         {
             return None;
         }
-        let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
         if walk.grew {
             return None;
         }
-        if !walk.constant && super::decodable::grows_on(&walk.way, head.id, &args) {
+        let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
+        // (Nor past a type nested inside another at arguments past what a
+        // decoder reads, which is refused so where it is decoded: such
+        // arguments may double with every level.)
+        if (!walk.way.is_empty() && super::decodable::too_deep(&args))
+            || (!walk.constant
+                && super::decodable::grows_on(&walk.way, head.id, &args, self.type_grows(head)))
+        {
             walk.grew = true;
             return None;
         }
@@ -354,12 +360,10 @@ impl TypeChecker {
         origin: Origin,
         owners: &[crate::defs::ModuleId],
     ) {
-        let mut levels = Vec::new();
-        let walk = &mut FieldWalk::default();
-        self.var_levels_in_fields(ty, &mut levels, walk);
+        let (levels, grew) = self.var_levels_of(ty);
         // (A type that grows is refused where it is decoded: no use owes
         // more of it.)
-        if walk.grew {
+        if grew {
             return;
         }
         let mut owed: Vec<(Type, Decoding)> = Vec::new();
@@ -396,8 +400,7 @@ impl TypeChecker {
         origin: Origin,
         owners: &[crate::defs::ModuleId],
     ) {
-        let mut under = Vec::new();
-        self.vars_in_options(ty, &mut under, &mut FieldWalk::default());
+        let under = self.vars_under_options(ty);
         let check = crate::types::BuiltinCheck::Decodes {
             // (The decoder's key in the registry: not a text)
             builtin: origin.callee.unwrap_or_else(|| intern("json.parse")),
@@ -1807,6 +1810,61 @@ impl TypeChecker {
 /// of `type Page(a, c) { next: N(c) }`): a growth there ends nothing
 /// else. `constant`: the walk is in a field whose declared type names no
 /// parameter of its type, whose instances do not grow.
+/// What the walks for type variables found of each decoded type walked,
+/// found by its shape: the levels of its variables in fields, with
+/// whether it grows; the variables directly in an Option.
+#[derive(Default, Clone)]
+pub(crate) struct VarWalks {
+    levels: HashMap<u64, Vec<(Type, Vec<(Type, usize)>, bool)>>,
+    options: HashMap<u64, Vec<(Type, Vec<Type>)>>,
+}
+
+impl TypeChecker {
+    /// `var_levels_in_fields` of `ty` on a walk of its own, and whether
+    /// the walk met a type that grows: walked once per type.
+    pub(super) fn var_levels_of(&self, ty: &Type) -> (Vec<(Type, usize)>, bool) {
+        let ty = self.apply(ty);
+        let key = super::builtin_needs::shape_hash(&[&ty]);
+        if let Some((_, levels, grew)) = (self.var_walks.borrow().levels.get(&key))
+            .and_then(|known| known.iter().find(|(t, ..)| *t == ty))
+        {
+            return (levels.clone(), *grew);
+        }
+        let mut levels = Vec::new();
+        let walk = &mut FieldWalk::default();
+        self.var_levels_in_fields(&ty, &mut levels, walk);
+        let grew = walk.grew;
+        let mut walks = self.var_walks.borrow_mut();
+        walks
+            .levels
+            .entry(key)
+            .or_default()
+            .push((ty, levels.clone(), grew));
+        (levels, grew)
+    }
+
+    /// `vars_in_options` of `ty` on a walk of its own: walked once per
+    /// type.
+    pub(super) fn vars_under_options(&self, ty: &Type) -> Vec<Type> {
+        let ty = self.apply(ty);
+        let key = super::builtin_needs::shape_hash(&[&ty]);
+        if let Some((_, under)) = (self.var_walks.borrow().options.get(&key))
+            .and_then(|known| known.iter().find(|(t, _)| *t == ty))
+        {
+            return under.clone();
+        }
+        let mut under = Vec::new();
+        self.vars_in_options(&ty, &mut under, &mut FieldWalk::default());
+        let mut walks = self.var_walks.borrow_mut();
+        walks
+            .options
+            .entry(key)
+            .or_default()
+            .push((ty, under.clone()));
+        under
+    }
+}
+
 #[derive(Default)]
 pub(super) struct FieldWalk {
     seen: super::decodable::TypeSet,
@@ -1825,11 +1883,6 @@ impl FieldWalk {
     /// their own.
     pub(super) fn at_top(&self) -> bool {
         !self.below_top
-    }
-
-    /// Whether the walk met a type that grows.
-    pub(super) fn grew(&self) -> bool {
-        self.grew
     }
 }
 

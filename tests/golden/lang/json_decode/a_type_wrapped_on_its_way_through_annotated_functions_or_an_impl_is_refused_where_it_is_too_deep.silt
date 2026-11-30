@@ -2,7 +2,8 @@
 -- exit: 1
 -- A type given to an annotated function that wraps it before handing it
 -- to another (`inner(text, W(t))`, `inner(text, List(t))`), or to a
--- generic `json.Decode` impl (also through unannotated functions) whose
+-- generic `json.Decode` impl (also through unannotated functions, that
+-- wrap it or hold it in a list) whose
 -- body decodes it where a field puts it in a type's arguments, or to a function that decodes it at two places
 -- (the deeper one counts), is refused where it is given if it would be
 -- nested too deeply there, as the written type is.
@@ -42,11 +43,20 @@ fn boxed(text, t) { json.parse(text, Box(t)) }
 
 fn outer_boxed(text, t) { boxed(text, t) }
 
+fn boxed_wrapped(text, t) { json.parse(text, Box(W(t))) }
+
+fn boxed_on(text, t) { boxed(text, W(t)) }
+
+fn boxed_list(text, t) { json.parse(text, List(Box(t))) }
+
 fn main() {
   let a = wrapped("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
   let b = listed("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
   let c = json.parse("""{}""", Box(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
   let d = twice("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
   let e = outer_boxed("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))
-  println("{a} {b} {c} {d} {e}")
+  let f = boxed_wrapped("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
+  let g = boxed_on("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))
+  let h = boxed_list("""[]""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))
+  println("{a} {b} {c} {d} {e} {f} {g} {h}")
 }

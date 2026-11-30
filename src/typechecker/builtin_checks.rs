@@ -38,6 +38,25 @@ pub(super) fn writes(builtin_name: &str) -> bool {
         .is_some_and(|row| row.writes.is_some())
 }
 
+/// `message` with each `_` that stands for a type in it (`W(_)`) as
+/// `name`.
+fn name_holes(message: &str, name: &str) -> String {
+    let chars: Vec<char> = message.chars().collect();
+    let mut out = String::with_capacity(message.len());
+    for (at, &c) in chars.iter().enumerate() {
+        let before = at.checked_sub(1).map(|i| chars[i]);
+        let after = chars.get(at + 1).copied();
+        let hole = c == '_'
+            && matches!(before, Some('(' | '`' | ' '))
+            && matches!(after, Some(')' | '`' | ','));
+        match hole {
+            true => out.push_str(name),
+            false => out.push(c),
+        }
+    }
+    out
+}
+
 /// `refusal`, a decoder's, in the words of a builtin that writes what
 /// the decoder reads back.
 fn as_written(mut refusal: Diagnostic) -> Diagnostic {
@@ -255,6 +274,32 @@ impl TypeChecker {
             .collect()
     }
 
+    /// The decoder a `json.Decode` bound's `asker` leads to through the
+    /// bounds of the definitions that pass the type on, if it leads to
+    /// one (`f0`'s bound on the `t` it gives `json.parse`).
+    pub(super) fn bound_decoder(&self, asker: Option<crate::types::Asker>) -> Option<Symbol> {
+        let mut seen: Vec<TyVar> = Vec::new();
+        let mut by = asker?.by;
+        loop {
+            match by {
+                crate::types::Asked::Builtin(name) | crate::types::Asked::Through(name, _) => {
+                    return (crate::builtins::registry::registry().named(&resolve(name)))
+                        .is_some()
+                        .then_some(name);
+                }
+                crate::types::Asked::Bound(var) => {
+                    let var = self.rigid_rep_var(var);
+                    if seen.contains(&var) {
+                        return None;
+                    }
+                    seen.push(var);
+                    by = self.bound_askers.get(&var)?.by;
+                }
+                _ => return None,
+            }
+        }
+    }
+
     /// The variable of an impl's header whose `json.Decode` bound
     /// `asker` comes from, through the bounds of the definitions that
     /// pass the type on (`fn dec(s, t) { json.parse(s, Box(t)) }`: the
@@ -331,7 +376,9 @@ impl TypeChecker {
     }
 
     /// [`Self::owe_impl_places`] of one decode, now.
-    fn judge_impl_places_of(&mut self, ty: &Type, owner: &[crate::defs::ModuleId], origin: Origin) {
+    /// The types with a written `json.Decode` impl that decoding `ty`
+    /// reaches (itself, or one in a field), each at its type arguments.
+    pub(super) fn written_impls_reached(&self, ty: &Type) -> Vec<(TypeRef, Vec<Type>)> {
         fn reached(
             checker: &TypeChecker,
             ty: &Type,
@@ -359,6 +406,17 @@ impl TypeChecker {
                 _ => {}
             }
         }
+        let mut found = Vec::new();
+        reached(
+            self,
+            ty,
+            &mut super::json_decode::FieldWalk::default(),
+            &mut found,
+        );
+        found
+    }
+
+    fn judge_impl_places_of(&mut self, ty: &Type, owner: &[crate::defs::ModuleId], origin: Origin) {
         // (Each variable of an impl's header with the type the use gives
         // it, by the impl's type: `Box(a)` at `Box(W(Int))`.)
         fn bind(pattern: &Type, ty: &Type, out: &mut Vec<(TyVar, Type)>) {
@@ -373,13 +431,7 @@ impl TypeChecker {
                 _ => {}
             }
         }
-        let mut found = Vec::new();
-        reached(
-            self,
-            ty,
-            &mut super::json_decode::FieldWalk::default(),
-            &mut found,
-        );
+        let found = self.written_impls_reached(ty);
         let tr = TraitKey::builtin("Decode");
         let mut owed: Vec<(BuiltinCheck, Type, Symbol)> = Vec::new();
         for (head, args) in found {
@@ -672,11 +724,75 @@ impl TypeChecker {
         owner: &[crate::defs::ModuleId],
         span: Span,
     ) -> Option<Diagnostic> {
-        let refusal = self.read_refusal(builtin_name, decoding, written, ty, owner, span)?;
+        let mut refusal = self.read_refusal(builtin_name, decoding, written, ty, owner, span)?;
+        // (A type variable of an unannotated function is shown by the
+        // name the code gives it where the type is written: `W(t)`, not
+        // `W(_)`.)
+        if let Some(name) = self.written_var_name(ty, span) {
+            refusal.message = name_holes(&refusal.message, &name);
+        }
         Some(match writes(builtin_name) {
             true => as_written(refusal),
             false => refusal,
         })
+    }
+
+    /// The name the code at `span` gives the one type variable of `ty`,
+    /// a type written there (`t` of `W(t)`, `Page(t, Int)`): none if `ty`
+    /// has another number of them, or the text is not written so.
+    fn written_var_name(&self, ty: &Type, span: Span) -> Option<String> {
+        fn find(ty: &Type, text: &str) -> Option<String> {
+            let text = text.trim();
+            match ty {
+                Type::Var(_) => (!text.is_empty()
+                    && text.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                .then(|| text.to_string()),
+                Type::Generic(_, args) => find_in(args.iter().collect(), text, true),
+                Type::Container(Container::Tuple(parts)) => {
+                    find_in(parts.iter().collect(), text, false)
+                }
+                Type::Container(c) => find_in(c.parts().collect(), text, true),
+                _ => None,
+            }
+        }
+        // (The parts written inside the outer parentheses, after a name
+        // where `named`, apart by the commas at their level.)
+        fn find_in(parts: Vec<&Type>, text: &str, named: bool) -> Option<String> {
+            let open = text.find('(')?;
+            if !named && open != 0 {
+                return None;
+            }
+            let inner = text.get(open + 1..text.len().checked_sub(1)?)?;
+            if !text.ends_with(')') {
+                return None;
+            }
+            let mut written = Vec::new();
+            let (mut depth, mut from) = (0usize, 0usize);
+            for (at, c) in inner.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth = depth.checked_sub(1)?,
+                    ',' if depth == 0 => {
+                        written.push(&inner[from..at]);
+                        from = at + 1;
+                    }
+                    _ => {}
+                }
+            }
+            written.push(&inner[from..]);
+            if written.len() != parts.len() {
+                return None;
+            }
+            (parts.into_iter().zip(written))
+                .filter(|(part, _)| !free_vars_in(part).is_empty())
+                .find_map(|(part, text)| find(part, text))
+        }
+        let ty = self.apply(ty);
+        if free_vars_in(&ty).len() != 1 {
+            return None;
+        }
+        let text = self.source_text.as_deref()?;
+        find(&ty, text.get(span.start as usize..span.end as usize)?)
     }
 
     /// [`Self::decode_refusal`] in a decoder's words.
@@ -1374,14 +1490,11 @@ impl TypeChecker {
             }
             return out;
         }
-        let mut under = Vec::new();
-        self.vars_in_options(ty, &mut under, &mut Default::default());
-        let mut levels = Vec::new();
-        let walk = &mut super::json_decode::FieldWalk::default();
-        self.var_levels_in_fields(ty, &mut levels, walk);
+        let under = self.vars_under_options(ty);
+        let (mut levels, grew) = self.var_levels_of(ty);
         // (A type that grows is refused where it is decoded: no use owes
         // more of it.)
-        if walk.grew() {
+        if grew {
             levels.clear();
         }
         for var in self.read_variables(ty) {
@@ -1565,7 +1678,8 @@ impl TypeChecker {
                 .collect(),
         };
         // (A generic type by its arguments: `Box(Set(Int))`.)
-        let record_shown = match args.is_empty() {
+        // (Shown only for a refusal: a type may hold thousands.)
+        let record_shown = || match args.is_empty() {
             true => resolve(record.name),
             false => self.show_type(&Type::Generic(record, args.to_vec())),
         };
@@ -1593,14 +1707,16 @@ impl TypeChecker {
                     .map(|leaf| self.written_builtin(leaf)))
                 .or_else(|| {
                     let (enum_type, _) = (nested.iter()).find(|(t, args)| {
-                        self.tables.is_enum(*t) && !self.has_decode_impl_at(*t, args)
+                        self.tables.is_enum(*t)
+                            && !(seen.has_impl(t.id, || self.has_decode_impl(*t))
+                                && self.has_decode_impl_at(*t, args))
                     })?;
                     (!family.decodes_enums()).then(|| self.written_type(*enum_type))
                 }),
             };
             if let Some(part) = lacking {
                 return Some(UndecodableField {
-                    record: record_shown,
+                    record: record_shown(),
                     field: resolve(field),
                     in_variant,
                     field_type: self.show_type(&ty),
@@ -1614,15 +1730,17 @@ impl TypeChecker {
             }
             for (nested_record, nested_args) in nested {
                 let family = family.nested();
-                if self.has_decode_impl_at(nested_record, &nested_args) {
+                let has_impl =
+                    seen.has_impl(nested_record.id, || self.has_decode_impl(nested_record));
+                if has_impl && self.has_decode_impl_at(nested_record, &nested_args) {
                     continue;
                 }
                 // (A type with impls for some instantiations only, none
                 // of them this one: no decoder has it.)
-                if self.has_decode_impl(nested_record) {
+                if has_impl {
                     let part = Type::Generic(nested_record, nested_args.clone());
                     return Some(UndecodableField {
-                        record: record_shown,
+                        record: record_shown(),
                         field: resolve(field),
                         in_variant,
                         field_type: self.show_type(&ty),
@@ -1634,15 +1752,20 @@ impl TypeChecker {
                         many: false,
                     });
                 }
-                let grows =
-                    !constant && super::decodable::grows_on(way, nested_record.id, &nested_args);
+                let grows = !constant
+                    && super::decodable::grows_on(
+                        way,
+                        nested_record.id,
+                        &nested_args,
+                        self.type_grows(nested_record),
+                    );
                 // A type holding more types at their arguments than a
                 // decoder looks into: the field that passed the count.
                 if seen.len() >= super::decodable::INSTANCE_LIMIT
                     && !seen.contains(nested_record.id, &nested_args, family)
                 {
                     return Some(UndecodableField {
-                        record: record_shown,
+                        record: record_shown(),
                         field: resolve(field),
                         in_variant,
                         field_type: self.show_type(&ty),
@@ -1658,7 +1781,7 @@ impl TypeChecker {
                 // at the type's arguments.
                 if super::decodable::too_deep(&nested_args) && !grows {
                     return Some(UndecodableField {
-                        record: record_shown,
+                        record: record_shown(),
                         field: resolve(field),
                         in_variant,
                         field_type: self.show_type(&ty),
@@ -1857,6 +1980,14 @@ pub(super) fn decoded_parts(ty: &Type) -> Option<Vec<&Type>> {
     }
 }
 
+/// A walk of `TypeChecker::read_params`: the types it is inside, and
+/// what each type it answered reads.
+#[derive(Default)]
+struct ReadParams {
+    visiting: Vec<TypeRef>,
+    known: HashMap<TypeRef, Vec<bool>>,
+}
+
 impl TypeChecker {
     /// The type variables among the types a list, an option, a map with
     /// String keys or a tuple `ty` holds, or a generic record or enum
@@ -1866,7 +1997,7 @@ impl TypeChecker {
     pub(super) fn read_variables(&self, ty: &Type) -> Vec<Type> {
         let parts: Vec<&Type> = match ty {
             Type::Generic(t, args) if !args.is_empty() && !is_builtin_type(*t) => {
-                let read = self.read_params(*t, &mut Vec::new());
+                let read = self.read_params(*t, &mut Default::default());
                 (args.iter().enumerate())
                     .filter(|(at, _)| read.get(*at).copied().unwrap_or(true))
                     .map(|(_, arg)| arg)
@@ -1889,14 +2020,16 @@ impl TypeChecker {
     /// names it where a decoder reads it (itself, in a list, an option, a
     /// map or a tuple, or at a parameter of a type of the program that
     /// reads it). All of a type with a written `json.Decode` impl, which
-    /// reads what it reads, or one met again on the way (`visiting`).
-    fn read_params(&self, head: TypeRef, visiting: &mut Vec<TypeRef>) -> Vec<bool> {
+    /// reads what it reads, or one met again on the way. Each type's
+    /// answer is taken once (`ReadParams`): a type whose fields hold the
+    /// next one twice would ask it twice as often with every level.
+    fn read_params(&self, head: TypeRef, walk: &mut ReadParams) -> Vec<bool> {
         fn mark(
             checker: &TypeChecker,
             ty: &Type,
             params: &[TyVar],
             read: &mut [bool],
-            visiting: &mut Vec<TypeRef>,
+            visiting: &mut ReadParams,
         ) {
             match ty {
                 Type::Var(v) => {
@@ -1928,16 +2061,20 @@ impl TypeChecker {
                 }
             }
         }
+        if let Some(known) = walk.known.get(&head) {
+            return known.clone();
+        }
         let params = self.tables.type_params(head);
-        if visiting.contains(&head) || self.has_decode_impl(head) {
+        if walk.visiting.contains(&head) || self.has_decode_impl(head) {
             return vec![true; params.len()];
         }
-        visiting.push(head);
+        walk.visiting.push(head);
         let mut read = vec![false; params.len()];
         for (field, _) in self.tables.decoded_fields(head, &[]) {
-            mark(self, &field, &params, &mut read, visiting);
+            mark(self, &field, &params, &mut read, walk);
         }
-        visiting.pop();
+        walk.visiting.pop();
+        walk.known.insert(head, read.clone());
         read
     }
 }

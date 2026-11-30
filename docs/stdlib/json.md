@@ -107,7 +107,11 @@ reads as `None`, not as `Some(json.Null)`.
 A type whose fields give a generic type ever larger type arguments made
 of its own (`type T(a) { kids: List(T(List(a))) }`) has no decoder: it
 grows with every level. Fields that hold it at larger arguments it
-writes out (`f: Option(T(W(Int)))`) do not make it grow. Nor is a type
+writes out (`f: Option(T(W(Int)))`) do not make it grow, nor do types
+that each give another one other arguments (`R1 { w: W(R2) }`, ...,
+`R8 { w: W(W(Int)) }`); a parameter that comes back to its own place
+inside another type (`f: Option(T(List(a), Option(a)))` of `T(a, b)`)
+does. Nor is a type
 decoded that has, in a field (its own, or one of a type nested in it), a
 record or enum type whose type arguments are nested more than 32 levels
 deep or hold more than 4,096 types: `W` written 34 times around `Int`

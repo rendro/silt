@@ -1,0 +1,27 @@
+-- cmd: check
+-- exit: 1
+-- Fifteen types, each holding the next at two other arguments
+-- (`T1(L(a))`, `T1(R(a))`): none recurs, but the type holds tens of
+-- thousands of types at their arguments, past the 4,096 the structural
+-- traits look into, as a decoder does. Showing a value of it is refused,
+-- and the check ends at once.
+type L(a) { v: a }
+type R(a) { v: a }
+type T0(a) { l: T1(L(a)), r: T1(R(a)) }
+type T1(a) { l: T2(L(a)), r: T2(R(a)) }
+type T2(a) { l: T3(L(a)), r: T3(R(a)) }
+type T3(a) { l: T4(L(a)), r: T4(R(a)) }
+type T4(a) { l: T5(L(a)), r: T5(R(a)) }
+type T5(a) { l: T6(L(a)), r: T6(R(a)) }
+type T6(a) { l: T7(L(a)), r: T7(R(a)) }
+type T7(a) { l: T8(L(a)), r: T8(R(a)) }
+type T8(a) { l: T9(L(a)), r: T9(R(a)) }
+type T9(a) { l: T10(L(a)), r: T10(R(a)) }
+type T10(a) { l: T11(L(a)), r: T11(R(a)) }
+type T11(a) { l: T12(L(a)), r: T12(R(a)) }
+type T12(a) { l: T13(L(a)), r: T13(R(a)) }
+type T13(a) { l: T14(L(a)), r: T14(R(a)) }
+type T14(a) { v: a }
+fn show(x: T0(Int)) -> String { "{x}" }
+
+fn main() { println(1) }

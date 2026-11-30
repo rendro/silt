@@ -1,15 +1,31 @@
-error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))` where the decoded type puts it: there it is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
- --> a_type_too_deep_where_a_chain_of_functions_puts_it_names_each_of_them.silt:22:24
+error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(t))))))))))))))))))))))))))))))))` where the decoded type puts it: there it is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_type_too_deep_where_a_chain_of_functions_puts_it_names_each_of_them.silt:24:23
     |
- 22 |   let a = f3("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))
+ 24 | fn deep(s, t) { f0(s, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(t))))))))))))))))))))))))))))))))) }
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = note: `f0` passes it to `json.parse`
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))` where the decoded type puts it: there it is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_type_too_deep_where_a_chain_of_functions_puts_it_names_each_of_them.silt:27:24
+    |
+ 27 |   let a = f3("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))
     |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
   = note: `f3` passes it to `f2`, which passes it to `f1`, which passes it to `f0`, which passes it to `json.parse`
   = help: write a part of it as `json.Value` in a field, and decode that value on its own
 
 error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))` where the decoded type puts it: there it is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
- --> a_type_too_deep_where_a_chain_of_functions_puts_it_names_each_of_them.silt:23:24
+ --> a_type_too_deep_where_a_chain_of_functions_puts_it_names_each_of_them.silt:28:24
     |
- 23 |   let b = g2("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))
+ 28 |   let b = g2("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))
     |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = note: `g2` passes it to `g1`, which passes it to `g0`, which passes it to `json.parse`
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))`: field `v` has type `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_type_too_deep_where_a_chain_of_functions_puts_it_names_each_of_them.silt:29:24
+    |
+ 29 |   let c = g2("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))
+    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
   = note: `g2` passes it to `g1`, which passes it to `g0`, which passes it to `json.parse`
   = help: write a part of it as `json.Value` in a field, and decode that value on its own

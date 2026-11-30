@@ -16,16 +16,12 @@ pub(crate) use crate::builtins::registry::decoding::{
 };
 
 /// The instances a walk through the fields of a type is inside, the
-/// outermost first: each type with the size of its arguments, and the
-/// arguments.
-pub(crate) type Way = Vec<(crate::defs::TypeId, usize, Vec<Type>)>;
+/// outermost first: each type with the size of its arguments.
+pub(crate) type Way = Vec<(crate::defs::TypeId, usize)>;
 
 /// The step of a [`Way`] into `head` at the type arguments `args`.
-pub(crate) fn step(
-    head: crate::defs::TypeId,
-    args: &[Type],
-) -> (crate::defs::TypeId, usize, Vec<Type>) {
-    (head, size_of(args), args.to_vec())
+pub(crate) fn step(head: crate::defs::TypeId, args: &[Type]) -> (crate::defs::TypeId, usize) {
+    (head, size_of(args))
 }
 
 /// The types a walk through the fields of decoded types looked into,
@@ -91,6 +87,8 @@ pub(crate) struct Instances {
         )>,
     >,
     len: usize,
+    /// Of each type met, whether it has a written `json.Decode` impl.
+    impls: HashMap<crate::defs::TypeId, bool>,
 }
 
 impl Instances {
@@ -145,6 +143,12 @@ impl Instances {
     pub(crate) fn len(&self) -> usize {
         self.len
     }
+
+    /// Whether the type `id` has a written `json.Decode` impl, `ask`ed
+    /// once.
+    pub(crate) fn has_impl(&mut self, id: crate::defs::TypeId, ask: impl FnOnce() -> bool) -> bool {
+        *self.impls.entry(id).or_insert_with(ask)
+    }
 }
 
 /// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
@@ -153,34 +157,89 @@ pub(crate) fn size_of(args: &[Type]) -> usize {
 }
 
 /// Whether `head` at `args`, met on the way `way`, is inside
-/// [`GROWTH_LIMIT`] instances of itself at smaller arguments made of
-/// its own (each of their arguments a part of `args`): what a type
-/// that gives itself ever larger arguments meets (`T(List(List(a)))`
-/// inside `T(List(a))` inside `T(a)`). Instances of one type at other
-/// arguments, each given by another type (`W(R1)`, `W(R2)`, ... and
-/// `W(W(Int))`), are not a growth, however many.
-pub(crate) fn grows_on(way: &Way, head: crate::defs::TypeId, args: &[Type]) -> bool {
+/// [`GROWTH_LIMIT`] instances of itself at smaller arguments, `head`
+/// being a type whose definition gives itself ever larger arguments
+/// (`grows`, `TypeChecker::type_grows`): `T(List(List(a)))` inside
+/// `T(List(a))` inside `T(a)`. Instances of a type that does not, at
+/// other arguments each given by another type (`W(R1)`, `W(R2)`, ...
+/// and `W(W(Int))`), are no growth, however many.
+pub(crate) fn grows_on(way: &Way, head: crate::defs::TypeId, args: &[Type], grows: bool) -> bool {
+    if !grows {
+        return false;
+    }
     let size = size_of(args);
     (way.iter())
-        .filter(|(id, at, earlier)| {
-            *id == head
-                && *at < size
-                && (earlier.iter()).all(|part| args.iter().any(|arg| holds(arg, part)))
-        })
+        .filter(|(id, at)| *id == head && *at < size)
         .count()
         >= GROWTH_LIMIT
 }
 
-/// Whether `ty` is `part` or holds it, a map by its values (as the
-/// run-time decoder sees a map: its keys are text).
-fn holds(ty: &Type, part: &Type) -> bool {
-    ty == part
-        || match ty {
-            Type::Generic(_, ts) => ts.iter().any(|t| holds(t, part)),
-            Type::Container(Container::Map(_, v)) => holds(v, part),
-            Type::Container(c) => c.parts().any(|t| holds(t, part)),
-            _ => false,
+impl TypeChecker {
+    /// Whether the definition of the record or enum type `head` gives
+    /// it ever larger type arguments: a parameter of it is, through the
+    /// fields of the types it names, at last put back in its own place
+    /// inside another type (`kids: List(T(List(a)))`; `f: Option(T2(List(a),
+    /// Option(a)))`, `a` back at its place in `List(a)`). Asked once.
+    pub(super) fn type_grows(&self, head: TypeRef) -> bool {
+        if let Some(&known) = self.growing_types.borrow().get(&head.id) {
+            return known;
         }
+        // (Of the type `at`'s parameter `i`, each place `(type, j)` a
+        // field puts it in, and whether inside another type there.)
+        let edges = |at: TypeRef| -> Vec<(usize, (TypeRef, usize), bool)> {
+            fn walk(ty: &Type, params: &[TyVar], out: &mut Vec<(usize, (TypeRef, usize), bool)>) {
+                match ty {
+                    Type::Generic(u, args) => {
+                        let program = crate::defs::builtin_types()
+                            .get(u.id.0.0 as usize)
+                            .is_none();
+                        for (j, arg) in args.iter().enumerate() {
+                            if program {
+                                for var in crate::types::free_vars_in(arg) {
+                                    if let Some(i) = params.iter().position(|p| *p == var) {
+                                        out.push((i, (*u, j), *arg != Type::Var(var)));
+                                    }
+                                }
+                            }
+                            walk(arg, params, out);
+                        }
+                    }
+                    Type::Container(c) => c.parts().for_each(|part| walk(part, params, out)),
+                    _ => {}
+                }
+            }
+            let params = self.tables.type_params(at);
+            let mut out = Vec::new();
+            for (field, _) in self.tables.decoded_fields(at, &[]) {
+                walk(&field, &params, &mut out);
+            }
+            out
+        };
+        let params = self.tables.type_params(head).len();
+        let mut grows = false;
+        'each: for start in 0..params {
+            let mut seen: Vec<((crate::defs::TypeId, usize), bool)> = Vec::new();
+            let mut todo = vec![((head, start), false)];
+            while let Some(((at, i), grew)) = todo.pop() {
+                for (from, (to, j), wraps) in edges(at) {
+                    if from != i {
+                        continue;
+                    }
+                    let grew = grew || wraps;
+                    if to.id == head.id && j == start && grew {
+                        grows = true;
+                        break 'each;
+                    }
+                    if !seen.contains(&((to.id, j), grew)) {
+                        seen.push(((to.id, j), grew));
+                        todo.push(((to, j), grew));
+                    }
+                }
+            }
+        }
+        self.growing_types.borrow_mut().insert(head.id, grows);
+        grows
+    }
 }
 
 /// What of [`ARGUMENT_SIZE_LIMIT`] `args` leave: none past it.

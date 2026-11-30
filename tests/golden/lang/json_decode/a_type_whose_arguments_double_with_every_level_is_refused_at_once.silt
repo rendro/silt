@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- A type whose fields give it arguments made of two of its own each level
+-- (`T0(T0(b, List(b)), T0(a, W(b)))`), given a deep type: its arguments
+-- would double with every level. It is refused at once, within the
+-- limits (here as nested too deeply), not walked until memory runs out.
+import json
+type W(a) { v: a }
+type T0(a, b) { f0: T0(T0(b, List(b)), T0(a, W(b))), f1: List(T0(a, String)) }
+fn main() {
+  match json.parse("1", T0(Int, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))) {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+}
