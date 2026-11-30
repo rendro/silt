@@ -553,6 +553,14 @@ fn outside(ranges: &[(i128, i128)]) -> i64 {
 /// its type: a test whose values are not recorded, a string or float
 /// test, an integer range without an integer, an or-pattern without
 /// alternatives.
+/// The guard of `arm` when it is the literal `true` or `false`.
+pub(super) fn guard_literal(arm: &MatchArm) -> Option<bool> {
+    match arm.guard.as_deref()?.kind {
+        ExprKind::Bool(holds) => Some(holds),
+        _ => None,
+    }
+}
+
 fn covers_nothing(pat: &Pat) -> bool {
     match pat {
         Pat::Lit | Pat::Str(_) | Pat::FloatRange(..) => true,
@@ -751,7 +759,8 @@ impl TypeChecker {
         pats: &[Pat],
         scrutinee_ty: &Type,
         span: Span,
-    ) {
+    ) -> Vec<Span> {
+        let mut named = Vec::new();
         // An arm with a guard may not be taken: it covers nothing.
         let rows: Vec<&Pat> = arms
             .iter()
@@ -770,7 +779,7 @@ impl TypeChecker {
         // `Never`. The search takes every type to have a value, so it is
         // not asked.
         if arms.is_empty() && self.is_uninhabited(&scrutinee_ty) {
-            return;
+            return named;
         }
 
         match self.cover_together(&rows, &mut 0) {
@@ -780,23 +789,40 @@ impl TypeChecker {
                 // Arms that all have a guard cover nothing: the help says
                 // why.
                 let guarded = !arms.is_empty() && rows.is_empty();
-                // (An arm `when true` would count, written without it.)
-                let when_true = arms.iter().find(|arm| {
-                    matches!(
-                        arm.guard.as_deref().map(|guard| &guard.kind),
-                        Some(ExprKind::Bool(true))
-                    )
-                });
-                let help = when_true.map(|arm| {
-                    let guard = arm.guard.as_deref().map_or(arm.pattern.span, |g| g.span);
-                    let at = match self.line_col(guard) {
-                        Some((line, col)) => format!(" at {line}:{col}"),
-                        None => String::new(),
+                // (An arm `when true` would count, written without it: when
+                // the arms cover every value so, the help names each such
+                // guard, which is then not warned of as well.)
+                let when_true: Vec<Span> = (arms.iter())
+                    .filter(|arm| guard_literal(arm) == Some(true))
+                    .filter_map(|arm| arm.guard.as_deref().map(|guard| guard.span))
+                    .collect();
+                let without_guards: Vec<&Pat> = (arms.iter().zip(pats))
+                    .filter(|(arm, _)| arm.guard.is_none() || guard_literal(arm) == Some(true))
+                    .map(|(_, pat)| pat)
+                    .collect();
+                let help = (!when_true.is_empty()
+                    && matches!(self.cover_together(&without_guards, &mut 0), Ok(true)))
+                .then(|| {
+                    named = when_true.clone();
+                    let places: Vec<String> = (when_true.iter())
+                        .filter_map(|guard| self.line_col(*guard))
+                        .map(|(line, col)| format!("{line}:{col}"))
+                        .collect();
+                    let at = match places.as_slice() {
+                        [] => String::new(),
+                        [one] => format!(" at {one}"),
+                        [first @ .., last] => format!(" at {} and {last}", first.join(", ")),
                     };
-                    format!(
-                        "remove `when true`{at}: the guard always holds, and an arm with a \
-                         guard covers no value"
-                    )
+                    match when_true.len() {
+                        1 => format!(
+                            "remove `when true`{at}: the guard always holds, and an arm with a \
+                             guard covers no value"
+                        ),
+                        _ => format!(
+                            "remove `when true`{at}: the guards always hold, and an arm with a \
+                             guard covers no value"
+                        ),
+                    }
                 });
                 let help = help.or_else(|| {
                     guarded.then(|| {
@@ -842,6 +868,7 @@ impl TypeChecker {
                 );
             }
         }
+        named
     }
 
     /// Whether `before`, patterns for one value, match every value
@@ -876,8 +903,11 @@ impl TypeChecker {
         arms: &[MatchArm],
         pats: &[Pat],
         alternatives: &[Option<Vec<Pat>>],
-    ) {
+    ) -> Vec<Span> {
         let mut cells = 0;
+        // The arms warned of, by their patterns' places: a literal guard
+        // of one is not warned of as well.
+        let mut warned = Vec::new();
         // The arms before, without a guard: where each starts, and its
         // pattern; by its text, the first of them written so.
         let mut before: Vec<(Span, &Pat)> = Vec::new();
@@ -896,7 +926,11 @@ impl TypeChecker {
                             *at == by && self.covered_by(&[pat], one, &mut cells) == Ok(true)
                         })
                     });
-                    warnings.push(("arm", arm.pattern.span, by, same));
+                    // (An arm whose guard is `false` never runs, put
+                    // before either.)
+                    let never = guard_literal(arm) == Some(false);
+                    warnings.push(("arm", arm.pattern.span, by, same || never));
+                    warned.push(arm.pattern.span);
                 }
                 // A test whose values the search does not record (a
                 // pin, a map pattern) is the same test written again.
@@ -905,6 +939,7 @@ impl TypeChecker {
                         .and_then(|written| written_before.get(written)) =>
                 {
                     warnings.push(("arm", arm.pattern.span, Some(*by), true));
+                    warned.push(arm.pattern.span);
                 }
                 Ok(false) => {
                     let mut top = &arm.pattern;
@@ -963,6 +998,7 @@ impl TypeChecker {
                 .with_help(help),
             );
         }
+        warned
     }
 
     /// `warn_unreachable_arms` for the alternatives of `arm`'s

@@ -313,10 +313,12 @@ are available in the guard.
 
 A guard that is the literal `true` tests nothing, and an arm whose guard
 is the literal `false` never runs: both are warnings (`W0304`), as such
-conditions of a match without a scrutinee are. As any arm with a guard,
+conditions of a match without a scrutinee are. Like any arm with a guard,
 an arm `when true` covers no value, so a match whose last arm is
-`_ when true` does not cover every value; the error's help says to
-remove the guard.
+`_ when true` does not cover every value; when the arms would cover
+every value without such guards, the error's help says to remove them.
+An arm behind one that takes every value is warned as an arm that never
+matches (`W0303`), and its guard is not warned again.
 
 A guard on an or-pattern is tried with each alternative that matches, in
 order, until one passes: `(x, _) | (_, x) when x > 3` on `(1, 5)` takes

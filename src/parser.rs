@@ -5650,7 +5650,14 @@ impl<'src> Parser<'src> {
         // Optional guard: `when condition`
         let guard = if self.at(&Token::When) {
             self.advance();
-            Some(Box::new(self.parse_expr()?))
+            let start = self.span();
+            let mut guard = self.parse_expr()?;
+            // (A literal guard's place is the guard as written, its
+            // parentheses too: `when (true)`, as a condition's is.)
+            if let ExprKind::Bool(_) = guard.kind {
+                guard.span = self.close(start);
+            }
+            Some(Box::new(guard))
         } else {
             None
         };
@@ -6478,7 +6485,6 @@ pub(crate) fn continues_after_braces(token: &Token, crossed_newline: bool) -> bo
     }
 }
 
-/// The first of `a`..`z`, then `a1`.., that `taken` does not hold.
 /// The help of a type or trait parameter `text` that is no lower-case
 /// name, which writes `t` for `T` or `_t`: a name the header's
 /// `params` do not hold (`trait Two(t, T)` writes `t_`); for `_`, the
@@ -6496,6 +6502,7 @@ fn type_param_fix(text: &str, params: impl Iterator<Item = Symbol>) -> String {
     format!("write `{free}`")
 }
 
+/// The first of `a`..`z`, then `a1`.., that `taken` does not hold.
 fn fresh_type_var(taken: &HashSet<Symbol>) -> Symbol {
     (1..)
         .flat_map(|n: u32| {

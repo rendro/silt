@@ -1,19 +1,36 @@
 -- A guard that is the literal `true` tests nothing, and an arm whose
 -- guard is the literal `false` never runs: both are warned (W0304), as
--- such conditions of a match without a scrutinee are. An arm with a
--- guard covers no value, `when true` too: a match whose arms cover
--- every value only without the guard is refused, and the help names
--- the guard to remove (it is then not warned as well).
+-- such conditions of a match without a scrutinee are, at the guard as
+-- written (`(true)` with its parentheses). An arm with a guard covers no
+-- value, `when true` too: a match whose arms cover every value only
+-- without such guards is refused, and the help names each guard to
+-- remove, which is then not warned as well. When removing them would
+-- not make the match cover every value, the help is the one of any
+-- match whose arms all have guards, and the guard is warned. An arm
+-- behind one that takes every value is warned as one that never matches
+-- (to remove, not to move, when its guard is `false`), and its guard is
+-- not warned again.
 -- cmd: check
 -- exit: 1
 -- stderr-contains: warning[type]: this guard is always true: remove `when true`
--- stderr-contains: .silt:19:12
+-- stderr-contains: .silt:36:12
 -- stderr-contains: help: a guard that always holds tests nothing
 -- stderr-contains: warning[type]: this arm never runs: its guard is `false`
--- stderr-contains: .silt:26:12
+-- stderr-contains: .silt:43:12
 -- stderr-contains: error[type]: non-exhaustive match: `1` is not covered
--- stderr-contains: help: remove `when true` at 35:12: the guard always holds, and an arm with a guard covers no value
--- stderr-not-contains: .silt:35:12
+-- stderr-contains: help: remove `when true` at 52:12: the guard always holds, and an arm with a guard covers no value
+-- stderr-not-contains: .silt:52:12
+-- stderr-contains: help: remove `when true` at 58:18 and 59:15: the guards always hold, and an arm with a guard covers no value
+-- stderr-not-contains: .silt:58:18
+-- stderr-contains: help: every arm has a guard, and guards are not counted for coverage; end with an arm without one (`_ -> ...`)
+-- stderr-contains: .silt:65:18
+-- stderr-not-contains: .silt:65:19
+-- stderr-contains: warning[type]: this arm never matches: the arm at 71:5 takes every value it would
+-- stderr-contains: .silt:72:5
+-- stderr-contains: .silt:73:5
+-- stderr-not-contains: .silt:72:12
+-- stderr-not-contains: .silt:73:12
+-- stderr-not-contains: or put it before the arm at 71:5
 fn always(x: Int) -> Int {
   match x {
     n when true -> n
@@ -36,6 +53,27 @@ fn refused(x: Int) -> Int {
   }
 }
 
+fn both_refused(o: Option(Int)) -> Int {
+  match o {
+    Some(n) when true -> n
+    None when true -> 0
+  }
+}
+
+fn still_refused(o: Option(Int)) -> Int {
+  match o {
+    Some(n) when (true) -> n
+  }
+}
+
+fn behind(x: Int) -> Int {
+  match x {
+    _ -> 0
+    m when false -> m
+    k when true -> k
+  }
+}
+
 fn main() {
-  println(always(1) + never(1) + refused(1))
+  println(always(1) + never(1) + refused(1) + both_refused(None) + still_refused(None) + behind(1))
 }
