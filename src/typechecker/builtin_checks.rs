@@ -833,7 +833,12 @@ impl TypeChecker {
             }
             // (An opaque type with impls for some instantiations, written
             // alone: refused as a generic type, below.)
+            // (Of a CSV row, a field of an opaque type is no cell: the
+            // cell's refusal says so, below; a row of one is refused here.)
+            let fields_only =
+                family == Family::Csv && (self.opaque_outside_of(head, &[self.module])).is_none();
             if !(open && self.has_decode_impl(head))
+                && !fields_only
                 && let Some(refusal) = self.opaque_decode_refusal(ty, span, owner)
             {
                 return Some(refusal);

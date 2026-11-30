@@ -21,7 +21,11 @@ impl TypeChecker {
     /// `money`, which calls itself `lib`; `m` after `import money as m`);
     /// a library no import here can reach by the key the dependency that
     /// has it gives it (`beta`, which `alpha`'s signatures write).
-    fn opaque_outside_of(&self, ty: TypeRef, viewers: &[crate::defs::ModuleId]) -> Option<Symbol> {
+    pub(super) fn opaque_outside_of(
+        &self,
+        ty: TypeRef,
+        viewers: &[crate::defs::ModuleId],
+    ) -> Option<Symbol> {
         let def = self.def(ty.id.0)?;
         if def.vis != crate::defs::Vis::Opaque || viewers.contains(&def.module) {
             return None;
