@@ -1,0 +1,40 @@
+-- exit: 1
+-- An opaque type of another module in a field beside one whose type is
+-- past a decoder's limits (it holds more than 4,096 types at its
+-- arguments, or it grows with every level), given to a function that
+-- hands it to `json.parse` or `toml.parse`: the look for opaque types
+-- passes over the part past the limits and goes on with the fields beside
+-- it, and the checker refuses the opaque type at the use, as it does
+-- with the fields in the other order.
+import json
+import mail
+import toml
+type T0(a) { n: T1((a, a)) }
+type T1(a) { n: T2((a, a)) }
+type T2(a) { n: T3((a, a)) }
+type T3(a) { n: T4((a, a)) }
+type T4(a) { n: T5((a, a)) }
+type T5(a) { n: T6((a, a)) }
+type T6(a) { n: T7((a, a)) }
+type T7(a) { n: T8((a, a)) }
+type T8(a) { n: T9((a, a)) }
+type T9(a) { n: T10((a, a)) }
+type T10(a) { m: Option(a) }
+type G(a) { v: a, kids: List(G(List(a))) }
+type R(t, u) { a: T0(t), b: u }
+type Rg(t, u) { a: G(t), b: u }
+
+fn go(text: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(text, t)
+}
+
+fn go2(text, t) { json.parse(text, t) }
+
+fn tg(text, t) { toml.parse(text, t) }
+
+fn main() {
+  let _ = go("[]", R(Map(String, Map(String, Int)), mail.Email))
+  let _ = go2("[]", R(Map(String, Map(String, Int)), mail.Email))
+  let _ = tg("", R(Map(String, Map(String, Int)), mail.Email))
+  let _ = go("[]", Rg(Int, mail.Email))
+}
