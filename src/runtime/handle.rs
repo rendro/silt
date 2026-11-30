@@ -713,6 +713,86 @@ impl TcpStreamHandle {
         self.with_socket(|socket| socket.set_nodelay(on))
     }
 
+    /// Let the system hold at most about `unsent` bytes written on the
+    /// connection that it has not sent yet (`TCP_NOTSENT_LOWAT`): a
+    /// write takes no more than that beyond what the other end's window
+    /// lets go out, and one that waits returns as the other end takes
+    /// what came before it, at its pace. (Linux otherwise lets a writer
+    /// that waits go on only once half of a queue of megabytes has
+    /// gone.) Where the system has no such option, nothing is done.
+    /// (macOS has the option, but a write that waits does not heed it:
+    /// there [`TcpStreamHandle::unsent_bytes`] shows the client's pace.)
+    #[cfg(feature = "http")]
+    pub(crate) fn hold_unsent_at_most(&self, unsent: usize) -> std::io::Result<()> {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            use std::os::fd::AsRawFd;
+            const NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;
+            let value = libc::c_int::try_from(unsent).unwrap_or(libc::c_int::MAX);
+            let size = libc::socklen_t::try_from(std::mem::size_of::<libc::c_int>())
+                .expect("the size of an int");
+            self.with_socket(|socket| {
+                // SAFETY: the descriptor is the socket's, open while it
+                // is borrowed; the value is a c_int, of the size given.
+                let done = unsafe {
+                    libc::setsockopt(
+                        socket.as_raw_fd(),
+                        libc::IPPROTO_TCP,
+                        NOTSENT_LOWAT,
+                        std::ptr::from_ref(&value).cast(),
+                        size,
+                    )
+                };
+                match done {
+                    0 => Ok(()),
+                    _ => Err(std::io::Error::last_os_error()),
+                }
+            })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            let _ = unsent;
+            Ok(())
+        }
+    }
+
+    /// How many of the bytes written on the connection the system still
+    /// holds, the other end not having taken them (`SO_NWRITE`), where
+    /// the system says: macOS. `None` elsewhere, and if it cannot be
+    /// read.
+    #[cfg(feature = "http")]
+    pub(crate) fn unsent_bytes(&self) -> Option<usize> {
+        #[cfg(target_vendor = "apple")]
+        {
+            use std::os::fd::AsRawFd;
+            let mut value: libc::c_int = 0;
+            let mut size = libc::socklen_t::try_from(std::mem::size_of::<libc::c_int>())
+                .expect("the size of an int");
+            let read = self.with_socket(|socket| {
+                // SAFETY: the descriptor is the socket's, open while it
+                // is borrowed; the value is a c_int, of the size given.
+                let done = unsafe {
+                    libc::getsockopt(
+                        socket.as_raw_fd(),
+                        libc::SOL_SOCKET,
+                        libc::SO_NWRITE,
+                        std::ptr::from_mut(&mut value).cast(),
+                        &mut size,
+                    )
+                };
+                match done {
+                    0 => Ok(()),
+                    _ => Err(std::io::Error::last_os_error()),
+                }
+            });
+            read.ok().and_then(|()| usize::try_from(value).ok())
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            None
+        }
+    }
+
     pub fn read(&self, buf: &mut [u8]) -> std::io::Result<usize> {
         use std::io::Read;
         match &self.io {
