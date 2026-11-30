@@ -444,14 +444,10 @@ fn run_tests(given: &[String], filter: Option<String>) {
         #[cfg(feature = "test-hooks")]
         crate::cli::run::panic_where_a_test_says(&vm);
         vm.set_task_owner(setup_owner);
-        let to_skip = (tests.iter()).filter(|t| t.kind == TestKind::Skip).count();
         Progress::now(
             &counts,
             (total, skipped),
-            Some(Running::TopLevel(
-                written.clone(),
-                (tests.len() - to_skip, to_skip),
-            )),
+            Some(Running::TopLevel(written.clone())),
         );
         let setup = vm.run_program(&program);
         // The top-level code has ended when its tasks can do no more.
@@ -580,7 +576,7 @@ fn run_tests(given: &[String], filter: Option<String>) {
         failed,
         file_errors,
     } = counts;
-    let mut said = summary(total, (passed, failed, skipped, 0), &file_errors);
+    let mut said = summary(total, (passed, failed, skipped, 0), &file_errors, false);
     if total == 0 && !file_errors.any() {
         said +=
             "hint: test functions must be named 'fn test_*'; test files end with '_test.silt'\n";
@@ -602,11 +598,13 @@ fn run_tests(given: &[String], filter: Option<String>) {
 
 /// The summary line of a run of `total` tests: how many passed,
 /// failed, were skipped and, where the run was stopped in one, `stopped`;
-/// then the files that failed as files.
+/// then the files that failed as files, and the file whose top-level
+/// code was stopped (`stopped_file`).
 fn summary(
     total: usize,
     (passed, failed, skipped, stopped): (usize, usize, usize, usize),
     file_errors: &FileErrors,
+    stopped_file: bool,
 ) -> String {
     let test_word = if total == 1 { "test" } else { "tests" };
     let mut said =
@@ -614,8 +612,15 @@ fn summary(
     if stopped > 0 {
         said += &format!(", {stopped} stopped");
     }
+    let mut files: Vec<String> = Vec::new();
     if file_errors.any() {
-        said += &format!(" ({})", file_errors.describe());
+        files.push(file_errors.describe());
+    }
+    if stopped_file {
+        files.push("the top-level code of 1 file was stopped".to_string());
+    }
+    if !files.is_empty() {
+        said += &format!(" ({})", files.join(", "));
     }
     said + "\n"
 }
@@ -636,8 +641,8 @@ struct Progress {
 /// What of a test file runs.
 enum Running {
     /// The file's top-level code, of the file as its result lines name
-    /// it, with the number of its tests to run and to skip.
-    TopLevel(String, (usize, usize)),
+    /// it.
+    TopLevel(String),
     /// A test, as its result line names it (`a_test.silt::test_x`).
     Test(String),
 }
@@ -681,7 +686,10 @@ fn stopped(interrupt: bool) {
     crate::vm::drain_process_output(crate::scheduler::LAST_WORDS);
     let mut said = String::new();
     if let Some(progress) = progress {
-        let (mut total, mut skipped, mut stopped) = (progress.total, progress.skipped, 0);
+        // Only what ran is counted: the test, or the file's top-level
+        // code, that was stopped. A test that the stop kept from
+        // starting is not.
+        let (mut stopped, mut stopped_file) = (0, false);
         match &progress.running {
             Some((Running::Test(test), since)) => {
                 // (A test that is stopped is counted in `total` already.)
@@ -689,18 +697,15 @@ fn stopped(interrupt: bool) {
                 let after = since.elapsed().as_secs_f64();
                 said += &format!("  STOPPED {test} (after {after:.1} s)\n");
             }
-            Some((Running::TopLevel(file, (to_run, to_skip)), since)) => {
-                // The file's tests were stopped before they ran.
-                total += to_run + to_skip;
-                skipped += to_skip;
-                stopped = *to_run;
+            Some((Running::TopLevel(file), since)) => {
+                stopped_file = true;
                 let after = since.elapsed().as_secs_f64();
                 said += &format!("  STOPPED {file} (in its top-level code, after {after:.1} s)\n");
             }
             None => {}
         }
-        let tallies = (progress.passed, progress.failed, skipped, stopped);
-        said += &summary(total, tallies, &progress.file_errors);
+        let tallies = (progress.passed, progress.failed, progress.skipped, stopped);
+        said += &summary(progress.total, tallies, &progress.file_errors, stopped_file);
     }
     // On a line of its own where the tests' output left one open. (One
     // bound for both waits: a stdout nobody reads holds the report up

@@ -229,8 +229,10 @@ script that runs `silt test` stops with it, and CI sees a failure:
 ```
 
 A run stopped in a file's top-level code names the file
-(`STOPPED ./math_test.silt (in its top-level code, after 600.0 s)`), and its
-tests count as stopped (a `skip_test_*` function as skipped). A test that
+(`STOPPED ./math_test.silt (in its top-level code, after 600.0 s)`), and the
+summary says so (`... 0 skipped (the top-level code of 1 file was stopped)`).
+The summary counts only what ran: a test that the stop kept from starting, in
+that file or after it, is not counted. A test that
 asks for the stop signals with `process.stop_signals` gets the signal
 instead, while it holds the channel; a second signal while that test still
 runs (its shutdown is stuck) stops the run, which names the test.
