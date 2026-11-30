@@ -1,0 +1,37 @@
+-- A type variable written after `as` is read as in a `let` annotation:
+-- the value is of the type whatever the variable stands for. A `let` of
+-- such a value is general in it, top-level and local; elsewhere the value
+-- is of an instance; a variable of the signature is that variable.
+import list
+
+let ident = ({ x -> x } as Fn(a) -> a)
+let first = ({ x, n: Int -> match n {
+  0 -> x
+  _ -> first(x, n - 1)
+} } as Fn(a, Int) -> a)
+
+fn keep(x: t) -> t {
+  let same = ({ y -> y } as Fn(t) -> t)
+  same(x)
+}
+
+fn main() {
+  println(ident(1))
+  println(ident("one"))
+  println(first(2, 3))
+  println(first("two", 3))
+  let local = ({ x -> x } as Fn(a) -> a)
+  println(local(3))
+  println(local("three"))
+  println(({ x -> x } as Fn(a) -> a)(4))
+  let none = ([] as List(a))
+  println(list.length(none))
+  let (pair, n) = (({ x -> x } as Fn(a) -> a), 5)
+  println(pair(n))
+  println(pair("five"))
+  let annotated: Fn(b) -> b = ({ x -> x } as Fn(a) -> a)
+  println(annotated(6))
+  println(annotated("six"))
+  println(keep(7))
+  println(keep("seven"))
+}

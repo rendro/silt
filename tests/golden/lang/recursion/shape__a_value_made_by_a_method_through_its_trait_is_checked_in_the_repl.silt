@@ -1,0 +1,24 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\ntrait Mk {\n  fn mk(self) -> Fn(Int) -> Int\n}\ntrait Mk for Int {\n  fn mk(self) -> Fn(Int) -> Int { f2 }\n}\nlet g = Mk.mk(3)\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\nfn p(n: Int) -> Int { n + 200 }\nfn p2(n: Int) -> Int { 1 + p(n) }\ntrait Mp {\n  fn mp(self) -> Fn(Int) -> Int\n}\ntrait Mp for Int {\n  fn mp(self) -> Fn(Int) -> Int { p2 }\n}\nlet r = Mp.mp(3)\nfn p2(n: Int) -> Int { n }\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> r(n - 1) } }\np(5)\nfn q(n: Int) -> Int { n + 300 }\nfn q2(n: Int) -> Int { 1 + q(n) }\ntrait Mq {\n  fn mq(self) -> Fn(Int) -> Int\n}\ntrait Mq for Int {\n  fn mq(self) -> Fn(Int) -> Int { q2 }\n}\nfn mkq(x: a) -> Fn(Int) -> Int where a: Mq { Mq.mq(x) }\nlet h = mkq(3)\nfn q(n: Int) -> Int { match n { 0 -> 0\n _ -> h(n - 1) } }\nq(5)\nfn u(n: Int) -> Int { n + 500 }\nfn u2(n: Int) -> Int { 1 + u(n) }\ntrait Mu {\n  fn mu(self) -> Fn(Int) -> Int { u2 }\n}\ntrait Mu for Int {}\nlet w = Mu.mu(3)\nfn u(n: Int) -> Int { match n { 0 -> 0\n _ -> w(n - 1) } }\nu(5)\nfn v(n: Int) -> Int { n + 600 }\nfn v2(n: Int) -> Int { 1 + v(n) }\nfn vid(n: Int) -> Int { n }\ntrait Mv {\n  fn mv(self) -> Fn(Int) -> Int\n}\ntrait Mv for Int {\n  fn mv(self) -> Fn(Int) -> Int { v2 }\n}\ntrait Mv for String {\n  fn mv(self) -> Fn(Int) -> Int { vid }\n}\nlet z = Mv.mv("s")\nfn v(n: Int) -> Int { match n { 0 -> 0\n _ -> z(n - 1) + 7000 } }\nv(5)\n:quit\n
+-- stderr-contains: `g` calls `Int.mk` here
+-- stderr-contains: `Int.mk` passes `f2` here
+-- stderr-contains: `f`, `f2`, `g` and `Int.mk` call each other, so they are checked together
+-- stderr-contains: `r` can hold `p2`: `Int.mp` named it when `r` was made
+-- stderr-contains: `mkq` calls `Int.mq` here
+-- stderr-contains: `w` calls `Mu.mu` here
+-- stdout-contains: 105
+-- stdout-contains: 205
+-- stdout-contains: 305
+-- stdout-contains: 505
+-- stdout-contains: 7004
+-- A value made by calling a method through its trait holds what the method
+-- named, as a file's initialisation order follows the impl: `g = Mk.mk(3)`
+-- the `f2` of `Int.mk`, which calls `f`. A function defined again to call
+-- the value closes a group through the method: refused, and the old one
+-- stays (f(5) is 105). So also once the function the method named is defined
+-- again (`r` holds the old `p2`: p(5) is 205), through a function the
+-- initialiser ran whose bound picks the impl where the code runs (`mkq`:
+-- q(5) is 305), and through a trait's default method (`Mu.mu`: u(5) is 505).
+-- The impl of the argument's type is the one followed: `Mv.mv("s")` runs the
+-- impl for String, which names `vid`, so `v` defined again closes no group
+-- (v(5) is 7004).

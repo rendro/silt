@@ -450,6 +450,10 @@ impl TypeChecker {
         }
         let bound = self.show_bound(trait_name, args);
         if self.let_vars.contains(&r.var) {
+            let (of, without) = match self.ascribed_vars.contains(&r.var) {
+                true => ("a type written after `as`", "the `as`"),
+                false => ("a `let` annotation", "the annotation"),
+            };
             let needs = match origin.callee {
                 Some(callee) => format!("'{callee}' needs"),
                 None => "the value needs".to_string(),
@@ -459,12 +463,12 @@ impl TypeChecker {
                     Code::MissingConstraint,
                     origin.span,
                     format!(
-                        "{needs} `{}: {bound}`, and the type variable of a `let` annotation cannot have a bound",
+                        "{needs} `{}: {bound}`, and the type variable of {of} cannot have a bound",
                         r.name
                     ),
                 )
                 .with_help(format!(
-                    "write the type the value is used at in place of `{}`, or leave the annotation out",
+                    "write the type the value is used at in place of `{}`, or leave {without} out",
                     r.name
                 )),
             );
@@ -5064,14 +5068,28 @@ impl TypeChecker {
             ExprKind::QuestionMark(..) => self.infer_question_mark(expr, env, span),
 
             ExprKind::Ascription(inner, type_expr) => {
+                let all_of_let = self.let_value == Some(span);
                 let inner_ty = self.infer_expr(inner, env);
-                // B2: annotation arity errors should carry the annotation's
-                // own span, not a zero-span sentinel.
-                let prev_type_span = self.current_type_anno_span.replace(type_expr.span);
-                let declared = self.resolve_type_expr(type_expr, &mut self.sig_names.clone());
-                self.current_type_anno_span = prev_type_span;
+                // The type variables it introduces are rigid, as those of
+                // a `let` annotation: the value is of the type whatever
+                // they stand for (`({ x -> x } as Fn(a) -> a)`, not `{ x
+                // -> x + 1 }`). A `let` it is all of is general in them;
+                // elsewhere a value is of an instance of the type (`({ x
+                // -> x } as Fn(a) -> a)(1)`), and anything else keeps them
+                // rigid, as a `let` annotation of it does. (A variable of
+                // the enclosing signature is that variable.)
+                let (declared, own) = self.resolve_let_annotation(type_expr);
+                self.ascribed_vars.extend(own.iter().map(|r| r.var));
                 self.unify(&inner_ty, &declared, span);
-                declared
+                match own.is_empty() {
+                    true => declared,
+                    false if all_of_let => {
+                        self.ascribed.extend(own);
+                        declared
+                    }
+                    false if self.is_syntactic_value(inner) => release_rigid(&declared, &own).0,
+                    false => declared,
+                }
             }
 
             ExprKind::Call(callee, args) => {
@@ -5154,6 +5172,14 @@ impl TypeChecker {
                 // In `let f = { … }` the closure is `f` inside itself: of
                 // one type there, the closure's, which is generalised
                 // only after it is checked.
+                // (An `as` that is all of a value of no annotation leaves
+                // the type variables it introduces rigid, for the `let`
+                // to be general in, as an annotation's: `ascribed`.)
+                let outer_value = self.let_value.take();
+                let outer_ascribed = std::mem::take(&mut self.ascribed);
+                if ty.is_none() {
+                    self.let_value = Some(value_span);
+                }
                 let mut val_ty = if let PatternKind::Ident(name) = &pattern.kind
                     && value.is_closure_literal()
                 {
@@ -5168,6 +5194,8 @@ impl TypeChecker {
                 } else {
                     self.infer_expr(value, env)
                 };
+                self.let_value = outer_value;
+                let ascribed = std::mem::replace(&mut self.ascribed, outer_ascribed);
 
                 if let (PatternKind::Ident(name), None, Type::Var(v)) =
                     (&pattern.kind, &ty, self.apply(&val_ty))
@@ -5175,7 +5203,7 @@ impl TypeChecker {
                     self.plain_let_vars.entry(v).or_insert(*name);
                 }
                 // The type variables the annotation introduces.
-                let mut own: Vec<RigidId> = Vec::new();
+                let mut own: Vec<RigidId> = ascribed;
                 if let Some(te) = &ty {
                     let (declared, introduced) = self.resolve_let_annotation(te);
                     own = introduced;
@@ -5456,6 +5484,9 @@ impl TypeChecker {
             | ExprKind::Unit
             | ExprKind::Ident(_)
             | ExprKind::Lambda { .. } => true,
+            // (`as` runs nothing: `({ x -> x } as Fn(a) -> a)` is the
+            // closure.)
+            ExprKind::Ascription(inner, _) => self.is_syntactic_value(inner),
             // A name through its module or its enum: `m.f`, `Color.Red`;
             // a method through its trait or its type: `Greet.greet`,
             // `Box.default`.

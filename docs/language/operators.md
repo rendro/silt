@@ -208,7 +208,9 @@ let rows = [[]] as List(List(Int))
 ```
 
 `as` is a compile-time *assertion*, not a coercion: it only succeeds when
-the expression already has the named type. There is no implicit numeric
+the expression already has the named type. A type variable in the type
+is read as in a `let` annotation: `({ x -> x } as Fn(a) -> a)` is of
+every type `a`, and `({ x -> x + 1 } as Fn(a) -> a)` is refused. There is no implicit numeric
 conversion — `42 as Float` is rejected with `type mismatch: expected
 Float, got Int`. Convert numbers explicitly with `Float.from_int(42)` or
 `float.to_int(x)`.

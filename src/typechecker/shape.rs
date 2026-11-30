@@ -160,6 +160,10 @@ pub(crate) struct EarlierNode<'a> {
     pub(crate) reaches: Vec<(Span, Symbol, usize)>,
     /// Of a value: its type is no function (`let a = Some(id(f2))`).
     pub(crate) data: bool,
+    /// A method of an impl or a default method of a trait, which a
+    /// value's initialiser called through its trait (`let g =
+    /// Mk.mk(3)`): the value reaches it by that call.
+    pub(crate) method: bool,
     /// The name it is bound to and where.
     pub(crate) name: Symbol,
     pub(crate) name_span: Span,
@@ -207,6 +211,9 @@ pub(crate) fn check_entry<'a>(
             walk.slot_node.insert(*slot, walk.nodes.len());
         }
         walk.entry_of.insert(walk.nodes.len(), f.entry);
+        if f.method {
+            walk.methods.insert(walk.nodes.len());
+        }
         walk.nodes.push(Node {
             name: f.name,
             name_span: f.name_span,
@@ -415,6 +422,9 @@ struct Walk<'a, 'd> {
     /// its initialiser ran named then (`reaches`), with that function's
     /// name.
     reached_via: HashMap<usize, Symbol>,
+    /// The nodes that are methods of an earlier REPL entry (see
+    /// `EarlierNode::method`).
+    methods: HashSet<usize>,
     defs: Option<&'d DefTable>,
     nodes: Vec<Node<'a>>,
     /// The top-level nodes by name.
@@ -571,6 +581,7 @@ impl<'a, 'd> Walk<'a, 'd> {
             made_of: HashMap::new(),
             reaches: HashMap::new(),
             reached_via: HashMap::new(),
+            methods: HashSet::new(),
             defs,
             nodes,
             top,
@@ -696,9 +707,17 @@ impl<'a, 'd> Walk<'a, 'd> {
         self.expr(body, true);
         // (A value of an earlier REPL entry holds what the functions its
         // initialiser ran named then.)
+        // (A method it ran through its trait is reached by that call,
+        // which ran once: it takes no frame.)
         for (span, via, to) in self.reaches.get(&n).cloned().unwrap_or_default() {
             let at = self.sites.len();
-            let kind = SiteKind::Value { elem: None };
+            let kind = match self.methods.contains(&to) {
+                true => SiteKind::Call {
+                    tail: true,
+                    args: Vec::new(),
+                },
+                false => SiteKind::Value { elem: None },
+            };
             self.site(to, span, kind, &[], None, span);
             if self.sites.len() > at {
                 self.reached_via.insert(at, via);
@@ -1713,6 +1732,11 @@ impl<'a, 'd> Walk<'a, 'd> {
         let d_to = best[at(site.to)];
         let arg = d_to.and_then(|i| site.args.get(i)).map(|s| self.shown(*s));
         let deep_help = match (from.top, from.value) {
+            // (A method cannot be `deep`.)
+            _ if self.methods.contains(&site.from) => format!(
+                "if its depth is bounded by something the compiler cannot see, let \
+                 `{from_name}` use a top-level `deep fn` that calls `{to_name}`"
+            ),
             (true, true) => {
                 let to = to_name;
                 format!(
@@ -1924,6 +1948,7 @@ impl<'a, 'd> Walk<'a, 'd> {
                     // (What a value can hold of what a function its
                     // initialiser ran named is named in that function.)
                     let label = match (self.reached_via.get(&at), &other.kind) {
+                        (Some(via), SiteKind::Call { .. }) => format!("`{via}` calls {b} here"),
                         (Some(via), _) => format!("`{via}` names {b} here"),
                         (None, SiteKind::Value { .. }) => format!("{} passes {b} here", named(m)),
                         (None, _) => format!("{} calls {b} here", named(m)),

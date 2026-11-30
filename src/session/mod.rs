@@ -483,14 +483,17 @@ impl Session {
         let is_fn = |def| {
             (self.tables.scheme_of(def)).is_none_or(|scheme| matches!(scheme.ty, Type::Fun(..)))
         };
-        if let Some(before) = (self.cells).commit(
-            id,
-            &analysis.ast,
-            &result.modules,
-            &self.defs,
-            &holds_fn,
-            &is_fn,
-        ) {
+        let impl_type = |ti: &ast::TraitImpl| {
+            crate::compiler::impl_type(ti, &self.defs, self.tables.resolver())
+        };
+        let tables = cells::CellTables {
+            holds_fn: &holds_fn,
+            is_fn: &is_fn,
+            impl_type: &impl_type,
+        };
+        if let Some(before) =
+            (self.cells).commit(id, &analysis.ast, &result.modules, &self.defs, &tables)
+        {
             self.release_cell(before);
         }
     }
@@ -1447,6 +1450,7 @@ impl Session {
                 made_of: Vec::new(),
                 reaches: Vec::new(),
                 data: node.data,
+                method: node.method,
                 name: node.name,
                 name_span: node.span,
                 deep,
