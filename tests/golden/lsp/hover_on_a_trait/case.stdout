@@ -299,7 +299,9 @@ refuses it, with the function that passes it on in a note:
 
 A type past the limits of what a decoder reads (see [Decodable
 types](#decodable-types)) given that way is not refused at the call: the
-decoder returns its `Err` when the program decodes.
+decoder a function or a bound hands it to returns its `Err` before it
+reads the document, and the decoder in a generic impl's `decode` returns
+it when the document reaches the impl's part.
 
 Write `trait json.Decode for T` to replace the structural form of `T`, in
 the module that declares `T` (as a `json.Encode` impl is written; an impl

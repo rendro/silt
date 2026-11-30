@@ -125,16 +125,22 @@ on its own.
 
 The checker refuses such a type where it is written at the call
 (`json.parse(text, T(Int))`), with the types of the fields under it. One
-that reaches a decoder through a function, a `json.Decode` impl or a
-bound (`load(text, T(Int))` of a `load` that hands its type to
-`json.parse`, also a function that calls itself with its type wrapped
-once more each round) is refused when the program decodes: the decoder
-returns `Err(Other(..))` before it reads the document, naming the field,
-its type and the limit:
+that reaches a decoder through a function or a bound (`load(text, T(Int))`
+of a `load` that hands its type to `json.parse`, also a function that
+calls itself with its type wrapped once more each round) is refused when
+the program decodes: the decoder returns `Err(Other(..))` before it reads
+the document, naming the field, its type (a run of one type written once
+with its count, `W^32(Int)`) and the limit:
 
 ```text
-cannot decode field `x` of `Page`: its type N(W(W(...))) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+cannot decode field `x` of `Page`: its type N(W^32(Int)) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 ```
+
+A type that reaches a decoder in the body of a generic `json.Decode` impl
+(`json.decode(value, Page(a))` of `trait json.Decode for Box(a)`, given
+`Box(W(...))`) is refused by that decoder when the document reaches the
+impl's part: the `Err` then ends with the part's path (`at [0]`), and a
+document that never reaches it (`[]` of a `List(Box(..))`) decodes.
 
 The check follows a type into a trait method also where the call goes
 through a bound (`where a: Reader`, then `Reader.get(r, s, t)`): an impl
@@ -452,7 +458,9 @@ refuses it, with the function that passes it on in a note:
 
 A type past the limits of what a decoder reads (see [Decodable
 types](#decodable-types)) given that way is not refused at the call: the
-decoder returns its `Err` when the program decodes.
+decoder a function or a bound hands it to returns its `Err` before it
+reads the document, and the decoder in a generic impl's `decode` returns
+it when the document reaches the impl's part.
 
 Write `trait json.Decode for T` to replace the structural form of `T`, in
 the module that declares `T` (as a `json.Encode` impl is written; an impl

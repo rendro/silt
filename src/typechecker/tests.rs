@@ -2207,6 +2207,105 @@ fn record_fields_at_a_wrong_number_of_arguments_take_fresh_variables() {
     }
 }
 
+/// The decoders' limits count a type as one rule over the checker's
+/// types and over the run time's descriptions of fields
+/// (`registry::decoding::Counted`): for every shape a decoder decodes
+/// (a map, whose `String` key counts, a tuple, an option, a list, a
+/// generic record and enum type nested in one another), the size, the
+/// depth and whether the arguments are past the limits agree, so the run
+/// time refuses each type the checker leaves to it. A `Result` (or a
+/// `Set`) has no description: the checker refuses it for that.
+#[test]
+fn the_checker_and_the_run_time_count_a_decoded_type_alike() {
+    use crate::builtins::registry::decoding::{depth_of, size_of, too_deep};
+    use crate::intern::intern;
+    let mut tc = TypeChecker::new();
+    let rec = TypeRef {
+        id: crate::defs::TypeId(crate::defs::DefId(u32::MAX - 3)),
+        name: intern("CountedBox"),
+    };
+    let en = TypeRef {
+        id: crate::defs::TypeId(crate::defs::DefId(u32::MAX - 4)),
+        name: intern("CountedTag"),
+    };
+    let Type::Var(a) = tc.fresh_var() else {
+        unreachable!("a fresh variable")
+    };
+    let Type::Var(b) = tc.fresh_var() else {
+        unreachable!("a fresh variable")
+    };
+    tc.tables.record_param_var_ids.insert(rec, vec![a]);
+    tc.tables.records.insert(
+        rec,
+        RecordInfo {
+            fields: vec![(intern("v"), Type::Var(a))],
+            params: vec![intern("a")],
+        },
+    );
+    tc.tables.enums.insert(
+        en,
+        EnumInfo {
+            params: vec![intern("a"), intern("b")],
+            param_var_ids: vec![a, b],
+            variants: vec![VariantInfo {
+                name: intern("Tagged"),
+                field_types: vec![Type::Var(a), Type::Var(b)],
+            }],
+        },
+    );
+    let list = |t: Type| Type::Container(Container::List(Box::new(t)));
+    let map = |t: Type| Type::Container(Container::Map(Box::new(Type::String), Box::new(t)));
+    let pair = |t: Type, u: Type| Type::Container(Container::Tuple(vec![t, u]));
+    let boxed = |t: Type| Type::Generic(rec, vec![t]);
+    let tagged = |t: Type, u: Type| Type::Generic(en, vec![t, u]);
+    let mut shapes: Vec<Type> = vec![
+        Type::Int,
+        map(Type::Int),
+        map(map(Type::Int)),
+        pair(map(Type::String), Type::option(Type::Int)),
+        list(Type::option(boxed(map(Type::Int)))),
+        tagged(map(list(Type::Int)), boxed(pair(Type::Int, Type::Bool))),
+    ];
+    // (Doubled to past the size limit, by maps and tuples; nested to
+    // past the depth, by every wrapper in turn.)
+    let mut doubled = map(map(Type::Int));
+    for _ in 0..10 {
+        doubled = pair(doubled.clone(), doubled);
+        shapes.push(tagged(doubled.clone(), Type::Int));
+    }
+    let mut deep = Type::Int;
+    for at in 0..40 {
+        deep = match at % 5 {
+            0 => map(deep),
+            1 => list(deep),
+            2 => Type::option(deep),
+            3 => boxed(deep),
+            _ => tagged(deep, Type::Int),
+        };
+        shapes.push(deep.clone());
+    }
+    for ty in &shapes {
+        let field = (tc.tables.decoded_field_type(ty, &[], &mut Vec::new()))
+            .unwrap_or_else(|part| panic!("no description of {part:?}"));
+        let (checked, run) = (std::slice::from_ref(ty), std::slice::from_ref(&field));
+        assert_eq!(size_of(checked), size_of(run), "size of {ty:?}");
+        assert_eq!(depth_of(ty), depth_of(&field), "depth of {ty:?}");
+        assert_eq!(too_deep(checked), too_deep(run), "limits of {ty:?}");
+    }
+    assert!(shapes.iter().any(|ty| too_deep(std::slice::from_ref(ty))));
+    for undescribed in [
+        Type::result(Type::Int, Type::String),
+        Type::Container(Container::Set(Box::new(Type::Int))),
+    ] {
+        assert!(
+            tc.tables
+                .decoded_field_type(&boxed(undescribed.clone()), &[], &mut Vec::new())
+                .is_err(),
+            "{undescribed:?} is described"
+        );
+    }
+}
+
 // ── The one check of a decoder's undecided type ─────────────────────
 
 /// Each decoder given a generic type or alias written alone whose type

@@ -425,6 +425,98 @@ pub(crate) fn shown(rt: &Runtime, field_type: &FieldType) -> std::string::String
     })
 }
 
+/// How many characters of a type a run-time error past a decoder's
+/// limit writes ([`shown_short`]).
+const SHORT_TYPE: usize = 200;
+
+/// `field_type` as silt writes it, short, for the error of a type past a
+/// decoder's limit: a run of three or more of one wrapper (`W(W(W(..)))`,
+/// `List(List(List(..)))`) as `W^3(..)`, and the text cut after
+/// [`SHORT_TYPE`] characters with `…`, so a type that doubles with every
+/// level makes no long message (nor a long walk to write it).
+pub(crate) fn shown_short(rt: &Runtime, field_type: &FieldType) -> std::string::String {
+    /// The wrapper `ty` is with the one type it holds: a list, an
+    /// option, or a generic type at one argument.
+    fn wrapper(ty: &FieldType) -> Option<(u8, TypeId, &FieldType)> {
+        match ty {
+            FieldType::List(t) => Some((0, TypeId(crate::defs::DefId(0)), t)),
+            FieldType::Option(t) => Some((1, TypeId(crate::defs::DefId(0)), t)),
+            FieldType::Applied(id, args) if args.len() == 1 => Some((2, *id, &args[0])),
+            _ => None,
+        }
+    }
+    fn write(rt: &Runtime, ty: &FieldType, out: &mut std::string::String) {
+        if out.len() > SHORT_TYPE {
+            return;
+        }
+        let name = |id: TypeId| {
+            rt.type_info(id)
+                .map_or_else(Default::default, |info| info.name.clone())
+        };
+        if let Some((kind, id, mut inner)) = wrapper(ty) {
+            let mut run = 1;
+            while let Some((k, i, next)) = wrapper(inner)
+                && (k, i) == (kind, id)
+            {
+                run += 1;
+                inner = next;
+            }
+            out.push_str(&match kind {
+                0 => "List".into(),
+                1 => "Option".into(),
+                _ => name(id),
+            });
+            match run {
+                1 | 2 => {
+                    // (Too short a run to count: each written.)
+                    out.push('(');
+                    if let Some((_, _, t)) = wrapper(ty) {
+                        write(rt, t, out);
+                    }
+                    out.push(')');
+                }
+                run => {
+                    out.push_str(&format!("^{run}("));
+                    write(rt, inner, out);
+                    out.push(')');
+                }
+            }
+            return;
+        }
+        let parts = |open: &str, ts: &[FieldType], out: &mut std::string::String| {
+            out.push_str(open);
+            for (at, t) in ts.iter().enumerate() {
+                if at > 0 {
+                    out.push_str(", ");
+                }
+                write(rt, t, out);
+                if out.len() > SHORT_TYPE {
+                    return;
+                }
+            }
+            out.push(')');
+        };
+        match ty {
+            FieldType::Map(t) => parts("Map(String, ", std::slice::from_ref(&**t), out),
+            FieldType::KeyedMap(_, t) => parts("Map(_, ", std::slice::from_ref(&**t), out),
+            FieldType::Tuple(ts) => parts("(", ts, out),
+            FieldType::Applied(id, ts) => parts(&format!("{}(", name(*id)), ts, out),
+            leaf => out.push_str(&shown(rt, leaf)),
+        }
+    }
+    let mut out = std::string::String::new();
+    write(rt, field_type, &mut out);
+    if out.len() > SHORT_TYPE {
+        let mut end = SHORT_TYPE;
+        while !out.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.truncate(end);
+        out.push('…');
+    }
+    out
+}
+
 /// The path of record fields from the top of a document to a part: what
 /// a key of the map of `json.parse_with` and `toml.parse_with` names
 /// (`package.default_features`). A list, an option, a map, a tuple or a
@@ -1171,7 +1263,7 @@ struct Seen {
 // wherever it comes from; the checker keeps them of a type written at a
 // decoder's call.)
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT, INSTANCE_LIMIT,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT, INSTANCE_LIMIT, size_of, too_deep,
 };
 
 impl Seen {
@@ -1222,42 +1314,6 @@ impl Seen {
         bucket.push((id, args.to_vec(), family));
         self.count += 1;
     }
-}
-
-/// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`].
-fn size_of(args: &[FieldType]) -> usize {
-    fn count(ty: &FieldType, left: &mut usize) {
-        if *left == 0 {
-            return;
-        }
-        *left -= 1;
-        match ty {
-            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => count(t, left),
-            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
-                ts.iter().for_each(|t| count(t, left))
-            }
-            _ => {}
-        }
-    }
-    let mut left = ARGUMENT_SIZE_LIMIT + 1;
-    args.iter().for_each(|arg| count(arg, &mut left));
-    ARGUMENT_SIZE_LIMIT + 1 - left
-}
-
-/// Whether the type arguments `args` are deeper than
-/// [`ARGUMENT_DEPTH_LIMIT`] or hold more types than
-/// [`ARGUMENT_SIZE_LIMIT`].
-fn too_deep(args: &[FieldType]) -> bool {
-    fn depth(ty: &FieldType) -> usize {
-        1 + match ty {
-            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => depth(t),
-            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
-                ts.iter().map(depth).max().unwrap_or(0)
-            }
-            _ => 0,
-        }
-    }
-    size_of(args) > ARGUMENT_SIZE_LIMIT || args.iter().any(|arg| depth(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
 /// Whether `id` at `args`, met on the way of `seen`, is inside
@@ -1401,7 +1457,7 @@ fn lacking(
                 None
             };
             if let Some(limit) = limit {
-                return Some((None, Lack::Limit(shown(rt, field_type), limit)));
+                return Some((None, Lack::Limit(shown_short(rt, field_type), limit)));
             }
         }
         if let Some((place, declared)) = lacking_in(rt, family.nested(), &info, args, seen) {
