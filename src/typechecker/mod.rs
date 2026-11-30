@@ -865,6 +865,10 @@ pub(crate) struct TypeChecker {
     /// one, and a use of the trait for the type says no more (whichever
     /// impl it meant).
     pub(super) duplicated_impls: std::collections::HashSet<(TraitKey, TypeRef)>,
+    /// The impls of the module refused at their header, by the names of
+    /// the trait and of the type's head (`Program::refused_impls`): a
+    /// use of the trait for the type is no error of its own.
+    pub(super) refused_impls: std::collections::HashSet<(Symbol, Symbol)>,
     /// The trait arguments each impl of the module writes, with the
     /// names of their type variables, for a message that names them.
     pub(super) impl_written: HashMap<ImplKey, declare_traits::WrittenImpl>,
@@ -1127,6 +1131,7 @@ impl TypeChecker {
             bare_variants: HashMap::new(),
             blanket_traits: std::collections::HashSet::new(),
             duplicated_impls: std::collections::HashSet::new(),
+            refused_impls: std::collections::HashSet::new(),
             impl_written: HashMap::new(),
             impl_index: Default::default(),
             impl_met_index: HashMap::new(),
@@ -2652,6 +2657,7 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
     checker.source_text = text;
     checker.source_lines = std::cell::OnceCell::new();
     checker.refused_traits = scope.refused_traits.clone();
+    checker.refused_impls = program.refused_impls.iter().copied().collect();
     checker.refused_imports = scope.refused_imports.clone();
     for binding in scope.types.values() {
         if let names::Binding::Def(id) = binding {

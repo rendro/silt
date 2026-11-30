@@ -2234,8 +2234,11 @@ impl TypeChecker {
             .trait_impl_set
             .contains(&(trait_name, type_name))
         {
-            // The impl for every type was reported.
-            if self.blanket_traits.contains(&trait_name) {
+            // The impl for every type was reported, and so was one
+            // refused at its header.
+            if self.blanket_traits.contains(&trait_name)
+                || (self.refused_impls).contains(&(trait_name.name, type_name.name))
+            {
                 return;
             }
             // An operator's own operand: the operator's message.

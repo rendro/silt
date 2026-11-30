@@ -384,6 +384,9 @@ pub struct Parser<'src> {
     /// The names that the declarations which failed would have bound
     /// (`Program::unknown`).
     unknown: Vec<Symbol>,
+    /// The impls refused at a trait name in lower case
+    /// (`Program::refused_impls`).
+    refused_impls: Vec<(Symbol, Symbol)>,
     depth: usize,
     /// How many of the `depth` levels are patterns.
     pattern_depth: usize,
@@ -481,6 +484,7 @@ impl<'src> Parser<'src> {
             fn_header_whole: false,
             skipped: false,
             unknown: Vec::new(),
+            refused_impls: Vec::new(),
             tokens,
             delim_depth,
             starts_line,
@@ -1451,6 +1455,7 @@ impl<'src> Parser<'src> {
         Program {
             decls,
             unknown: std::mem::take(&mut self.unknown),
+            refused_impls: std::mem::take(&mut self.refused_impls),
             statements: std::mem::take(&mut self.statements),
             late_evidence: Vec::new(),
             dict_owners: Vec::new(),
@@ -3159,8 +3164,17 @@ impl<'src> Parser<'src> {
             let text = intern::resolve(name);
             if text.starts_with(char::is_lowercase) {
                 let errors = self.errors.len();
-                let target_end = self.parse_type_expr().ok().map(|target| target.span.end);
+                let target = self.parse_type_expr().ok();
                 self.errors.truncate(errors);
+                let target_end = target.as_ref().map(|target| target.span.end);
+                if let Some(
+                    TypeExprKind::Named { name: head, .. }
+                    | TypeExprKind::Generic { name: head, .. },
+                ) = target.as_ref().map(|target| &target.kind)
+                {
+                    let trait_name = intern::intern(&capitalized(&text));
+                    self.refused_impls.push((trait_name, *head));
+                }
                 let one_line = |written: Option<&'src str>| written.filter(|w| !w.contains('\n'));
                 let header = target_end.and_then(|end| {
                     let before = one_line(self.written(Span {
