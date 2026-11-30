@@ -3,7 +3,7 @@ use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{self, Symbol};
 use crate::lexer::{Comment, CommentKind, Lexed, MAX_SYNTAX_ERRORS, Tok, Token};
 use crate::source::Span;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 
@@ -387,6 +387,9 @@ pub struct Parser<'src> {
     /// The impls refused at a trait name in lower case
     /// (`Program::refused_impls`).
     refused_impls: Vec<RefusedImpl>,
+    /// The names of the traits the file declares or imports, by their
+    /// names folded (`folded`): read once, for `trait_spelled`.
+    trait_spellings: Option<HashMap<String, Vec<Symbol>>>,
     depth: usize,
     /// How many of the `depth` levels are patterns.
     pattern_depth: usize,
@@ -485,6 +488,7 @@ impl<'src> Parser<'src> {
             skipped: false,
             unknown: Vec::new(),
             refused_impls: Vec::new(),
+            trait_spellings: None,
             tokens,
             delim_depth,
             starts_line,
@@ -2894,36 +2898,39 @@ impl<'src> Parser<'src> {
     /// help that repeats what the program wrote).
     /// The trait the file declares or imports whose name is `text` but
     /// for case and `_` (`MyShape` of `my_shape`), if there is one such
-    /// name: read from the tokens, as the declaration may come later.
-    fn trait_spelled(&self, text: &str) -> Option<String> {
-        let wanted = folded(text);
-        let mut found: Vec<Symbol> = Vec::new();
-        // (Inside the braces of `import m.{ .. }`.)
-        let (mut after_import, mut import_list) = (false, false);
-        for (i, tok) in self.tokens.iter().enumerate() {
-            if tok.newlines_before > 0 && !import_list {
-                after_import = false;
-            }
-            match &tok.kind {
-                Token::Import => after_import = true,
-                Token::LBrace if after_import => import_list = true,
-                Token::RBrace if import_list => (after_import, import_list) = (false, false),
-                Token::Ident(name) => {
-                    let declared = i > 0 && self.tokens[i - 1].kind == Token::Trait;
-                    let spelled = intern::resolve(*name);
-                    if (declared || import_list)
-                        && spelled.starts_with(char::is_uppercase)
-                        && folded(&spelled) == wanted
-                        && !found.contains(name)
-                    {
-                        found.push(*name);
-                    }
+    /// name: read from the tokens, as the declaration may come later
+    /// (once for the file: `trait_spellings`).
+    fn trait_spelled(&mut self, text: &str) -> Option<String> {
+        let tokens = &self.tokens;
+        let spellings = self.trait_spellings.get_or_insert_with(|| {
+            let mut spellings: HashMap<String, Vec<Symbol>> = HashMap::new();
+            // (Inside the braces of `import m.{ .. }`.)
+            let (mut after_import, mut import_list) = (false, false);
+            for (i, tok) in tokens.iter().enumerate() {
+                if tok.newlines_before > 0 && !import_list {
+                    after_import = false;
                 }
-                _ => {}
+                match &tok.kind {
+                    Token::Import => after_import = true,
+                    Token::LBrace if after_import => import_list = true,
+                    Token::RBrace if import_list => (after_import, import_list) = (false, false),
+                    Token::Ident(name) => {
+                        let declared = i > 0 && tokens[i - 1].kind == Token::Trait;
+                        let spelled = intern::resolve(*name);
+                        if (declared || import_list) && spelled.starts_with(char::is_uppercase) {
+                            let names = spellings.entry(folded(&spelled)).or_default();
+                            if !names.contains(name) {
+                                names.push(*name);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
-        }
-        match found.as_slice() {
-            [one] => Some(intern::resolve(*one).to_string()),
+            spellings
+        });
+        match spellings.get(&folded(text)).map(Vec::as_slice) {
+            Some([one]) => Some(intern::resolve(*one).to_string()),
             _ => None,
         }
     }

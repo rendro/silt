@@ -2266,7 +2266,9 @@ impl TypeChecker {
                 continue;
             };
             let ty = self.resolve_type_expr(&refused.target, &mut HashMap::new());
-            self.refused_impls.push((tr, ty));
+            if let Some(head) = self.type_name_for_impl(&ty) {
+                self.refused_impls.entry((tr, head)).or_default().push(ty);
+            }
         }
         self.errors.truncate(reported);
         self.refused_written = written;
@@ -2276,7 +2278,11 @@ impl TypeChecker {
     /// `resolved`, the type a use asks the trait of: its type is
     /// `resolved` where both say what it is.
     fn refused_covers(&self, tr: TraitKey, resolved: &Type) -> bool {
-        (self.refused_impls.iter()).any(|(t, ty)| *t == tr && self.could_be(ty, resolved))
+        let Some(head) = self.type_name_for_impl(resolved) else {
+            return false;
+        };
+        (self.refused_impls.get(&(tr, head)).into_iter().flatten())
+            .any(|ty| self.could_be(ty, resolved))
     }
 
     /// Whether the type `written` could be `ty`: they are of one type
