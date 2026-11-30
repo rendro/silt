@@ -5428,6 +5428,29 @@ impl TypeChecker {
             } => {
                 let cond_ty = self.infer_expr(condition, env);
                 self.unify(&cond_ty, &Type::Bool, condition.span);
+                // A condition that is the literal `true` or `false` is a
+                // warning, as such a guard or condition of a `match` is:
+                // `true` tests nothing, and after `false` nothing runs.
+                let warning = match condition.kind {
+                    ExprKind::Bool(true) => Some(
+                        Diagnostic::warning(
+                            Code::ConstantCondition,
+                            condition.span,
+                            "this condition is always true: remove the `when`",
+                        )
+                        .with_help("its `else` never runs"),
+                    ),
+                    ExprKind::Bool(false) => Some(
+                        Diagnostic::warning(
+                            Code::ConstantCondition,
+                            condition.span,
+                            "the code after this `when` never runs: its condition is `false`",
+                        )
+                        .with_help("write the `else` body in its place"),
+                    ),
+                    _ => None,
+                };
+                self.errors.extend(warning);
 
                 // Type check the else body — it must diverge (return / panic)
                 let else_ty = self.infer_expr(else_body, env);

@@ -1,0 +1,27 @@
+-- cmd: check
+-- exit: 0
+-- stderr-contains: warning[type]: this condition is always true: remove the `when`
+-- stderr-contains: help: its `else` never runs
+-- stderr-contains: warning[type]: the code after this `when` never runs: its condition is `false`
+-- stderr-contains: help: write the `else` body in its place
+-- stderr-contains: when_else__a_condition_that_is_true_or_false_is_warned.silt:16:8
+-- stderr-contains: when_else__a_condition_that_is_true_or_false_is_warned.silt:19:8
+-- stderr-not-contains: :13:
+-- The condition of a `when ... else` statement that is the literal
+-- `true` or `false` is warned of (W0304), as a guard or a condition of
+-- a match is: after `when true` the `else` never runs, and after
+-- `when false` nothing runs. A condition that is not a literal is not.
+fn f(x: Int) -> Int {
+  when x > 0 else { return 0 }
+  when true else {
+    return 0
+  }
+  when false else {
+    return 1
+  }
+  x
+}
+
+fn main() {
+  println(f(3))
+}
