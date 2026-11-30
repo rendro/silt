@@ -2666,20 +2666,7 @@ impl<'a> Compiler<'a> {
     /// the type it stands for). `None` for a target
     /// that names no type (`trait Display for a`).
     fn impl_type(&self, ti: &crate::ast::TraitImpl) -> Option<crate::defs::TypeId> {
-        let written = match ti.target_res {
-            Some(crate::defs::Res::Def(id)) => Some(TypeRef {
-                id: crate::defs::TypeId(id),
-                name: self.units.defs.get(id).name,
-            }),
-            _ => {
-                let name = resolve(ti.target_type);
-                crate::defs::builtin_type_id(&name).map(|id| TypeRef {
-                    id,
-                    name: ti.target_type,
-                })
-            }
-        };
-        Some(canonical_head(self.resolver(), written?).id)
+        impl_type(ti, &self.units.defs, self.resolver())
     }
 
     /// The trait the impl `ti` is of.
@@ -3259,6 +3246,31 @@ pub(super) fn held_name(ty: &Type) -> Option<Symbol> {
     }
 }
 
+/// The type the impl `ti` is for, as the checker keys impls and the VM
+/// dispatches: the canonical head of its target (an alias is the type it
+/// stands for), with the definitions `defs` and the aliases `resolver`
+/// knows. `None` for a target that names no type (`trait Display for
+/// a`).
+pub(crate) fn impl_type(
+    ti: &crate::ast::TraitImpl,
+    defs: &crate::defs::DefTable,
+    resolver: &Resolver,
+) -> Option<crate::defs::TypeId> {
+    let written = match ti.target_res {
+        Some(crate::defs::Res::Def(id)) => Some(TypeRef {
+            id: crate::defs::TypeId(id),
+            name: defs.get(id).name,
+        }),
+        _ => {
+            let name = resolve(ti.target_type);
+            crate::defs::builtin_type_id(&name).map(|id| TypeRef {
+                id,
+                name: ti.target_type,
+            })
+        }
+    };
+    Some(canonical_head(resolver, written?).id)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

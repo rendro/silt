@@ -52,7 +52,7 @@ use crate::source::{FileId, Span};
 #[cfg(feature = "repl")]
 use crate::types::{Pred, Scheme, TyVar, Type, free_vars_in, substitute_vars};
 
-use crate::defs::{DefId, DefKind, DefTable, ModuleId, Res};
+use crate::defs::{DefId, DefKind, DefTable, ModuleId, Res, TraitId, TypeId};
 use crate::program::cell_name;
 
 /// What a top-level name of a cell is.
@@ -180,6 +180,13 @@ pub(super) struct Cells {
     /// (`let h = g`) is what it names: its slot holds that node, one
     /// node for both slots, as in a file an alias is what it names.
     nodes: HashMap<u16, Arc<EarlierNode>>,
+    /// The methods of the impls and the default methods of the traits of
+    /// the committed cells, by the trait and the method's name, each
+    /// with the type of its impl (none for a default method): a node of
+    /// no slot each (`Int.mk`, `Mk.mk`). A value's initialiser that
+    /// calls one through its trait ran its body (`note_let_node`), as
+    /// a file's initialisation order follows impls.
+    methods: HashMap<(TraitId, Symbol), Vec<(Option<TypeId>, Arc<EarlierNode>)>>,
 }
 
 /// A function or closure of a committed cell that a call of its global
@@ -204,6 +211,10 @@ pub(super) struct EarlierNode {
     /// Of a value: its type is no function (`let a = Some(id(f2))`, a
     /// record, a list): what it holds is said of it, not to call it.
     pub(crate) data: bool,
+    /// A method of an impl or a default method of a trait, which no
+    /// slot runs: a value whose initialiser called it through its trait
+    /// holds what it named (`Cells::methods`).
+    pub(crate) method: bool,
 }
 
 /// What an [`EarlierNode`] runs.
@@ -217,6 +228,16 @@ pub(super) enum NodeBody {
     /// value: `id({ ... })`, not `R { run: { ... } }`), as a file's
     /// initialisation order reads it.
     Value(Arc<ast::Expr>, bool),
+}
+
+/// The walk of what the initialiser of a value ran (`note_let_node`):
+/// the nodes it holds and has followed, those left to follow, and what
+/// it holds of what they named (`EarlierNode::reaches`).
+struct ReachWalk {
+    held: HashSet<*const EarlierNode>,
+    followed: HashSet<*const EarlierNode>,
+    queue: Vec<Arc<EarlierNode>>,
+    reaches: Vec<(Span, Symbol, Arc<EarlierNode>)>,
 }
 
 impl Cells {
@@ -468,9 +489,46 @@ impl Cells {
                         made_of: Vec::new(),
                         reaches: Vec::new(),
                         data: false,
+                        method: false,
                     };
                     self.nodes.insert(slot, Arc::new(node));
                 }
+            }
+        }
+        for decl in own {
+            let (tr, ty, of, methods) = match decl {
+                Decl::TraitImpl(ti) => {
+                    let (Some(Res::Def(tr)), Some(ty)) = (ti.trait_res, (lets.impl_type)(ti))
+                    else {
+                        continue;
+                    };
+                    (TraitId(tr), Some(ty), ti.target_type, &ti.methods)
+                }
+                Decl::Trait(t) => {
+                    let Some(tr) = (lets.defs.named(lets.id, t.name).iter()).find_map(|def| {
+                        match lets.defs.get(*def).kind {
+                            DefKind::Trait(tr) => Some(tr),
+                            _ => None,
+                        }
+                    }) else {
+                        continue;
+                    };
+                    (tr, None, t.name, &t.methods)
+                }
+                _ => continue,
+            };
+            for m in methods.iter().filter(|m| !m.is_signature_only) {
+                let node = EarlierNode {
+                    n,
+                    name: intern(&format!("{of}.{}", m.name)),
+                    span: m.name_span,
+                    body: NodeBody::Fn(Arc::new(m.clone())),
+                    made_of: Vec::new(),
+                    reaches: Vec::new(),
+                    data: false,
+                    method: true,
+                };
+                (self.methods.entry((tr, m.name)).or_default()).push((ty, Arc::new(node)));
             }
         }
         for decl in own {
@@ -478,6 +536,67 @@ impl Cells {
                 self.note_let_nodes(n, pattern, value, lets);
             }
         }
+    }
+
+    /// The methods of the committed cells that the method `e` of a
+    /// trait names (`Mk.mk`, `x.mk`) can be: of a type the checker
+    /// knows, its impl's own or else the trait's default; of a type
+    /// found where the code runs, or one no impl of the cells is for
+    /// (`Al.mk` of an alias), every impl's and the default.
+    fn methods_named(&self, e: &ast::Expr, defs: &DefTable) -> Vec<Arc<EarlierNode>> {
+        use ast::Selection;
+        let ast::ExprKind::FieldAccess(recv, method, _) = &e.kind else {
+            return Vec::new();
+        };
+        let type_of = |res: Option<Res>| match res {
+            Some(Res::Def(def)) => match defs.get(def).kind {
+                DefKind::Type(ty) => Some(ty),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (tr, ty) = match (e.sel, e.res) {
+            (Some(Selection::Impl { tr, ty }), _) => (tr, Some(ty)),
+            (Some(Selection::Dynamic { tr, .. }), _) => (tr, None),
+            // (`Int.empty`: a method of the type named.)
+            (None, Some(Res::Def(def))) => match defs.get(def).kind {
+                DefKind::Trait(tr) => (tr, type_of(recv.res)),
+                _ => return Vec::new(),
+            },
+            _ => return Vec::new(),
+        };
+        let Some(all) = self.methods.get(&(tr, *method)) else {
+            return Vec::new();
+        };
+        let of = |ty: Option<TypeId>| -> Vec<Arc<EarlierNode>> {
+            (all.iter())
+                .filter(|(of, _)| *of == ty)
+                .map(|(_, node)| node.clone())
+                .collect()
+        };
+        match ty.map(|ty| of(Some(ty))) {
+            Some(own) if !own.is_empty() => own,
+            Some(_) if e.sel.is_some() => of(None),
+            _ => all.iter().map(|(_, node)| node.clone()).collect(),
+        }
+    }
+
+    /// Of the walk of what the initialiser of a value ran
+    /// (`note_let_node`): each method of the cells that `body`, of
+    /// the function or closure `via` (or of the value), names through
+    /// its trait is held by the value, at the name, and is followed.
+    fn trait_reaches(&self, body: &ast::Expr, via: Symbol, defs: &DefTable, walk: &mut ReachWalk) {
+        body.for_each_expr(&mut |e| {
+            for method in self.methods_named(e, defs) {
+                let ptr = Arc::as_ptr(&method);
+                if walk.held.insert(ptr) {
+                    walk.reaches.push((e.span, via, method.clone()));
+                }
+                if walk.followed.insert(ptr) {
+                    walk.queue.push(method);
+                }
+            }
+        });
     }
 
     /// Keep what the global slots of the names that a top-level `let`
@@ -578,12 +697,22 @@ impl Cells {
             // A name only called (`f2(1)`) is no value it can hold: a call
             // by name runs the newest version. What the call ran is
             // followed still.
-            let mut followed: HashSet<*const EarlierNode> =
+            // A method it ran through its trait (`let g = Mk.mk(3)`, or
+            // in the body of `mk2` of `let g = mk2()`) is no name of
+            // a slot: it is held as what it names, and followed.
+            let followed: HashSet<*const EarlierNode> =
                 made_of.iter().map(|(_, node)| Arc::as_ptr(node)).collect();
-            let mut held = followed.clone();
-            let mut queue: Vec<Arc<EarlierNode>> =
-                made_of.iter().map(|(_, node)| node.clone()).collect();
-            while let Some(node) = queue.pop() {
+            let mut walk = ReachWalk {
+                held: followed.clone(),
+                followed,
+                queue: made_of.iter().map(|(_, node)| node.clone()).collect(),
+                reaches: Vec::new(),
+            };
+            // (A plain value, `let h = Mk.mk`, ran nothing.)
+            if let NodeBody::Value(_, true) = body {
+                self.trait_reaches(value, name, lets.defs, &mut walk);
+            }
+            while let Some(node) = walk.queue.pop() {
                 let body: &ast::Expr = match &node.body {
                     NodeBody::Fn(f) => &f.body,
                     NodeBody::Closure(e) => e,
@@ -613,15 +742,17 @@ impl Cells {
                         && !matches!(found.body, NodeBody::Value(..))
                     {
                         let ptr = Arc::as_ptr(found);
-                        if !callees.contains(&(e.span.start, e.span.end)) && held.insert(ptr) {
-                            reaches.push((e.span, node.name, found.clone()));
+                        if !callees.contains(&(e.span.start, e.span.end)) && walk.held.insert(ptr) {
+                            walk.reaches.push((e.span, node.name, found.clone()));
                         }
-                        if followed.insert(ptr) {
-                            queue.push(found.clone());
+                        if walk.followed.insert(ptr) {
+                            walk.queue.push(found.clone());
                         }
                     }
                 });
+                self.trait_reaches(body, node.name, lets.defs, &mut walk);
             }
+            reaches = walk.reaches;
         }
         let node = EarlierNode {
             n,
@@ -631,6 +762,7 @@ impl Cells {
             data: !(lets.is_fn)(def),
             made_of,
             reaches,
+            method: false,
         };
         self.nodes.insert(slot, Arc::new(node));
     }
@@ -744,8 +876,7 @@ impl Cells {
         checked: &ast::Program,
         modules: &[ModuleId],
         defs: &DefTable,
-        holds_fn: &dyn Fn(DefId) -> bool,
-        is_fn: &dyn Fn(DefId) -> bool,
+        tables: &CellTables,
     ) -> Option<ModuleId> {
         let info = &self.info[&id];
         for (name, span, kind, import) in &info.own {
@@ -801,8 +932,9 @@ impl Cells {
         let lets = LetFns {
             id,
             defs,
-            holds: holds_fn,
-            is_fn,
+            holds: tables.holds_fn,
+            is_fn: tables.is_fn,
+            impl_type: tables.impl_type,
         };
         self.note_uses(own, &names, wrapper, &lets);
         self.note_nodes(n, own, wrapper, &lets);
@@ -815,6 +947,17 @@ impl Cells {
     }
 }
 
+/// What the session's tables say of the definitions of a cell that is
+/// committed (`Cells::commit`).
+pub(super) struct CellTables<'a> {
+    /// Whether the `let` of the definition can hold a function.
+    pub holds_fn: &'a dyn Fn(DefId) -> bool,
+    /// Whether the `let` of the definition is of a function type.
+    pub is_fn: &'a dyn Fn(DefId) -> bool,
+    /// The type an impl is for, as its methods are keyed.
+    pub impl_type: &'a dyn Fn(&ast::TraitImpl) -> Option<TypeId>,
+}
+
 /// The top-level `let`s of a committed cell, by the name each binds
 /// and where: whether its type can hold a function. One that holds no
 /// function (an `Int`, a `List(Int)`) made its calls when its cell ran,
@@ -825,6 +968,8 @@ pub(super) struct LetFns<'a> {
     holds: &'a dyn Fn(DefId) -> bool,
     /// Whether the `let` of the definition is of a function type.
     is_fn: &'a dyn Fn(DefId) -> bool,
+    /// The type an impl is for, as its methods are keyed.
+    impl_type: &'a dyn Fn(&ast::TraitImpl) -> Option<TypeId>,
 }
 
 impl LetFns<'_> {
