@@ -1,4 +1,4 @@
-error[type]: `json.parse` cannot decode `T0(Int)`: field `l` of `T22(L(R(R(R(R(R(R(R(L(L(L(L(L(L(L(L(L(L(L(L(L(L(Int)))))))))))))))))))))))`, a record type nested in it, has type `T23(L(L(R(R(R(R(R(R(R(L(L(L(L(L(L(L(L(L(L(L(L(L(L(Int))))))))))))))))))))))))`, which is nested too deeply: a decoder reads 4,096 types at their arguments in one decoded type
+error[type]: `json.parse` cannot decode `T0(Int)`: it holds more than 4,096 types at their arguments, and a decoder reads 4,096 in one decoded type; the count passes 4,096 at field `v` of `L(L(L(R(R(R(R(R(R(R(L(L(L(L(L(L(L(L(L(L(L(L(L(L(Int))))))))))))))))))))))))`
  --> a_type_holding_more_types_at_their_arguments_than_a_decoder_reads_is_refused_at_once.silt:36:25
     |
  36 |   match json.parse("1", T0(Int)) {

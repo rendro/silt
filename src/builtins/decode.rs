@@ -1195,11 +1195,14 @@ impl Limit {
                 crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
             ),
             Limit::Grows => format!("its type {declared} grows with every level"),
-            Limit::Many => format!(
-                "its type {declared} is nested too deeply: a decoder reads {} types at their \
-                 arguments in one decoded type",
-                crate::typechecker::shape::thousands(INSTANCE_LIMIT)
-            ),
+            Limit::Many => {
+                let limit = crate::typechecker::shape::thousands(INSTANCE_LIMIT);
+                format!(
+                    "the decoded type holds more than {limit} types at their arguments, and a \
+                     decoder reads {limit} in one decoded type; the count passes {limit} at this \
+                     field, of type {declared}"
+                )
+            }
         }
     }
 }

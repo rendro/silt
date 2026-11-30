@@ -1,0 +1,20 @@
+error[type]: `json.parse` cannot decode `Map(String, (T0(Int), T0(Bool)))`: it holds more than 4,096 types at their arguments, and a decoder reads 4,096 in one decoded type; the count passes 4,096 at field `l` of `T2(L(L(Bool)))`
+ --> a_tuple_given_to_a_decoder_counts_the_types_of_its_parts_together.silt:25:28
+    |
+ 25 |   let _ = json.parse("[]", Map(String, (T0(Int), T0(Bool))))
+    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `toml.parse_map` cannot decode `(T0(Int), T0(Bool))`: it holds more than 4,096 types at their arguments, and a decoder reads 4,096 in one decoded type; the count passes 4,096 at field `l` of `T2(L(L(Bool)))`
+ --> a_tuple_given_to_a_decoder_counts_the_types_of_its_parts_together.silt:26:30
+    |
+ 26 |   let _ = toml.parse_map("", (T0(Int), T0(Bool)))
+    |                              ^^^^^^^^^^^^^^^^^^^ here
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.decode` cannot decode `(T0(Int), T0(Bool))`: it holds more than 4,096 types at their arguments, and a decoder reads 4,096 in one decoded type; the count passes 4,096 at field `l` of `T2(L(L(Bool)))`
+ --> a_tuple_given_to_a_decoder_counts_the_types_of_its_parts_together.silt:27:34
+    |
+ 27 |   let _ = json.decode(json.Null, (T0(Int), T0(Bool)))
+    |                                  ^^^^^^^^^^^^^^^^^^^ here
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
