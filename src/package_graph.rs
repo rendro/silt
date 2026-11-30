@@ -49,9 +49,11 @@
 //!   write its URL) and ref are the manifest's; any other entry is stale.
 //!   Under [`LockPolicy::Update`] a stale lock is rewritten, and an entry
 //!   whose URL the manifest writes another way takes the manifest's
-//!   spelling; under [`LockPolicy::ReadOnly`] a stale entry, or one so
-//!   respelled, is `LockfileStale`. The lock lives next to the
-//!   project's `silt.toml`.
+//!   spelling; under [`LockPolicy::ReadOnly`] and [`LockPolicy::Offline`]
+//!   a stale entry, or one so respelled, is `LockfileStale` (a
+//!   respelled one says that `silt check` writes the manifest's
+//!   spelling and keeps the pin). The lock lives next to the project's
+//!   `silt.toml`.
 //! - Under [`LockPolicy::Offline`] (the language server) nothing is
 //!   fetched: no git command runs. A git dependency is taken from the
 //!   cache at the commit the lock pins (or a full `rev` names); one that
@@ -706,13 +708,45 @@ impl Resolver<'_> {
                 .iter()
                 .any(|p| p.source.same_place(&locked, project))
             {
-                let reason = if entries.is_empty() {
-                    "it has no pin for this source"
-                } else {
-                    "it pins another source than this one"
+                // An entry that pins this repository at this ref and
+                // commit, its URL written another way, keeps its pin
+                // under `silt check`, which writes the manifest's
+                // spelling; `silt update` would move every pin.
+                let respelled = entries.iter().find_map(|p| match (&p.source, &locked) {
+                    (
+                        LockedSource::Git {
+                            url: locked_url,
+                            ref_spec: locked_ref,
+                            resolved_sha: locked_sha,
+                        },
+                        LockedSource::Git {
+                            url,
+                            ref_spec,
+                            resolved_sha,
+                        },
+                    ) if locked_sha == resolved_sha
+                        && same_ref(ref_spec, locked_ref)
+                        && self.locks_repository(
+                            locked_url,
+                            &crate::lockfile::repository_from(url, project),
+                        ) =>
+                    {
+                        Some(locked_url.clone())
+                    }
+                    _ => None,
+                });
+                let d = match respelled {
+                    Some(locked_url) => respelled_diagnostic(entry.value, key_name, &locked_url),
+                    None if entries.is_empty() => {
+                        stale_diagnostic(entry.value, key_name, "it has no pin for this source")
+                    }
+                    None => stale_diagnostic(
+                        entry.value,
+                        key_name,
+                        "it pins another source than this one",
+                    ),
                 };
-                self.diagnostics
-                    .push(stale_diagnostic(entry.value, key_name, reason));
+                self.diagnostics.push(d);
                 self.failed.insert(source);
                 return None;
             }
@@ -1507,6 +1541,21 @@ fn stale_diagnostic(at: Span, key: &str, reason: &str) -> Diagnostic {
         format!("silt.lock is out of date for dependency `{key}`: {reason}"),
     )
     .with_help("run `silt update` to write silt.lock again")
+}
+
+/// The lock pins the dependency `key`'s repository at its ref, its URL
+/// written `locked_url`, another spelling than the manifest's: a
+/// command that writes the lock writes the manifest's and keeps the pin.
+fn respelled_diagnostic(at: Span, key: &str, locked_url: &str) -> Diagnostic {
+    Diagnostic::error(
+        Code::LockfileStale,
+        at,
+        format!(
+            "silt.lock writes the URL of dependency `{key}` another way than silt.toml: `{}`",
+            crate::git::display_url(locked_url)
+        ),
+    )
+    .with_help("run `silt check` to write it as silt.toml does; the commit silt.lock pins is kept")
 }
 
 #[cfg(test)]

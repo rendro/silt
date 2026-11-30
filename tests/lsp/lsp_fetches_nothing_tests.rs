@@ -176,6 +176,93 @@ fn opening_a_file_fetches_no_git_dependency() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// A dependency whose URL silt.toml writes another way than silt.lock
+/// (one repository) is read from the cache, where `silt check` put its
+/// commit, and the error on its line says that `silt check` writes the
+/// URL as silt.toml does; after it the server reads the dependency.
+/// FAILS on the base: "not fetched: run `silt check`", the cache being
+/// keyed by the URL as written.
+#[test]
+fn a_respelled_url_finds_its_checkout_in_the_cache() {
+    if !git_installed() {
+        eprintln!("SKIP: `git` is not installed");
+        return;
+    }
+    let ws = std::env::temp_dir().join(format!("silt_lsp_respelled_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&ws);
+    fs::create_dir_all(&ws).unwrap();
+    let ws = silt::testing::source::canonical_path(&ws);
+    fs::write(ws.join("gitconfig"), "").unwrap();
+    let repo = ws.join("dep");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(
+        repo.join("silt.toml"),
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(repo.join("src/lib.silt"), "pub fn two() -> Int {\n  2\n}\n").unwrap();
+    git(&ws, &repo, &["init", "-q", "-b", "main"]);
+    git(&ws, &repo, &["add", "."]);
+    git(&ws, &repo, &["commit", "-q", "-m", "dep"]);
+    let app = ws.join("app");
+    fs::create_dir_all(app.join("src")).unwrap();
+    let url = repo.display().to_string().replace('\\', "/");
+    let manifest = |url: &str| {
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+             dep = {{ git = \"{url}\", branch = \"main\" }}\n"
+        )
+    };
+    fs::write(app.join("silt.toml"), manifest(&url)).unwrap();
+    let main = "import dep\n\nfn main() {\n  println(dep.two())\n}\n";
+    fs::write(app.join("src/main.silt"), main).unwrap();
+    let main_uri = path_to_uri(&app.join("src/main.silt"));
+    let check = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_silt"))
+            .arg("check")
+            .current_dir(&app)
+            .envs(hermetic_env(&ws))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    check();
+    fs::write(app.join("silt.toml"), manifest(&format!("{url}/.git"))).unwrap();
+
+    let env = hermetic_env(&ws);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let mut client = LspClient::spawn_with_root_and_env(Some(&path_to_uri(&app)), &env);
+    client.did_open(&main_uri, main);
+    let published = client.recv_until("diagnostics of app/silt.toml", |msg| {
+        msg.get("method").and_then(|m| m.as_str()) == Some("textDocument/publishDiagnostics")
+            && msg
+                .pointer("/params/uri")
+                .and_then(|u| u.as_str())
+                .is_some_and(|u| u.ends_with("/app/silt.toml"))
+    });
+    let found = messages(&published);
+    assert!(
+        found
+            .iter()
+            .any(|m| m.starts_with(&format!(
+                "silt.lock writes the URL of dependency `dep` another way than silt.toml: `{url}`\n"
+            )) && m.contains("help: run `silt check` to write it as silt.toml does")),
+        "got {published}"
+    );
+    client.shutdown();
+
+    check();
+    let mut client = LspClient::spawn_with_root_and_env(Some(&path_to_uri(&app)), &env);
+    let published = client.did_open_and_wait(&main_uri, main);
+    assert_eq!(
+        messages(&published),
+        Vec::<String>::new(),
+        "got {published}"
+    );
+    client.shutdown();
+    let _ = fs::remove_dir_all(&ws);
+}
+
 /// A rename of a function of a fetched git dependency is refused, also
 /// from a use in the project: its files are kept as they were fetched,
 /// and an edit there fails every later command (the lock's checksum).

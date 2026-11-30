@@ -1416,6 +1416,77 @@ fn a_pin_holds_however_the_url_is_written() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// `silt disasm`, which does not write silt.lock, over a lock that
+/// writes the URL of a dependency another way than silt.toml (one
+/// repository): the error says so and leads to `silt check`, which
+/// keeps the pin though the tag moved. The cache holds the commit once.
+/// FAILS on the base: "it pins another source than this one" with "run
+/// `silt update`", which takes the moved tag, and the commit was
+/// fetched again into a second directory of the cache.
+#[test]
+fn a_respelled_url_under_a_read_only_lock_leads_to_a_check() {
+    let ws = fresh_workspace("respelled_read_only");
+    if !git_installed() {
+        return;
+    }
+    let first = sibling_repository(&ws, "pub fn v() -> Int { 1 }\n");
+    let repo = ws.join("lib");
+    git(&ws, &repo, &["tag", "v1"]);
+    let app = ws.join("app");
+    let main = "import remote\nfn main() { println(remote.v()) }\n";
+    let dep = |url: &str| format!("remote = {{ git = \"{url}\", tag = \"v1\" }}");
+    write_package(&app, "app", &[&dep("../lib")], "main.silt", main);
+    let out = silt(&ws, &app, &["check"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    // The tag moves; the manifest names the repository by its `.git`.
+    fs::write(
+        repo.join("src").join("lib.silt"),
+        "pub fn v() -> Int { 2 }\n",
+    )
+    .unwrap();
+    commit_all(&ws, &repo, "two");
+    git(&ws, &repo, &["tag", "-f", "v1"]);
+    write_package(&app, "app", &[&dep("../lib/.git")], "main.silt", main);
+    let before = fs::read_to_string(app.join("silt.lock")).unwrap();
+    let out = silt(&ws, &app, &["disasm"]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.starts_with(
+            "error[package]: silt.lock writes the URL of dependency `remote` another way \
+             than silt.toml: `../lib`\n"
+        ) && err.contains(
+            "help: run `silt check` to write it as silt.toml does; the commit silt.lock \
+             pins is kept"
+        ),
+        "{err}"
+    );
+    assert_eq!(fs::read_to_string(app.join("silt.lock")).unwrap(), before);
+
+    // What the help says keeps the pin.
+    let out = silt(&ws, &app, &["check"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+    assert!(
+        lock.contains(&format!(
+            "git = \"../lib/.git\", tag = \"v1\", rev = \"{first}\""
+        )),
+        "{lock}"
+    );
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "1\n", "{}", stderr(&out));
+    let checkouts: Vec<PathBuf> = fs::read_dir(git_cache(&ws))
+        .unwrap()
+        .flatten()
+        .flat_map(|repository| fs::read_dir(repository.path()).unwrap().flatten())
+        .map(|checkout| checkout.path())
+        .filter(|checkout| checkout.join("silt.toml").is_file())
+        .collect();
+    assert_eq!(checkouts.len(), 1, "{checkouts:?}");
+    let _ = fs::remove_dir_all(&ws);
+}
+
 /// One repository at two commits, one of them by two spellings of its
 /// URL: it is required at two commits, and the help asks for one ref.
 /// FAILS on the base: "its URL written in different ways", help "write

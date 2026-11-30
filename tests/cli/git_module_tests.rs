@@ -25,7 +25,7 @@ fn test_cache_dir_is_under_xdg_or_home() {
 }
 
 #[test]
-fn test_cache_for_includes_url_hash_and_sha() {
+fn test_cache_for_includes_repository_hash_and_sha() {
     let dir = git::cache_for(
         "https://example.com/foo",
         "abc123def4567890000000000000000000000000",
@@ -47,7 +47,7 @@ fn test_cache_for_includes_url_hash_and_sha() {
         dir.display(),
         cache_root.display()
     );
-    // Two subdirectory levels under the root: <url-hash>/<sha>.
+    // Two subdirectory levels under the root: <repository-hash>/<sha>.
     let rel = dir.strip_prefix(&cache_root).expect("dir under cache root");
     assert_eq!(
         rel.components().count(),

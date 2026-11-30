@@ -33,6 +33,10 @@ yet, or that silt.lock pins no commit for, is an error on its line of
 `silt.toml`, "not fetched or not pinned in silt.lock: run `silt check`";
 `silt check` (or `silt run`, `silt test`) fetches it and pins its
 commit, or says why it cannot (a project it refuses gets no silt.lock).
+One whose URL silt.lock writes another way than `silt.toml` (for the
+same repository) is an error there too, "silt.lock writes the URL of
+dependency `dep` another way than silt.toml"; `silt check` writes it
+as `silt.toml` does and keeps the commit silt.lock pins.
 
 ### Supported Features
 
