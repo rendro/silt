@@ -446,7 +446,7 @@ struct Mismatch {
 impl Mismatch {
     fn new(rt: &Runtime, expected: &FieldType, actual: impl Into<String>) -> Mismatch {
         Mismatch {
-            expected: decode::shown(rt, expected),
+            expected: decode::shown_short(rt, expected),
             actual: actual.into(),
         }
     }
@@ -567,7 +567,8 @@ impl Plan {
                             FieldType::Option(inner) => inner,
                             _ => field,
                         };
-                        return Err(type_mismatch(name, &decode::shown(rt, expected), &pg));
+                        let expected = decode::shown_short(rt, expected);
+                        return Err(type_mismatch(name, &expected, &pg));
                     }
                     fields.push((
                         field.clone(),
