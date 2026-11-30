@@ -1,0 +1,25 @@
+-- cmd: check
+-- exit: 1
+-- A type that a chain of functions wraps on its way to the decoder (each
+-- giving `W(t)` to the one below), too deep where the decoded type puts
+-- it, is refused at the use with a note that names each function on the
+-- way and the decoder itself: unannotated and annotated alike.
+import json
+type W(a) { v: a }
+type N(c) { o: Option(c) }
+type Page(c) { k: Int, x: N(c) }
+
+fn f0(s, t) { json.parse(s, Page(t)) }
+fn f1(s, t) { f0(s, W(t)) }
+fn f2(s, t) { f1(s, W(t)) }
+fn f3(s, t) { f2(s, W(t)) }
+
+fn g0(s: String, type t) -> Result(Page(t), json.JsonError) where t: json.Decode { json.parse(s, Page(t)) }
+fn g1(s: String, type t) -> Result(Page(W(t)), json.JsonError) where t: json.Decode { g0(s, W(t)) }
+fn g2(s: String, type t) -> Result(Page(W(W(t))), json.JsonError) where t: json.Decode { g1(s, W(t)) }
+
+fn main() {
+  let a = f3("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))
+  let b = g2("""{}""", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))
+  println("{a} {b}")
+}

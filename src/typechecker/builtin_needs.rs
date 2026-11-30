@@ -699,14 +699,23 @@ impl TypeChecker {
         let key = (self.rigid_rep_var(r.var), in_body);
         let needs = self.builtin_needs.entry(key).or_default();
         let same_need = super::builtin_checks::same_need;
-        if let Some(held) = (needs.iter_mut()).find(|held| same_need(**held, check.unwritten())) {
-            // (The tighter place of the two: what the caller hands on
-            // as it is given.)
-            let tighter = super::builtin_checks::tighter_place(*held, check.unwritten());
-            if tighter == *held {
+        if let Some(at) = (needs.iter()).position(|held| same_need(*held, check.unwritten())) {
+            // (The tighter place of the two, with the way it was found
+            // on: what the caller hands on as it is given.)
+            let tighter = super::builtin_checks::tighter_place(needs[at], check.unwritten());
+            if tighter == needs[at] {
                 return false;
             }
-            *held = tighter;
+            needs[at] = tighter;
+            if let Some(slot) = (self.need_paths.get_mut(&key)).and_then(|l| l.get_mut(at)) {
+                *slot = path;
+            }
+            if let Some(slot) = (self.need_owners.get_mut(&key)).and_then(|l| l.get_mut(at)) {
+                *slot = owners;
+            }
+            if let Some(slot) = (self.need_within.get_mut(&key)).and_then(|l| l.get_mut(at)) {
+                *slot = within;
+            }
             self.via_cache.remove(&key);
             self.grown_needs.push(key);
             return true;
@@ -1931,8 +1940,12 @@ impl TypeChecker {
                     let mut owners: Vec<crate::defs::ModuleId> = use_.owner.into_iter().collect();
                     owners.extend(use_.also.iter().copied());
                     let around = std::mem::replace(&mut self.placing_in_recursion, recursive[k]);
-                    for check in self.builtin_needs_of(use_.given, use_.body) {
-                        let at = (use_.in_body, Some(use_.passer), owners.as_slice());
+                    let needs = self.builtin_needs_of(use_.given, use_.body);
+                    for (index, check) in needs.into_iter().enumerate() {
+                        // (With the way the callee's need takes on.)
+                        let path = self.need_path(use_.given, use_.body, index);
+                        let passer = super::builtin_checks::join_passer_path(use_.passer, &path);
+                        let at = (use_.in_body, Some(passer), owners.as_slice());
                         self.owe_parts_quietly(check, &subject, at, use_.origin);
                     }
                     self.placing_in_recursion = around;

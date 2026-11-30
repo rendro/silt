@@ -371,27 +371,52 @@ impl TypeChecker {
             // calls itself at a list of its type meets it round after
             // round, there the place first found is the one owed.)
             let place_kept = self.placing_in_recursion;
-            if let Some(held) = (needs.iter_mut()).find(|held| same_need(**held, check.unwritten()))
+            let held_at = (needs.iter()).position(|held| same_need(*held, check.unwritten()));
+            if let Some(at) = held_at
+                && (place_kept || tighter_place(needs[at], check.unwritten()) == needs[at])
             {
-                if !place_kept {
-                    *held = tighter_place(*held, check.unwritten());
+                return;
+            }
+            // (Given to another module's definition, which gives it to
+            // the builtin: that definition is a link, and its module
+            // decodes its own opaque types there.)
+            let owners: Vec<crate::defs::ModuleId> = (owner.iter().copied())
+                .filter(|module| module.builtin_name().is_none())
+                .collect();
+            // (And the functions it passes it through: `inner` of
+            // `outer` giving `W(t)` to `inner`, which gives it to the
+            // builtin.)
+            let path: Vec<Symbol> = match passer {
+                Some(head) => {
+                    let (head, links) = passer_path(join_passer_path(head, through));
+                    std::iter::once(head).chain(links).collect()
                 }
-            } else {
-                needs.push(check.unwritten());
-                // (Given to another module's definition, which gives it to
-                // the builtin: that definition is a link, and its module
-                // decodes its own opaque types there.)
-                let owners: Vec<crate::defs::ModuleId> = (owner.iter().copied())
-                    .filter(|module| module.builtin_name().is_none())
-                    .collect();
-                let path = match owners.is_empty() {
-                    true => Vec::new(),
-                    false => passer.into_iter().collect(),
-                };
-                self.need_paths.entry(key).or_default().push(path);
-                self.need_owners.entry(key).or_default().push(owners);
-                let within = self.owing_within.clone();
-                self.need_within.entry(key).or_default().push(within);
+                None => Vec::new(),
+            };
+            let within = self.owing_within.clone();
+            match held_at {
+                // (The tighter place, with the way it was found on.)
+                Some(at) => {
+                    needs[at] = tighter_place(needs[at], check.unwritten());
+                    if let Some(slot) = (self.need_paths.get_mut(&key)).and_then(|l| l.get_mut(at))
+                    {
+                        *slot = path;
+                    }
+                    if let Some(slot) = (self.need_owners.get_mut(&key)).and_then(|l| l.get_mut(at))
+                    {
+                        *slot = owners;
+                    }
+                    if let Some(slot) = (self.need_within.get_mut(&key)).and_then(|l| l.get_mut(at))
+                    {
+                        *slot = within;
+                    }
+                }
+                None => {
+                    needs.push(check.unwritten());
+                    self.need_paths.entry(key).or_default().push(path);
+                    self.need_owners.entry(key).or_default().push(owners);
+                    self.need_within.entry(key).or_default().push(within);
+                }
             }
             return;
         }
@@ -451,6 +476,10 @@ impl TypeChecker {
                     },
                 };
                 let (outer_room, outer_held) = (decoding.depth_room, decoding.own_args_limited);
+                // (The whole way the type took, which the variable's need
+                // takes on: `f2` passes it to `f1`, which passes it to
+                // `f0`, ...)
+                let passer = passer.map(|head| join_passer_path(head, through));
                 let outer_place_only = decoding.place_only;
                 for (var, in_option, levels) in self.decoded_variables_at(&ty, decoding.family) {
                     // (What else a decoder asks of what the variable stands
