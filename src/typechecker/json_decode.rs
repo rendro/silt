@@ -270,10 +270,15 @@ impl TypeChecker {
         // decoder reads, which is refused so where it is decoded: such
         // arguments may double with every level. The walk goes on with the
         // fields beside it.)
+        // (After `PAST_LIMIT` such parts, the walk ends.)
+        if walk.past >= super::decodable::PAST_LIMIT {
+            return None;
+        }
         if (!walk.way.is_empty() && super::decodable::too_deep(&args))
             || (!walk.constant
                 && super::decodable::grows_on(&walk.way, head.id, &args, self.type_grows(head)))
         {
+            walk.past += 1;
             return None;
         }
         if !walk.seen.insert(Type::Generic(head, args.clone())) {
@@ -283,6 +288,7 @@ impl TypeChecker {
         // looks into is refused where it is decoded, `undecodable_field`:
         // a while past the count, a type met is not looked into.)
         if walk.seen.len() > super::decodable::WALK_LIMIT {
+            walk.past += 1;
             return None;
         }
         let fields = self.tables.decoded_fields(head, &args);
@@ -1816,6 +1822,8 @@ impl TypeChecker {
 pub(super) struct FieldWalk {
     seen: super::decodable::TypeSet,
     way: super::decodable::Way,
+    /// How many parts past a decoder's limits the walk passed over.
+    past: usize,
     below_top: bool,
     constant: bool,
     /// Of each type met, whether it has a written `json.Decode` impl

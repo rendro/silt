@@ -1,0 +1,20 @@
+-- exit: 1
+-- An Option in an Option in a type argument of a type that is past the
+-- depth limit, given to a function that hands it to `json.parse`: the
+-- decoder would meet the limit first, but the checker still refuses the
+-- part no decoder has, where the use gives the type.
+import json
+type W(a) { v: a }
+fn said(r) {
+  match r {
+    Ok(_) -> "Ok (decoded)"
+    Err(e) -> "Err {e}"
+  }
+}
+fn go(text: String, type t) -> Result(t, json.JsonError) where t: json.Decode { json.parse(text, t) }
+fn go2(text, t) { json.parse(text, t) }
+fn main() {
+  let s = """{"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"""
+  println("ann: {said(go(s, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Option(Option(Int)))))))))))))))))))))))))))))))))))))}")
+  println("unann: {said(go2(s, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Option(Option(Int)))))))))))))))))))))))))))))))))))))}")
+}

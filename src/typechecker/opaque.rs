@@ -139,10 +139,16 @@ impl TypeChecker {
         // by the checker or, on a route, the run time. The walk goes on
         // with the fields beside it: an opaque type there is still found.
         // However deep, an opaque type is still found.)
+        // (After `PAST_LIMIT` such parts, a type whose fields grow every
+        // way, the walk ends: it would take every way of taking them.)
+        if walk.past >= super::decodable::PAST_LIMIT {
+            return None;
+        }
         if (!walk.way.is_empty() && super::decodable::too_large(args))
             || (!walk.constant
                 && super::decodable::grows_on(&walk.way, head.id, args, self.type_grows(head)))
         {
+            walk.past += 1;
             return None;
         }
         if !walk.seen.insert(Type::Generic(head, args.to_vec())) {
@@ -152,6 +158,7 @@ impl TypeChecker {
         // decoded: a while past the count, a type met is not looked
         // into, but for being an opaque type itself.)
         if walk.seen.len() > super::decodable::WALK_LIMIT {
+            walk.past += 1;
             return match self.has_decode_impl_at(head, args) {
                 true => None,
                 false => (self.opaque_outside_of(head, viewer)).map(|module| (head, module)),
@@ -472,7 +479,8 @@ impl TypeChecker {
 }
 
 /// A walk of `TypeChecker::opaque_decoded`: the instances it looked
-/// into, and those it is inside on its way down (`decodable::Way`).
+/// into, those it is inside on its way down (`decodable::Way`), and how
+/// many parts past a decoder's limits it passed over.
 /// `constant`: the walk is in a field whose declared type names no
 /// parameter of its type (`f: Option(T(W(Int)))`), whose instances do
 /// not grow.
@@ -480,6 +488,7 @@ impl TypeChecker {
 struct OpaqueWalk {
     seen: super::decodable::TypeSet,
     way: super::decodable::Way,
+    past: usize,
     constant: bool,
 }
 

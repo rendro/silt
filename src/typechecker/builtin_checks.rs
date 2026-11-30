@@ -1439,15 +1439,12 @@ impl TypeChecker {
                     many: false,
                 });
             }
-            // (Only the types the field reads, not those in a type
-            // argument of one of them, `G(Int)` of `Q(G(Int))`: a field
-            // of `Q` reads it, if one does, and is judged there, as the
-            // run time's decoder judges it.)
+            // (The types the field reads; not those in a type argument of
+            // one of them, `G(Int)` of `Q(G(Int))`: a field of `Q` reads
+            // it, if one does, and it is counted and judged there, as the
+            // run time's decoder counts and judges it.)
             let mut read = Vec::new();
-            read_instances(&ty, &mut read);
-            nested.retain(|(t, args)| {
-                (read.iter()).any(|r| matches!(r, Type::Generic(h, a) if h == t && a == args))
-            });
+            self.read_instances(&ty, &mut read);
             for (nested_record, nested_args) in nested {
                 let family = family.nested();
                 let has_impl =
@@ -1472,6 +1469,12 @@ impl TypeChecker {
                         many: false,
                     });
                 }
+                // (One in a type argument is looked into for what no decoder
+                // has, on a walk aside, not counted with the decoded type's
+                // and past the limits not refused: `Option(Option(Int))` in
+                // `W(..)` of `W(W(..))` is refused, though the decoder
+                // meets the limits first, and none of `G(Int)` of `Q(G(Int))`
+                // is read when no field of `Q` reads it.)
                 let grows = !constant
                     && super::decodable::grows_on(
                         way,
@@ -1479,6 +1482,33 @@ impl TypeChecker {
                         &nested_args,
                         self.type_grows(nested_record),
                     );
+                let is_read = (read.iter()).any(
+                    |r| matches!(r, Type::Generic(h, a) if *h == nested_record && *a == nested_args),
+                );
+                if !is_read {
+                    let aside = seen.aside();
+                    let past = (aside.len() >= super::decodable::INSTANCE_LIMIT
+                        && !aside.contains(nested_record.id, &nested_args, family))
+                        || super::decodable::too_deep(&nested_args)
+                        || grows;
+                    if past {
+                        continue;
+                    }
+                    let found = self.undecodable_field(
+                        (nested_record, &nested_args),
+                        family,
+                        true,
+                        aside,
+                        way,
+                    );
+                    if let Some(found) = found {
+                        return Some(UndecodableField {
+                            nested: true,
+                            ..found
+                        });
+                    }
+                    continue;
+                }
                 // (Past the decoder's limits, a type that came on a route
                 // is the run-time decoder's to refuse.)
                 let past = (seen.len() >= super::decodable::INSTANCE_LIMIT
@@ -1670,20 +1700,6 @@ pub(super) fn decoded_parts(ty: &Type) -> Option<Vec<&Type>> {
     }
 }
 
-/// The record and enum types `ty`, a field's type, holds where a
-/// decoder reads them: itself, or through a list, an option, a map's
-/// values and a tuple's parts; not in a type argument of one of them.
-fn read_instances<'t>(ty: &'t Type, out: &mut Vec<&'t Type>) {
-    match ty {
-        Type::Generic(t, args) if t.id == crate::typeinfo::ty::OPTION && args.len() == 1 => {
-            read_instances(&args[0], out)
-        }
-        Type::Generic(..) => out.push(ty),
-        Type::Container(c) => c.parts().for_each(|part| read_instances(part, out)),
-        _ => {}
-    }
-}
-
 /// The count of the types at their arguments a decoder looks into in
 /// one decoded type (`decodable::INSTANCE_LIMIT`), over all its parts
 /// at once (`(A, B)`: those of `A` and of `B`, as the run time
@@ -1728,6 +1744,35 @@ impl TypeChecker {
             }
         }
         out
+    }
+
+    /// The record and enum types `ty`, a field's type, holds where a
+    /// decoder reads them first: itself, or through a list, an option, a
+    /// map's values and a tuple's parts, and in a type argument of a type
+    /// with a written `json.Decode` impl that the impl reads. Not in one
+    /// of another type, `G(Int)` of `Q(G(Int))`: a field of `Q` reads it,
+    /// if one does, as the walk into `Q` finds.
+    fn read_instances<'t>(&self, ty: &'t Type, out: &mut Vec<&'t Type>) {
+        match ty {
+            Type::Generic(t, args) if t.id == crate::typeinfo::ty::OPTION && args.len() == 1 => {
+                self.read_instances(&args[0], out)
+            }
+            // (A type with a written `json.Decode` impl is the impl's to
+            // decode, and not looked into: what it gives each argument
+            // that the impl reads is read here.)
+            Type::Generic(t, args) if !args.is_empty() && self.has_decode_impl(*t) => {
+                out.push(ty);
+                let read = self.read_params(*t, &mut Default::default());
+                for (at, arg) in args.iter().enumerate() {
+                    if read.get(at).copied().unwrap_or(true) {
+                        self.read_instances(arg, out);
+                    }
+                }
+            }
+            Type::Generic(..) => out.push(ty),
+            Type::Container(c) => c.parts().for_each(|part| self.read_instances(part, out)),
+            _ => {}
+        }
     }
 
     /// Of each parameter of the record or enum type `head`, whether a
