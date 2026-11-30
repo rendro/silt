@@ -4956,6 +4956,7 @@ mod conns_max_tests {
         let (sending, _c2) = connection_of(&mut vm, &server);
         let (taking, _c3) = connection_of(&mut vm, &server);
         let a = Unsent::hold(budget, &fresh.stream, no_place(), 10);
+        let oldest = a.progress().began;
         let arriving = Arc::default();
         let body = ComingMark::new(budget, &sending.stream, no_place(), &arriving);
         let b = Unsent::hold(budget, &taking.stream, no_place(), 10);
@@ -4964,7 +4965,7 @@ mod conns_max_tests {
         let closed = |conns: [&Conn; 3]| conns.map(|conn| conn.stream.is_closed());
         let all = || [&fresh, &sending, &taking];
         assert_eq!(
-            budget.close_one_for_room(began + Duration::from_millis(900)),
+            budget.close_one_for_room(oldest + Duration::from_millis(900)),
             None
         );
         let soon = began + Duration::from_secs(2);

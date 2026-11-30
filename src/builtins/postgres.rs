@@ -1892,14 +1892,26 @@ struct ConnOption {
 /// after that one, and a `:` before the last. (Of a password with an
 /// `@` in it, the rest reads as the host and the query.)
 fn password_in_credentials(s: &str) -> bool {
-    let Some(rest) = (s.strip_prefix("postgresql://")).or_else(|| s.strip_prefix("postgres://"))
-    else {
+    let Some(rest) = url_rest(s) else {
         return false;
     };
-    match (rest.find('@'), rest.rfind('@')) {
-        (Some(first), Some(last)) => first != last && rest[..last].contains(':'),
-        _ => false,
-    }
+    rest.find('@') != rest.rfind('@') && password_before_host(s)
+}
+
+/// Whether the connection string `s`, a `postgres://` or
+/// `postgresql://` URL, holds credentials with a password: a `:`
+/// before the last `@` after the scheme.
+fn password_before_host(s: &str) -> bool {
+    url_rest(s).is_some_and(|rest| {
+        rest.rfind('@')
+            .is_some_and(|last| rest[..last].contains(':'))
+    })
+}
+
+/// What follows the scheme of the connection string `s`, if it is a
+/// `postgres://` or `postgresql://` URL.
+fn url_rest(s: &str) -> Option<&str> {
+    (s.strip_prefix("postgresql://")).or_else(|| s.strip_prefix("postgres://"))
 }
 
 /// The query of the connection string `s` if it is a `postgres://` or
@@ -2052,6 +2064,12 @@ fn without_ssl_options(s: &str) -> Result<(String, SslUrlParams), String> {
                     "require" => EffectiveSslMode::Require,
                     "verify-ca" => EffectiveSslMode::VerifyCa,
                     "verify-full" => EffectiveSslMode::VerifyFull,
+                    // (Of a password with an `@` in it, a piece can read
+                    // as the query: in a URL with a password the value
+                    // is not shown.)
+                    _ if password_before_host(s) => {
+                        return Err("unknown sslmode".to_string());
+                    }
                     other => {
                         return Err(format!("unknown sslmode: {other}"));
                     }
@@ -4694,6 +4712,18 @@ mod tests {
             assert_eq!(
                 without_ssl_options(s).err(),
                 Some("unknown sslmode: allow".to_string())
+            );
+        }
+        // In a URL with a password the value is not shown: of a password
+        // with an `@` in it, a piece reads as the query.
+        for s in [
+            "postgres://u:p@ss?sslmode=Secret9@127.0.0.1:1/db",
+            "postgres://u:p@h/db?sslmode=allow",
+        ] {
+            assert_eq!(
+                without_ssl_options(s).err(),
+                Some("unknown sslmode".to_string()),
+                "{s}"
             );
         }
         // What is left parses.
