@@ -297,4 +297,8 @@ value must have the type whatever the variable stands for. So
 general in `a`, as `let h: Fn(a) -> a = { x -> x }` is; `({ x -> x + 1 }
 as Fn(a) -> a)` is refused (`type mismatch: expected a, got Int`), as that
 annotation of it is. A variable of the enclosing function's signature is
-that variable.
+that variable. A name defined outside the `as` cannot take one of its
+variables: in `let d = (c as Channel(b))`, with `c` a channel made
+before, `c` would be of `Channel(b)` while `d` is a channel of every
+type, so it is refused (``the type variable `b` would escape its
+declaration: `c` is defined outside it``), as `let d: Channel(b) = c` is.

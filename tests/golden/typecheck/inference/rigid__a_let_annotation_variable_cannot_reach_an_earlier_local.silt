@@ -1,0 +1,22 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: the type variable `b` would escape its declaration: `c` is defined outside it and cannot have a type that mentions `b`
+-- stderr-contains: the type variable `b` would escape its declaration: `x` is defined outside it and cannot have a type that mentions `b`
+-- A `let` annotation's own variable given to a name defined before it.
+import channel
+import string
+fn conv(x) {
+  let y: b = x
+  y
+}
+fn main() {
+  let c = channel.new(1)
+  let d: Channel(b) = c
+  channel.send(d, 1)
+  match channel.receive(d) {
+    Some(s) -> println(string.length(s))
+    None -> println("none")
+  }
+  let s: String = conv(2)
+  println(s)
+}

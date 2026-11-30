@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: the type variable `b` would escape its declaration: `c` is defined outside it and cannot have a type that mentions `b`
+-- An `as` of an earlier local: the channel would be of every type.
+import channel
+import string
+fn main() {
+  let c = channel.new(1)
+  let d = (c as Channel(b))
+  channel.send(d, 1)
+  match channel.receive(d) {
+    Some(s) -> println(string.length(s))
+    None -> println("none")
+  }
+}

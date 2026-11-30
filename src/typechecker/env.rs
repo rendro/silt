@@ -87,6 +87,15 @@ impl TypeEnv {
         }
     }
 
+    /// The local names bound, shadowed ones too, each with what it is
+    /// bound to, in the order the names were first bound.
+    pub(super) fn local_names(&self) -> impl Iterator<Item = (Symbol, &Scheme)> {
+        let mut seen = std::collections::HashSet::new();
+        (self.log.iter())
+            .filter(move |name| seen.insert(**name))
+            .flat_map(|name| self.locals[name].iter().map(|scheme| (*name, scheme)))
+    }
+
     /// Collect all in-scope names into `out`: the local ones, the
     /// top-level scope's and its parents', each `Symbol` once. Used by
     /// the "did you mean ...?" suggestion path so the type checker can

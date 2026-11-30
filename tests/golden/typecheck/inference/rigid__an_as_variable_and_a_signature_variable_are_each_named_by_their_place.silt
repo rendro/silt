@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: = note: `b` (written after `as`) and `a` (of the signature) are type variables: each stands for any type, so the code must check whichever types they are
+-- One variable written after `as`, the other in the signature: the note
+-- names each by its own place.
+fn idf(x: a) -> a {
+  let y = (x as b)
+  y
+}
+fn main() {
+  println(idf(1))
+}

@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: let c = (channel.new(1) as Channel(a))\nlet d: Channel(a) = (nope as Channel(a))\n
+-- stderr-contains: module 'channel' is not imported
+-- stderr-not-contains: escape
+-- An `as` of a value whose check failed already says nothing more.
