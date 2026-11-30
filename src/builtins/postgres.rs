@@ -1791,14 +1791,9 @@ fn do_connect_with(url: String, opts: ConnectOpts) -> Value {
             // `@` in it ends the credentials there, and what followed it
             // in the password, up to a `?`, can be read as the query.
             let cause = std::error::Error::source(&e).map(ToString::to_string);
-            let password_in_query = || {
-                connection_options(&stripped_url)
-                    .iter()
-                    .any(|option| option.key == "password")
-            };
             let shown = cause.filter(|cause| {
                 (url_query(&stripped_url).is_some()
-                    && !password_in_query()
+                    && !has_password_option(&stripped_url)
                     && !password_in_credentials(&stripped_url))
                     || cause.starts_with("invalid value for option")
             });
@@ -1851,7 +1846,7 @@ fn do_connect_with(url: String, opts: ConnectOpts) -> Value {
         }
     });
 
-    match open_pool(cfg, effective, ext.root_cert.as_deref(), limit, &opts) {
+    match open_pool(cfg, effective, ext.root_cert.as_ref(), limit, &opts) {
         Ok(pool) => {
             let id = insert_pool(pool);
             ok(make_pool_handle(id))
@@ -1896,6 +1891,23 @@ fn password_in_credentials(s: &str) -> bool {
         return false;
     };
     rest.find('@') != rest.rfind('@') && password_before_host(s)
+}
+
+/// Whether a value read out of the connection string `s` may hold a
+/// piece of its password, so that an error may not show it: `s` is a
+/// URL with a password before its host ([`password_before_host`]: of
+/// a password with an `@` in it, the rest reads as the host and the
+/// query), or it has a `password` option (of a password with an `&`
+/// in it, written in a URL's query, or with a space in it, in the
+/// `key=value` form, the rest reads as options of their own).
+fn password_may_show(s: &str) -> bool {
+    password_before_host(s) || has_password_option(s)
+}
+
+/// Whether the connection string `s`, of either form, has a
+/// `password` option.
+fn has_password_option(s: &str) -> bool {
+    (connection_options(s).iter()).any(|option| option.key == "password")
 }
 
 /// Whether the connection string `s`, a `postgres://` or
@@ -2045,7 +2057,16 @@ pub fn resolve_effective_sslmode_for_tests(url: &str) -> Result<EffectiveSslMode
 #[derive(Default)]
 struct SslUrlParams {
     mode: Option<EffectiveSslMode>,
-    root_cert: Option<String>,
+    root_cert: Option<RootCert>,
+}
+
+/// The file of root certificates that `sslrootcert` names.
+#[derive(Debug, PartialEq)]
+struct RootCert {
+    path: String,
+    /// Whether an error may name the path: not where it may be a piece
+    /// of the password ([`password_may_show`]).
+    named: bool,
 }
 
 /// The connection string `s` without its TLS options, which the crate
@@ -2064,10 +2085,8 @@ fn without_ssl_options(s: &str) -> Result<(String, SslUrlParams), String> {
                     "require" => EffectiveSslMode::Require,
                     "verify-ca" => EffectiveSslMode::VerifyCa,
                     "verify-full" => EffectiveSslMode::VerifyFull,
-                    // (Of a password with an `@` in it, a piece can read
-                    // as the query: in a URL with a password the value
-                    // is not shown.)
-                    _ if password_before_host(s) => {
+                    // (The value may be a piece of the password.)
+                    _ if password_may_show(s) => {
                         return Err("unknown sslmode".to_string());
                     }
                     other => {
@@ -2075,7 +2094,12 @@ fn without_ssl_options(s: &str) -> Result<(String, SslUrlParams), String> {
                     }
                 });
             }
-            "sslrootcert" => params.root_cert = Some(option.value),
+            "sslrootcert" => {
+                params.root_cert = Some(RootCert {
+                    named: !password_may_show(s),
+                    path: option.value,
+                });
+            }
             // `sslcert` / `sslkey` (client certs) are v2 — silently
             // ignore for now so URLs aren't rejected outright.
             "sslcert" | "sslkey" => {}
@@ -2112,7 +2136,7 @@ fn without_ssl_options(s: &str) -> Result<(String, SslUrlParams), String> {
 fn open_pool(
     cfg: Config,
     mode: EffectiveSslMode,
-    root_cert_path: Option<&str>,
+    root_cert_path: Option<&RootCert>,
     limit: Duration,
     opts: &ConnectOpts,
 ) -> Result<PgPool, Value> {
@@ -2145,7 +2169,7 @@ fn pool_of(manager: Manager, opts: &ConnectOpts) -> PgPool {
 fn first_connection(
     cfg: &Config,
     mode: EffectiveSslMode,
-    root_cert_path: Option<&str>,
+    root_cert_path: Option<&RootCert>,
     limit: Duration,
 ) -> Result<(Tls, Conn), Value> {
     // `build_tls_connector` takes what is NOT checked: the
@@ -2177,7 +2201,7 @@ fn first_connection(
 fn first_connection(
     cfg: &Config,
     mode: EffectiveSslMode,
-    root_cert_path: Option<&str>,
+    root_cert_path: Option<&RootCert>,
     limit: Duration,
 ) -> Result<(Tls, Conn), Value> {
     let _ = root_cert_path; // unused without TLS
@@ -2293,7 +2317,7 @@ impl std::error::Error for ConnectFailure {}
 
 #[cfg(feature = "postgres-tls")]
 fn build_tls_connector(
-    root_cert_path: Option<&str>,
+    root_cert_path: Option<&RootCert>,
     accept_invalid_certs: bool,
     accept_invalid_hostnames: bool,
 ) -> Result<postgres_native_tls::MakeTlsConnector, Value> {
@@ -2303,11 +2327,16 @@ fn build_tls_connector(
     builder.danger_accept_invalid_certs(accept_invalid_certs);
     builder.danger_accept_invalid_hostnames(accept_invalid_hostnames);
 
-    if let Some(path) = root_cert_path {
+    if let Some(root_cert) = root_cert_path {
+        let path = &root_cert.path;
+        let (named, at) = match root_cert.named {
+            true => (format!(" {path}"), format!(" at {path}")),
+            false => Default::default(),
+        };
         let pem = fs::read(path)
-            .map_err(|e| pg_tls(format!("postgres: failed to read sslrootcert {path}: {e}")))?;
+            .map_err(|e| pg_tls(format!("postgres: failed to read sslrootcert{named}: {e}")))?;
         let cert = native_tls::Certificate::from_pem(&pem)
-            .map_err(|e| pg_tls(format!("postgres: invalid sslrootcert PEM at {path}: {e}")))?;
+            .map_err(|e| pg_tls(format!("postgres: invalid sslrootcert PEM{at}: {e}")))?;
         builder.add_root_certificate(cert);
     }
 
@@ -4119,7 +4148,13 @@ mod tests {
         let url = "postgres://u:p@h/db?connect_timeout=5&sslmode=verify-full&sslrootcert=/tmp/ca.pem&application_name=x";
         let (stripped, params) = without_ssl_options(url).expect("parse ok");
         assert_eq!(params.mode, Some(EffectiveSslMode::VerifyFull));
-        assert_eq!(params.root_cert.as_deref(), Some("/tmp/ca.pem"));
+        assert_eq!(
+            params.root_cert,
+            Some(RootCert {
+                path: "/tmp/ca.pem".to_string(),
+                named: false
+            })
+        );
         // Stripped URL keeps connect_timeout and application_name, in
         // original order, and drops sslmode/sslrootcert.
         assert!(stripped.contains("connect_timeout=5"));
@@ -4594,6 +4629,39 @@ mod tests {
         }
     }
 
+    /// A file of root certificates that cannot be read is named in the
+    /// error only where its name can be no piece of the password.
+    #[test]
+    #[cfg(feature = "postgres-tls")]
+    fn a_missing_root_certificate_is_named_only_where_it_shows_no_password() {
+        let failed = |s: &str| {
+            let (_, params) = without_ssl_options(s).expect("parse ok");
+            match build_tls_connector(params.root_cert.as_ref(), false, false) {
+                Ok(_) => panic!("{s}: a file was read"),
+                Err(e) => e.to_string(),
+            }
+        };
+        for s in [
+            "postgres://u@127.0.0.1:1/db?password=ab&sslrootcert=Secret9",
+            "postgres://u:p@127.0.0.1:1?sslrootcert=Secret9@127.0.0.1:1/db",
+            "host=h password=ab sslrootcert=Secret9",
+        ] {
+            let text = failed(s);
+            assert!(
+                text.starts_with("postgres TLS error: postgres: failed to read sslrootcert: "),
+                "{s}: {text}"
+            );
+            assert!(!text.contains("Secret9"), "{s}: {text}");
+        }
+        let text = failed("host=h user=u sslrootcert=Secret9-none");
+        assert!(
+            text.starts_with(
+                "postgres TLS error: postgres: failed to read sslrootcert Secret9-none: "
+            ),
+            "{text}"
+        );
+    }
+
     /// With sslmode=prefer the client goes on without TLS, as libpq's
     /// `prefer` does, in either form of the connection string.
     #[test]
@@ -4668,7 +4736,7 @@ mod tests {
     fn tls_options_are_read_from_either_form() {
         let read = |s: &str| {
             let (kept, params) = without_ssl_options(s).expect("parse ok");
-            (kept, params.mode, params.root_cert)
+            (kept, params.mode, params.root_cert.map(|cert| cert.path))
         };
         assert_eq!(
             read("host=h sslmode=verify-ca user=u sslrootcert='/a b.pem' dbname=d"),
@@ -4719,12 +4787,38 @@ mod tests {
         for s in [
             "postgres://u:p@ss?sslmode=Secret9@127.0.0.1:1/db",
             "postgres://u:p@h/db?sslmode=allow",
+            // So with a password option: of a password with an `&` in
+            // it, a piece reads as an option of its own; in the
+            // `key=value` form, so with a space.
+            "postgres://u@127.0.0.1:1/db?password=ab&sslmode=Secret9",
+            "postgresql://u@h/db?sslmode=disable&password=ab&sslmode=Secret9",
+            "host=h password=ab sslmode=Secret9",
         ] {
             assert_eq!(
                 without_ssl_options(s).err(),
                 Some("unknown sslmode".to_string()),
                 "{s}"
             );
+        }
+        // An error names the file of root certificates only where it is
+        // no piece of a password.
+        let named = |s: &str| {
+            let (_, params) = without_ssl_options(s).expect("parse ok");
+            params.root_cert.map(|cert| cert.named)
+        };
+        for s in [
+            "postgres://u@127.0.0.1:1/db?password=ab&sslrootcert=Secret9",
+            "postgres://u:p@127.0.0.1:1?sslrootcert=Secret9@127.0.0.1:1/db",
+            "postgres://u:p@h/db?sslrootcert=/ca.pem",
+            "host=h password=ab sslrootcert=Secret9",
+        ] {
+            assert_eq!(named(s), Some(false), "{s}");
+        }
+        for s in [
+            "postgres://u@h/db?sslrootcert=/ca.pem",
+            "host=h user=u sslrootcert=/ca.pem",
+        ] {
+            assert_eq!(named(s), Some(true), "{s}");
         }
         // What is left parses.
         let (kept, _) = without_ssl_options("host=h sslmode=verify-full dbname=d").expect("ok");
