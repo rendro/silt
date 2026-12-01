@@ -1,15 +1,14 @@
 //! `silt remove <name>` — drop a dependency from the current package's
 //! `silt.toml` and regenerate `silt.lock` without it.
 
-use std::fs;
 use std::process;
 
 use crate::git::escape_for_display;
 use crate::intern;
-use crate::package_graph::{LockPolicy, resolve_packages};
-use crate::source::SourceMap;
 
-use crate::cli::package::{PackageFailure, die_on_manifest_error, find_project_root};
+use crate::cli::package::{
+    PackageFailure, die_on_manifest_error, edit_manifest, find_project_root,
+};
 
 /// Why `silt remove` failed.
 enum RemoveError {
@@ -86,60 +85,18 @@ fn remove(args: &[String]) -> Result<(), RemoveError> {
         return Err(format!("no dependency '{name}' in silt.toml").into());
     }
 
-    let manifest_path = root.join("silt.toml");
-    let manifest_text = fs::read_to_string(&manifest_path).map_err(|e| {
-        format!(
-            "failed to read {}: {}",
-            crate::source::shown_path(&manifest_path),
-            crate::diagnostic::io_error_text(&e)
-        )
-    })?;
-    let mut doc = manifest_text
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|e| format!("silt.toml is not TOML: {}", e.message()))?;
-    // The manifest loaded, so its dependencies are a table (a header
-    // table or an inline one) that holds the name.
-    let removed = doc
-        .get_mut("dependencies")
-        .and_then(|deps| deps.as_table_like_mut())
-        .and_then(|deps| deps.remove(&name));
-    if removed.is_none() {
-        return Err(format!("no dependency '{name}' in silt.toml").into());
-    }
-    fs::write(&manifest_path, doc.to_string()).map_err(|e| {
-        format!(
-            "failed to write {}: {e}",
-            crate::source::shown_path(&manifest_path)
-        )
-    })?;
-
-    let mut sources = SourceMap::new();
-    if let Err(failed) = resolve_packages(&root, LockPolicy::Update, &mut sources) {
-        fs::write(&manifest_path, &manifest_text).map_err(|e| {
-            format!(
-                "failed to restore {}: {e}",
-                crate::source::shown_path(&manifest_path)
-            )
-        })?;
-        // What fails is reported in silt.toml as it is again: its lines
-        // are those of the restored text. (The graph failed without the
-        // dependency; with it, it fails too, or the first report is all
-        // there is.)
-        let mut restored = SourceMap::new();
-        let (mut diagnostics, sources) =
-            match resolve_packages(&root, LockPolicy::Update, &mut restored) {
-                Err(diagnostics) => (diagnostics, restored),
-                Ok(_) => (failed, sources),
-            };
-        for d in &mut diagnostics {
-            d.notes
-                .push("silt remove left silt.toml as it was".to_string());
+    // (The manifest loaded, so its dependencies are a table, a header
+    // table or an inline one, that holds the name.)
+    let change = |doc: &mut toml_edit::DocumentMut| {
+        let deps = doc
+            .get_mut("dependencies")
+            .and_then(|deps| deps.as_table_like_mut());
+        match deps.and_then(|deps| deps.remove(&name)) {
+            Some(_) => Ok(()),
+            None => Err(format!("no dependency '{name}' in silt.toml")),
         }
-        return Err(RemoveError::Package(PackageFailure {
-            sources,
-            diagnostics,
-        }));
-    }
+    };
+    edit_manifest(&root, ("remove", true), change, RemoveError::Package)?;
     println!("Removed dependency '{}'", escape_for_display(&name));
     Ok(())
 }

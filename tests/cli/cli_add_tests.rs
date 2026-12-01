@@ -961,3 +961,32 @@ fn test_add_refuses_an_empty_value() {
         assert_eq!(fs::read_to_string(app.join("silt.toml")).unwrap(), before);
     }
 }
+
+/// A dependency already in silt.toml that does not resolve fails `silt
+/// add` of another: the failure is shown in the text `silt add` would
+/// write, said so at its place, and silt.toml keeps its text.
+#[test]
+fn test_add_reports_a_broken_entry_in_the_text_it_would_write() {
+    let ws = fresh_workspace("broken_entry");
+    let app = ws.join("app");
+    write_app_package(&app, "the_app", "fn main() {}\n");
+    write_lib_package(&ws.join("dep"), "dep", "pub fn one() -> Int { 1 }\n");
+    let manifest = "[package]\nname = \"the_app\"\nversion = \"0.1.0\"\n\n[dependencies]\nghost = { path = \"../nope\" }\n";
+    fs::write(app.join("silt.toml"), manifest).unwrap();
+    let out = silt_cmd()
+        .args(["add", "dep", "--path", "../dep"])
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("dependency `ghost`")
+            && stderr.contains(" --> silt.toml:6:")
+            && stderr.contains(" (as silt add would write it)\n")
+            && stderr.contains("= note: silt add left silt.toml as it was"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(app.join("silt.toml")).unwrap(), manifest);
+    assert!(!app.join("silt.lock").exists());
+}
