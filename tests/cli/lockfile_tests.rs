@@ -940,6 +940,11 @@ fn test_lockfile_of_a_moved_workspace_is_unchanged() {
     assert_eq!(before, after, "the lockfile changed with the move");
 }
 
+/// silt writes a path dependency relative to the lock; an absolute one
+/// (written by hand) pins another source: a command that never writes
+/// the lock refuses it, one that writes it writes it relative and says
+/// so as for any other change. FAILS on the base: the absolute form was
+/// read as the relative one, and its rewrite announced apart.
 #[test]
 fn test_lockfile_with_an_absolute_path_is_rewritten_relative() {
     let ws = fresh_workspace("absolute_lock");
@@ -965,27 +970,28 @@ fn test_lockfile_with_an_absolute_path_is_rewritten_relative() {
     assert_ne!(old, relative, "the test did not make an absolute lock");
     fs::write(&lock_path, &old).unwrap();
 
-    // A command that never writes the lock takes the old form: it pins
-    // the same directory.
     let out = silt_cmd()
         .args(["disasm", "src/main.silt"])
         .current_dir(&app)
         .output()
         .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        out.status.success(),
-        "disasm with the absolute lock failed: {}",
-        String::from_utf8_lossy(&out.stderr)
+        !out.status.success()
+            && err.starts_with("error[package]: silt.lock is out of date for dependency `dep`"),
+        "disasm with the absolute lock: {err}"
     );
     assert_eq!(read_lockfile(&lock_path), old, "disasm wrote the lock");
 
-    // A command that writes it writes it relative, and says only that.
     let out = silt_cmd().arg("run").current_dir(&app).output().unwrap();
     assert!(
         out.status.success(),
         "run with the absolute lock failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&out.stderr), "Updating silt.lock\n");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Updating silt.lock for the dependencies in silt.toml\n"
+    );
     assert_eq!(read_lockfile(&lock_path), relative);
 }

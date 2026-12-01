@@ -161,9 +161,15 @@ pub enum LockChange {
     Created,
     /// Rewritten: it pins other packages or sources.
     Updated,
-    /// Rewritten with the same pins, written anew (a path that an old
-    /// lockfile wrote absolute).
-    Rewritten,
+}
+
+impl LockChange {
+    /// Say on stderr that silt.lock was rewritten, if it was.
+    pub(crate) fn announce(self) {
+        if self == LockChange::Updated {
+            eprintln!("Updating silt.lock for the dependencies in silt.toml");
+        }
+    }
 }
 
 /// The checkout of each git package resolved in this process, with what
@@ -323,12 +329,9 @@ fn resolve(
                     ),
                 )]);
             }
-            match existing {
-                _ if created => LockChange::Created,
-                Some(old) if old.same_places(&fresh, &resolver.nodes[root.0 as usize].root) => {
-                    LockChange::Rewritten
-                }
-                _ => LockChange::Updated,
+            match created {
+                true => LockChange::Created,
+                false => LockChange::Updated,
             }
         }
     };
@@ -706,13 +709,8 @@ impl Resolver<'_> {
             let name = intern::resolve(manifest.package.name);
             let entries: Vec<&LockedPackage> =
                 lock.packages.iter().filter(|p| p.name == name).collect();
-            // (A path is compared by the directory it names: an old lock
-            // wrote it absolute.)
             let project = &self.nodes[0].root;
-            if !entries
-                .iter()
-                .any(|p| p.source.same_place(&locked, project))
-            {
+            if !entries.iter().any(|p| p.source == locked) {
                 // An entry that pins this repository at this ref and
                 // commit, its URL written another way, keeps its pin
                 // under `silt check`, which writes the manifest's

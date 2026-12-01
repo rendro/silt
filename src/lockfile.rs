@@ -206,23 +206,6 @@ impl Lockfile {
         };
         key(self) == key(other)
     }
-
-    /// Whether `self` pins what `other` pins, a path entry by the
-    /// directory it names from `base` (the directory of the lock):
-    /// `same_pins` but for how a path is written (an old lockfile that
-    /// wrote it absolute).
-    pub(crate) fn same_places(&self, other: &Lockfile, base: &Path) -> bool {
-        let sorted = |lock: &Lockfile| {
-            let mut entries: Vec<LockedPackage> = lock.packages.clone();
-            entries.sort_by(LockedPackage::order);
-            entries
-        };
-        let (mine, theirs) = (sorted(self), sorted(other));
-        mine.len() == theirs.len()
-            && mine.iter().zip(&theirs).all(|(a, b)| {
-                a.name == b.name && a.version == b.version && a.source.same_place(&b.source, base)
-            })
-    }
 }
 
 impl LockedSource {
@@ -235,17 +218,6 @@ impl LockedSource {
             LockedSource::Git {
                 url, resolved_sha, ..
             } => format!("git {url} {resolved_sha}"),
-        }
-    }
-
-    /// Whether `self` and `other` are one source: a path entry by the
-    /// directory it names from `base`, however it is written.
-    pub(crate) fn same_place(&self, other: &LockedSource, base: &Path) -> bool {
-        match (self, other) {
-            (LockedSource::Path { path: a }, LockedSource::Path { path: b }) => {
-                normalize_path(&base.join(a)) == normalize_path(&base.join(b))
-            }
-            (a, b) => a == b,
         }
     }
 }
@@ -805,7 +777,6 @@ mod tests {
         assert_eq!(again, lock);
         assert_eq!(render_lockfile(&again), written);
         assert!(lock.same_pins(&again) && again.same_pins(&lock));
-        assert!(lock.same_places(&again, Path::new("/w/app")));
     }
 
     #[test]
