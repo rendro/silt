@@ -426,10 +426,7 @@ impl TypeChecker {
                     tr,
                     subject: Type::Var(v),
                     ..
-                } if WRITABLE_STRUCTURAL_TRAITS
-                    .iter()
-                    .any(|name| tr.is_builtin(name)) =>
-                {
+                } if crate::defs::writable_structural().any(|name| tr.is_builtin(name)) => {
                     Some((*v, *tr))
                 }
                 _ => None,
