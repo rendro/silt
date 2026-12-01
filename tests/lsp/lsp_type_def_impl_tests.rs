@@ -65,11 +65,7 @@ fn type_definition_jumps_to_user_type() {
 fn implementation_lists_trait_impls() {
     let mut client = LspClient::spawn();
     let file = "file:///tmp/silt_impl_foo.silt";
-    // A trait `Foo` with two impls. We click on the `Foo` reference
-    // inside the first `trait Foo for A` header (which is itself a
-    // trait_name ident reference recognised by find_ident_at_offset
-    // via the surrounding program). The handler walks every open doc's
-    // decls so the two impls are returned.
+    // A trait `Foo` with two impls, asked for at a use of `Foo`.
     let src = "\
 trait Foo { fn m(self) -> Int }
 type A { n: Int }
@@ -80,10 +76,8 @@ fn caller() { Foo }
 ";
     client.did_open_and_wait(file, src);
 
-    // The last line, `fn caller() { Foo }`, places `Foo` as an Ident
-    // expression inside a function body — exactly where
-    // `find_ident_at_offset` can recognise it. Column of `Foo` on
-    // line 5 is 14 (0-based). Any column inside the 3-letter name works.
+    // Column of `Foo` on line 5 is 14 (0-based). Any column inside the
+    // 3-letter name works.
     let resp = client.request(
         "textDocument/implementation",
         json!({
@@ -112,5 +106,40 @@ fn caller() { Foo }
             "impl location should be in the opened file; got {loc}"
         );
     }
+    client.shutdown();
+}
+
+/// The impls of a trait are those of the trait the name resolves to:
+/// another module's trait of the same name is another trait.
+#[test]
+fn implementation_lists_the_impls_of_the_trait_named_not_of_one_spelled_alike() {
+    let mut client = LspClient::spawn();
+    let main = "file:///tmp/silt_impl_own/main.silt";
+    let b = "file:///tmp/silt_impl_own/b.silt";
+    client.did_open_and_wait(
+        b,
+        "pub trait Shape {\n  fn area(self) -> Int\n}\n\n\
+         trait Shape for String {\n  fn area(self) -> Int { 1 }\n}\n\n\
+         pub fn f() -> Int { 2 }\n",
+    );
+    client.did_open_and_wait(
+        main,
+        "import b\n\npub trait Shape {\n  fn area(self) -> Int\n}\n\n\
+         trait Shape for Int {\n  fn area(self) -> Int { self }\n}\n\n\
+         fn main() {\n  println(b.f())\n}\n",
+    );
+    // On `Shape` of main's `pub trait Shape`.
+    let resp = client.request(
+        "textDocument/implementation",
+        json!({
+            "textDocument": { "uri": main },
+            "position": { "line": 2, "character": 12 }
+        }),
+    );
+    let main_impl = json!({
+        "uri": main,
+        "range": { "start": { "line": 6, "character": 0 }, "end": { "line": 8, "character": 1 } }
+    });
+    assert_eq!(resp.get("result"), Some(&main_impl), "{resp}");
     client.shutdown();
 }

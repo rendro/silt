@@ -79,6 +79,15 @@ fn holds(span: Span, cursor: usize) -> bool {
     span.start as usize <= cursor && cursor <= span.end as usize
 }
 
+/// Whether `program` imports a module of its project or of a
+/// dependency.
+fn imports_a_file(program: &Program) -> bool {
+    program.decls.iter().any(|decl| match decl {
+        Decl::Import(target, _) => !crate::module::is_builtin_module(&resolve_sym(target.module())),
+        _ => false,
+    })
+}
+
 /// The session-independent name of the definition `id` of `session`.
 fn def_key(session: &Session, id: DefId) -> DefKey {
     let def = session.defs().get(id);
@@ -505,7 +514,7 @@ impl Server {
         let mut places = match target {
             Target::Local(binding) => self.local_places(uri, *binding, include_definition),
             Target::Method { tr, name } => {
-                self.check_importers();
+                self.check_unopened(imports_a_file);
                 (self
                     .method_places(tr, *name, include_definition)
                     .into_iter())
@@ -544,7 +553,7 @@ impl Server {
     /// that was done since the last analysis.
     fn walk_if_needed(&mut self) {
         if self.def_uses.is_none() {
-            self.check_importers();
+            self.check_unopened(imports_a_file);
             self.def_uses = Some(self.walk_def_uses());
         }
     }
@@ -1017,37 +1026,65 @@ impl Server {
         Some(Target::Defs(vec![def_key(session, id.0)]))
     }
 
-    /// Check the workspace files that no session has checked and that
-    /// import a module of their project or of a dependency: a file that is not open and that no open
-    /// document imports is only parsed until a query needs what its
+    /// Check the workspace files that are not open and that `wanted`
+    /// takes: such a file is only parsed until a query needs what its
     /// names mean. Which module an `import` names is the session's to
     /// say (a file of the package, a dependency's library), so every
-    /// such file is checked; the reference walk then finds the importers
-    /// by what their names resolve to.
-    fn check_importers(&mut self) {
-        let imports_a_file = |program: &Program| {
-            program.decls.iter().any(|decl| match decl {
-                Decl::Import(target, _) => {
-                    !crate::module::is_builtin_module(&resolve_sym(target.module()))
-                }
-                _ => false,
-            })
-        };
-        let importers: Vec<PathBuf> = self
+    /// such file is checked; the query then finds what it looks for by
+    /// what the names resolve to.
+    fn check_unopened(&mut self, wanted: fn(&Program) -> bool) {
+        let paths: Vec<PathBuf> = self
             .documents
             .values()
-            .filter(|doc| !doc.open && doc.program.as_deref().is_some_and(imports_a_file))
+            .filter(|doc| !doc.open && doc.program.as_deref().is_some_and(wanted))
             .map(|doc| doc.path.clone())
             .collect();
         // A project of the workspace that has no open document gets a
         // session for the query; the next analysis drops it again.
-        for path in importers {
+        for path in paths {
             let dir = project_dir(&path);
             self.projects
                 .entry(dir.clone())
                 .or_insert_with(|| super::project::Project::new(&dir))
                 .check_file(&path);
         }
+    }
+
+    /// The impls of the trait among `keys` in the checked modules of
+    /// every session (a workspace file with an impl is checked for the
+    /// query), in the order of their files.
+    pub(super) fn impls_of(&mut self, keys: &[DefKey]) -> Vec<Location> {
+        self.check_unopened(|program| {
+            (program.decls.iter()).any(|decl| matches!(decl, Decl::TraitImpl(_)))
+        });
+        let mut locations = Vec::new();
+        for project in self.projects.values() {
+            let session = &project.session;
+            for id in keys.iter().filter_map(|key| def_of_key(session, key)) {
+                if !matches!(session.defs().get(id).kind, DefKind::Trait(_)) {
+                    continue;
+                }
+                for module in session.graph().modules() {
+                    let Some(analysis) = session.module_analysis(module.id) else {
+                        continue;
+                    };
+                    for decl in &analysis.ast.decls {
+                        if let Decl::TraitImpl(ti) = decl
+                            && ti.trait_res == Some(Res::Def(id))
+                            && let Some(location) = self.location_in(session, module.id, ti.span)
+                        {
+                            locations.push(location);
+                        }
+                    }
+                }
+            }
+        }
+        locations.sort_by_key(|l| {
+            let start = l.range.start;
+            (l.uri.as_str().to_string(), start.line, start.character)
+        });
+        locations.dedup();
+        locations
     }
 
     /// The uses of definitions in every checked module of every session.
