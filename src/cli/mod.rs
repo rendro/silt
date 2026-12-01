@@ -287,6 +287,39 @@ pub(crate) fn unknown_flag(flag: &str, near: &[(&[&str], &str)]) -> String {
     }
 }
 
+/// Whether `args[*at]` is the value flag `flag` of `silt <command>`,
+/// given as `--flag V` or `--flag=V`: then its value is put in `slot`
+/// and `*at` moves past it. A flag given twice, or with no value or an
+/// empty one, is a usage error; `needs` says what the value is.
+pub(crate) fn value_flag(
+    command: &str,
+    args: &[String],
+    at: &mut usize,
+    (flag, needs): (&str, &str),
+    slot: &mut Option<String>,
+) -> bool {
+    let (value, taken) = match args[*at].strip_prefix(flag) {
+        Some("") => (args.get(*at + 1).map(String::as_str), 2),
+        Some(rest) => match rest.strip_prefix('=') {
+            Some(value) => (Some(value), 1),
+            None => return false,
+        },
+        None => return false,
+    };
+    if slot.is_some() {
+        once_only(command, flag);
+    }
+    match value {
+        Some(value) if !value.is_empty() => *slot = Some(value.to_string()),
+        _ => {
+            eprintln!("error: silt {command}: {flag} requires {needs}");
+            std::process::exit(1);
+        }
+    }
+    *at += taken;
+    true
+}
+
 /// The first line of the usage error of `silt <command>` given no file
 /// outside a package, where there is no `src/main.silt` to take.
 pub(crate) fn no_file(command: &str) {

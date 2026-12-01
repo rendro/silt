@@ -927,3 +927,37 @@ fn test_add_then_run_works() {
         "expected output '42'; got: {stdout:?}"
     );
 }
+
+/// A value flag given an empty value (`--path=`, `--git ""`) is refused at
+/// once, as every command refuses it: no empty path is read as the
+/// package's own directory, and silt.toml is left as it was.
+#[test]
+fn test_add_refuses_an_empty_value() {
+    let ws = fresh_workspace("empty_value");
+    let app = ws.join("app");
+    write_app_package(&app, "the_app", "fn main() {}\n");
+    let before = fs::read_to_string(app.join("silt.toml")).unwrap();
+    let cases: [(&[&str], &str); 5] = [
+        (&["dep", "--path="], "--path"),
+        (&["dep", "--path", ""], "--path"),
+        (&["dep", "--git=", "--branch", "main"], "--git"),
+        (&["dep", "--git", "./x", "--rev="], "--rev"),
+        (&["dep", "--git", "./x", "--tag", ""], "--tag"),
+    ];
+    for (case, flag) in cases {
+        let out = silt_cmd()
+            .arg("add")
+            .args(case)
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "silt add {case:?}: {stderr}");
+        assert_eq!(
+            stderr,
+            format!("error: silt add: {flag} requires a value\n"),
+            "silt add {case:?}"
+        );
+        assert_eq!(fs::read_to_string(app.join("silt.toml")).unwrap(), before);
+    }
+}

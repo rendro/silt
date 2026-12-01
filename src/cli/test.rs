@@ -35,31 +35,11 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, Option<String>) {
     let mut filter: Option<String> = None;
     let mut i = 2;
     while i < args.len() {
-        if (args[i] == "--filter" || args[i].starts_with("--filter=")) && filter.is_some() {
-            crate::cli::once_only("test", "--filter");
+        if crate::cli::value_flag("test", args, &mut i, ("--filter", "a pattern"), &mut filter) {
+            // (An empty pattern would select every test.)
+            continue;
         }
-        if args[i] == "--filter" {
-            // An empty pattern (`--filter ""`) is refused as `--filter=`
-            // is: it would select every test.
-            if i + 1 < args.len() && !args[i + 1].is_empty() {
-                filter = Some(args[i + 1].clone());
-                i += 2;
-            } else {
-                eprintln!("error: silt test: --filter requires a pattern");
-                process::exit(1);
-            }
-        } else if let Some(value) = args[i].strip_prefix("--filter=") {
-            // GNU-style `--filter=pat` form, to match `silt add --path=...`
-            // and every other subcommand that accepts an `=`-joined value.
-            // An empty value (`--filter=`) is a usage error — treat it
-            // the same as `--filter` with no following argument.
-            if value.is_empty() {
-                eprintln!("error: silt test: --filter requires a pattern");
-                process::exit(1);
-            }
-            filter = Some(value.to_string());
-            i += 1;
-        } else if args[i] == "--" {
+        if args[i] == "--" {
             // The tests are functions of the files, called with no
             // arguments: nothing could read what would follow.
             let message =

@@ -53,7 +53,7 @@ pub(crate) fn dispatch(args: &[String]) {
 /// watches.
 pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
     let mut files: Vec<String> = Vec::new();
-    let mut format = OutputFormat::Human;
+    let mut format: Option<String> = None;
     let mut deny_warnings = false;
     let mut i = 2;
     while i < args.len() {
@@ -61,25 +61,10 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
             // `silt check` runs no program, so it takes no program
             // arguments: `--` is an argument too many.
             crate::cli::usage_error("check", "unexpected extra argument '--'");
-        } else if args[i] == "--format" || args[i].starts_with("--format=") {
-            if format == OutputFormat::Json {
-                crate::cli::once_only("check", "--format");
-            }
-            if let Some(value) = args[i].strip_prefix("--format=") {
-                // GNU-style `--format=json` form, to match `silt add
-                // --path=...` and every other subcommand that accepts an
-                // `=`-joined value.
-                if value == "json" {
-                    format = OutputFormat::Json;
-                    i += 1;
-                } else {
-                    eprintln!("error: silt check: --format requires 'json'");
-                    process::exit(1);
-                }
-            } else if i + 1 < args.len() && args[i + 1] == "json" {
-                format = OutputFormat::Json;
-                i += 2;
-            } else {
+        } else if crate::cli::value_flag("check", args, &mut i, ("--format", "'json'"), &mut format)
+        {
+            // JSON is the one format besides the default.
+            if format.as_deref() != Some("json") {
                 eprintln!("error: silt check: --format requires 'json'");
                 process::exit(1);
             }
@@ -121,6 +106,10 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
         let message = "'-' reads the program from stdin, and takes no other file";
         crate::cli::usage_error("check", message);
     }
+    let format = match format {
+        Some(_) => OutputFormat::Json,
+        None => OutputFormat::Human,
+    };
     (files, format, deny_warnings)
 }
 

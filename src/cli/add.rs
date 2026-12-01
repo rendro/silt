@@ -198,67 +198,21 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
     let mut branch_arg: Option<String> = None;
     let mut tag_arg: Option<String> = None;
     let mut i = 0;
-    // Helper: capture a flag's value, supporting both `--flag VALUE`
-    // and `--flag=VALUE` forms, and complaining on duplicates.
-    fn take_flag_value(
-        args: &[String],
-        i: &mut usize,
-        slot: &mut Option<String>,
-        flag: &str,
-    ) -> Result<(), String> {
-        if slot.is_some() {
-            return Err(format!("{flag} was specified more than once"));
-        }
-        if *i + 1 >= args.len() {
-            return Err(format!("{flag} requires a value"));
-        }
-        *slot = Some(args[*i + 1].clone());
-        *i += 2;
-        Ok(())
-    }
     while i < args.len() {
+        let value_flags = [
+            ("--path", &mut path_arg),
+            ("--git", &mut git_arg),
+            ("--rev", &mut rev_arg),
+            ("--branch", &mut branch_arg),
+            ("--tag", &mut tag_arg),
+        ];
+        if (value_flags.into_iter()).any(|(flag, slot)| {
+            crate::cli::value_flag("add", args, &mut i, (flag, "a value"), slot)
+        }) {
+            continue;
+        }
         let arg = &args[i];
-        if arg == "--path" {
-            take_flag_value(args, &mut i, &mut path_arg, "--path")?;
-        } else if let Some(rest) = arg.strip_prefix("--path=") {
-            if path_arg.is_some() {
-                return Err("--path was specified more than once".into());
-            }
-            path_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg == "--git" {
-            take_flag_value(args, &mut i, &mut git_arg, "--git")?;
-        } else if let Some(rest) = arg.strip_prefix("--git=") {
-            if git_arg.is_some() {
-                return Err("--git was specified more than once".into());
-            }
-            git_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg == "--rev" {
-            take_flag_value(args, &mut i, &mut rev_arg, "--rev")?;
-        } else if let Some(rest) = arg.strip_prefix("--rev=") {
-            if rev_arg.is_some() {
-                return Err("--rev was specified more than once".into());
-            }
-            rev_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg == "--branch" {
-            take_flag_value(args, &mut i, &mut branch_arg, "--branch")?;
-        } else if let Some(rest) = arg.strip_prefix("--branch=") {
-            if branch_arg.is_some() {
-                return Err("--branch was specified more than once".into());
-            }
-            branch_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg == "--tag" {
-            take_flag_value(args, &mut i, &mut tag_arg, "--tag")?;
-        } else if let Some(rest) = arg.strip_prefix("--tag=") {
-            if tag_arg.is_some() {
-                return Err("--tag was specified more than once".into());
-            }
-            tag_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg.starts_with('-') {
+        if arg.starts_with('-') {
             // Every other subcommand emits a `Run 'silt <sub> --help'
             // for usage.` nudge on a second stderr line; `Usage` adds
             // that line here.
