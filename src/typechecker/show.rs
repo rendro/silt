@@ -316,7 +316,7 @@ impl TypeChecker {
                 end -= 1;
             }
             out.truncate(end);
-            out.push('…');
+            out.push('\u{2026}');
         }
         out
     }
