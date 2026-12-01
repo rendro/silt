@@ -103,7 +103,7 @@ pub(crate) struct Declared {
     /// type names no parameter of the type (`Tables::names_no_param`).
     pub(crate) fields: Vec<(Symbol, Type, bool)>,
     /// The type's parameters.
-    params: Vec<TyVar>,
+    pub(crate) params: Vec<TyVar>,
 }
 
 /// The types the walks of one decoded type met, each with what they
