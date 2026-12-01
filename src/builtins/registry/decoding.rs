@@ -276,6 +276,81 @@ impl Family {
     /// a CSV text.
     pub fn rows(self) -> bool {
         matches!(self, Family::Postgres | Family::Csv)
+/// The field type of `id`, a builtin type without type arguments
+/// that a decoder reads as a leaf (`time.Date`, `Bytes`, ...).
+pub(crate) fn named_leaf(id: crate::defs::TypeId) -> Option<FieldType> {
+    use crate::typeinfo::ty as bt;
+    let builtin = |name| crate::types::TypeRef::builtin(name).id;
+    Some(match id {
+        id if id == bt::DATE => FieldType::Date,
+        id if id == bt::TIME => FieldType::Time,
+        id if id == bt::DATE_TIME => FieldType::DateTime,
+        id if id == bt::JSON_VALUE => FieldType::JsonValue,
+        id if id == builtin("Bytes") => FieldType::Bytes,
+        id if id == builtin("Url") => FieldType::Url,
+        _ => return None,
+    })
+}
+
+/// A field type by its outer form, as a decoder reads it: what
+/// [`Family::lacks`] reads of a [`FieldType`] and of the checker's
+/// types (`typechecker::arena`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kind {
+    Leaf(Leaf),
+    Param,
+    List,
+    Option,
+    /// A map with `String` keys.
+    Map,
+    /// A map with keys of a type parameter.
+    KeyedMap,
+    Tuple,
+    /// A record type without type arguments (`time.Instant` too).
+    Record,
+    /// An enum type without type arguments.
+    Enum,
+    /// A generic record or enum type of the program at its arguments.
+    Applied,
+    /// No decoder has it.
+    Lacking,
+}
+
+/// A field type as [`Family::lacks`] reads it.
+pub(crate) trait Decoded: Copy {
+    fn kind(self) -> Kind;
+    /// The types it holds, a map's values last.
+    fn parts(self) -> Vec<Self>;
+}
+
+impl Decoded for &FieldType {
+    fn kind(self) -> Kind {
+        match self {
+            FieldType::Param(_) => Kind::Param,
+            FieldType::List(_) => Kind::List,
+            FieldType::Option(_) => Kind::Option,
+            FieldType::Map(_) => Kind::Map,
+            FieldType::KeyedMap(..) => Kind::KeyedMap,
+            FieldType::Tuple(_) => Kind::Tuple,
+            FieldType::Record(_) => Kind::Record,
+            FieldType::Enum(_) => Kind::Enum,
+            FieldType::Applied(..) => Kind::Applied,
+            other => Leaf::of(other).map_or(Kind::Lacking, Kind::Leaf),
+        }
+    }
+
+    fn parts(self) -> Vec<Self> {
+        match self {
+            FieldType::List(t)
+            | FieldType::Option(t)
+            | FieldType::Map(t)
+            | FieldType::KeyedMap(_, t) => vec![t],
+            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => ts.iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
     }
 
     /// Whether the family reads a type with a written `json.Decode`
@@ -308,47 +383,39 @@ impl Family {
 
     /// The part of `field_type` that this family has no decoder for,
     /// not counting the fields of the record types it names: a leaf it
-    /// does not decode, where the field type holds it.
-    pub fn lacks(self, field_type: &FieldType) -> Option<&'static str> {
-        if self == Family::Csv {
-            return self.lacks_in_a_cell(field_type);
-        }
-        match field_type {
+    /// does not decode, where the field type holds it; of a cell of a
+    /// CSV text, which is one leaf or empty for an `Option` of one, what
+    /// it has no form for. (An enum type is named by the check of enums.)
+    pub(crate) fn lacks<T: Decoded>(self, field_type: T) -> Option<&'static str> {
+        // (A list's or an option's element, a map's values.)
+        let inner = |ty: T| ty.parts().pop().expect("a type it holds");
+        let leaf = |leaf: Leaf| (!self.decodes(leaf)).then(|| leaf.name());
+        match (self, field_type.kind()) {
             // `None` and `Some(None)` are both written as nothing (a
             // `null`, no key): `Some(None)` never reads back.
-            FieldType::Option(inner) if matches!(**inner, FieldType::Option(_)) => {
-                Some(OPTION_IN_OPTION)
+            (_, Kind::Option) if inner(field_type).kind() == Kind::Option => Some(OPTION_IN_OPTION),
+            (Family::Csv, kind) => {
+                let cell = match kind {
+                    Kind::Option => inner(field_type).kind(),
+                    other => other,
+                };
+                match cell {
+                    Kind::List => Some("a list"),
+                    Kind::Map | Kind::KeyedMap => Some("a map"),
+                    Kind::Tuple => Some("a tuple"),
+                    Kind::Record => Some("a record type"),
+                    Kind::Applied => Some("a generic type"),
+                    Kind::Leaf(l) => leaf(l),
+                    _ => None,
+                }
             }
-            FieldType::List(t) | FieldType::Option(t) => self.lacks(t),
-            FieldType::Map(t) => self.nested().lacks(t),
-            FieldType::Tuple(ts) => ts.iter().find_map(|t| self.nested().lacks(t)),
-            _ => Leaf::of(field_type)
-                .filter(|leaf| !self.decodes(*leaf))
-                .map(Leaf::name),
-        }
-    }
-
-    /// What of `field_type` a cell of a CSV text has no form for: a
-    /// cell is one leaf, or empty for an `Option` of one. (An enum type
-    /// is named by the check of enums.)
-    fn lacks_in_a_cell(self, field_type: &FieldType) -> Option<&'static str> {
-        let cell = match field_type {
-            FieldType::Option(inner) if matches!(**inner, FieldType::Option(_)) => {
-                return Some(OPTION_IN_OPTION);
+            (_, Kind::List | Kind::Option) => self.lacks(inner(field_type)),
+            (_, Kind::Map) => self.nested().lacks(inner(field_type)),
+            (_, Kind::Tuple) => {
+                (field_type.parts().into_iter()).find_map(|t| self.nested().lacks(t))
             }
-            FieldType::Option(inner) => inner,
-            other => other,
-        };
-        match cell {
-            FieldType::List(_) => Some("a list"),
-            FieldType::Map(_) | FieldType::KeyedMap(..) => Some("a map"),
-            FieldType::Tuple(_) => Some("a tuple"),
-            FieldType::Record(_) => Some("a record type"),
-            FieldType::Applied(..) => Some("a generic type"),
-            FieldType::Enum(_) => None,
-            _ => Leaf::of(cell)
-                .filter(|leaf| !self.decodes(*leaf))
-                .map(Leaf::name),
+            (_, Kind::Leaf(l)) => leaf(l),
+            _ => None,
         }
     }
 

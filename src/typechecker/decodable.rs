@@ -462,12 +462,7 @@ impl Tables {
     ) -> Result<FieldType, Type> {
         use crate::typeinfo::ty as bt;
         match t.id {
-            id if id == bt::DATE => Ok(FieldType::Date),
-            id if id == bt::TIME => Ok(FieldType::Time),
-            id if id == bt::DATE_TIME => Ok(FieldType::DateTime),
-            id if id == bt::JSON_VALUE => Ok(FieldType::JsonValue),
-            id if id == TypeRef::builtin("Bytes").id => Ok(FieldType::Bytes),
-            id if id == TypeRef::builtin("Url").id => Ok(FieldType::Url),
+            id if let Some(leaf) = crate::builtins::registry::decoding::named_leaf(id) => Ok(leaf),
             // The records of time that json.stringify writes as records
             // (`{"epoch_ns": n}`, `{"ns": n}`) are read back as records.
             id if id == bt::INSTANT || id == bt::DURATION => {

@@ -878,7 +878,9 @@ impl TypeChecker {
                 String::new()
             };
             let help = match &found.why {
-                Lack::Part(part, _) if part == OPTION_IN_OPTION => OPTION_IN_OPTION_HELP.to_string(),
+                Lack::Part(part, _) if part == OPTION_IN_OPTION => {
+                    OPTION_IN_OPTION_HELP.to_string()
+                }
                 Lack::Deep | Lack::Many => format!(
                     "write a part of it as `{}` in a field, and decode that value on its own",
                     self.written_builtin("json.Value")
@@ -1138,15 +1140,11 @@ impl TypeChecker {
             Type::Float => Some(Leaf::Float),
             Type::String => Some(Leaf::String),
             Type::Bool => Some(Leaf::Bool),
-            Type::Generic(t, args) if args.is_empty() => match t.id {
-                id if id == bt::DATE => Some(Leaf::Date),
-                id if id == bt::TIME => Some(Leaf::Time),
-                id if id == bt::DATE_TIME => Some(Leaf::DateTime),
-                id if id == bt::JSON_VALUE => Some(Leaf::JsonValue),
-                id if id == TypeRef::builtin("Bytes").id => Some(Leaf::Bytes),
-                id if id == TypeRef::builtin("Url").id => Some(Leaf::Url),
-                _ => None,
-            },
+            Type::Generic(t, args) if args.is_empty() => {
+                crate::builtins::registry::decoding::named_leaf(t.id)
+                    .as_ref()
+                    .and_then(Leaf::of)
+            }
             _ => None,
         };
         // A type with impls for some instantiations only, none of them
