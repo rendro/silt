@@ -223,59 +223,6 @@ impl Leaf {
     }
 }
 
-impl Family {
-    /// Every family, in the order of their numbers (`family as usize`).
-    pub const ALL: [Family; 4] = [Family::Json, Family::Toml, Family::Postgres, Family::Csv];
-
-    /// The leaves the family decodes, in the order of [`Leaf::ALL`].
-    /// Every family decodes `List(T)`, `Option(T)`, `Map(String, T)`,
-    /// tuples and record types of what it decodes (a generic one at its
-    /// type arguments).
-    pub fn leaves(self) -> &'static [Leaf] {
-        use Leaf::*;
-        match self {
-            Family::Json => &[
-                Int, Float, String, Bool, Date, Time, DateTime, Url, JsonValue,
-            ],
-            Family::Toml => &[
-                Int, Float, String, Bool, Date, Time, DateTime, Url, JsonValue,
-            ],
-            // `Bytes` from a `bytea` column.
-            Family::Postgres => &[
-                Int, Float, String, Bool, Bytes, Date, Time, DateTime, Url, JsonValue,
-            ],
-            Family::Csv => &[Int, Float, String, Bool, Date, Time, DateTime, Url],
-        }
-    }
-
-    /// Whether the family decodes the leaf.
-    pub fn decodes(self, leaf: Leaf) -> bool {
-        self.leaves().contains(&leaf)
-    }
-
-    /// Whether the family decodes an enum type of the program (a generic
-    /// one at its type arguments), from what `json.stringify` writes of a variant (the
-    /// string of the name of a variant without fields, the table of one
-    /// with fields): as the type argument, as an element and as a field,
-    /// at any depth. A row has no form for one.
-    pub fn decodes_enums(self) -> bool {
-        !self.rows()
-    }
-
-    /// The family of what a map, a tuple or a nested record of a field
-    /// holds: a column fills those only with a json document, so for
-    /// postgres it is json's.
-    pub fn nested(self) -> Family {
-        match self {
-            Family::Postgres => Family::Json,
-            other => other,
-        }
-    }
-
-    /// Whether the type argument is the type of a row: of a result, of
-    /// a CSV text.
-    pub fn rows(self) -> bool {
-        matches!(self, Family::Postgres | Family::Csv)
 /// The field type of `id`, a builtin type without type arguments
 /// that a decoder reads as a leaf (`time.Date`, `Bytes`, ...).
 pub(crate) fn named_leaf(id: crate::defs::TypeId) -> Option<FieldType> {
@@ -351,6 +298,59 @@ impl Decoded for &FieldType {
     }
 }
 
+impl Family {
+    /// Every family, in the order of their numbers (`family as usize`).
+    pub const ALL: [Family; 4] = [Family::Json, Family::Toml, Family::Postgres, Family::Csv];
+
+    /// The leaves the family decodes, in the order of [`Leaf::ALL`].
+    /// Every family decodes `List(T)`, `Option(T)`, `Map(String, T)`,
+    /// tuples and record types of what it decodes (a generic one at its
+    /// type arguments).
+    pub fn leaves(self) -> &'static [Leaf] {
+        use Leaf::*;
+        match self {
+            Family::Json => &[
+                Int, Float, String, Bool, Date, Time, DateTime, Url, JsonValue,
+            ],
+            Family::Toml => &[
+                Int, Float, String, Bool, Date, Time, DateTime, Url, JsonValue,
+            ],
+            // `Bytes` from a `bytea` column.
+            Family::Postgres => &[
+                Int, Float, String, Bool, Bytes, Date, Time, DateTime, Url, JsonValue,
+            ],
+            Family::Csv => &[Int, Float, String, Bool, Date, Time, DateTime, Url],
+        }
+    }
+
+    /// Whether the family decodes the leaf.
+    pub fn decodes(self, leaf: Leaf) -> bool {
+        self.leaves().contains(&leaf)
+    }
+
+    /// Whether the family decodes an enum type of the program (a generic
+    /// one at its type arguments), from what `json.stringify` writes of a variant (the
+    /// string of the name of a variant without fields, the table of one
+    /// with fields): as the type argument, as an element and as a field,
+    /// at any depth. A row has no form for one.
+    pub fn decodes_enums(self) -> bool {
+        !self.rows()
+    }
+
+    /// The family of what a map, a tuple or a nested record of a field
+    /// holds: a column fills those only with a json document, so for
+    /// postgres it is json's.
+    pub fn nested(self) -> Family {
+        match self {
+            Family::Postgres => Family::Json,
+            other => other,
+        }
+    }
+
+    /// Whether the type argument is the type of a row: of a result, of
+    /// a CSV text.
+    pub fn rows(self) -> bool {
+        matches!(self, Family::Postgres | Family::Csv)
     }
 
     /// Whether the family reads a type with a written `json.Decode`
