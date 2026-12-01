@@ -1336,8 +1336,7 @@ impl Seen {
 
 /// Whether `id` at `args`, met on the way of `seen`, grows there
 /// (`decoding::grows_at`), `id` being a type whose definition gives
-/// itself ever larger arguments, as the checker counts them
-/// (`decodable::grows_on`).
+/// itself ever larger arguments: the checker's rule, over its types.
 fn grows(rt: &Reader, seen: &mut Seen, id: TypeId, args: &[FieldType]) -> bool {
     type_grows(rt, seen, id) && grows_at(&seen.way, id, size_of(args))
 }

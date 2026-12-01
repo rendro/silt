@@ -377,12 +377,9 @@ fn type_value_parts(value: &Value) -> (&str, FieldType) {
         Value::TypeDescriptor(info) => {
             let field = match (&info.shape, info.id) {
                 (Shape::Applied(field), _) => field.clone(),
-                (_, id) if id == ty::DATE => FieldType::Date,
-                (_, id) if id == ty::TIME => FieldType::Time,
-                (_, id) if id == ty::DATE_TIME => FieldType::DateTime,
-                (_, id) if id == ty::JSON_VALUE => FieldType::JsonValue,
-                _ if info.name == "Bytes" && info.is_builtin() => FieldType::Bytes,
-                _ if info.name == "Url" && info.is_builtin() => FieldType::Url,
+                (_, id) if let Some(leaf) = crate::builtins::registry::decoding::named_leaf(id) => {
+                    leaf
+                }
                 // A type of the program without its arguments: the
                 // checker gives a decoder a generic one only at its
                 // arguments (`Applied`, above).

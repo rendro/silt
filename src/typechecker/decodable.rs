@@ -149,16 +149,6 @@ impl Instances {
     }
 }
 
-/// Whether `head` at `args`, met on the way `way`, grows there
-/// (`decoding::grows_at`), `head` being a type whose definition gives
-/// itself ever larger arguments (`grows`, `TypeChecker::type_grows`).
-/// Instances of a type that does not, at other arguments each given by
-/// another type (`W(R1)`, `W(R2)`, ... and `W(W(Int))`), are no growth,
-/// however many.
-pub(crate) fn grows_on(way: &Way, head: crate::defs::TypeId, args: &[Type], grows: bool) -> bool {
-    grows && crate::builtins::registry::decoding::grows_at(way, head, size_of(args))
-}
-
 impl TypeChecker {
     /// Whether the definition of the record or enum type `head` gives
     /// it ever larger type arguments (`decoding::grows_from`). Asked once.

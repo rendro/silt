@@ -42,7 +42,7 @@ pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
 /// this ends them in a few levels. Only a type whose definition gives
 /// itself ever larger arguments counts (a parameter of it, through the
 /// fields of the types it names, put back in its own place inside
-/// another type: `decodable::grows_on`); a type that does not
+/// another type: [`grows_from`]); a type that does not
 /// (`W(a) { v: a }` given `R1`, ..., `R8` and `W(W(Int))` by a chain of
 /// record types) is met at many arguments without growing.
 pub(crate) const GROWTH_LIMIT: usize = 8;
