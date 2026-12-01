@@ -12,13 +12,12 @@
 //!   round-75 DX-2 (`trait` keyword).
 //! - goto-definition on a variant usage landed on the `type` keyword.
 //! - prepareRename/rename on the variant's own declaration line
-//!   returned null (variant name spans were never visited by
-//!   `find_ident_in_decl`).
+//!   returned null.
 //!
 //! Fix mirrors the earlier keyword-clobber fixes: the parser records
 //! `EnumVariant::name_span` at the variant-name token; `definitions.rs`
-//! uses it for the variant `DefInfo`, and `ast_walk::find_ident_in_decl`
-//! visits it so the declaration site itself resolves.
+//! uses it for the variant `DefInfo`, so the declaration site itself
+//! resolves.
 //!
 //! The load-bearing gate here is parse-level: the pre-fix corruption
 //! produced source that no longer parses, so after applying the
@@ -209,8 +208,7 @@ fn rename_enum_variant_at_declaration_site_resolves_and_renames() {
     client.did_open_and_wait(&uri, SOURCE);
 
     // prepareRename on the variant declaration (`Circle` at line 1,
-    // char 2) used to return null — variant name spans were never
-    // visited by `find_ident_in_decl`.
+    // char 2) answers.
     let prep = client.request(
         "textDocument/prepareRename",
         json!({
