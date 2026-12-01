@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import list\nlet n = list.\nlength([1, 2])\nn\nlet m = 1 as\nInt\nm\nlet k:\nInt = 3\nk\nlet t: Int = 4\nt\n:quit\n
+-- A line that ends in `.`, `as` or `:` goes on in the next line, as it
+-- does in a file; a line that ends otherwise is read at once.

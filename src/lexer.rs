@@ -341,18 +341,18 @@ impl Lexed {
         }
     }
 
-    /// Whether the last token of the text is one that an operand or a
-    /// value follows: a binary operator, `..`, `|>`, `=` or `->`. In a
-    /// file the next line goes on from such a token, and the REPL reads
-    /// another line of such an input.
+    /// Whether the last token of the text is one that what follows
+    /// goes on from: a token that continues a line, `+`, `-`, `=`, `->`
+    /// or `:`. In a file the next line goes on from such a token, and the
+    /// REPL reads another line of such an input.
     #[cfg(feature = "repl")]
     pub(crate) fn ends_in_operator(&self) -> bool {
         let last = self.tokens.iter().rev().find(|tok| tok.kind != Token::Eof);
         last.is_some_and(|tok| {
-            BinOp::from_token(&tok.kind).is_some()
+            tok.kind.continues_a_line()
                 || matches!(
                     tok.kind,
-                    Token::DotDot | Token::Pipe | Token::Eq | Token::Arrow
+                    Token::Plus | Token::Minus | Token::Eq | Token::Arrow | Token::Colon
                 )
         })
     }
