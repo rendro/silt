@@ -55,9 +55,6 @@ struct Counts {
     depth: usize,
     /// Whether it holds `Type::Error` (`Type::holds_error`).
     error: bool,
-    /// How many type variables it names through its arguments and parts,
-    /// each time it names one (up to one past `u16::MAX`).
-    vars: usize,
     /// Whether it is made of containers and primitive types alone.
     plain: bool,
 }
@@ -203,7 +200,6 @@ impl Arena {
             size: 1,
             depth: 1,
             error: false,
-            vars: 0,
             plain: false,
         };
         let counts = match &node {
@@ -211,7 +207,6 @@ impl Arena {
                 error: true,
                 ..leaf
             },
-            Node::Var(_) | Node::Rigid(_) => Counts { vars: 1, ..leaf },
             Node::Other(at) => Counts {
                 error: self.others[*at as usize].holds_error(),
                 ..leaf
@@ -242,7 +237,6 @@ impl Arena {
             size: 1,
             depth: 1,
             error: false,
-            vars: 0,
             plain: true,
         };
         for part in parts {
@@ -250,7 +244,6 @@ impl Arena {
             counts.size = (counts.size + of.size).min(ARGUMENT_SIZE_LIMIT + 1);
             counts.depth = counts.depth.max(1 + of.depth);
             counts.error |= of.error;
-            counts.vars = (counts.vars + of.vars).min(u16::MAX as usize + 1);
             counts.plain &= of.plain;
         }
         counts
@@ -744,37 +737,6 @@ impl TypeChecker {
         family: Family,
         seen: &mut super::decodable::Instances,
     ) -> (Option<String>, bool, Rc<[Id]>) {
-        // (A type of more type variables than a field type's parameters
-        // are numbered by: as the decoder sees it, whole.)
-        if arena.counts[id as usize].vars > u16::MAX as usize {
-            let ty = arena.to_type(id);
-            let variables = super::builtin_checks::type_variables(&ty);
-            let mut records = Vec::new();
-            return match self
-                .tables
-                .decoded_field_type(&ty, &variables, &mut records)
-            {
-                Err(part) => (
-                    Some(self.show_type(&part)),
-                    super::builtin_checks::map_with_other_keys(&part),
-                    Rc::new([]),
-                ),
-                Ok(field_type) => {
-                    let nested: Vec<Rc<[Id]>> = (records.into_iter())
-                        .map(|(head, args)| {
-                            let args: Vec<Id> = args.iter().map(|arg| arena.intern(arg)).collect();
-                            Rc::from([arena.generic(head, &args)])
-                        })
-                        .collect();
-                    let nested = joined(nested, None);
-                    let lacking = (family
-                        .lacks(&field_type)
-                        .map(|leaf| self.written_builtin(leaf)))
-                    .or_else(|| self.lacking_enum(arena, &nested, family, seen));
-                    (lacking, false, nested)
-                }
-            };
-        }
         if let Some(part) = self.no_decoder_in(arena, id) {
             let part = arena.to_type(part);
             let map_key = super::builtin_checks::map_with_other_keys(&part);
