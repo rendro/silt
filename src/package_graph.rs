@@ -1647,6 +1647,16 @@ mod tests {
             repository_form("/srv/none/a"),
             repository_form("/srv/none/b")
         );
+        // An `@` of the path is no user: two hosts are two repositories.
+        // FAILS on the base: both were `https://lib/r.git`.
+        assert_eq!(
+            repository_form("https://ann@first.example/team@lib/r.git"),
+            "https://first.example/team@lib/r.git"
+        );
+        assert_ne!(
+            repository_form("https://first.example/team@lib/r.git"),
+            repository_form("https://second.example/other@lib/r.git")
+        );
         assert_eq!(
             and_list(&["a".into(), "b".into(), "c".into()]),
             "a, b and c"

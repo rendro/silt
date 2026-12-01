@@ -784,16 +784,10 @@ pub(crate) fn needs_escape(c: char) -> bool {
 /// more is hidden then, never less.
 fn userinfo_place(url: &str) -> Option<std::ops::Range<usize>> {
     let last = url.rfind('@')?;
-    if let Some(rest) = url.strip_prefix("file://") {
-        let authority = rest.split('/').next().unwrap_or(rest);
-        let at = authority.rfind('@')?;
-        return (at > 0).then_some(7..7 + at);
+    if url.starts_with("file://") {
+        return authority_userinfo(url);
     }
-    // (A "scheme" of one letter is a drive on Windows, `c://x@h`, and no
-    // accepted scheme anywhere: read as every other value.)
-    let scheme_url = url
-        .find(':')
-        .is_some_and(|colon| colon > 1 && url[colon + 1..].starts_with("//"));
+    let scheme_url = is_scheme_url(url);
     if !scheme_url && !is_scheme_without_slashes(url) {
         if git_url_problem(url).is_some() {
             return (last > 0).then_some(0..last);
@@ -811,6 +805,22 @@ fn userinfo_place(url: &str) -> Option<std::ops::Range<usize>> {
         _ => url[..last].find("//")? + 2,
     };
     (last > start).then_some(start..last)
+}
+
+/// Whether `url` is written `scheme://`. (A "scheme" of one letter is a
+/// drive on Windows, `c://x@h`, and no accepted scheme anywhere.)
+fn is_scheme_url(url: &str) -> bool {
+    url.find(':')
+        .is_some_and(|colon| colon > 1 && url[colon + 1..].starts_with("//"))
+}
+
+/// Of a `scheme://` URL, the bytes of the user and password of its
+/// authority, what stands between the `//` and the next `/`.
+fn authority_userinfo(url: &str) -> Option<std::ops::Range<usize>> {
+    let start = url.find("//")? + 2;
+    let authority = url[start..].split('/').next().unwrap_or_default();
+    let at = authority.rfind('@')?;
+    (at > 0).then_some(start..start + at)
 }
 
 /// Whether `url`, a value that [`validate_git_url`] accepts (a refused one
@@ -852,10 +862,18 @@ pub(crate) fn hide_userinfo(url: &str) -> String {
     }
 }
 
-/// `url` without its user and password ([`userinfo_place`]) and the `@`
+/// `url` without the user and password of its authority and the `@`
 /// after them: `https://host/repo.git` for `https://ann:pw@host/repo.git`.
+/// Of a `scheme://` URL that is what stands between the `//` and the
+/// next `/`, as [`crate::url`] reads it: an `@` of the path is the
+/// path's (`https://h/team@lib/r.git`), where a message hides more
+/// ([`userinfo_place`]). Any other value is read as a message reads it.
 pub(crate) fn without_userinfo(url: &str) -> String {
-    match userinfo_place(url) {
+    let place = match is_scheme_url(url) {
+        true => authority_userinfo(url),
+        false => userinfo_place(url),
+    };
+    match place {
         Some(place) => format!("{}{}", &url[..place.start], &url[place.end + 1..]),
         None => url.to_string(),
     }
@@ -3582,6 +3600,12 @@ mod tests {
             assert_eq!(at(other), remote, "{other}");
         }
         assert_ne!(at("https://example.com/s.git"), remote);
+        // An `@` of the path is no user: two hosts have two cache
+        // directories. FAILS on the base: they shared one.
+        assert_ne!(
+            at("https://first.example/team@lib/r.git"),
+            at("https://second.example/other@lib/r.git")
+        );
         let dir = std::env::temp_dir().join("silt_no_such_repository_here");
         let path = dir.display().to_string();
         assert_eq!(at(&format!("{path}/")), at(&path));

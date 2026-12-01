@@ -1132,6 +1132,54 @@ fn an_error_in_a_dependency_of_a_dependency_names_the_one_it_comes_with() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// An `@` in the path of a URL is no user: a dependency moved to a
+/// repository of another host whose path holds one is fetched from that
+/// host, not taken from the lock's pin of the first. The two hosts are
+/// directories here (git's configuration rewrites the URLs): no network.
+/// FAILS on the base: the identity of both was `https://lib/r.git`, and
+/// the program ran the first host's code.
+#[test]
+fn an_at_in_the_path_of_a_url_names_no_user() {
+    let ws = fresh_workspace("at_in_path");
+    if !git_installed() {
+        return;
+    }
+    let mut config = String::new();
+    for (host, path, n) in [("first", "team@lib", 1), ("second", "other@lib", 2)] {
+        let repo = ws.join(host).join(path).join("r.git");
+        write_package(
+            &repo,
+            "dep",
+            &[],
+            "lib.silt",
+            &format!("pub fn which() -> Int {{ {n} }}\n"),
+        );
+        commit_all(&ws, &repo, host);
+        let dir = ws.join(host).display().to_string().replace('\\', "/");
+        config.push_str(&format!(
+            "[url \"{dir}/\"]\n\tinsteadOf = https://{host}.example/\n"
+        ));
+    }
+    fs::write(ws.join("gitconfig"), config).unwrap();
+    let app = ws.join("app");
+    for (url, shown) in [
+        ("https://first.example/team@lib/r.git", "1\n"),
+        ("https://second.example/other@lib/r.git", "2\n"),
+    ] {
+        let dep = format!("dep = {{ git = \"{url}\", branch = \"main\" }}");
+        write_package(
+            &app,
+            "app",
+            &[&dep],
+            "main.silt",
+            "import dep\nfn main() { println(dep.which()) }\n",
+        );
+        let out = silt(&ws, &app, &["run", "src/main.silt"]);
+        assert_eq!(stdout(&out), shown, "{url}: {}", stderr(&out));
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
 /// The REPL names a place in a fetched dependency as `silt run` does.
 /// FAILS before the review fix: the file's path in the cache.
 #[cfg(feature = "repl")]

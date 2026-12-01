@@ -953,6 +953,14 @@ mod tests {
         assert!(parse_lockfile(&twice, Path::new(".")).is_ok());
         let two = lock(&[entry(url, &a), entry("https://example.com/v.git", &b)]);
         assert!(parse_lockfile(&two, Path::new(".")).is_ok());
+        // An `@` of the path is no user: two hosts are two repositories.
+        // FAILS on the base: "it pins the repository https://***@lib/r.git
+        // at two commits".
+        let hosts = lock(&[
+            entry("https://first.example/team@lib/r.git", &a),
+            entry("https://second.example/other@lib/r.git", &b),
+        ]);
+        assert!(parse_lockfile(&hosts, Path::new(".")).is_ok());
     }
 
     /// One local repository written two ways (relative to the lock's
