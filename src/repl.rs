@@ -968,9 +968,13 @@ impl Repl {
                 _ => None,
             }
         };
-        // The definition, and for `Trait.method` the method's name.
+        // The definition, and for `Trait.method` the method's name: as
+        // the next entry sees it, the variants of an earlier entry's enum
+        // too.
         let (def, method) = match name.split_once('.') {
-            None => (either(&scope.values, &scope.types, name)?, None),
+            None => (either(&scope.values, &scope.types, name))
+                .or_else(|| def_of(scope.implied().get(&intern::intern(name))))
+                .map(|def| (def, None))?,
             Some((first, member)) => match scope.values.get(&intern::intern(first)) {
                 // (Of a module, also `m.T.A` and `m.Sh.sh`.)
                 Some(Binding::Module(id)) => {
@@ -986,6 +990,12 @@ impl Repl {
             },
         };
         let entry = session.defs().get(def);
+        // An item of a builtin module (`import time.{ Weekday }`): what
+        // `:doc` says of it by its module.
+        if let Some(module) = entry.module.builtin_name() {
+            let method = method.map(|m| format!(".{m}")).unwrap_or_default();
+            return Some((doc_text(&format!("{module}.{}{method}", entry.name))?, None));
+        }
         // (The declaration as parsed: the session gives up the check of a
         // cell that a later cell imports no longer.)
         let declared_in = |def: &crate::defs::Def| {
