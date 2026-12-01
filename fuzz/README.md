@@ -1,6 +1,6 @@
 # Fuzzing silt
 
-silt ships fourteen libfuzzer targets:
+silt ships fifteen libfuzzer targets:
 
 | Target             | Exercises                                          |
 |--------------------|----------------------------------------------------|
@@ -18,12 +18,13 @@ silt ships fourteen libfuzzer targets:
 | `fuzz_lsp_messages` | `silt lsp` on any bytes from the editor (`src/fuzz_invariants.rs`): its transport (`src/lsp/transport.rs`) reads the same messages however the bytes arrive, and answers one that cannot be read with a JSON-RPC parse error or invalid request, and the server handles each without a panic and answers each request it handled once |
 | `fuzz_url`         | the reader of URLs (`src/url.rs`; `src/fuzz_invariants.rs`) on any text: no panic, an error's place inside the text; a URL that reads is written as printable ASCII that reads back as the same URL, is shown with its user and password hidden, has a plain host, is taken by the client's transport, and each `with_` function writes back what the reader of its part gives; the text resolved as a reference against a base, escaped and unescaped, and as a form body |
 | `fuzz_run`         | the differential oracle (`tests/oracle/oracle.rs`): a program that checks clean and stays inside the VM is run in slices of 2000 steps and of one step under a step budget; the runs agree, and none ends in a type confusion, an internal error or a panic |
+| `fuzz_typed`       | the differential oracle of `fuzz_run` on programs that check: the bytes are the choices of a generator (`tests/oracle/typed.rs`) that writes a program from its types down (generic, recursive and nested records and enums, aliases, `Show`, `Display`, `json.Decode` and `json.Encode` impls with bounds, generic functions that annotate with their type variables, `as`, closures, tuples, collections, `list.sequence` and `list.traverse`, and decoders at types written at the call or handed on by a function, a bound or an impl) |
 
 Invariant helpers live in `src/fuzz_invariants.rs` and are exercised
 from both the fuzz targets and regression tests in `tests/`.
 
-`fuzz_run` is the one target that runs programs. It shares its code
-with the `oracle` test suite (see "The differential oracle" in
+`fuzz_run` and `fuzz_typed` are the targets that run programs. They
+share their code with the `oracle` test suite (see "The differential oracle" in
 `tests/README.md`), which runs the same checks over the golden cases,
 generated programs and the corpora on every push. A finding of
 `fuzz_run` is a defect of the checker or the runtime: minimise it,
@@ -32,6 +33,16 @@ class runs it too (list it in `tests/oracle/skip.txt` until it is
 fixed). Its seeds `run_*.silt` are small programs of one area each
 (closures, traits, lists, tasks and channels, streams, timers, a
 runtime error); the suite fails when one of them is not run.
+
+A finding of `fuzz_typed` shows the program its input made (the
+generator's text): minimise that program and commit it as a seed of
+`fuzz_run` in the same way. The input itself is only the generator's
+choices, which mean another program once the generator changes. Its
+seeds are `fuzz/corpus/fuzz_typed/*.choices`, and `fuzz/seed.sh`
+adds the examples (any bytes are choices). The suite's
+typed class (`tests/oracle/typed.rs`) puts programs of seeded choices
+through the oracle on every push, and fails when fewer than nine in ten
+of them check clean.
 
 ## Three-lane workflow
 
