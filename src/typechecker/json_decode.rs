@@ -15,7 +15,7 @@
 
 use super::solve::Origin;
 use super::*;
-use crate::builtins::registry::decoding::Decoding;
+use crate::builtins::registry::decoding::{Decoding, grows_at, size_of};
 
 /// A type that lacks `json.Decode` at a use, reported once the module's
 /// bodies are checked.
@@ -243,7 +243,7 @@ impl TypeChecker {
     /// `json.Decode` impl (the impl reads it), of one at these arguments
     /// the walk `walk` looked into already (a type may hold itself;
     /// `W(Int)` and `W(a)` of one type are two), and none of one that
-    /// grows on the walk's way (`decodable::grows_on`: `kids:
+    /// grows on the walk's way (`decoding::grows_at`: `kids:
     /// List(T(List(a)))` has no end of instances, and the decoded type is
     /// refused as growing with every level, `undecodable_field`); else
     /// the instance joins the walk's. However deep a type that does not
@@ -276,7 +276,8 @@ impl TypeChecker {
         }
         if (!walk.way.is_empty() && super::decodable::too_deep(&args))
             || (!walk.constant
-                && super::decodable::grows_on(&walk.way, head.id, &args, self.type_grows(head)))
+                && self.type_grows(head)
+                && grows_at(&walk.way, head.id, size_of(&args)))
         {
             walk.past += 1;
             return None;
