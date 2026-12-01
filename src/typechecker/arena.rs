@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, Family, Leaf, OPTION_IN_OPTION,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, Decoded, Family, Kind, Leaf, named_leaf,
 };
 use crate::defs::TypeId;
 
@@ -55,9 +55,6 @@ struct Counts {
     depth: usize,
     /// Whether it holds `Type::Error` (`Type::holds_error`).
     error: bool,
-    /// How many type variables it names through its arguments and parts,
-    /// each time it names one (up to one past `u16::MAX`).
-    vars: usize,
     /// Whether it is made of containers and primitive types alone.
     plain: bool,
 }
@@ -80,27 +77,20 @@ pub(crate) enum Shape {
     Generic(TypeRef, Box<[Id]>),
 }
 
-/// What a decoder makes of a field's type (`Tables::decoded_field_type`):
-/// the form of its `FieldType`, or none.
+/// A type of an [`Arena`] as [`Family::lacks`] reads it.
 #[derive(Clone, Copy)]
-enum Kind {
-    Leaf(Leaf),
-    Param,
-    List(Id),
-    /// A map with `String` keys, by its values.
-    Map(Id),
-    /// A map with keys of a type parameter, by its values.
-    KeyedMap(Id),
-    Tuple,
-    Option(Id),
-    /// A record type without type arguments (`time.Instant` too).
-    Record,
-    /// An enum type without type arguments.
-    Enum,
-    /// A generic record or enum type of the program at its arguments.
-    Applied,
-    /// No decoder has it.
-    Lacking,
+struct Field<'a>(&'a TypeChecker, &'a Arena, Id);
+
+impl Decoded for Field<'_> {
+    fn kind(self) -> Kind {
+        self.0.field_kind(self.1, self.2)
+    }
+
+    fn parts(self) -> Vec<Self> {
+        (self.0.parts_of(self.1, self.2).iter())
+            .map(|part| Field(self.0, self.1, *part))
+            .collect()
+    }
 }
 
 /// The fields of a record type, or of each variant of an enum type, as
@@ -113,7 +103,7 @@ pub(crate) struct Declared {
     /// type names no parameter of the type (`Tables::names_no_param`).
     pub(crate) fields: Vec<(Symbol, Type, bool)>,
     /// The type's parameters.
-    params: Vec<TyVar>,
+    pub(crate) params: Vec<TyVar>,
 }
 
 /// The types the walks of one decoded type met, each with what they
@@ -133,7 +123,6 @@ pub(crate) struct Arena {
     declared: HashMap<TypeId, Rc<Declared>>,
     no_decoder: HashMap<Id, Option<Id>>,
     nested: HashMap<Id, Rc<[Id]>>,
-    lacks: HashMap<(Id, Family), Option<&'static str>>,
     read: HashMap<Id, Rc<[Id]>>,
     read_params: HashMap<TypeId, Rc<[bool]>>,
     outer: HashMap<Id, Rc<[Id]>>,
@@ -203,7 +192,6 @@ impl Arena {
             size: 1,
             depth: 1,
             error: false,
-            vars: 0,
             plain: false,
         };
         let counts = match &node {
@@ -211,7 +199,6 @@ impl Arena {
                 error: true,
                 ..leaf
             },
-            Node::Var(_) | Node::Rigid(_) => Counts { vars: 1, ..leaf },
             Node::Other(at) => Counts {
                 error: self.others[*at as usize].holds_error(),
                 ..leaf
@@ -242,7 +229,6 @@ impl Arena {
             size: 1,
             depth: 1,
             error: false,
-            vars: 0,
             plain: true,
         };
         for part in parts {
@@ -250,7 +236,6 @@ impl Arena {
             counts.size = (counts.size + of.size).min(ARGUMENT_SIZE_LIMIT + 1);
             counts.depth = counts.depth.max(1 + of.depth);
             counts.error |= of.error;
-            counts.vars = (counts.vars + of.vars).min(u16::MAX as usize + 1);
             counts.plain &= of.plain;
         }
         counts
@@ -483,7 +468,8 @@ impl TypeChecker {
             .collect()
     }
 
-    /// What a decoder makes of `id` as a field's type.
+    /// What a decoder makes of `id` as a field's type
+    /// (`Tables::decoded_field_type`).
     fn field_kind(&self, arena: &Arena, id: Id) -> Kind {
         use crate::typeinfo::ty as bt;
         let program = |head: TypeId| {
@@ -497,23 +483,18 @@ impl TypeChecker {
             Node::String => Kind::Leaf(Leaf::String),
             Node::Bool => Kind::Leaf(Leaf::Bool),
             Node::Var(_) | Node::Rigid(_) => Kind::Param,
-            Node::List(t) => Kind::List(*t),
-            Node::Map(k, v) => match arena.node(*k) {
-                Node::String => Kind::Map(*v),
-                Node::Var(_) | Node::Rigid(_) => Kind::KeyedMap(*v),
+            Node::List(_) => Kind::List,
+            Node::Map(k, _) => match arena.node(*k) {
+                Node::String => Kind::Map,
+                Node::Var(_) | Node::Rigid(_) => Kind::KeyedMap,
                 _ => Kind::Lacking,
             },
             Node::Tuple(ts) if !ts.is_empty() => Kind::Tuple,
-            Node::Generic(head, args) if *head == bt::OPTION && args.len() == 1 => {
-                Kind::Option(args[0])
-            }
+            Node::Generic(head, args) if *head == bt::OPTION && args.len() == 1 => Kind::Option,
             Node::Generic(head, args) if args.is_empty() => match *head {
-                id if id == bt::DATE => Kind::Leaf(Leaf::Date),
-                id if id == bt::TIME => Kind::Leaf(Leaf::Time),
-                id if id == bt::DATE_TIME => Kind::Leaf(Leaf::DateTime),
-                id if id == bt::JSON_VALUE => Kind::Leaf(Leaf::JsonValue),
-                id if id == TypeRef::builtin("Bytes").id => Kind::Leaf(Leaf::Bytes),
-                id if id == TypeRef::builtin("Url").id => Kind::Leaf(Leaf::Url),
+                id if let Some(leaf) = named_leaf(id).as_ref().and_then(Leaf::of) => {
+                    Kind::Leaf(leaf)
+                }
                 id if id == bt::INSTANT || id == bt::DURATION => Kind::Record,
                 id if program(id) && self.tables.declares_non_generic(arena.refs[&id]) => {
                     match self.tables.is_enum(arena.refs[&id]) {
@@ -540,16 +521,10 @@ impl TypeChecker {
         }
         let found = match self.field_kind(arena, id) {
             Kind::Lacking => Some(id),
-            Kind::List(t) | Kind::Map(t) | Kind::KeyedMap(t) | Kind::Option(t) => {
-                self.no_decoder_in(arena, t)
-            }
-            Kind::Tuple | Kind::Applied => {
+            _ => {
                 let parts = self.parts_of(arena, id);
-                parts
-                    .iter()
-                    .find_map(|part| self.no_decoder_in(arena, *part))
+                (parts.iter()).find_map(|part| self.no_decoder_in(arena, *part))
             }
-            _ => None,
         };
         arena.no_decoder.insert(id, found);
         found
@@ -572,62 +547,18 @@ impl TypeChecker {
         if let Some(known) = arena.nested.get(&id) {
             return known.clone();
         }
-        let found = match self.field_kind(arena, id) {
-            Kind::List(t) | Kind::Map(t) | Kind::KeyedMap(t) | Kind::Option(t) => {
-                self.decoded_nested(arena, t)
-            }
-            kind @ (Kind::Tuple | Kind::Applied) => {
+        let found: Rc<[Id]> = match self.field_kind(arena, id) {
+            Kind::Record | Kind::Enum => Rc::new([id]),
+            Kind::Leaf(_) | Kind::Param | Kind::Lacking => Rc::new([]),
+            kind => {
                 let parts = self.parts_of(arena, id);
                 let parts = (parts.iter())
                     .map(|part| self.decoded_nested(arena, *part))
                     .collect();
-                joined(parts, matches!(kind, Kind::Applied).then_some(id))
+                joined(parts, (kind == Kind::Applied).then_some(id))
             }
-            Kind::Record | Kind::Enum => Rc::new([id]),
-            _ => Rc::new([]),
         };
         arena.nested.insert(id, found.clone());
-        found
-    }
-
-    /// The leaf of `id`, a field's type that a decoder has, that
-    /// `family` has no decoder for (`Family::lacks`).
-    fn lacks_in(&self, arena: &mut Arena, id: Id, family: Family) -> Option<&'static str> {
-        if let Some(known) = arena.lacks.get(&(id, family)) {
-            return *known;
-        }
-        let in_option = |this: &Self, arena: &Arena, inner: Id| {
-            matches!(this.field_kind(arena, inner), Kind::Option(_))
-        };
-        let leaf = |leaf: Leaf| (!family.decodes(leaf)).then(|| leaf.name());
-        let kind = self.field_kind(arena, id);
-        let found = match (family, kind) {
-            (_, Kind::Option(inner)) if in_option(self, arena, inner) => Some(OPTION_IN_OPTION),
-            (Family::Csv, kind) => {
-                let cell = match kind {
-                    Kind::Option(inner) => self.field_kind(arena, inner),
-                    other => other,
-                };
-                match cell {
-                    Kind::List(_) => Some("a list"),
-                    Kind::Map(_) | Kind::KeyedMap(_) => Some("a map"),
-                    Kind::Tuple => Some("a tuple"),
-                    Kind::Record => Some("a record type"),
-                    Kind::Applied => Some("a generic type"),
-                    Kind::Leaf(l) => leaf(l),
-                    _ => None,
-                }
-            }
-            (_, Kind::List(t) | Kind::Option(t)) => self.lacks_in(arena, t, family),
-            (_, Kind::Map(t)) => self.lacks_in(arena, t, family.nested()),
-            (_, Kind::Tuple) => {
-                let parts = self.parts_of(arena, id);
-                (parts.iter()).find_map(|part| self.lacks_in(arena, *part, family.nested()))
-            }
-            (_, Kind::Leaf(l)) => leaf(l),
-            _ => None,
-        };
-        arena.lacks.insert((id, family), found);
         found
     }
 
@@ -744,47 +675,15 @@ impl TypeChecker {
         family: Family,
         seen: &mut super::decodable::Instances,
     ) -> (Option<String>, bool, Rc<[Id]>) {
-        // (A type of more type variables than a field type's parameters
-        // are numbered by: as the decoder sees it, whole.)
-        if arena.counts[id as usize].vars > u16::MAX as usize {
-            let ty = arena.to_type(id);
-            let variables = super::builtin_checks::type_variables(&ty);
-            let mut records = Vec::new();
-            return match self
-                .tables
-                .decoded_field_type(&ty, &variables, &mut records)
-            {
-                Err(part) => (
-                    Some(self.show_type(&part)),
-                    super::builtin_checks::map_with_other_keys(&part),
-                    Rc::new([]),
-                ),
-                Ok(field_type) => {
-                    let nested: Vec<Rc<[Id]>> = (records.into_iter())
-                        .map(|(head, args)| {
-                            let args: Vec<Id> = args.iter().map(|arg| arena.intern(arg)).collect();
-                            Rc::from([arena.generic(head, &args)])
-                        })
-                        .collect();
-                    let nested = joined(nested, None);
-                    let lacking = (family
-                        .lacks(&field_type)
-                        .map(|leaf| self.written_builtin(leaf)))
-                    .or_else(|| self.lacking_enum(arena, &nested, family, seen));
-                    (lacking, false, nested)
-                }
-            };
-        }
         if let Some(part) = self.no_decoder_in(arena, id) {
             let part = arena.to_type(part);
             let map_key = super::builtin_checks::map_with_other_keys(&part);
             return (Some(self.show_type(&part)), map_key, Rc::new([]));
         }
         let nested = self.decoded_nested(arena, id);
-        let lacking = (self
-            .lacks_in(arena, id, family)
-            .map(|leaf| self.written_builtin(leaf)))
-        .or_else(|| self.lacking_enum(arena, &nested, family, seen));
+        let lacking = (family.lacks(Field(self, arena, id)))
+            .map(|leaf| self.written_builtin(leaf))
+            .or_else(|| self.lacking_enum(arena, &nested, family, seen));
         (lacking, false, nested)
     }
 
