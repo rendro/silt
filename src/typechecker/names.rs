@@ -2112,7 +2112,6 @@ impl Resolver<'_> {
         }
     }
 
-    /// The exports of the module a binding names.
     /// The trait the module bound to `module` exports whose name is
     /// `name` but for case and `_` (`MyShape` of `My_shape`), if it
     /// exports one such.
@@ -2142,6 +2141,7 @@ impl Resolver<'_> {
         }
     }
 
+    /// The exports of the module a binding names.
     fn module_exports(&self, id: ModuleId) -> Option<&Exports> {
         if id.is_builtin() {
             return self.builtins.modules.get(&id);

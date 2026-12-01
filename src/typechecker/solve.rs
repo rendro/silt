@@ -2286,26 +2286,63 @@ impl TypeChecker {
     /// Whether an impl of `tr` refused at its header would be for
     /// `resolved`, the type a use asks the trait of, at the trait
     /// arguments `args` the use asks: its type and its trait arguments are
-    /// the use's where both say what they are. (A bound without arguments
-    /// says nothing of them.)
+    /// the use's where both say what they are, each variable of the
+    /// header one type throughout. (A bound without arguments says
+    /// nothing of them.)
     fn refused_covers(&self, tr: TraitKey, args: &[Type], resolved: &Type) -> bool {
-        let Some(head) = self.type_name_for_impl(resolved) else {
-            return false;
-        };
-        (self.refused_impls.get(&(tr, head)).into_iter().flatten()).any(|(written, ty)| {
-            let args_fit = args.is_empty()
-                || (written.len() == args.len()
-                    && (written.iter().zip(args)).all(|(w, a)| self.could_be(w, a)));
-            args_fit && self.could_be(ty, resolved)
-        })
+        !self.refused_covering(tr, args, resolved).is_empty()
     }
 
-    /// Whether the type `written` could be `ty`: they are of one type
-    /// where both say what it is (a variable of either is any type).
-    fn could_be(&self, written: &Type, ty: &Type) -> bool {
+    /// The headers (trait arguments, type) of the refused impls of `tr`
+    /// that `refused_covers` finds for the use.
+    fn refused_covering(
+        &self,
+        tr: TraitKey,
+        args: &[Type],
+        resolved: &Type,
+    ) -> Vec<(Vec<Type>, Type)> {
+        let Some(head) = self.type_name_for_impl(resolved) else {
+            return Vec::new();
+        };
+        (self.refused_impls.get(&(tr, head)).into_iter().flatten())
+            .filter(|(written, ty)| {
+                // (The type first: a use's trait arguments are often not
+                // known yet where its type is.)
+                let mut taken = HashMap::new();
+                self.could_be(ty, resolved, &mut taken)
+                    && (args.is_empty()
+                        || (written.len() == args.len()
+                            && (written.iter().zip(args))
+                                .all(|(w, a)| self.could_be(w, a, &mut taken))))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the type `written`, of a refused impl's header, could be
+    /// `ty`: they are of one type where both say what it is. A variable
+    /// of the header is the type it met first (`taken`) wherever it is
+    /// written; a variable of `ty` is any type.
+    fn could_be(&self, written: &Type, ty: &Type, taken: &mut HashMap<TyVar, Type>) -> bool {
         let canonical = |t: &Type| crate::types::canonical::canonicalize(&self.tables.resolver, t);
         let (written, ty) = (canonical(written), canonical(&self.apply(ty)));
-        if matches!(written, Type::Var(_) | Type::Rigid(_) | Type::Error)
+        let var = match &written {
+            Type::Var(v) => Some(*v),
+            Type::Rigid(r) => Some(r.var),
+            _ => None,
+        };
+        if let Some(var) = var {
+            return match taken.get(&var).cloned() {
+                // (What it took is a type of the use: its variables are
+                // any type.)
+                Some(took) => self.could_be(&took, &ty, &mut HashMap::new()),
+                None => {
+                    taken.insert(var, ty);
+                    true
+                }
+            };
+        }
+        if matches!(written, Type::Error)
             || matches!(ty, Type::Var(_) | Type::Error)
             || written == ty
         {
@@ -2315,7 +2352,7 @@ impl TypeChecker {
             (Some(a), Some(b)) if a == b => {
                 let (of_written, of_ty) = (self.type_args_of(&written), self.type_args_of(&ty));
                 of_written.len() == of_ty.len()
-                    && (of_written.iter().zip(&of_ty)).all(|(w, t)| self.could_be(w, t))
+                    && (of_written.iter().zip(&of_ty)).all(|(w, t)| self.could_be(w, t, taken))
             }
             _ => false,
         }
@@ -2341,9 +2378,25 @@ impl TypeChecker {
         {
             // The impl for every type was reported, and so was one
             // refused at its header.
-            if self.blanket_traits.contains(&trait_name)
-                || self.refused_covers(trait_name, bound_trait_args, &resolved)
-            {
+            if self.blanket_traits.contains(&trait_name) {
+                return;
+            }
+            // (One refused impl that would be the type's only one: what it
+            // says of the use's trait arguments holds, as an impl's would,
+            // so a use at others is an error where they are decided.)
+            let covering = self.refused_covering(trait_name, bound_trait_args, &resolved);
+            if let [(args, ty)] = covering.as_slice() {
+                let own: Vec<TyVar> = args.iter().chain([ty]).flat_map(free_vars_in).collect();
+                let fresh: HashMap<TyVar, Type> =
+                    own.into_iter().map(|v| (v, self.fresh_var())).collect();
+                let _ = self.unify_types(&resolved, &substitute_vars(ty, &fresh));
+                if args.len() == bound_trait_args.len() {
+                    for (written, arg) in args.iter().zip(bound_trait_args) {
+                        let _ = self.unify_types(arg, &substitute_vars(written, &fresh));
+                    }
+                }
+            }
+            if !covering.is_empty() {
                 return;
             }
             // An operator's own operand: the operator's message.

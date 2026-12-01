@@ -1,0 +1,55 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: write `trait Conv(a) for Bag(a)`
+-- stderr-contains: help: write `trait Conv(a) for Sack(a)`
+-- stderr-contains: type `Bag(Int)` does not implement trait `Conv(String)`: the only impl is for `Bag(Float)`
+-- stderr-contains: impl_header__a_refused_impl_s_type_variable_is_one_type_in_its_header.silt:41:30
+-- stderr-contains: impl_header__a_refused_impl_s_type_variable_is_one_type_in_its_header.silt:48:20
+-- stderr-contains: type mismatch: expected String, got Int
+-- stderr-not-contains: :40:
+-- stderr-not-contains: :42:
+-- stderr-not-contains: :47:
+-- A type variable of an impl refused at its trait name is one type in
+-- the header's trait arguments and its type: `conv(a) for Bag(a)` would
+-- be for `Conv(Int)` of a `Bag(Int)` and `Conv(String)` of a
+-- `Bag(String)` (not reported), not for `Conv(String)` of a `Bag(Int)`
+-- (reported), beside an impl for another instance. Alone (`Sack`), the
+-- refused impl decides the use's trait argument as the impl would, and
+-- the `String` it is asked as is the error.
+trait Conv(t) {
+  fn conv(self) -> t
+}
+
+type Bag(a) { w: a }
+
+type Sack(a) { w: a }
+
+trait Conv(Float) for Bag(Float) {
+  fn conv(self) -> Float { 1.5 }
+}
+
+trait conv(a) for Bag(a) {
+  fn conv(self) -> a { self.w }
+}
+
+trait conv(a) for Sack(a) {
+  fn conv(self) -> a { self.w }
+}
+
+fn bags() {
+  let i3: Int = Conv.conv(Bag { w: 3 })
+  let s3: String = Conv.conv(Bag { w: 3 })
+  let t3: String = Conv.conv(Bag { w: "x" })
+  println("{i3} {s3} {t3}")
+}
+
+fn sacks() {
+  let i4: Int = Conv.conv(Sack { w: 3 })
+  let s4: String = Conv.conv(Sack { w: 3 })
+  println("{i4} {s4}")
+}
+
+fn main() {
+  bags()
+  sacks()
+}
