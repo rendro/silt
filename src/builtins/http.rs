@@ -4983,7 +4983,20 @@ mod conns_max_tests {
                 socket.connect(&addr.into()).expect("a connection");
                 socket.into()
             });
-        let (mut reading, mut reading_client) = connection_of(&mut vm, &server);
+        // The reader's window is bounded too: a system that grows the
+        // buffers of a connection as data comes (macOS) would otherwise
+        // take a large answer whole, as the reader's system drains it.
+        let (mut reading, mut reading_client) =
+            super::serve_tests::connection_with(&mut vm, &server, |addr| {
+                let socket =
+                    socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)
+                        .expect("a socket");
+                socket
+                    .set_recv_buffer_size(64 * 1024)
+                    .expect("a bounded window");
+                socket.connect(&addr.into()).expect("a connection");
+                socket.into()
+            });
         opened(&server, &mut stalled);
         opened(&server, &mut reading);
         // What the system holds of each connection is full (a system
@@ -5000,7 +5013,9 @@ mod conns_max_tests {
                 assert!(filled < 1 << 30, "the system takes all that is written");
             }
         }
-        let answer = vec![b'a'; 1024 * 1024];
+        // Larger than the most a system holds of a connection that
+        // grows its buffers (4 MiB on macOS).
+        let answer = vec![b'a'; 8 * 1024 * 1024];
         for conn in [&mut stalled, &mut reading] {
             let _ = conn.send(&mut vm, answer.clone(), Then::Close);
             assert!(
