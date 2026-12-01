@@ -547,7 +547,7 @@ impl TypeChecker {
         if let Some(known) = arena.nested.get(&id) {
             return known.clone();
         }
-        let found = match self.field_kind(arena, id) {
+        let found: Rc<[Id]> = match self.field_kind(arena, id) {
             Kind::Record | Kind::Enum => Rc::new([id]),
             Kind::Leaf(_) | Kind::Param | Kind::Lacking => Rc::new([]),
             kind => {
