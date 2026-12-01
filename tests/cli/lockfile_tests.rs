@@ -478,7 +478,6 @@ fn test_lockfile_renders_git_source_with_rev() {
     let ws = fresh_workspace("git_rev_roundtrip");
     let lock_path = ws.join("silt.lock");
     let lock = Lockfile {
-        version: 1,
         packages: vec![
             LockedPackage {
                 name: "rev_app".into(),
@@ -530,7 +529,6 @@ fn test_lockfile_renders_git_source_with_branch() {
     let lock_path = ws.join("silt.lock");
     let resolved_sha = "0123456789abcdef0123456789abcdef01234567";
     let lock = Lockfile {
-        version: 1,
         packages: vec![
             LockedPackage {
                 name: "branch_app".into(),
@@ -573,7 +571,6 @@ fn test_lockfile_renders_git_source_with_tag() {
     let lock_path = ws.join("silt.lock");
     let resolved_sha = "fedcba9876543210fedcba9876543210fedcba98";
     let lock = Lockfile {
-        version: 1,
         packages: vec![
             LockedPackage {
                 name: "tag_app".into(),

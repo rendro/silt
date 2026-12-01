@@ -1182,7 +1182,7 @@ impl Resolver<'_> {
 
     /// The lockfile that pins this graph.
     fn lockfile(&self) -> Lockfile {
-        let mut packages: Vec<LockedPackage> = self
+        let packages: Vec<LockedPackage> = self
             .nodes
             .iter()
             .zip(&self.manifests)
@@ -1194,11 +1194,7 @@ impl Resolver<'_> {
                 checksum: checksum.clone(),
             })
             .collect();
-        packages.sort_by(crate::lockfile::LockedPackage::order);
-        Lockfile {
-            version: 1,
-            packages,
-        }
+        Lockfile::new(packages)
     }
 }
 
