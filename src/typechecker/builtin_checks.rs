@@ -13,7 +13,7 @@ use super::decodable::shown;
 use super::solve::Origin;
 use super::*;
 use crate::builtins::registry::decoding::{
-    Decoding, Family, JSON_VALUE_ELSEWHERE, OPTION_IN_OPTION, ROW_TYPE_HELP,
+    Decoding, Family, JSON_VALUE_ELSEWHERE, OPTION_IN_OPTION, ROW_TYPE_HELP, grows_at,
 };
 use crate::types::canonical::canonicalize;
 
@@ -1441,12 +1441,8 @@ impl TypeChecker {
                 // meets the limits first, and none of `G(Int)` of `Q(G(Int))`
                 // is read when no field of `Q` reads it.)
                 let grows = !constant
-                    && super::decodable::grows_at(
-                        way,
-                        nested_record.id,
-                        arena.size_of(&nested_args),
-                        self.type_grows(nested_record),
-                    );
+                    && self.type_grows(nested_record)
+                    && grows_at(way, nested_record.id, arena.size_of(&nested_args));
                 let is_read = read.contains(&nested_at);
                 if !is_read {
                     let aside = seen.aside();

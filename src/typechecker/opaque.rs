@@ -8,6 +8,7 @@
 
 use super::arena::{Arena, Id};
 use super::*;
+use crate::builtins::registry::decoding::grows_at;
 use std::collections::HashSet;
 
 impl TypeChecker {
@@ -162,12 +163,8 @@ impl TypeChecker {
         }
         if (!walk.way.is_empty() && arena.too_large(args))
             || (!walk.constant
-                && super::decodable::grows_at(
-                    &walk.way,
-                    head.id,
-                    arena.size_of(args),
-                    self.type_grows(head),
-                ))
+                && self.type_grows(head)
+                && grows_at(&walk.way, head.id, arena.size_of(args)))
         {
             walk.past += 1;
             return None;

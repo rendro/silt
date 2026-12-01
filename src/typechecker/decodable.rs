@@ -12,7 +12,7 @@ use crate::types::canonical::canonicalize;
 // (The one set of limits every walk of a decoded type's fields uses,
 // the checker's and the run-time decoder's.)
 pub(crate) use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT, INSTANCE_LIMIT, size_of, too_deep,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, INSTANCE_LIMIT, size_of, too_deep,
 };
 
 /// The instances a walk through the fields of a type is inside, the
@@ -149,34 +149,19 @@ impl Instances {
     }
 }
 
-/// Whether `head` at `args`, met on the way `way`, is inside
-/// [`GROWTH_LIMIT`] instances of itself at smaller arguments, `head`
-/// being a type whose definition gives itself ever larger arguments
-/// (`grows`, `TypeChecker::type_grows`): `T(List(List(a)))` inside
-/// `T(List(a))` inside `T(a)`. Instances of a type that does not, at
-/// other arguments each given by another type (`W(R1)`, `W(R2)`, ...
-/// and `W(W(Int))`), are no growth, however many.
+/// Whether `head` at `args`, met on the way `way`, grows there
+/// (`decoding::grows_at`), `head` being a type whose definition gives
+/// itself ever larger arguments (`grows`, `TypeChecker::type_grows`).
+/// Instances of a type that does not, at other arguments each given by
+/// another type (`W(R1)`, `W(R2)`, ... and `W(W(Int))`), are no growth,
+/// however many.
 pub(crate) fn grows_on(way: &Way, head: crate::defs::TypeId, args: &[Type], grows: bool) -> bool {
-    grows && grows_at(way, head, size_of(args), grows)
-}
-
-/// [`grows_on`] of `head` at arguments that hold `size` types.
-pub(crate) fn grows_at(way: &Way, head: crate::defs::TypeId, size: usize, grows: bool) -> bool {
-    if !grows {
-        return false;
-    }
-    (way.iter())
-        .filter(|(id, at)| *id == head && *at < size)
-        .count()
-        >= GROWTH_LIMIT
+    grows && crate::builtins::registry::decoding::grows_at(way, head, size_of(args))
 }
 
 impl TypeChecker {
     /// Whether the definition of the record or enum type `head` gives
-    /// it ever larger type arguments: a parameter of it is, through the
-    /// fields of the types it names, at last put back in its own place
-    /// inside another type (`kids: List(T(List(a)))`; `f: Option(T2(List(a),
-    /// Option(a)))`, `a` back at its place in `List(a)`). Asked once.
+    /// it ever larger type arguments (`decoding::grows_from`). Asked once.
     pub(super) fn type_grows(&self, head: TypeRef) -> bool {
         if let Some(&known) = self.growing_types.borrow().get(&head.id) {
             return known;
@@ -212,28 +197,7 @@ impl TypeChecker {
             }
             out
         };
-        let params = self.tables.type_params(head).len();
-        let mut grows = false;
-        'each: for start in 0..params {
-            let mut seen: Vec<((crate::defs::TypeId, usize), bool)> = Vec::new();
-            let mut todo = vec![((head, start), false)];
-            while let Some(((at, i), grew)) = todo.pop() {
-                for (from, (to, j), wraps) in edges(at) {
-                    if from != i {
-                        continue;
-                    }
-                    let grew = grew || wraps;
-                    if to.id == head.id && j == start && grew {
-                        grows = true;
-                        break 'each;
-                    }
-                    if !seen.contains(&((to.id, j), grew)) {
-                        seen.push(((to.id, j), grew));
-                        todo.push(((to, j), grew));
-                    }
-                }
-            }
-        }
+        let grows = crate::builtins::registry::decoding::grows_from(head, |at| at.id, edges);
         self.growing_types.borrow_mut().insert(head.id, grows);
         grows
     }

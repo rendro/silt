@@ -1,5 +1,6 @@
 use super::inference::*;
 use super::*;
+use crate::builtins::registry::decoding::grows_at;
 
 /// A predicate a use owes (`TypeChecker::want`), until it is solved:
 /// checked against the impls once its subject is known, or against the
@@ -2201,8 +2202,7 @@ impl TypeChecker {
         // past the depth.)
         let size = walk.arena.size_of(args);
         if walk.arena.too_large(args)
-            || (!walk.constant
-                && super::decodable::grows_at(&walk.way, head.id, size, self.type_grows(head)))
+            || (!walk.constant && self.type_grows(head) && grows_at(&walk.way, head.id, size))
         {
             return leaf(self, walk, Some(TOO_DEEP));
         }

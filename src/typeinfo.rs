@@ -320,7 +320,7 @@ impl FieldType {
     }
 
     /// Whether a type parameter is in the type.
-    fn has_param(&self) -> bool {
+    pub(crate) fn has_param(&self) -> bool {
         match self {
             FieldType::Param(_) | FieldType::KeyedMap(..) => true,
             FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => t.has_param(),

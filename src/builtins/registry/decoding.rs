@@ -47,6 +47,59 @@ pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
 /// record types) is met at many arguments without growing.
 pub(crate) const GROWTH_LIMIT: usize = 8;
 
+/// Whether `head` at arguments that hold `size` types, met on the way
+/// `way` (the instances a walk is inside, each with the size of its
+/// arguments), is inside [`GROWTH_LIMIT`] instances of itself at smaller
+/// arguments: `T(List(List(a)))` inside `T(List(a))` inside `T(a)`.
+pub(crate) fn grows_at(
+    way: &[(crate::defs::TypeId, usize)],
+    head: crate::defs::TypeId,
+    size: usize,
+) -> bool {
+    (way.iter())
+        .filter(|(id, at)| *id == head && *at < size)
+        .count()
+        >= GROWTH_LIMIT
+}
+
+/// Whether the definition of the type `head` gives it ever larger type
+/// arguments: a parameter of it is, through the fields of the types it
+/// names, at last put back in its own place inside another type (`kids:
+/// List(T(List(a)))`; `f: Option(T2(List(a), Option(a)))`, `a` back at its
+/// place in `List(a)`). `edges(at)`: of the type `at`'s parameter `i`,
+/// each place `(type, j)` a field puts it in, and whether inside another
+/// type there; `id`: a type's id. The one rule of the checker and the
+/// run-time decoder, each over its own types.
+pub(crate) fn grows_from<T: Copy>(
+    head: T,
+    id: impl Fn(T) -> crate::defs::TypeId,
+    edges: impl Fn(T) -> Vec<(usize, (T, usize), bool)>,
+) -> bool {
+    let mut starts: Vec<usize> = edges(head).iter().map(|(i, ..)| *i).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts.into_iter().any(|start| {
+        let mut seen = Vec::new();
+        let mut todo = vec![((head, start), false)];
+        while let Some(((at, i), grew)) = todo.pop() {
+            for (from, (to, j), wraps) in edges(at) {
+                if from != i {
+                    continue;
+                }
+                let grew = grew || wraps;
+                if id(to) == id(head) && j == start && grew {
+                    return true;
+                }
+                if !seen.contains(&((id(to), j), grew)) {
+                    seen.push(((id(to), j), grew));
+                    todo.push(((to, j), grew));
+                }
+            }
+        }
+        false
+    })
+}
+
 /// How many types at their arguments (`T(L(Int))`, `T(R(Int))`, ...) a
 /// decoded type may hold for a walk through its fields to look into:
 /// past it, the decoded type is refused as nested too deeply, by the

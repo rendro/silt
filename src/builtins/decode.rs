@@ -1177,7 +1177,7 @@ enum Limit {
     /// Type arguments past [`ARGUMENT_DEPTH_LIMIT`] levels or
     /// [`ARGUMENT_SIZE_LIMIT`] types.
     Deep,
-    /// A type inside [`GROWTH_LIMIT`] instances of itself at smaller
+    /// A type inside `GROWTH_LIMIT` instances of itself at smaller
     /// arguments, whose definition gives it ever larger ones.
     Grows,
     /// More than [`INSTANCE_LIMIT`] types at their arguments in one
@@ -1266,7 +1266,8 @@ struct Seen {
 // wherever it comes from; the checker keeps them of a type written at a
 // decoder's call.)
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT, INSTANCE_LIMIT, size_of, too_deep,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, INSTANCE_LIMIT, grows_at, grows_from, size_of,
+    too_deep,
 };
 
 impl Seen {
@@ -1333,24 +1334,16 @@ impl Seen {
     }
 }
 
-/// Whether `id` at `args`, met on the way of `seen`, is inside
-/// [`GROWTH_LIMIT`] instances of itself at smaller arguments, `id` being
-/// a type whose definition gives itself ever larger arguments, as the
-/// checker counts them (`decodable::grows_on`).
+/// Whether `id` at `args`, met on the way of `seen`, grows there
+/// (`decoding::grows_at`), `id` being a type whose definition gives
+/// itself ever larger arguments, as the checker counts them
+/// (`decodable::grows_on`).
 fn grows(rt: &Reader, seen: &mut Seen, id: TypeId, args: &[FieldType]) -> bool {
-    if !type_grows(rt, seen, id) {
-        return false;
-    }
-    let size = size_of(args);
-    (seen.way.iter())
-        .filter(|(at_id, at)| *at_id == id && *at < size)
-        .count()
-        >= GROWTH_LIMIT
+    type_grows(rt, seen, id) && grows_at(&seen.way, id, size_of(args))
 }
 
-/// Whether the definition of the type `id` puts a parameter of it, through
-/// the fields of the types it names, at last back in its own place inside
-/// another type (`kids: List(T(List(a)))`), as the checker judges it
+/// Whether the definition of the type `id` gives it ever larger type
+/// arguments (`decoding::grows_from`), as the checker judges it
 /// (`TypeChecker::type_grows`). Asked once per walk.
 fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
     if let Some(&known) = seen.growing.get(&id) {
@@ -1358,7 +1351,7 @@ fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
     }
     // (Of the type `at`'s parameter `i`, each place `(type, j)` a field
     // puts it in, and whether inside another type there.)
-    let edges = |at: TypeId| -> Vec<(u16, (TypeId, usize), bool)> {
+    let edges = |at: TypeId| -> Vec<(usize, (TypeId, usize), bool)> {
         fn params_in(ty: &FieldType, out: &mut Vec<u16>) {
             match ty {
                 FieldType::Param(i) => out.push(*i),
@@ -1373,14 +1366,14 @@ fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
                 _ => {}
             }
         }
-        fn walk(ty: &FieldType, out: &mut Vec<(u16, (TypeId, usize), bool)>) {
+        fn walk(ty: &FieldType, out: &mut Vec<(usize, (TypeId, usize), bool)>) {
             match ty {
                 FieldType::Applied(u, args) => {
                     for (j, arg) in args.iter().enumerate() {
                         let mut found = Vec::new();
                         params_in(arg, &mut found);
                         for i in found {
-                            out.push((i, (*u, j), *arg != FieldType::Param(i)));
+                            out.push((usize::from(i), (*u, j), *arg != FieldType::Param(i)));
                         }
                         walk(arg, out);
                     }
@@ -1405,33 +1398,7 @@ fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
         }
         out
     };
-    let mut starts: Vec<u16> = Vec::new();
-    for (i, ..) in edges(id) {
-        if !starts.contains(&i) {
-            starts.push(i);
-        }
-    }
-    let mut grows = false;
-    'each: for start in starts {
-        let mut looked: Vec<((TypeId, usize), bool)> = Vec::new();
-        let mut todo = vec![((id, usize::from(start)), false)];
-        while let Some(((at, i), grew)) = todo.pop() {
-            for (from, (to, j), wraps) in edges(at) {
-                if usize::from(from) != i {
-                    continue;
-                }
-                let grew = grew || wraps;
-                if to == id && j == usize::from(start) && grew {
-                    grows = true;
-                    break 'each;
-                }
-                if !looked.contains(&((to, j), grew)) {
-                    looked.push(((to, j), grew));
-                    todo.push(((to, j), grew));
-                }
-            }
-        }
-    }
+    let grows = grows_from(id, |at| at, edges);
     seen.growing.insert(id, grows);
     grows
 }
@@ -1464,12 +1431,14 @@ fn lacking(
         // bound too, `Decoding::routed`.)
         let family_in = family.nested();
         if !seen.way.is_empty() && !rt.written(id, args) {
+            // (Growth first, as the checker names it: past the depth,
+            // a type that grows is so for growing.)
             let limit = if seen.count >= INSTANCE_LIMIT && !seen.looked_at(id, args, family_in) {
                 Some(Limit::Many)
-            } else if too_deep(args) {
-                Some(Limit::Deep)
             } else if !seen.constant && grows(rt, seen, id, args) {
                 Some(Limit::Grows)
+            } else if too_deep(args) {
+                Some(Limit::Deep)
             } else {
                 None
             };
@@ -1531,7 +1500,7 @@ fn lacking_fields(
     let around = seen.constant;
     for (here, declared_type) in fields {
         let field = declared_type.instantiated(args);
-        seen.constant = !names_a_param(declared_type);
+        seen.constant = !declared_type.has_param();
         if let Some((place, declared)) = lacking(rt, family, &field, seen) {
             seen.constant = around;
             return Some((place.unwrap_or(here), declared));
@@ -1539,17 +1508,6 @@ fn lacking_fields(
     }
     seen.constant = around;
     None
-}
-
-/// Whether `field_type`, a field's type as its type declares it, names a
-/// parameter of that type.
-fn names_a_param(field_type: &FieldType) -> bool {
-    match field_type {
-        FieldType::Param(_) | FieldType::KeyedMap(..) => true,
-        FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => names_a_param(t),
-        FieldType::Tuple(ts) | FieldType::Applied(_, ts) => ts.iter().any(names_a_param),
-        _ => false,
-    }
 }
 
 /// The message of the error of a decoder of `family` given the record or
