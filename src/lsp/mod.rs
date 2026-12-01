@@ -460,55 +460,17 @@ impl Server {
         self.check_disk();
         self.analyse_pending();
         let resp = match req.method.as_str() {
-            HoverRequest::METHOD => match extract_request::<HoverRequest>(req) {
-                Ok((id, params)) => {
-                    let result = self.hover(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
-            GotoDefinition::METHOD => match extract_request::<GotoDefinition>(req) {
-                Ok((id, params)) => {
-                    let result = self.goto_definition(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
-            Formatting::METHOD => match extract_request::<Formatting>(req) {
-                Ok((id, params)) => {
-                    let result = self.format(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
-            Completion::METHOD => match extract_request::<Completion>(req) {
-                Ok((id, params)) => {
-                    let result = self.completion(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
-            SignatureHelpRequest::METHOD => match extract_request::<SignatureHelpRequest>(req) {
-                Ok((id, params)) => {
-                    let result = self.signature_help(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
-            DocumentSymbolRequest::METHOD => match extract_request::<DocumentSymbolRequest>(req) {
-                Ok((id, params)) => {
-                    let result = self.document_symbols(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
-            References::METHOD => match extract_request::<References>(req) {
-                Ok((id, params)) => {
-                    let result = self.references(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
+            HoverRequest::METHOD => answer::<HoverRequest, _>(req, |p| self.hover(p)),
+            GotoDefinition::METHOD => answer::<GotoDefinition, _>(req, |p| self.goto_definition(p)),
+            Formatting::METHOD => answer::<Formatting, _>(req, |p| self.format(p)),
+            Completion::METHOD => answer::<Completion, _>(req, |p| self.completion(p)),
+            SignatureHelpRequest::METHOD => {
+                answer::<SignatureHelpRequest, _>(req, |p| self.signature_help(p))
+            }
+            DocumentSymbolRequest::METHOD => {
+                answer::<DocumentSymbolRequest, _>(req, |p| self.document_symbols(p))
+            }
+            References::METHOD => answer::<References, _>(req, |p| self.references(p)),
             Rename::METHOD => match extract_request::<Rename>(req) {
                 Ok((id, params)) => match self.rename(params, id.clone()) {
                     Ok(result) => Response::new_ok(id, result),
@@ -516,91 +478,37 @@ impl Server {
                 },
                 Err(resp) => resp,
             },
-            PrepareRenameRequest::METHOD => match extract_request::<PrepareRenameRequest>(req) {
-                Ok((id, params)) => {
-                    let result = self.prepare_rename(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
+            PrepareRenameRequest::METHOD => {
+                answer::<PrepareRenameRequest, _>(req, |p| self.prepare_rename(p))
+            }
             WorkspaceSymbolRequest::METHOD => {
-                match extract_request::<WorkspaceSymbolRequest>(req) {
-                    Ok((id, params)) => {
-                        let result = self.workspace_symbol(params);
-                        Response::new_ok(id, result)
-                    }
-                    Err(resp) => resp,
-                }
+                answer::<WorkspaceSymbolRequest, _>(req, |p| self.workspace_symbol(p))
             }
-            InlayHintRequest::METHOD => match extract_request::<InlayHintRequest>(req) {
-                Ok((id, params)) => {
-                    let result = self.inlay_hints(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
+            InlayHintRequest::METHOD => answer::<InlayHintRequest, _>(req, |p| self.inlay_hints(p)),
             DocumentHighlightRequest::METHOD => {
-                match extract_request::<DocumentHighlightRequest>(req) {
-                    Ok((id, params)) => {
-                        let result = self.document_highlight(params);
-                        Response::new_ok(id, result)
-                    }
-                    Err(resp) => resp,
-                }
+                answer::<DocumentHighlightRequest, _>(req, |p| self.document_highlight(p))
             }
-            FoldingRangeRequest::METHOD => match extract_request::<FoldingRangeRequest>(req) {
-                Ok((id, params)) => {
-                    let result = self.folding_range(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
-            SelectionRangeRequest::METHOD => match extract_request::<SelectionRangeRequest>(req) {
-                Ok((id, params)) => {
-                    let result = self.selection_range(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
-            GotoTypeDefinition::METHOD => match extract_request::<GotoTypeDefinition>(req) {
-                Ok((id, params)) => {
-                    let result = self.type_definition(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
-            GotoImplementation::METHOD => match extract_request::<GotoImplementation>(req) {
-                Ok((id, params)) => {
-                    let result = self.goto_implementation(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
+            FoldingRangeRequest::METHOD => {
+                answer::<FoldingRangeRequest, _>(req, |p| self.folding_range(p))
+            }
+            SelectionRangeRequest::METHOD => {
+                answer::<SelectionRangeRequest, _>(req, |p| self.selection_range(p))
+            }
+            GotoTypeDefinition::METHOD => {
+                answer::<GotoTypeDefinition, _>(req, |p| self.type_definition(p))
+            }
+            GotoImplementation::METHOD => {
+                answer::<GotoImplementation, _>(req, |p| self.goto_implementation(p))
+            }
             DocumentDiagnosticRequest::METHOD => {
-                match extract_request::<DocumentDiagnosticRequest>(req) {
-                    Ok((id, params)) => {
-                        let result = self.document_diagnostic(params);
-                        Response::new_ok(id, result)
-                    }
-                    Err(resp) => resp,
-                }
+                answer::<DocumentDiagnosticRequest, _>(req, |p| self.document_diagnostic(p))
             }
             SemanticTokensFullRequest::METHOD => {
-                match extract_request::<SemanticTokensFullRequest>(req) {
-                    Ok((id, params)) => {
-                        let result = self.semantic_tokens_full(params);
-                        Response::new_ok(id, result)
-                    }
-                    Err(resp) => resp,
-                }
+                answer::<SemanticTokensFullRequest, _>(req, |p| self.semantic_tokens_full(p))
             }
-            CodeActionRequest::METHOD => match extract_request::<CodeActionRequest>(req) {
-                Ok((id, params)) => {
-                    let result = self.code_action(params);
-                    Response::new_ok(id, result)
-                }
-                Err(resp) => resp,
-            },
+            CodeActionRequest::METHOD => {
+                answer::<CodeActionRequest, _>(req, |p| self.code_action(p))
+            }
             _ => {
                 // Unknown request method.  We must reply with
                 // MethodNotFound so the client doesn't hang waiting for a
@@ -753,21 +661,12 @@ fn panic_message(payload: Box<dyn Any + Send>) -> String {
     }
 }
 
-/// Attempt to extract a typed parameter set from `req` for method `R`.
-///
-/// Returns `Ok((id, params))` on success.  On deserialize failure returns
-/// `Err(Response)` already populated with the original request id and an
-/// `InvalidParams` error, so the caller can send it back without having to
-/// remember the id — `req.extract` consumes the request by value and we'd
-/// otherwise lose it.  Previously this helper returned `Option<(id, params)>`
-/// and the dispatcher silently dropped deserialize failures, leaving clients
-/// waiting for a response that never arrives.
+/// The id and params of `req`, a request of `R`, or the `InvalidParams`
+/// response to params that do not read (with the request's id: the
+/// client waits for an answer).
 fn extract_request<R: lsp_types::request::Request>(
     req: Request,
 ) -> Result<(RequestId, R::Params), Response> {
-    // Capture the id before we consume `req`; `Request::extract` moves the
-    // value and the JsonError variant of ExtractError does not preserve the
-    // id. RequestId is Clone-able, so this is cheap.
     let id = req.id.clone();
     match req.extract::<R::Params>(R::METHOD) {
         Ok((id, params)) => Ok((id, params)),
@@ -779,6 +678,18 @@ fn extract_request<R: lsp_types::request::Request>(
                 message,
             ))
         }
+    }
+}
+
+/// The response to `req`, a request of `R`: what `f` answers to its
+/// params, or the error of params that do not read.
+fn answer<R: lsp_types::request::Request, T: serde::Serialize>(
+    req: Request,
+    f: impl FnOnce(R::Params) -> T,
+) -> Response {
+    match extract_request::<R>(req) {
+        Ok((id, params)) => Response::new_ok(id, f(params)),
+        Err(resp) => resp,
     }
 }
 
