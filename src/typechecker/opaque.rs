@@ -144,6 +144,20 @@ impl TypeChecker {
         if walk.past >= super::decodable::PAST_LIMIT {
             return None;
         }
+        // (A type with a written `json.Decode` impl at these arguments is
+        // the impl's to decode: the run time looks neither into it nor at
+        // its limits, so it is never past one. The arguments the impl
+        // leaves to their own decoders are looked into, each on a walk of
+        // its own.)
+        if self.has_decode_impl_at(head, args) {
+            if !walk.impls.insert(Type::Generic(head, args.to_vec())) {
+                return None;
+            }
+            walk.way.push(super::decodable::step(head.id, args));
+            let found = self.opaque_decoded_in(head, args, walk, viewer);
+            walk.way.pop();
+            return found;
+        }
         if (!walk.way.is_empty() && super::decodable::too_large(args))
             || (!walk.constant
                 && super::decodable::grows_on(&walk.way, head.id, args, self.type_grows(head)))
@@ -159,10 +173,7 @@ impl TypeChecker {
         // into, but for being an opaque type itself.)
         if walk.seen.len() > super::decodable::WALK_LIMIT {
             walk.past += 1;
-            return match self.has_decode_impl_at(head, args) {
-                true => None,
-                false => (self.opaque_outside_of(head, viewer)).map(|module| (head, module)),
-            };
+            return (self.opaque_outside_of(head, viewer)).map(|module| (head, module));
         }
         walk.way.push(super::decodable::step(head.id, args));
         let found = self.opaque_decoded_in(head, args, walk, viewer);
@@ -487,6 +498,8 @@ impl TypeChecker {
 #[derive(Default)]
 struct OpaqueWalk {
     seen: super::decodable::TypeSet,
+    /// The instances with a written `json.Decode` impl it met.
+    impls: super::decodable::TypeSet,
     way: super::decodable::Way,
     past: usize,
     constant: bool,

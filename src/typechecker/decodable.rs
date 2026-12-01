@@ -77,7 +77,12 @@ pub(crate) const WALK_LIMIT: usize = 2 * INSTANCE_LIMIT;
 /// arguments too large or deep, a type past `WALK_LIMIT`) a walk for an
 /// opaque type or an Option in an Option passes over and goes on with the
 /// fields beside them: a type whose fields each grow would otherwise be
-/// walked every way of taking them, up to `WALK_LIMIT` types.
+/// walked every way of taking them, up to `WALK_LIMIT` types. Only a part
+/// the run time's check refuses before it reads a document counts: one
+/// with a written `json.Decode` impl is the impl's to decode, and is
+/// neither looked into nor past a limit. So a walk that reaches the bound
+/// has met a type the decoder refuses whole, and an opaque type it then
+/// leaves unseen is never decoded.
 pub(crate) const PAST_LIMIT: usize = 1024;
 
 /// The instances a walk for the field a decoder has no decoder for

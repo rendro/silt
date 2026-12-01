@@ -1,0 +1,16 @@
+-- exit: 1
+-- A field whose declared type is a type parameter (`v: a` of `W`) does
+-- not grow: where it holds a type that grows with every level, the
+-- refusal names that type as the field holds it.
+import json
+type W(a) { v: a }
+type G0(a) { f0: Option(Int), f1: Option(W(G0((Int, a)))) }
+type G1(a) { f0: Option(a), f1: Option(Int) }
+type G2(a) { f0: Option(G0(a)), f1: Option(a), f2: Option(a) }
+type G3(a) { f0: Option(a), f1: Option((G0(G0(Int)), Int)) }
+fn main() {
+  match json.parse("""null""", Option(G0(Int))) {
+    Ok(_) -> println("RUN-OK")
+    Err(e) -> println("RUN-ERR {e}")
+  }
+}

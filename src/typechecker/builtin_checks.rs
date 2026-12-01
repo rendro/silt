@@ -1555,13 +1555,20 @@ impl TypeChecker {
                 // This field gives a type ever deeper arguments: the type
                 // that declares it, the field as it declares it.
                 if grows {
+                    // (A field whose declared type is a parameter, `v: a`,
+                    // does not grow: it holds the growing type, named as it
+                    // holds it there.)
+                    let field_type = match declared {
+                        Type::Var(_) | Type::Rigid(_) => self.show_type(&ty),
+                        _ => self.show_type(
+                            &self.with_names(&declared, &self.tables.named_type_params(record)),
+                        ),
+                    };
                     return Some(UndecodableField {
                         record: resolve(record.name),
                         field: resolve(field),
                         in_variant,
-                        field_type: self.show_type(
-                            &self.with_names(&declared, &self.tables.named_type_params(record)),
-                        ),
+                        field_type,
                         part: String::new(),
                         map_key: false,
                         nested: false,
