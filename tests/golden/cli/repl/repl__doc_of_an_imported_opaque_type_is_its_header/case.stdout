@@ -1,0 +1,8 @@
+Silt REPL (type :quit to exit, :help for commands)
+pub opaque type Email
+An address.
+pub trait Shout {
+  fn shout(self) -> String
+}
+Says it loud.
+pub opaque type Own { n: Int }

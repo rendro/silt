@@ -1,0 +1,8 @@
+Silt REPL (type :quit to exit, :help for commands)
+type Shape { Circle(Float), Square(Float) }
+type Shape { Circle(Float), Square(Float) }
+list.map(xs: List(a), f: Fn(a) -> b) -> List(b)
+Transform each element
+type Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+type Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+type Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }

@@ -31,7 +31,6 @@ use crate::source::{SourceFile, Span};
 use crate::types::Type;
 
 use super::Server;
-use super::ast_walk::written_general;
 use super::conversions::span_to_range;
 use super::local_bindings::nearest_local_binding_for;
 use super::names::{DefUse, FieldUse, Names};
@@ -416,7 +415,7 @@ impl Server {
         let session = &self.projects.get(&module.project)?.session;
         keys.iter().find_map(|key| {
             let scheme = session.tables().scheme_of(def_of_key(session, key)?)?;
-            Some(written_general(&scheme))
+            Some(scheme.lettered())
         })
     }
 
@@ -993,29 +992,6 @@ impl Server {
         let used = (names.fields.iter())
             .find(|f| holds(f.span, cursor) && !(f.punned && a_use(f.span)))?;
         self.field_declaration(doc, crate::defs::TypeId(used.record), used.field)
-    }
-
-    /// The declaration of the type `id` as it is written, for hover.
-    pub(super) fn type_declaration_text(
-        &self,
-        doc: &Document,
-        id: crate::defs::TypeId,
-    ) -> Option<String> {
-        let (session, module, td) = self.type_decl_of(doc, id)?;
-        let source = session
-            .sources()
-            .get(session.graph().module(module).file?)?;
-        let text = source
-            .text
-            .get(td.span.start as usize..td.span.end as usize)?;
-        // Another module sees an opaque type without what is in it: its
-        // header, `pub opaque type Email`.
-        let outside = doc.module.as_ref().is_some_and(|m| m.id != module);
-        if td.is_opaque && outside {
-            let header = text.split_once('{').map_or(text, |(header, _)| header);
-            return Some(header.trim_end().to_string());
-        }
-        Some(text.to_string())
     }
 
     /// The definition of the type `id` of the session of the open
