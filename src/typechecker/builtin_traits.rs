@@ -267,7 +267,7 @@ pub trait Monad: Applicative {
 /// Register the builtin traits of the prelude ([`builtin_trait_decls`])
 /// through the unified `register_trait_decl_inner` pipeline: the code
 /// path a program's `trait X { fn ... }` takes, minus the
-/// `BUILTIN_TRAIT_NAMES` redefinition check (which is keyed off user
+/// `PRELUDE_TRAITS` redefinition check (which is keyed off user
 /// input and lives on `register_trait_decl_user`). Which of them are
 /// traits of type constructors is settled first, as for a program's.
 /// Before the builtin functions: a row's bound names one
@@ -310,7 +310,7 @@ pub(super) fn register_builtin_trait_impls(checker: &mut TypeChecker) {
     }
 
     // ── The structural traits of the builtin types ──────────────
-    let all_auto_traits: &[&str] = STRUCTURAL_TRAIT_NAMES;
+    let all_auto_traits = crate::builtins::registry::DERIVED;
     let non_ordering_traits: &[&str] = &["Equal", "Hash", "Display"];
 
     // Primitives + List: all four.

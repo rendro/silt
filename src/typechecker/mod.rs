@@ -85,36 +85,6 @@ use std::rc::Rc;
 pub(crate) use tables::*;
 pub(crate) use unify::*;
 
-/// Names of the builtin traits, which the checker registers itself.
-/// User code cannot redeclare a trait with any of these names — doing
-/// so would shadow the compiler's TraitInfo (different method names,
-/// different signatures) and produce nonsensical cascade errors when
-/// the preregistered impls get revalidated against the user's body.
-pub(super) const BUILTIN_TRAIT_NAMES: &[&str] = &[
-    "Equal",
-    "Compare",
-    "Hash",
-    "Display",
-    "Number",
-    "Functor",
-    "Applicative",
-    "Monad",
-];
-
-/// The built-in traits a program cannot implement by hand: they are
-/// derived structurally (see `reject_sealed_trait_impls`).
-pub(super) const SEALED_TRAIT_NAMES: &[&str] = &["Equal", "Compare", "Hash", "Number"];
-
-/// The traits of [`BUILTIN_TRAIT_NAMES`] a type has by its structure,
-/// with no impl (`Display` unless one is written for it). (`json.Encode`
-/// and `json.Decode`, traits of the json module, are too:
-/// [`WRITABLE_STRUCTURAL_TRAITS`].)
-pub(super) const STRUCTURAL_TRAIT_NAMES: &[&str] = &["Equal", "Compare", "Hash", "Display"];
-
-/// The builtin traits a type has by its structure unless an impl of
-/// the trait is written for it.
-pub(super) const WRITABLE_STRUCTURAL_TRAITS: &[&str] = &["Display", "Encode", "Decode"];
-
 // ── The type checker ────────────────────────────────────────────────
 
 /// How a call `x.m(..)` (`receiver` is `x` as written) read `x`, for the

@@ -236,7 +236,8 @@ pub(crate) fn builtin_types() -> &'static [(&'static str, Option<&'static str>)]
     })
 }
 
-/// The traits of the prelude: the first of [`builtin_traits`].
+/// The traits of the prelude: the first of [`builtin_traits`]. No
+/// program declares a trait of one of these names.
 pub(crate) const PRELUDE_TRAITS: &[&str] = &[
     "Compare",
     "Display",
@@ -277,28 +278,36 @@ pub(crate) fn builtin_trait_of_id(id: DefId) -> Option<(&'static str, Option<&'s
 /// The builtin trait whose method `method` is (`display` of Display,
 /// `encode` of json.Encode); `None` for any other name.
 pub(crate) fn builtin_trait_of_method(method: &str) -> Option<TraitId> {
-    let name = match method {
-        "display" => "Display",
-        "compare" => "Compare",
-        "equal" => "Equal",
-        "hash" => "Hash",
-        "encode" => "Encode",
-        "decode" => "Decode",
-        _ => return None,
-    };
-    builtin_trait_id(name)
+    builtin_trait_id(
+        STRUCTURAL_TRAITS
+            .iter()
+            .find(|name| name.to_ascii_lowercase() == method)?,
+    )
 }
 
-/// The builtin traits that are found by the value: a value of a type
-/// with one reaches its impl where the code runs, and no dictionary is
-/// passed for it (`crate::evidence`). The others, `Number` and the
+/// The builtin traits a type has by its structure: the prelude's four,
+/// which a builtin type derives (`crate::builtins::registry::DERIVED`),
+/// then json's two. Each has one method, its name in lower case
+/// (`display` of Display). They are found by the value: a value of a
+/// type with one reaches its impl where the code runs, and no dictionary
+/// is passed for it (`crate::evidence`). The others, `Number` and the
 /// traits of type constructors (Functor, Applicative, Monad), are
 /// passed with dictionaries as a program's traits are: `a.from_int(0)`
 /// and `m.pure(x)` have no value of the type to find its impl by.
 /// (An operator on numbers is still found by the value: the VM's
 /// arithmetic reads it.)
-pub(crate) const VALUE_DRIVEN_TRAITS: &[&str] =
-    &["Compare", "Display", "Equal", "Hash", "Encode", "Decode"];
+pub(crate) const STRUCTURAL_TRAITS: &[&str] =
+    &["Equal", "Compare", "Hash", "Display", "Encode", "Decode"];
+
+/// The builtin traits a program cannot implement by hand: a type has
+/// them by its structure (`Number`: `Int` and `Float`).
+pub(crate) const SEALED_TRAITS: &[&str] = &["Equal", "Compare", "Hash", "Number"];
+
+/// The structural traits a type has unless an impl of the trait is
+/// written for it: `Display`, `json.Encode` and `json.Decode`.
+pub(crate) fn writable_structural() -> impl Iterator<Item = &'static str> {
+    (STRUCTURAL_TRAITS.iter().copied()).filter(|name| !SEALED_TRAITS.contains(name))
+}
 
 /// The builtin traits of type constructors: a program writes impls of
 /// them, and a builtin bounded by one (`list.sequence`) calls the
@@ -307,14 +316,14 @@ pub(crate) const CONSTRUCTOR_TRAITS: &[&str] = &["Functor", "Applicative", "Mona
 
 /// Whether a value of a type with the trait `t` is passed with the
 /// trait's dictionary: a trait a program declares, or a builtin one that
-/// is not found by the value ([`VALUE_DRIVEN_TRAITS`]).
+/// is not found by the value ([`STRUCTURAL_TRAITS`]).
 pub(crate) fn has_dictionary(t: TraitId) -> bool {
     // (Asked of every predicate the checker meets: by the builtin
     // trait's place, not its name.)
     static FOUND_BY_VALUE: OnceLock<Vec<bool>> = OnceLock::new();
     let found_by_value = FOUND_BY_VALUE.get_or_init(|| {
         (builtin_traits().iter())
-            .map(|(name, _)| VALUE_DRIVEN_TRAITS.contains(name))
+            .map(|(name, _)| STRUCTURAL_TRAITS.contains(name))
             .collect()
     });
     let k = (t.0.0 as usize).wrapping_sub(builtin_types().len());
