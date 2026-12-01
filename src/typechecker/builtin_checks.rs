@@ -8,6 +8,7 @@
 //! registry row's `Decoding`; the field types of a record are what the
 //! decoders decode by at run time (`Tables::decoded_field_type`).
 
+use super::arena::{Arena, Id};
 use super::decodable::shown;
 use super::solve::Origin;
 use super::*;
@@ -118,7 +119,7 @@ fn option_in_option_refusal(builtin: &str, shown: &str, span: Span, help: String
 }
 
 /// Whether `ty` is a map whose key type is known and no `String`.
-fn map_with_other_keys(ty: &Type) -> bool {
+pub(super) fn map_with_other_keys(ty: &Type) -> bool {
     matches!(ty, Type::Container(Container::Map(key, _)) if !matches!(**key, Type::String | Type::Var(_)))
 }
 
@@ -855,11 +856,12 @@ impl TypeChecker {
                     record_help,
                 );
             }
+            let args: Vec<Id> = args.iter().map(|arg| counted.arena.intern(arg)).collect();
             let found = self.undecodable_field(
-                (head, args),
+                (head, &args),
                 family,
                 decoding.routed,
-                &mut counted.seen,
+                (&mut counted.arena, &mut counted.seen),
                 &mut Vec::new(),
             )?;
             let (place, has, kind) = match found.in_variant {
@@ -1346,17 +1348,18 @@ impl TypeChecker {
     /// decoder refuses it at run time.
     fn undecodable_field(
         &self,
-        (record, args): (TypeRef, &[Type]),
+        (record, args): (TypeRef, &[Id]),
         family: Family,
         routed: bool,
-        seen: &mut super::decodable::Instances,
+        (arena, seen): (&mut Arena, &mut super::decodable::Instances),
         way: &mut super::decodable::Way,
     ) -> Option<UndecodableField> {
-        if !seen.insert(record.id, args, family) {
+        let at = arena.generic(record, args);
+        if !seen.insert(at, family) {
             return None;
         }
-        way.push(super::decodable::step(record.id, args));
-        let found = self.undecodable_field_in((record, args), family, routed, seen, way);
+        way.push((record.id, arena.size_of(args)));
+        let found = self.undecodable_field_in((record, args), family, routed, (arena, seen), way);
         way.pop();
         found
     }
@@ -1365,72 +1368,38 @@ impl TypeChecker {
     /// `way` ending with it.
     fn undecodable_field_in(
         &self,
-        (record, args): (TypeRef, &[Type]),
+        (record, args): (TypeRef, &[Id]),
         family: Family,
         routed: bool,
-        seen: &mut super::decodable::Instances,
+        (arena, seen): (&mut Arena, &mut super::decodable::Instances),
         way: &mut super::decodable::Way,
     ) -> Option<UndecodableField> {
-        let in_variant = self.tables.is_enum(record);
-        let fields = match in_variant {
-            // (Each field of each variant, by the variant's name.)
-            true => (self.tables.decoded_variant_fields(record, args).into_iter())
-                .flat_map(|(name, types)| types.into_iter().map(move |ty| (name, ty)))
-                .collect(),
-            false => self.tables.decoded_record_fields(record, args),
-        };
-        // (And as the type declares them, over its parameters.)
-        let declared: Vec<Type> = match in_variant {
-            true => (self.tables.decoded_variant_fields(record, &[]).into_iter())
-                .flat_map(|(_, types)| types)
-                .collect(),
-            false => (self.tables.decoded_record_fields(record, &[]).into_iter())
-                .map(|(_, ty)| ty)
-                .collect(),
-        };
+        let declared = self.declared_fields(arena, record);
+        let in_variant = declared.in_variant;
+        let fields = self.fields_at(arena, &declared, args);
         // (A generic type by its arguments: `Box(Set(Int))`.)
         // (Shown only for a refusal: a type may hold thousands.)
-        let record_shown = || match args.is_empty() {
+        let record_shown = |arena: &Arena| match args.is_empty() {
             true => resolve(record.name),
-            false => self.show_type(&Type::Generic(record, args.to_vec())),
+            false => self.show_type(&Type::Generic(record, arena.to_types(args))),
         };
-        let params = self.tables.type_params(record);
-        for ((field, ty), declared) in fields.into_iter().zip(declared) {
+        for ((field, declared, constant), ty) in declared.fields.iter().zip(fields) {
+            let (field, constant) = (*field, *constant);
             // (A field whose declared type names no parameter, `f:
             // Option(T(W(Int)))`, holds the same instances at every
             // argument: they do not grow, however many such fields.)
-            let constant = self.tables.names_no_param(&declared, &params);
             // A type that is unknown where the field writes it is that
             // error alone.
-            if ty.holds_error() {
+            if arena.holds_error(ty) {
                 continue;
             }
-            let mut nested = Vec::new();
-            let mut map_key = false;
-            let variables = type_variables(&ty);
-            let lacking = match self.tables.decoded_field_type(&ty, &variables, &mut nested) {
-                Err(part) => {
-                    map_key = map_with_other_keys(&part);
-                    Some(self.show_type(&part))
-                }
-                Ok(field_type) => (family
-                    .lacks(&field_type)
-                    .map(|leaf| self.written_builtin(leaf)))
-                .or_else(|| {
-                    let (enum_type, _) = (nested.iter()).find(|(t, args)| {
-                        self.tables.is_enum(*t)
-                            && !(seen.has_impl(t.id, || self.has_decode_impl(*t))
-                                && self.has_decode_impl_at(*t, args))
-                    })?;
-                    (!family.decodes_enums()).then(|| self.written_type(*enum_type))
-                }),
-            };
+            let (lacking, map_key, nested) = self.judged_field(arena, ty, family, seen);
             if let Some(part) = lacking {
                 return Some(UndecodableField {
-                    record: record_shown(),
+                    record: record_shown(arena),
                     field: resolve(field),
                     in_variant,
-                    field_type: self.show_type(&ty),
+                    field_type: self.show_type(&arena.to_type(ty)),
                     part,
                     map_key,
                     nested: false,
@@ -1443,25 +1412,25 @@ impl TypeChecker {
             // one of them, `G(Int)` of `Q(G(Int))`: a field of `Q` reads
             // it, if one does, and it is counted and judged there, as the
             // run time's decoder counts and judges it.)
-            let mut read = Vec::new();
-            self.read_instances(&ty, &mut read);
-            for (nested_record, nested_args) in nested {
+            let read = self.read_in(arena, ty);
+            let read: std::collections::HashSet<Id> = read.iter().copied().collect();
+            for &nested_at in nested.iter() {
+                let (nested_record, nested_args) = arena.generic_parts(nested_at);
                 let family = family.nested();
                 let has_impl =
                     seen.has_impl(nested_record.id, || self.has_decode_impl(nested_record));
-                if has_impl && self.has_decode_impl_at(nested_record, &nested_args) {
+                if has_impl && self.decode_impl_at(arena, nested_at) {
                     continue;
                 }
                 // (A type with impls for some instantiations only, none
                 // of them this one: no decoder has it.)
                 if has_impl {
-                    let part = Type::Generic(nested_record, nested_args.clone());
                     return Some(UndecodableField {
-                        record: record_shown(),
+                        record: record_shown(arena),
                         field: resolve(field),
                         in_variant,
-                        field_type: self.show_type(&ty),
-                        part: self.show_type(&part),
+                        field_type: self.show_type(&arena.to_type(ty)),
+                        part: self.show_type(&arena.to_type(nested_at)),
                         map_key: false,
                         nested: false,
                         grows: false,
@@ -1476,20 +1445,18 @@ impl TypeChecker {
                 // meets the limits first, and none of `G(Int)` of `Q(G(Int))`
                 // is read when no field of `Q` reads it.)
                 let grows = !constant
-                    && super::decodable::grows_on(
+                    && super::decodable::grows_at(
                         way,
                         nested_record.id,
-                        &nested_args,
+                        arena.size_of(&nested_args),
                         self.type_grows(nested_record),
                     );
-                let is_read = (read.iter()).any(
-                    |r| matches!(r, Type::Generic(h, a) if *h == nested_record && *a == nested_args),
-                );
+                let is_read = read.contains(&nested_at);
                 if !is_read {
                     let aside = seen.aside();
                     let past = (aside.len() >= super::decodable::INSTANCE_LIMIT
-                        && !aside.contains(nested_record.id, &nested_args, family))
-                        || super::decodable::too_deep(&nested_args)
+                        && !aside.contains(nested_at, family))
+                        || arena.too_deep(&nested_args)
                         || grows;
                     if past {
                         continue;
@@ -1498,7 +1465,7 @@ impl TypeChecker {
                         (nested_record, &nested_args),
                         family,
                         true,
-                        aside,
+                        (arena, aside),
                         way,
                     );
                     if let Some(found) = found {
@@ -1512,8 +1479,8 @@ impl TypeChecker {
                 // (Past the decoder's limits, a type that came on a route
                 // is the run-time decoder's to refuse.)
                 let past = (seen.len() >= super::decodable::INSTANCE_LIMIT
-                    && !seen.contains(nested_record.id, &nested_args, family))
-                    || super::decodable::too_deep(&nested_args)
+                    && !seen.contains(nested_at, family))
+                    || arena.too_deep(&nested_args)
                     || grows;
                 if routed && past {
                     continue;
@@ -1521,13 +1488,13 @@ impl TypeChecker {
                 // A type holding more types at their arguments than a
                 // decoder looks into: the field that passed the count.
                 if seen.len() >= super::decodable::INSTANCE_LIMIT
-                    && !seen.contains(nested_record.id, &nested_args, family)
+                    && !seen.contains(nested_at, family)
                 {
                     return Some(UndecodableField {
-                        record: record_shown(),
+                        record: record_shown(arena),
                         field: resolve(field),
                         in_variant,
-                        field_type: self.show_type(&ty),
+                        field_type: self.show_type(&arena.to_type(ty)),
                         part: String::new(),
                         map_key: false,
                         nested: false,
@@ -1538,12 +1505,12 @@ impl TypeChecker {
                 }
                 // A type written deeper than a decoder looks: the field
                 // at the type's arguments.
-                if super::decodable::too_deep(&nested_args) && !grows {
+                if arena.too_deep(&nested_args) && !grows {
                     return Some(UndecodableField {
-                        record: record_shown(),
+                        record: record_shown(arena),
                         field: resolve(field),
                         in_variant,
-                        field_type: self.show_type(&ty),
+                        field_type: self.show_type(&arena.to_type(ty)),
                         part: String::new(),
                         map_key: false,
                         nested: false,
@@ -1558,10 +1525,12 @@ impl TypeChecker {
                     // (A field whose declared type is a parameter, `v: a`,
                     // does not grow: it holds the growing type, named as it
                     // holds it there.)
+                    // (Written short: where the arguments double with
+                    // every level, it holds thousands of types.)
                     let field_type = match declared {
-                        Type::Var(_) | Type::Rigid(_) => self.show_type(&ty),
+                        Type::Var(_) | Type::Rigid(_) => self.show_type_short(&arena.to_type(ty)),
                         _ => self.show_type(
-                            &self.with_names(&declared, &self.tables.named_type_params(record)),
+                            &self.with_names(declared, &self.tables.named_type_params(record)),
                         ),
                     };
                     return Some(UndecodableField {
@@ -1577,9 +1546,13 @@ impl TypeChecker {
                         many: false,
                     });
                 }
-                if let Some(found) =
-                    self.undecodable_field((nested_record, &nested_args), family, routed, seen, way)
-                {
+                if let Some(found) = self.undecodable_field(
+                    (nested_record, &nested_args),
+                    family,
+                    routed,
+                    (arena, seen),
+                    way,
+                ) {
                     return Some(UndecodableField {
                         nested: true,
                         ..found
@@ -1627,7 +1600,7 @@ pub(super) fn unrouted(check: crate::types::BuiltinCheck) -> crate::types::Built
 
 /// The type variables in `ty`, at any depth: those a decoded field
 /// type holds where a use of a generic type gives them (`Box(a)`).
-fn type_variables(ty: &Type) -> Vec<Type> {
+pub(super) fn type_variables(ty: &Type) -> Vec<Type> {
     fn walk(ty: &Type, out: &mut Vec<Type>) {
         match ty {
             Type::Var(_) | Type::Rigid(_) if !out.contains(ty) => out.push(ty.clone()),
@@ -1715,6 +1688,8 @@ pub(super) fn decoded_parts(ty: &Type) -> Option<Vec<&Type>> {
 #[derive(Default)]
 struct Counted {
     seen: super::decodable::Instances,
+    /// The types its walks met.
+    arena: Arena,
     whole: Option<Type>,
 }
 
@@ -1753,33 +1728,9 @@ impl TypeChecker {
         out
     }
 
-    /// The record and enum types `ty`, a field's type, holds where a
-    /// decoder reads them first: itself, or through a list, an option, a
-    /// map's values and a tuple's parts, and in a type argument of a type
-    /// with a written `json.Decode` impl that the impl reads. Not in one
-    /// of another type, `G(Int)` of `Q(G(Int))`: a field of `Q` reads it,
-    /// if one does, as the walk into `Q` finds.
-    fn read_instances<'t>(&self, ty: &'t Type, out: &mut Vec<&'t Type>) {
-        match ty {
-            Type::Generic(t, args) if t.id == crate::typeinfo::ty::OPTION && args.len() == 1 => {
-                self.read_instances(&args[0], out)
-            }
-            // (A type with a written `json.Decode` impl is the impl's to
-            // decode, and not looked into: what it gives each argument
-            // that the impl reads is read here.)
-            Type::Generic(t, args) if !args.is_empty() && self.has_decode_impl(*t) => {
-                out.push(ty);
-                let read = self.read_params(*t, &mut Default::default());
-                for (at, arg) in args.iter().enumerate() {
-                    if read.get(at).copied().unwrap_or(true) {
-                        self.read_instances(arg, out);
-                    }
-                }
-            }
-            Type::Generic(..) => out.push(ty),
-            Type::Container(c) => c.parts().for_each(|part| self.read_instances(part, out)),
-            _ => {}
-        }
+    /// [`Self::read_params`] of `head`, on a walk of its own.
+    pub(super) fn read_params_of(&self, head: TypeRef) -> Vec<bool> {
+        self.read_params(head, &mut Default::default())
     }
 
     /// Of each parameter of the record or enum type `head`, whether a

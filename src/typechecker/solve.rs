@@ -109,6 +109,18 @@ fn replace_part(ty: &Type, part: &Type) -> Type {
     }
 }
 
+/// Whether `ty` holds a type constructor variable applied, or a type
+/// constructor, at any depth.
+fn holds_application(ty: &Type) -> bool {
+    match ty {
+        Type::App(..) | Type::Con(..) => true,
+        Type::Fun(params, ret) => params.iter().any(holds_application) || holds_application(ret),
+        Type::Generic(_, args) => args.iter().any(holds_application),
+        Type::Container(c) => c.parts().any(holds_application),
+        _ => false,
+    }
+}
+
 /// How many types deep the structural judgement looks (see
 /// `structure_gap`).
 const STRUCTURE_DEPTH: usize = 100;
@@ -125,7 +137,12 @@ const TOO_MANY: &str = "it holds too many types at their arguments";
 pub(super) struct Walk {
     /// The nominal types looked at, each at its arguments: a type that
     /// comes up again is not looked at twice.
-    seen: super::decodable::TypeSet,
+    seen: std::collections::HashSet<super::arena::Id>,
+    /// The types the judgement met.
+    arena: super::arena::Arena,
+    /// Of each type of containers and primitive types alone that holds
+    /// the trait, the largest depth it was met at.
+    plain: HashMap<(super::arena::Id, TraitKey), usize>,
     /// The nominal types the judgement is inside (`decodable::Way`).
     way: super::decodable::Way,
     /// The parts whose type is unknown, or an annotation variable.
@@ -2028,24 +2045,44 @@ impl TypeChecker {
         depth: usize,
     ) -> Option<Gap> {
         let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
-        let leaf = |this: &Self, why: Option<&'static str>| {
+        let id = walk.arena.intern(&ty);
+        self.structure_gap_at(tr, id, walk, depth)
+    }
+
+    /// [`Self::structure_gap`] of the type `id` of the walk's arena, as
+    /// far as it is known and with its aliases the types they stand for.
+    /// (A type of containers and primitive types alone that held the
+    /// trait at a depth holds it at any smaller one: `walk.plain`.)
+    fn structure_gap_at(
+        &self,
+        tr: TraitKey,
+        id: super::arena::Id,
+        walk: &mut Walk,
+        depth: usize,
+    ) -> Option<Gap> {
+        use super::arena::Shape;
+        let leaf = |this: &Self, walk: &Walk, why: Option<&'static str>| {
             Some(Gap {
                 path: Vec::new(),
-                full: this.show_type(&ty),
+                full: this.show_type(&walk.arena.to_type(id)),
                 why,
             })
         };
         if depth > STRUCTURE_DEPTH {
-            return leaf(self, Some(TOO_DEEP));
+            return leaf(self, walk, Some(TOO_DEEP));
+        }
+        let plain = walk.arena.plain(id);
+        if plain && walk.plain.get(&(id, tr)).is_some_and(|fine| depth <= *fine) {
+            return None;
         }
         let stamped = |this: &Self, head: TypeRef| {
             let canon = canonical_head(&this.tables.resolver, head);
             this.tables.trait_impl_set.contains(&(tr, canon))
         };
         // The first part that lacks the trait, with the way to it.
-        let first = |this: &Self, walk: &mut Walk, parts: Vec<(String, Type)>| {
+        let first = |this: &Self, walk: &mut Walk, parts: Vec<(String, super::arena::Id)>| {
             parts.into_iter().find_map(|(what, part)| {
-                this.structure_gap(tr, &part, walk, depth + 1)
+                this.structure_gap_at(tr, part, walk, depth + 1)
                     .map(|mut gap| {
                         if gap.why != Some(TOO_DEEP) && gap.why != Some(TOO_MANY) {
                             gap.path.insert(0, what);
@@ -2054,163 +2091,213 @@ impl TypeChecker {
                     })
             })
         };
-        match &ty {
-            Type::Error | Type::Never | Type::Con(..) => None,
+        let unit = || Box::new(Type::Unit);
+        // (The type with its head alone, which names the head.)
+        let (head_only, parts): (Type, Vec<(String, super::arena::Id)>) = match walk.arena.shape(id)
+        {
+            Shape::Quiet => return None,
             // (A constructor variable applied is some type, as a variable.)
-            Type::Var(_) | Type::Rigid(_) | Type::App(..) => {
+            Shape::Open => {
+                let ty = walk.arena.to_type(id);
                 if !walk.open.contains(&ty) {
-                    walk.open.push(ty.clone());
+                    walk.open.push(ty);
                 }
-                None
+                return None;
             }
-            Type::Fun(..) => leaf(self, None),
-            Type::Container(Container::Channel(_)) if tr.is_builtin("Equal") => None,
-            Type::Container(_)
-            | Type::Int
-            | Type::Float
-            | Type::Bool
-            | Type::String
-            | Type::Unit => {
-                let head = self.type_name_for_impl(&ty).expect("the type has a head");
-                if !stamped(self, head) {
-                    return leaf(self, None);
-                }
-                let parts: Vec<(String, Type)> = match &ty {
-                    Type::Container(Container::List(t)) | Type::Container(Container::Set(t)) => {
-                        vec![("element".to_string(), (**t).clone())]
-                    }
-                    // The writer writes a key as its text: of a map,
-                    // `json.Encode` asks its values only.
-                    Type::Container(Container::Map(_, v)) if tr.is_builtin("Encode") => {
-                        vec![("value".to_string(), (**v).clone())]
-                    }
-                    Type::Container(Container::Map(k, v)) => vec![
-                        ("key".to_string(), (**k).clone()),
-                        ("value".to_string(), (**v).clone()),
-                    ],
-                    Type::Container(Container::Tuple(ts)) => ts
-                        .iter()
-                        .enumerate()
-                        .map(|(i, t)| (format!("part #{}", i + 1), t.clone()))
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                first(self, walk, parts)
+            Shape::Fun => return leaf(self, walk, None),
+            Shape::Channel if tr.is_builtin("Equal") => return None,
+            Shape::Channel => (Type::Container(Container::Channel(unit())), Vec::new()),
+            Shape::Primitive(ty) => (ty, Vec::new()),
+            Shape::List(t) => (
+                Type::Container(Container::List(unit())),
+                vec![("element".to_string(), t)],
+            ),
+            Shape::Set(t) => (
+                Type::Container(Container::Set(unit())),
+                vec![("element".to_string(), t)],
+            ),
+            // The writer writes a key as its text: of a map,
+            // `json.Encode` asks its values only.
+            Shape::Map(_, v) if tr.is_builtin("Encode") => (
+                Type::Container(Container::Map(unit(), unit())),
+                vec![("value".to_string(), v)],
+            ),
+            Shape::Map(k, v) => (
+                Type::Container(Container::Map(unit(), unit())),
+                vec![("key".to_string(), k), ("value".to_string(), v)],
+            ),
+            Shape::Tuple(ts) => (
+                Type::Container(Container::Tuple(vec![Type::Unit; ts.len()])),
+                (ts.iter().enumerate())
+                    .map(|(i, t)| (format!("part #{}", i + 1), *t))
+                    .collect(),
+            ),
+            Shape::Generic(name, args) => {
+                return self.generic_gap(tr, (id, name, &args), walk, depth);
             }
-            Type::Generic(name, _) => {
-                let head = canonical_head(&self.tables.resolver, *name);
-                // A written `Display` or `json.Encode` impl answers for
-                // its type.
-                if !self.by_structure(tr, head) {
-                    walk.written.push(ty.clone());
-                    return None;
-                }
-                // A type with no fields or variants to look at (a
-                // handle, `Bytes`) has what the builtins say it has.
-                let opaque = !self.tables.records.contains_key(name)
-                    && !self.tables.enums.contains_key(name);
-                if opaque {
-                    return match stamped(self, head) {
-                        true => None,
-                        false => leaf(self, None),
-                    };
-                }
-                let args = self.type_args_of(&ty);
-                // (Found by its shape: a type may hold thousands. Past the
-                // types a decoder looks into, as one nested too deeply.)
-                if !walk.seen.insert(Type::Generic(head, args.clone())) {
-                    return None;
-                }
-                if walk.seen.len() > super::decodable::INSTANCE_LIMIT {
-                    return leaf(self, Some(TOO_MANY));
-                }
-                // (Arguments that grew past a size no type the program
-                // writes has, `T(Pair(a, a))` round after round: as one
-                // past the depth.)
-                if super::decodable::too_large(&args)
-                    || (!walk.constant
-                        && super::decodable::grows_on(
-                            &walk.way,
-                            head.id,
-                            &args,
-                            self.type_grows(head),
-                        ))
-                {
-                    return leaf(self, Some(TOO_DEEP));
-                }
-                // (Which parts are constant: of a type of the program, those
-                // whose declared type names none of its parameters; of a
-                // builtin one, `Option(T(W(Int)))`'s, as the field is.)
-                let builtin = crate::defs::builtin_types()
-                    .get(head.id.0.0 as usize)
-                    .is_some();
-                let constant_of = |declared: &Type, params: &[TyVar]| {
-                    let names_none = || !free_vars_in(declared).iter().any(|v| params.contains(v));
-                    match builtin {
-                        true => walk.constant,
-                        false => names_none(),
-                    }
-                };
-                let mut constants: Vec<bool> = Vec::new();
-                if let Some(info) = self.tables.records.get(name) {
-                    let ids = (self.tables.record_param_var_ids.get(name))
-                        .cloned()
-                        .unwrap_or_default();
-                    constants.extend(info.fields.iter().map(|(_, t)| constant_of(t, &ids)));
-                } else if let Some(info) = self.tables.enums.get(name) {
-                    for v in &info.variants {
-                        let ids = &info.param_var_ids;
-                        constants.extend(v.field_types.iter().map(|t| constant_of(t, ids)));
-                    }
-                }
-                // The type's parts, at its arguments.
-                let parts: Vec<(String, Type)> = if let Some(info) = self.tables.records.get(name) {
-                    let mapping: HashMap<TyVar, Type> = self
-                        .tables
-                        .record_param_var_ids
-                        .get(name)
-                        .filter(|ids| ids.len() == args.len())
-                        .map(|ids| ids.iter().copied().zip(args.iter().cloned()).collect())
-                        .unwrap_or_default();
-                    info.fields
-                        .iter()
-                        .map(|(n, t)| (format!("field '{n}'"), substitute_vars(t, &mapping)))
-                        .collect()
-                } else if let Some(info) = self.tables.enums.get(name) {
-                    let mapping: HashMap<TyVar, Type> = if info.param_var_ids.len() == args.len() {
-                        info.param_var_ids
-                            .iter()
-                            .copied()
-                            .zip(args.iter().cloned())
-                            .collect()
-                    } else {
-                        HashMap::new()
-                    };
-                    info.variants
-                        .iter()
-                        .flat_map(|v| {
-                            v.field_types.iter().enumerate().map(|(i, t)| {
-                                (
-                                    format!("variant '{}' payload #{}", v.name, i + 1),
-                                    substitute_vars(t, &mapping),
-                                )
-                            })
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                walk.way.push(super::decodable::step(head.id, &args));
-                let around = walk.constant;
-                let gap = (parts.into_iter().enumerate()).find_map(|(at, part)| {
-                    walk.constant = constants.get(at).copied().unwrap_or(false);
-                    first(self, walk, vec![part])
-                });
-                walk.constant = around;
-                walk.way.pop();
-                gap
-            }
+        };
+        let head = self
+            .type_name_for_impl(&head_only)
+            .expect("the type has a head");
+        if !stamped(self, head) {
+            return leaf(self, walk, None);
         }
+        let gap = first(self, walk, parts);
+        if plain && gap.is_none() {
+            let fine = walk.plain.entry((id, tr)).or_insert(depth);
+            *fine = (*fine).max(depth);
+        }
+        gap
+    }
+
+    /// [`Self::structure_gap_at`] of `id`, the named type `name` at its
+    /// arguments `args`.
+    fn generic_gap(
+        &self,
+        tr: TraitKey,
+        (id, name, args): (super::arena::Id, TypeRef, &[super::arena::Id]),
+        walk: &mut Walk,
+        depth: usize,
+    ) -> Option<Gap> {
+        let leaf = |this: &Self, walk: &Walk, why: Option<&'static str>| {
+            Some(Gap {
+                path: Vec::new(),
+                full: this.show_type(&walk.arena.to_type(id)),
+                why,
+            })
+        };
+        let stamped = |this: &Self, head: TypeRef| {
+            let canon = canonical_head(&this.tables.resolver, head);
+            this.tables.trait_impl_set.contains(&(tr, canon))
+        };
+        let head = canonical_head(&self.tables.resolver, name);
+        // A written `Display` or `json.Encode` impl answers for
+        // its type.
+        if !self.by_structure(tr, head) {
+            walk.written.push(walk.arena.to_type(id));
+            return None;
+        }
+        // A type with no fields or variants to look at (a
+        // handle, `Bytes`) has what the builtins say it has.
+        let opaque =
+            !self.tables.records.contains_key(&name) && !self.tables.enums.contains_key(&name);
+        if opaque {
+            return match stamped(self, head) {
+                true => None,
+                false => leaf(self, walk, None),
+            };
+        }
+        // (Found by its id: a type may hold thousands. Past the types a
+        // decoder looks into, as one nested too deeply.)
+        let at = walk.arena.generic(head, args);
+        if !walk.seen.insert(at) {
+            return None;
+        }
+        if walk.seen.len() > super::decodable::INSTANCE_LIMIT {
+            return leaf(self, walk, Some(TOO_MANY));
+        }
+        // (Arguments that grew past a size no type the program
+        // writes has, `T(Pair(a, a))` round after round: as one
+        // past the depth.)
+        let size = walk.arena.size_of(args);
+        if walk.arena.too_large(args)
+            || (!walk.constant
+                && super::decodable::grows_at(&walk.way, head.id, size, self.type_grows(head)))
+        {
+            return leaf(self, walk, Some(TOO_DEEP));
+        }
+        // (Which parts are constant: of a type of the program, those
+        // whose declared type names none of its parameters; of a
+        // builtin one, `Option(T(W(Int)))`'s, as the field is.)
+        let builtin = crate::defs::builtin_types()
+            .get(head.id.0.0 as usize)
+            .is_some();
+        let constant_of = |declared: &Type, params: &[TyVar]| {
+            let names_none = || !free_vars_in(declared).iter().any(|v| params.contains(v));
+            match builtin {
+                true => walk.constant,
+                false => names_none(),
+            }
+        };
+        // The type's parts as declared, each with its label, and the
+        // parameters their arguments are given to (none of a type given
+        // other than as many arguments as it has).
+        let (declared, params): (Vec<(String, &Type)>, &[TyVar]) =
+            if let Some(info) = self.tables.records.get(&name) {
+                let ids = (self.tables.record_param_var_ids.get(&name)).map_or(&[][..], |ids| ids);
+                let fields = (info.fields.iter())
+                    .map(|(n, t)| (format!("field '{n}'"), t))
+                    .collect();
+                (fields, ids)
+            } else if let Some(info) = self.tables.enums.get(&name) {
+                let payloads = (info.variants.iter())
+                    .flat_map(|v| {
+                        (v.field_types.iter().enumerate())
+                            .map(|(i, t)| (format!("variant '{}' payload #{}", v.name, i + 1), t))
+                    })
+                    .collect();
+                (payloads, &info.param_var_ids[..])
+            } else {
+                (Vec::new(), &[][..])
+            };
+        let constants: Vec<bool> = (declared.iter())
+            .map(|(_, t)| constant_of(t, params))
+            .collect();
+        let params = match params.len() == args.len() {
+            true => params,
+            false => &[][..],
+        };
+        // The type's parts, at its arguments.
+        let parts: Vec<(String, super::arena::Id)> = (declared.into_iter())
+            .map(|(what, t)| (what, self.part_at(&mut walk.arena, t, params, args)))
+            .collect();
+        walk.way.push((head.id, size));
+        let around = walk.constant;
+        let gap = (parts.into_iter().enumerate()).find_map(|(at, (what, part))| {
+            walk.constant = constants.get(at).copied().unwrap_or(false);
+            self.structure_gap_at(tr, part, walk, depth + 1)
+                .map(|mut gap| {
+                    if gap.why != Some(TOO_DEEP) && gap.why != Some(TOO_MANY) {
+                        gap.path.insert(0, what);
+                    }
+                    gap
+                })
+        });
+        walk.constant = around;
+        walk.way.pop();
+        gap
+    }
+
+    /// The id of `declared`, the declared type of a part of a named type,
+    /// with each of `params` the argument at its place in `args`, as far
+    /// as it is known, its aliases the types they stand for.
+    fn part_at(
+        &self,
+        arena: &mut super::arena::Arena,
+        declared: &Type,
+        params: &[TyVar],
+        args: &[super::arena::Id],
+    ) -> super::arena::Id {
+        let mapping: Vec<(TyVar, super::arena::Id)> =
+            params.iter().copied().zip(args.iter().copied()).collect();
+        let canonical = crate::types::canonical::canonicalize(&self.tables.resolver, declared);
+        // (A type constructor variable applied, given a constructor, is
+        // the type: as `substitute_vars` makes it, then known and
+        // canonical.)
+        if mapping.is_empty()
+            || holds_application(&canonical)
+            || !free_vars_in(&canonical).iter().all(|v| params.contains(v))
+        {
+            let mapping: HashMap<TyVar, Type> = (mapping.iter())
+                .map(|(v, id)| (*v, arena.to_type(*id)))
+                .collect();
+            let part = crate::types::canonical::canonicalize(
+                &self.tables.resolver,
+                &self.apply(&substitute_vars(declared, &mapping)),
+            );
+            return arena.intern(&part);
+        }
+        arena.substituted(&canonical, &mapping)
     }
 
     /// Check that `ty` implements `trait_name` by an impl: the one the

@@ -13,7 +13,6 @@ use crate::types::canonical::canonicalize;
 // the checker's and the run-time decoder's.)
 pub(crate) use crate::builtins::registry::decoding::{
     ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, GROWTH_LIMIT, INSTANCE_LIMIT, size_of, too_deep,
-    too_large,
 };
 
 /// The instances a walk through the fields of a type is inside, the
@@ -87,19 +86,14 @@ pub(crate) const PAST_LIMIT: usize = 1024;
 
 /// The instances a walk for the field a decoder has no decoder for
 /// looked into (`undecodable_field`), each a type at its arguments for a
-/// family, found by their shape: a type may hold thousands
-/// ([`INSTANCE_LIMIT`]).
+/// family, by its id in the walk's `arena::Arena`: a type may hold
+/// thousands ([`INSTANCE_LIMIT`]).
 #[derive(Default)]
 pub(crate) struct Instances {
-    by_shape: HashMap<
-        u64,
-        Vec<(
-            crate::defs::TypeId,
-            Vec<Type>,
-            crate::builtins::registry::decoding::Family,
-        )>,
-    >,
-    len: usize,
+    seen: std::collections::HashSet<(
+        super::arena::Id,
+        crate::builtins::registry::decoding::Family,
+    )>,
     /// Of each type met, whether it has a written `json.Decode` impl.
     impls: HashMap<crate::defs::TypeId, bool>,
     /// The instances a walk aside looked into: those in a type argument
@@ -111,56 +105,27 @@ pub(crate) struct Instances {
 }
 
 impl Instances {
-    fn shape(
-        id: crate::defs::TypeId,
-        args: &[Type],
-        family: crate::builtins::registry::decoding::Family,
-    ) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        id.hash(&mut h);
-        family.hash(&mut h);
-        super::builtin_needs::shape_hash(&args.iter().collect::<Vec<_>>()).hash(&mut h);
-        h.finish()
-    }
-
-    /// Whether `id` at `args` for `family` is in it.
+    /// Whether the instance `id` for `family` is in it.
     pub(crate) fn contains(
         &self,
-        id: crate::defs::TypeId,
-        args: &[Type],
+        id: super::arena::Id,
         family: crate::builtins::registry::decoding::Family,
     ) -> bool {
-        (self
-            .by_shape
-            .get(&Self::shape(id, args, family))
-            .into_iter()
-            .flatten())
-        .any(|(i, a, f)| *i == id && a == args && *f == family)
+        self.seen.contains(&(id, family))
     }
 
-    /// Add `id` at `args` for `family`: whether it is new.
+    /// Add the instance `id` for `family`: whether it is new.
     pub(crate) fn insert(
         &mut self,
-        id: crate::defs::TypeId,
-        args: &[Type],
+        id: super::arena::Id,
         family: crate::builtins::registry::decoding::Family,
     ) -> bool {
-        if self.contains(id, args, family) {
-            return false;
-        }
-        let bucket = self
-            .by_shape
-            .entry(Self::shape(id, args, family))
-            .or_default();
-        bucket.push((id, args.to_vec(), family));
-        self.len += 1;
-        true
+        self.seen.insert((id, family))
     }
 
     /// How many it holds.
     pub(crate) fn len(&self) -> usize {
-        self.len
+        self.seen.len()
     }
 
     /// The instances of the walk aside (these, on a walk aside): one for
@@ -192,10 +157,14 @@ impl Instances {
 /// other arguments each given by another type (`W(R1)`, `W(R2)`, ...
 /// and `W(W(Int))`), are no growth, however many.
 pub(crate) fn grows_on(way: &Way, head: crate::defs::TypeId, args: &[Type], grows: bool) -> bool {
+    grows && grows_at(way, head, size_of(args), grows)
+}
+
+/// [`grows_on`] of `head` at arguments that hold `size` types.
+pub(crate) fn grows_at(way: &Way, head: crate::defs::TypeId, size: usize, grows: bool) -> bool {
     if !grows {
         return false;
     }
-    let size = size_of(args);
     (way.iter())
         .filter(|(id, at)| *id == head && *at < size)
         .count()
@@ -522,7 +491,7 @@ impl Tables {
 
     /// Whether the program declares the type `t` (a record or an enum
     /// type) without type parameters.
-    fn declares_non_generic(&self, t: TypeRef) -> bool {
+    pub(super) fn declares_non_generic(&self, t: TypeRef) -> bool {
         (self.records.get(&t).is_some() || self.enums.get(&t).is_some()) && !self.is_generic(t)
     }
 

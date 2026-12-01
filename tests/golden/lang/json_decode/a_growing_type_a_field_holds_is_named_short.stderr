@@ -1,0 +1,6 @@
+error[type]: `json.parse` cannot decode `G0(Int)`: field `v` of `W`, a record type nested in it, has type `G0(List(G2((List(G2((List(G2((List(G2((List(G2((List(G2((List(G2((List(G2((Int, Int))), List(G2((Int, Int)))))), List(G2((List(G2((Int, Int))), List(G2((Int, Int))))))))), List(G2((List(G2((List(G2((I…`, which grows with every level
+ --> a_growing_type_a_field_holds_is_named_short.silt:12:32
+    |
+ 12 |   match json.parse("""null""", Option(G0(Int))) {
+    |                                ^^^^^^^^^^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

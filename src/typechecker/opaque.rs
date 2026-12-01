@@ -6,6 +6,7 @@
 //! module of the code at hand, the use, whatever module wrote the
 //! function the value goes through.
 
+use super::arena::{Arena, Id};
 use super::*;
 use std::collections::HashSet;
 
@@ -128,8 +129,8 @@ impl TypeChecker {
     /// those the walk is inside (`decodable::Way`).
     fn opaque_decoded(
         &self,
-        head: TypeRef,
-        args: &[Type],
+        (head, args): (TypeRef, &[Id]),
+        arena: &mut Arena,
         walk: &mut OpaqueWalk,
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
@@ -144,28 +145,34 @@ impl TypeChecker {
         if walk.past >= super::decodable::PAST_LIMIT {
             return None;
         }
+        let at = arena.generic(head, args);
         // (A type with a written `json.Decode` impl at these arguments is
         // the impl's to decode: the run time looks neither into it nor at
         // its limits, so it is never past one. The arguments the impl
         // leaves to their own decoders are looked into, each on a walk of
         // its own.)
-        if self.has_decode_impl_at(head, args) {
-            if !walk.impls.insert(Type::Generic(head, args.to_vec())) {
+        if self.decode_impl_at(arena, at) {
+            if !walk.impls.insert(at) {
                 return None;
             }
-            walk.way.push(super::decodable::step(head.id, args));
-            let found = self.opaque_decoded_in(head, args, walk, viewer);
+            walk.way.push((head.id, arena.size_of(args)));
+            let found = self.opaque_decoded_in((head, args, at), arena, walk, viewer);
             walk.way.pop();
             return found;
         }
-        if (!walk.way.is_empty() && super::decodable::too_large(args))
+        if (!walk.way.is_empty() && arena.too_large(args))
             || (!walk.constant
-                && super::decodable::grows_on(&walk.way, head.id, args, self.type_grows(head)))
+                && super::decodable::grows_at(
+                    &walk.way,
+                    head.id,
+                    arena.size_of(args),
+                    self.type_grows(head),
+                ))
         {
             walk.past += 1;
             return None;
         }
-        if !walk.seen.insert(Type::Generic(head, args.to_vec())) {
+        if !walk.seen.insert(at) {
             return None;
         }
         // (Past the types a decoder looks into, refused where it is
@@ -175,8 +182,8 @@ impl TypeChecker {
             walk.past += 1;
             return (self.opaque_outside_of(head, viewer)).map(|module| (head, module));
         }
-        walk.way.push(super::decodable::step(head.id, args));
-        let found = self.opaque_decoded_in(head, args, walk, viewer);
+        walk.way.push((head.id, arena.size_of(args)));
+        let found = self.opaque_decoded_in((head, args, at), arena, walk, viewer);
         walk.way.pop();
         found
     }
@@ -185,38 +192,42 @@ impl TypeChecker {
     /// the walk's way ending with it.
     fn opaque_decoded_in(
         &self,
-        head: TypeRef,
-        args: &[Type],
+        (head, args, at): (TypeRef, &[Id], Id),
+        arena: &mut Arena,
         walk: &mut OpaqueWalk,
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
+        // (The first opaque type the types `outer` holds lead to.)
+        let first = |this: &Self, arena: &mut Arena, walk: &mut OpaqueWalk, outer: &[Id]| {
+            outer.iter().find_map(|nested| {
+                let (nested, args) = arena.generic_parts(*nested);
+                this.opaque_decoded((nested, &args), arena, walk, viewer)
+            })
+        };
         // (The arguments an impl leaves to their own decoders are each
         // looked into on a walk of their own: a growth in one, which its
         // own decoder refuses, or none reads, ends no other.)
-        if self.has_decode_impl_at(head, args) {
-            return (self.decode_impl_open_args(head, args).iter()).find_map(|part| {
-                let mut outer = Vec::new();
-                self.outer_decoded(part, &mut outer);
+        if self.decode_impl_at(arena, at) {
+            return (self.decode_impl_open_args(head, args, arena).into_iter()).find_map(|part| {
+                let outer = self.outer_in(arena, part);
                 let walk = &mut OpaqueWalk {
                     way: walk.way.clone(),
                     ..OpaqueWalk::default()
                 };
-                (outer.into_iter())
-                    .find_map(|(nested, args)| self.opaque_decoded(nested, &args, walk, viewer))
+                first(self, arena, walk, &outer)
             });
         }
         if let Some(module) = self.opaque_outside_of(head, viewer) {
             return Some((head, module));
         }
         let around = walk.constant;
-        let found =
-            (self.tables.decoded_fields(head, args).into_iter()).find_map(|(ty, constant)| {
-                let mut outer = Vec::new();
-                self.outer_decoded(&ty, &mut outer);
-                walk.constant = constant;
-                (outer.into_iter())
-                    .find_map(|(nested, args)| self.opaque_decoded(nested, &args, walk, viewer))
-            });
+        let declared = self.declared_fields(arena, head);
+        let fields = self.fields_at(arena, &declared, args);
+        let found = (declared.fields.iter().zip(fields)).find_map(|((_, _, constant), ty)| {
+            let outer = self.outer_in(arena, ty);
+            walk.constant = *constant;
+            first(self, arena, walk, &outer)
+        });
         walk.constant = around;
         found
     }
@@ -226,12 +237,12 @@ impl TypeChecker {
     /// its type leaves open, all of them for an impl for every
     /// instantiation (none at `Box(Email)` of `trait json.Decode for
     /// Box(Email)`).
-    fn decode_impl_open_args(&self, head: TypeRef, args: &[Type]) -> Vec<Type> {
+    fn decode_impl_open_args(&self, head: TypeRef, args: &[Id], arena: &Arena) -> Vec<Id> {
         let tr = TraitKey::builtin("Decode");
         if !self.has_instances(tr, head) {
             return args.to_vec();
         }
-        let ty = Type::Generic(head, args.to_vec());
+        let ty = Type::Generic(head, arena.to_types(args));
         let written = (self.impls_fitting(tr, head, Some(&ty), &[]).first())
             .and_then(|key| self.impl_instance(key));
         let Some(Type::Generic(_, written)) = written else {
@@ -239,39 +250,8 @@ impl TypeChecker {
         };
         (written.iter().zip(args))
             .filter(|(written, _)| !free_vars_in(written).is_empty())
-            .map(|(_, arg)| arg.clone())
+            .map(|(_, arg)| *arg)
             .collect()
-    }
-
-    /// The record and enum types of the program that decoding `ty` (a
-    /// field's type) builds first, each with its type arguments: through
-    /// a list, an option, a map's values and a tuple's parts, but not
-    /// into one of them (`Box(Email)` of `List(Box(Email))`, not the
-    /// `Email` that is `Box`'s to build, by an impl or by its fields).
-    fn outer_decoded(&self, ty: &Type, out: &mut Vec<(TypeRef, Vec<Type>)>) {
-        use crate::typeinfo::ty as bt;
-        match ty {
-            Type::Container(Container::List(elem)) => self.outer_decoded(elem, out),
-            Type::Container(Container::Map(key, value)) if matches!(**key, Type::String) => {
-                self.outer_decoded(value, out)
-            }
-            Type::Container(Container::Tuple(parts)) => {
-                parts.iter().for_each(|part| self.outer_decoded(part, out))
-            }
-            Type::Generic(t, args) if t.id == bt::OPTION && args.len() == 1 => {
-                self.outer_decoded(&args[0], out)
-            }
-            Type::Generic(t, args)
-                if crate::defs::builtin_types()
-                    .get(t.id.0.0 as usize)
-                    .is_none()
-                    && (self.tables.records.contains_key(t)
-                        || self.tables.enums.contains_key(t)) =>
-            {
-                out.push((*t, args.clone()))
-            }
-            _ => {}
-        }
     }
 
     /// The opaque type of a module other than `viewer`, without a
@@ -462,10 +442,17 @@ impl TypeChecker {
         let Type::Generic(head, args) = &ty else {
             return None;
         };
-        let mut found =
-            self.opaque_decoded(*head, args, &mut OpaqueWalk::default(), &[self.module])?;
+        let arena = &mut Arena::default();
+        let args: Vec<Id> = args.iter().map(|arg| arena.intern(arg)).collect();
+        let mut found = self.opaque_decoded(
+            (*head, &args),
+            arena,
+            &mut OpaqueWalk::default(),
+            &[self.module],
+        )?;
         if (self.def(found.0.id.0)).is_some_and(|def| owner.contains(&def.module)) {
-            found = self.opaque_decoded(*head, args, &mut OpaqueWalk::default(), owner)?;
+            found =
+                self.opaque_decoded((*head, &args), arena, &mut OpaqueWalk::default(), owner)?;
         }
         let (ty, module) = found;
         Some(
@@ -497,9 +484,9 @@ impl TypeChecker {
 /// not grow.
 #[derive(Default)]
 struct OpaqueWalk {
-    seen: super::decodable::TypeSet,
+    seen: HashSet<Id>,
     /// The instances with a written `json.Decode` impl it met.
-    impls: super::decodable::TypeSet,
+    impls: HashSet<Id>,
     way: super::decodable::Way,
     past: usize,
     constant: bool,
