@@ -1306,7 +1306,7 @@ pub fn cache_for(url: &str, commit: &str) -> Result<PathBuf, GitError> {
         )));
     }
     let root = cache_dir()?;
-    Ok(root.join(repository_hash(url)).join(commit.to_lowercase()))
+    Ok(root.join(repository_hash(url)).join(commit))
 }
 
 /// The checkout of `url` at the full commit id `commit` in the cache,
@@ -1326,14 +1326,13 @@ pub(crate) fn cached_checkout(url: &str, commit: &str, checksum: Option<&str>) -
         return None;
     }
     let root = compute_cache_root().ok()?;
-    let commit = commit.to_lowercase();
-    let dir = root.join(repository_hash(url)).join(&commit);
+    let dir = root.join(repository_hash(url)).join(commit);
     if dir.is_dir() {
         return Some(dir);
     }
     let checksum = checksum?;
     let mut others: Vec<PathBuf> = (fs::read_dir(&root).ok()?.flatten())
-        .map(|repository| repository.path().join(&commit))
+        .map(|repository| repository.path().join(commit))
         .filter(|dir| dir.is_dir())
         .collect();
     others.sort();
@@ -1392,7 +1391,7 @@ fn repository_hash(url: &str) -> String {
 pub fn resolve_ref(url: &str, ref_spec: &GitRef) -> Result<String, GitError> {
     check_url(url)?;
     match ref_spec {
-        GitRef::Rev(rev) if is_full_commit_id(rev) => Ok(rev.to_lowercase()),
+        GitRef::Rev(rev) if is_full_commit_id(rev) => Ok(rev.clone()),
         GitRef::Rev(rev) => fetch_rev(url, rev).map(|(commit, _)| commit),
         GitRef::Branch(name) => {
             let refspec = format!("refs/heads/{name}");
@@ -1426,7 +1425,7 @@ fn ls_remote_resolve(url: &str, refspec: &str) -> Result<Option<String>, GitErro
         if let (Some(sha), Some(name)) = (parts.next(), parts.next())
             && name == refspec
         {
-            return Ok(Some(sha.to_lowercase()));
+            return Ok(Some(sha.to_string()));
         }
     }
     Ok(None)
@@ -1582,7 +1581,7 @@ pub(crate) fn fetch_rev(url: &str, rev: &str) -> Result<(String, PathBuf), GitEr
             ref_spec: GitRef::Rev(rev.to_string()),
         });
     }
-    let rev = rev.to_lowercase();
+    let rev = rev.to_string();
     if is_full_commit_id(&rev) {
         let dest = cache_for(url, &rev)?;
         if dest.is_dir() {
@@ -1744,7 +1743,7 @@ fn commit_with_prefix(url: &str, prefix: &str, repo: &str) -> Result<String, Git
         }
         let kind = run_git(&["-C", repo, "cat-file", "-t", object])?;
         if kind.trim() == "commit" {
-            commits.push(object.to_lowercase());
+            commits.push(object.to_string());
         }
     }
     match commits.len() {
@@ -1911,7 +1910,7 @@ mod tests {
     #[test]
     fn resolve_ref_accepts_a_full_sha256_rev_offline() {
         // No network and no git: a `Rev` is only shape-checked.
-        let rev = "AB".repeat(32);
+        let rev = "ab".repeat(32);
         let resolved = resolve_ref("https://example.invalid/repo", &GitRef::Rev(rev))
             .expect("a 64-character rev must be accepted");
         assert_eq!(resolved, "ab".repeat(32));

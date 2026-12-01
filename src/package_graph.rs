@@ -539,7 +539,7 @@ impl Resolver<'_> {
                     // A branch, a tag or a short rev is resolved over
                     // the network.
                     None if self.policy == LockPolicy::Offline => match ref_spec {
-                        GitRef::Rev(rev) if git::is_full_commit_id(rev) => rev.to_lowercase(),
+                        GitRef::Rev(rev) if git::is_full_commit_id(rev) => rev.clone(),
                         _ => {
                             self.diagnostics.push(not_fetched_diagnostic(
                                 entry.value,
@@ -1351,7 +1351,7 @@ fn count_word(n: usize) -> String {
 fn same_ref(wanted: &GitRef, locked: &GitRef) -> bool {
     match (wanted, locked) {
         (GitRef::Rev(rev), GitRef::Rev(commit)) => {
-            git::is_valid_sha_shape(rev) && commit.starts_with(&rev.to_lowercase())
+            git::is_valid_sha_shape(rev) && commit.starts_with(rev.as_str())
         }
         (GitRef::Branch(a), GitRef::Branch(b)) | (GitRef::Tag(a), GitRef::Tag(b)) => a == b,
         _ => false,
@@ -1566,7 +1566,7 @@ mod tests {
     fn a_rev_prefix_is_pinned_by_the_commit_it_starts() {
         let commit = "abcdef1".to_string() + &"0".repeat(33);
         assert!(same_ref(
-            &GitRef::Rev("ABCDEF1".into()),
+            &GitRef::Rev("abcdef1".into()),
             &GitRef::Rev(commit.clone())
         ));
         assert!(same_ref(

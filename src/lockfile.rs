@@ -696,6 +696,8 @@ pub(crate) fn parse_lockfile(text: &str, base: &Path) -> Result<Lockfile, LockPa
                                 ))
                             });
                         }
+                        // A commit id is lower case in silt from here on.
+                        let resolved_sha = resolved_sha.to_lowercase();
                         let branch = src_table.get("branch").and_then(|v| v.as_str());
                         let tag = src_table.get("tag").and_then(|v| v.as_str());
                         let ref_spec = match (branch, tag) {
@@ -1111,6 +1113,15 @@ mod tests {
                     resolved_sha: rev,
                 }
             );
+        }
+        // A commit id is lower case in silt, so a pin written in capitals
+        // is found. FAILS on the base: kept as written, and the pin was
+        // "out of date" to every lookup.
+        let lock = parse_lockfile(&lockfile_with_git_rev(&"AB".repeat(20)), Path::new("."))
+            .expect("valid rev parses");
+        match &lock.packages[0].source {
+            LockedSource::Git { resolved_sha, .. } => assert_eq!(*resolved_sha, "ab".repeat(20)),
+            other => panic!("a git source, got {other:?}"),
         }
     }
 

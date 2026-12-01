@@ -732,7 +732,8 @@ fn convert_git_dependency(
                         ),
                     ));
                 }
-                "rev" => GitRef::Rev(s),
+                // A commit id is lower case in silt from here on.
+                "rev" => GitRef::Rev(s.to_lowercase()),
                 "branch" => GitRef::Branch(s),
                 "tag" => GitRef::Tag(s),
                 _ => unreachable!("ref_forms keys are restricted above"),
