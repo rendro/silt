@@ -3,15 +3,8 @@
 //! `fn` parameter pattern, or a `fn` declaration name) — not only on a
 //! use-site.
 //!
-//! Before the fix, `find_ident_at_offset` walked only `ExprKind::Ident`
-//! nodes, so:
-//!   * `prepareRename` on a binder returned `null`
-//!   * `rename` on a binder returned `null`
-//!
-//! Even though the references collector in `workspace.rs` already
-//! covered binding sites once the symbol was known, the initial cursor
-//! lookup never produced a symbol from a binder. This test locks the
-//! end-to-end LSP behaviour via the stdio transport.
+//! This test locks the end-to-end LSP behaviour via the stdio
+//! transport: `prepareRename` and `rename` on a binder answer.
 //!
 //! Uses the shared LSP client in `support.rs`.
 

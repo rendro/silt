@@ -123,6 +123,10 @@ struct Server {
     /// What references and rename learned about the workspace, kept
     /// until the next analysis (a document or a file changed).
     def_uses: Option<workspace::DefUses>,
+    /// Every impl of a trait that implementation found in the workspace
+    /// (the project's directory, the trait, where the impl is), kept
+    /// until the next analysis.
+    impls: Option<Vec<(PathBuf, crate::defs::DefId, lsp_types::Location)>>,
     /// The walk of the workspace while it goes on: what it finds is
     /// indexed between the editor's requests.
     preload: Option<preload::Preload>,
@@ -160,6 +164,7 @@ impl Server {
             root: None,
             published: BTreeMap::new(),
             def_uses: None,
+            impls: None,
             preload: None,
             held: VecDeque::new(),
             shut_down: false,
@@ -179,6 +184,7 @@ impl Server {
                     preload::index(self, item);
                     // (What the workspace holds has changed.)
                     self.def_uses = None;
+                    self.impls = None;
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,

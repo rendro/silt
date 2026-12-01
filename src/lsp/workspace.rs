@@ -1051,34 +1051,31 @@ impl Server {
     }
 
     /// The impls of the trait among `keys` in the checked modules of
-    /// every session (a workspace file with an impl is checked for the
-    /// query), in the order of their files.
+    /// every session, in the order of their files. The first such query
+    /// after an analysis checks the workspace files with an impl and
+    /// keeps every impl it finds.
     pub(super) fn impls_of(&mut self, keys: &[DefKey]) -> Vec<Location> {
-        self.check_unopened(|program| {
-            (program.decls.iter()).any(|decl| matches!(decl, Decl::TraitImpl(_)))
-        });
-        let mut locations = Vec::new();
-        for project in self.projects.values() {
-            let session = &project.session;
-            for id in keys.iter().filter_map(|key| def_of_key(session, key)) {
-                if !matches!(session.defs().get(id).kind, DefKind::Trait(_)) {
-                    continue;
-                }
-                for module in session.graph().modules() {
-                    let Some(analysis) = session.module_analysis(module.id) else {
-                        continue;
-                    };
-                    for decl in &analysis.ast.decls {
-                        if let Decl::TraitImpl(ti) = decl
-                            && ti.trait_res == Some(Res::Def(id))
-                            && let Some(location) = self.location_in(session, module.id, ti.span)
-                        {
-                            locations.push(location);
-                        }
-                    }
-                }
-            }
+        if self.impls.is_none() {
+            self.check_unopened(|program| {
+                (program.decls.iter()).any(|decl| matches!(decl, Decl::TraitImpl(_)))
+            });
+            self.impls = Some(self.walk_impls());
         }
+        let traits: HashMap<&PathBuf, HashSet<DefId>> = (self.projects.iter())
+            .map(|(dir, project)| {
+                let session = &project.session;
+                (
+                    dir,
+                    keys.iter()
+                        .filter_map(|key| def_of_key(session, key))
+                        .collect(),
+                )
+            })
+            .collect();
+        let mut locations: Vec<Location> = (self.impls.iter().flatten())
+            .filter(|(dir, tr, _)| traits.get(dir).is_some_and(|ids| ids.contains(tr)))
+            .map(|(_, _, location)| location.clone())
+            .collect();
         locations.sort_by_key(|l| {
             let start = l.range.start;
             (l.uri.as_str().to_string(), start.line, start.character)
@@ -1087,10 +1084,38 @@ impl Server {
         locations
     }
 
-    /// The uses of definitions in every checked module of every session.
-    fn walk_def_uses(&self) -> DefUses {
-        // The URI of each file, an open document's first: looked up once
-        // per module, not once per place.
+    /// Every impl of a trait in the checked modules of every session: the
+    /// project's directory, the trait, where the impl is.
+    fn walk_impls(&self) -> Vec<(PathBuf, DefId, Location)> {
+        let uris = self.file_uris();
+        let mut impls = Vec::new();
+        for (dir, project) in &self.projects {
+            let session = &project.session;
+            for module in session.graph().modules() {
+                let Some(analysis) = session.module_analysis(module.id) else {
+                    continue;
+                };
+                let source = module.file.and_then(|file| session.sources().get(file));
+                let uri = (uris.get(&path_key(&module.path)).map(|uri| (*uri).clone()))
+                    .or_else(|| super::path_to_file_uri(&module.path));
+                let (Some(uri), Some(source)) = (uri, source) else {
+                    continue;
+                };
+                for decl in &analysis.ast.decls {
+                    if let Decl::TraitImpl(ti) = decl
+                        && let Some(Res::Def(tr)) = ti.trait_res
+                    {
+                        let location = Location::new(uri.clone(), span_to_range(&ti.span, source));
+                        impls.push((dir.clone(), tr, location));
+                    }
+                }
+            }
+        }
+        impls
+    }
+
+    /// The URI of each file the server has, an open document's first.
+    fn file_uris(&self) -> HashMap<&PathBuf, &Uri> {
         let mut uris: HashMap<&PathBuf, &Uri> = HashMap::new();
         for (uri, doc) in self.documents.iter().filter(|(_, doc)| !doc.open) {
             uris.insert(&doc.key, uri);
@@ -1098,6 +1123,13 @@ impl Server {
         for (uri, doc) in self.documents.iter().filter(|(_, doc)| doc.open) {
             uris.insert(&doc.key, uri);
         }
+        uris
+    }
+
+    /// The uses of definitions in every checked module of every session.
+    fn walk_def_uses(&self) -> DefUses {
+        // Looked up once per module, not once per place.
+        let uris = self.file_uris();
         let mut projects = Vec::new();
         for (dir, project) in &self.projects {
             let session = &project.session;

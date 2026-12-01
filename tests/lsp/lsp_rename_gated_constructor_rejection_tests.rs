@@ -25,8 +25,8 @@ fn rename_on_gated_constructor_is_rejected() {
     // it as a name in a context the parser will accept (a reference
     // mention) so the typechecker doesn't reject it before rename runs.
     // Even with a parse/typecheck error the rename pipeline is driven
-    // by AST tokens, so `NotFound` mentioned in source is enough for
-    // `find_ident_at_offset` to surface the symbol to the rename guard.
+    // by what the names in the source mean, so `NotFound` mentioned in
+    // source is enough to reach the rename guard.
     let source = "import io\n\nfn main() {\n  let x = io.NotFound\n  x\n}\n";
     client.did_open_and_wait(uri, source);
 

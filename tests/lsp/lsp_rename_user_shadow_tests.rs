@@ -201,9 +201,7 @@ fn rename_user_fn_decl_shadowing_builtin_println_succeeds() {
 /// the `Int` annotation resolves to the `Int` symbol. No user binding
 /// for `Int` is in scope here, so the gate falls through to
 /// `is_user_renameable("Int") == false` and the server answers with an
-/// explicit rejection (previously `find_ident_at_offset` returned
-/// `None` for type-annotation cursors and the server answered `null`;
-/// both shapes are accepted below).
+/// explicit rejection (a `null` answer is accepted below too).
 #[test]
 fn rename_use_site_of_actual_builtin_int_is_rejected() {
     let mut client = LspClient::spawn();

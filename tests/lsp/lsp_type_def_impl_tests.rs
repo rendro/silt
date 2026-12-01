@@ -143,3 +143,40 @@ fn implementation_lists_the_impls_of_the_trait_named_not_of_one_spelled_alike() 
     assert_eq!(resp.get("result"), Some(&main_impl), "{resp}");
     client.shutdown();
 }
+
+/// The trait part of a qualified method call (`b.Shape.area(x)`) names
+/// the trait: implementation there lists its impls, in every module.
+#[test]
+fn implementation_at_the_trait_of_a_qualified_call_lists_its_impls() {
+    let mut client = LspClient::spawn();
+    let main = "file:///tmp/silt_impl_qualified/main.silt";
+    let b = "file:///tmp/silt_impl_qualified/b.silt";
+    client.did_open_and_wait(
+        b,
+        "pub trait Shape {\n  fn area(self) -> Int\n}\n\n\
+         trait Shape for String {\n  fn area(self) -> Int { 1 }\n}\n",
+    );
+    client.did_open_and_wait(
+        main,
+        "import b\n\n\
+         trait b.Shape for Int {\n  fn area(self) -> Int { self }\n}\n\n\
+         fn main() {\n  println(b.Shape.area(3))\n}\n",
+    );
+    // On `Shape` of `b.Shape.area(3)`.
+    let resp = client.request(
+        "textDocument/implementation",
+        json!({
+            "textDocument": { "uri": main },
+            "position": { "line": 7, "character": 13 }
+        }),
+    );
+    let impl_at = |uri: &str, first: u32, last: u32| {
+        json!({
+            "uri": uri,
+            "range": { "start": { "line": first, "character": 0 }, "end": { "line": last, "character": 1 } }
+        })
+    };
+    let expected = json!([impl_at(b, 4, 6), impl_at(main, 2, 4)]);
+    assert_eq!(resp.get("result"), Some(&expected), "{resp}");
+    client.shutdown();
+}
