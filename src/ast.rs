@@ -182,21 +182,7 @@ pub enum BinOp {
 
 impl std::fmt::Display for BinOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            BinOp::Add => write!(f, "+"),
-            BinOp::Sub => write!(f, "-"),
-            BinOp::Mul => write!(f, "*"),
-            BinOp::Div => write!(f, "/"),
-            BinOp::Mod => write!(f, "%"),
-            BinOp::Eq => write!(f, "=="),
-            BinOp::Neq => write!(f, "!="),
-            BinOp::Lt => write!(f, "<"),
-            BinOp::Gt => write!(f, ">"),
-            BinOp::Leq => write!(f, "<="),
-            BinOp::Geq => write!(f, ">="),
-            BinOp::And => write!(f, "&&"),
-            BinOp::Or => write!(f, "||"),
-        }
+        write!(f, "{}", self.token())
     }
 }
 
@@ -229,24 +215,45 @@ pub mod prec {
     pub const FIELD: u8 = 130;
 
     impl BinOp {
+        /// Every binary operator.
+        const ALL: [BinOp; 13] = [
+            BinOp::Add,
+            BinOp::Sub,
+            BinOp::Mul,
+            BinOp::Div,
+            BinOp::Mod,
+            BinOp::Eq,
+            BinOp::Neq,
+            BinOp::Lt,
+            BinOp::Gt,
+            BinOp::Leq,
+            BinOp::Geq,
+            BinOp::And,
+            BinOp::Or,
+        ];
+
         /// The binary operator a token spells, if it is one.
         pub fn from_token(token: &Token) -> Option<BinOp> {
-            Some(match token {
-                Token::OrOr => BinOp::Or,
-                Token::AndAnd => BinOp::And,
-                Token::EqEq => BinOp::Eq,
-                Token::NotEq => BinOp::Neq,
-                Token::Lt => BinOp::Lt,
-                Token::Gt => BinOp::Gt,
-                Token::LtEq => BinOp::Leq,
-                Token::GtEq => BinOp::Geq,
-                Token::Plus => BinOp::Add,
-                Token::Minus => BinOp::Sub,
-                Token::Star => BinOp::Mul,
-                Token::Slash => BinOp::Div,
-                Token::Percent => BinOp::Mod,
-                _ => return None,
-            })
+            BinOp::ALL.into_iter().find(|op| op.token() == *token)
+        }
+
+        /// The token that spells the operator.
+        pub fn token(self) -> Token {
+            match self {
+                BinOp::Add => Token::Plus,
+                BinOp::Sub => Token::Minus,
+                BinOp::Mul => Token::Star,
+                BinOp::Div => Token::Slash,
+                BinOp::Mod => Token::Percent,
+                BinOp::Eq => Token::EqEq,
+                BinOp::Neq => Token::NotEq,
+                BinOp::Lt => Token::Lt,
+                BinOp::Gt => Token::Gt,
+                BinOp::Leq => Token::LtEq,
+                BinOp::Geq => Token::GtEq,
+                BinOp::And => Token::AndAnd,
+                BinOp::Or => Token::OrOr,
+            }
         }
 
         /// The `(left, right)` binding powers of the operator.

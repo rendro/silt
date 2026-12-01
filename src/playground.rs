@@ -180,19 +180,6 @@ fn name_kind(name: &str, declared: bool) -> Option<u32> {
 /// stands around them; a name is [`name_kind`]'s.
 fn kind_of(token: &Token) -> Option<u32> {
     Some(match token {
-        Token::Let
-        | Token::Fn
-        | Token::Type
-        | Token::Trait
-        | Token::Match
-        | Token::When
-        | Token::Return
-        | Token::Pub
-        | Token::Opaque
-        | Token::Import
-        | Token::As
-        | Token::Else
-        | Token::Where => KEYWORD,
         Token::Int(_) | Token::Float(_) => NUMBER,
         Token::Bool(_) => LITERAL,
         // The parts of a string with interpolations: each from its
@@ -235,6 +222,8 @@ fn kind_of(token: &Token) -> Option<u32> {
         | Token::Eq => PUNCTUATION,
         // Text that is no token, and the end.
         Token::Ident(_) | Token::Error | Token::Eof => return None,
+        // The keywords.
+        _ => return token.keyword().map(|_| KEYWORD),
     })
 }
 

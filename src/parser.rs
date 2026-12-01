@@ -848,23 +848,13 @@ impl<'src> Parser<'src> {
         self.nl_before() && self.pos > 0 && self.tokens[self.pos - 1].kind == Token::Return
     }
 
-    /// Whether the current token, at the start of a line, would go on with
-    /// the expression of the line above: `|>`, `.`, `as`, `..` or a binary
-    /// operator other than `+` and `-` (which start a new statement).
-    fn continues_a_line(&self) -> bool {
-        matches!(
-            self.peek(),
-            Token::Pipe | Token::Dot | Token::As | Token::DotDot
-        ) || BinOp::from_token(self.peek()).is_some_and(|op| !matches!(op, BinOp::Add | BinOp::Sub))
-    }
-
     /// `d` with the help for a `+`, `-` or `?` that starts a line behind
     /// a value: none of them continues the line above.
     fn with_line_start_help(&self, d: Diagnostic) -> Diagnostic {
         // (`return` then `|> f`, `.x` or `== 1` on the next line: an
         // operator that would go on with the line above. A value there,
         // `[1, return` then `x]`, keeps its ordinary message.)
-        if self.after_bare_return() && self.continues_a_line() {
+        if self.after_bare_return() && self.peek().continues_a_line() {
             return d.with_help(
                 "a `return` without a value ends the expression: nothing goes on with it from \
                  the next line; put the value on the line of `return`",
@@ -6521,29 +6511,14 @@ pub(crate) fn closure_head<'t>(tokens: impl IntoIterator<Item = &'t Token>) -> b
 /// formatter keeps the parentheses that stand between such braces and
 /// such a token.
 pub(crate) fn continues_after_braces(token: &Token, crossed_newline: bool) -> bool {
-    match token {
-        // A further block: the match body, or another closure.
-        Token::LBrace => true,
-        Token::Dot
-        | Token::Pipe
-        | Token::DotDot
-        | Token::OrOr
-        | Token::AndAnd
-        | Token::EqEq
-        | Token::NotEq
-        | Token::Lt
-        | Token::Gt
-        | Token::LtEq
-        | Token::GtEq
-        | Token::Star
-        | Token::Slash
-        | Token::Percent
-        | Token::As => true,
-        Token::Plus | Token::Minus | Token::Question | Token::LParen | Token::LBracket => {
-            !crossed_newline
-        }
-        _ => false,
-    }
+    // `{`: a further block, the match body or another closure.
+    *token == Token::LBrace
+        || token.continues_a_line()
+        || !crossed_newline
+            && matches!(
+                token,
+                Token::Plus | Token::Minus | Token::Question | Token::LParen | Token::LBracket
+            )
 }
 
 /// The help of a type or trait parameter `text` that is no lower-case

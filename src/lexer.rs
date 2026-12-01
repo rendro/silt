@@ -1,6 +1,7 @@
 use std::fmt;
 use std::ops::Range;
 
+use crate::ast::BinOp;
 use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{self, Symbol};
 use crate::source::{FileId, Span};
@@ -87,9 +88,9 @@ pub enum Token {
 }
 
 impl Token {
-    /// The keyword the token is, as it is written (one of `KEYWORDS`);
-    /// `None` for any other token.
-    pub fn keyword(&self) -> Option<&'static str> {
+    /// How a keyword or a mark is written; `None` for a token with a
+    /// value (a literal, a name), `Error` and `Eof`.
+    pub const fn spelling(&self) -> Option<&'static str> {
         Some(match self {
             Token::Let => "let",
             Token::Fn => "fn",
@@ -104,27 +105,64 @@ impl Token {
             Token::As => "as",
             Token::Else => "else",
             Token::Where => "where",
+            Token::Plus => "+",
+            Token::Minus => "-",
+            Token::Star => "*",
+            Token::Slash => "/",
+            Token::Percent => "%",
+            Token::EqEq => "==",
+            Token::NotEq => "!=",
+            Token::Lt => "<",
+            Token::Gt => ">",
+            Token::LtEq => "<=",
+            Token::GtEq => ">=",
+            Token::AndAnd => "&&",
+            Token::OrOr => "||",
+            Token::Not => "!",
+            Token::Pipe => "|>",
+            Token::Bar => "|",
+            Token::Question => "?",
+            Token::Caret => "^",
+            Token::DotDot => "..",
+            Token::Arrow => "->",
+            Token::LParen => "(",
+            Token::RParen => ")",
+            Token::LBrace => "{",
+            Token::RBrace => "}",
+            Token::LBracket => "[",
+            Token::RBracket => "]",
+            Token::HashBrace => "#{",
+            Token::HashBracket => "#[",
+            Token::Comma => ",",
+            Token::Colon => ":",
+            Token::Dot => ".",
+            Token::Eq => "=",
             _ => return None,
         })
+    }
+
+    /// The keyword the token is, as it is written (one of `KEYWORDS`);
+    /// `None` for any other token.
+    pub fn keyword(&self) -> Option<&'static str> {
+        self.spelling()
+            .filter(|text| text.starts_with(|c: char| c.is_ascii_lowercase()))
+    }
+
+    /// Whether a line that starts with this token goes on with the
+    /// expression of the line above: `|>`, `.`, `as`, `..` or a binary
+    /// operator other than `+` and `-` (which start a new statement).
+    pub(crate) fn continues_a_line(&self) -> bool {
+        matches!(self, Token::Pipe | Token::Dot | Token::As | Token::DotDot)
+            || BinOp::from_token(self).is_some_and(|op| !matches!(op, BinOp::Add | BinOp::Sub))
     }
 }
 
 impl fmt::Display for Token {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(spelling) = self.spelling() {
+            return f.write_str(spelling);
+        }
         match self {
-            Token::Let => write!(f, "let"),
-            Token::Fn => write!(f, "fn"),
-            Token::Type => write!(f, "type"),
-            Token::Trait => write!(f, "trait"),
-            Token::Match => write!(f, "match"),
-            Token::When => write!(f, "when"),
-            Token::Return => write!(f, "return"),
-            Token::Pub => write!(f, "pub"),
-            Token::Opaque => write!(f, "opaque"),
-            Token::Import => write!(f, "import"),
-            Token::As => write!(f, "as"),
-            Token::Else => write!(f, "else"),
-            Token::Where => write!(f, "where"),
             Token::Int(n) => write!(f, "{}", n.unsigned_abs()),
             // (As a Float is shown.)
             Token::Float(n) => crate::value::Float::write_text(*n, f),
@@ -150,40 +188,9 @@ impl fmt::Display for Token {
                 f.write_str("\"")
             }
             Token::Ident(s) => write!(f, "{s}"),
-            Token::Plus => write!(f, "+"),
-            Token::Minus => write!(f, "-"),
-            Token::Star => write!(f, "*"),
-            Token::Slash => write!(f, "/"),
-            Token::Percent => write!(f, "%"),
-            Token::EqEq => write!(f, "=="),
-            Token::NotEq => write!(f, "!="),
-            Token::Lt => write!(f, "<"),
-            Token::Gt => write!(f, ">"),
-            Token::LtEq => write!(f, "<="),
-            Token::GtEq => write!(f, ">="),
-            Token::AndAnd => write!(f, "&&"),
-            Token::OrOr => write!(f, "||"),
-            Token::Not => write!(f, "!"),
-            Token::Pipe => write!(f, "|>"),
-            Token::Bar => write!(f, "|"),
-            Token::Question => write!(f, "?"),
-            Token::Caret => write!(f, "^"),
-            Token::DotDot => write!(f, ".."),
-            Token::Arrow => write!(f, "->"),
-            Token::LParen => write!(f, "("),
-            Token::RParen => write!(f, ")"),
-            Token::LBrace => write!(f, "{{"),
-            Token::RBrace => write!(f, "}}"),
-            Token::LBracket => write!(f, "["),
-            Token::RBracket => write!(f, "]"),
-            Token::HashBrace => write!(f, "#{{"),
-            Token::HashBracket => write!(f, "#["),
-            Token::Comma => write!(f, ","),
-            Token::Colon => write!(f, ":"),
-            Token::Dot => write!(f, "."),
-            Token::Eq => write!(f, "="),
             Token::Error => write!(f, "invalid token"),
             Token::Eof => write!(f, "EOF"),
+            _ => unreachable!("a token without a value has a spelling"),
         }
     }
 }
@@ -335,34 +342,19 @@ impl Lexed {
     }
 
     /// Whether the last token of the text is one that an operand or a
-    /// value follows: a binary operator, `|>`, `=` or `->`. In a file
-    /// the next line goes on from such a token, and the REPL reads
+    /// value follows: a binary operator, `..`, `|>`, `=` or `->`. In a
+    /// file the next line goes on from such a token, and the REPL reads
     /// another line of such an input.
     #[cfg(feature = "repl")]
     pub(crate) fn ends_in_operator(&self) -> bool {
         let last = self.tokens.iter().rev().find(|tok| tok.kind != Token::Eof);
-        matches!(
-            last.map(|tok| &tok.kind),
-            Some(
-                Token::Plus
-                    | Token::Minus
-                    | Token::Star
-                    | Token::Slash
-                    | Token::Percent
-                    | Token::EqEq
-                    | Token::NotEq
-                    | Token::Lt
-                    | Token::Gt
-                    | Token::LtEq
-                    | Token::GtEq
-                    | Token::AndAnd
-                    | Token::OrOr
-                    | Token::DotDot
-                    | Token::Pipe
-                    | Token::Eq
-                    | Token::Arrow
-            )
-        )
+        last.is_some_and(|tok| {
+            BinOp::from_token(&tok.kind).is_some()
+                || matches!(
+                    tok.kind,
+                    Token::DotDot | Token::Pipe | Token::Eq | Token::Arrow
+                )
+        })
     }
 
     /// The comments between the token before `tok` and `tok`.
@@ -390,9 +382,25 @@ pub const MAX_SYNTAX_ERRORS: usize = 50;
 /// A token and where it starts, as the scanners hand it to `tokenize`.
 type Scanned = (Token, Span);
 
+/// The keyword tokens; `KEYWORDS` spells them in this order.
+const KEYWORD_TOKENS: &[Token] = &[
+    Token::As,
+    Token::Else,
+    Token::Fn,
+    Token::Import,
+    Token::Let,
+    Token::Match,
+    Token::Opaque,
+    Token::Pub,
+    Token::Return,
+    Token::Trait,
+    Token::Type,
+    Token::When,
+    Token::Where,
+];
+
 /// Authoritative keyword list. Reserved words a user cannot bind as an
-/// identifier; each name corresponds to a non-`Bool` match arm in
-/// `scan_ident_or_keyword` below.
+/// identifier: the spellings of `KEYWORD_TOKENS`.
 ///
 /// Boolean literals (`true`, `false`) are intentionally split out into
 /// `KEYWORD_LITERALS` because the lexer emits them as `Token::Bool(_)`
@@ -405,10 +413,18 @@ type Scanned = (Token, Span);
 /// `tests/meta/lexer_keyword_parity_tests.rs` asserts this set matches the
 /// `match name.as_str()` arms in `scan_ident_or_keyword` and that no
 /// LSP module re-introduces a hand-rolled keyword list.
-pub const KEYWORDS: &[&str] = &[
-    "as", "else", "fn", "import", "let", "match", "opaque", "pub", "return", "trait", "type",
-    "when", "where",
-];
+pub const KEYWORDS: &[&str] = &{
+    let mut words = [""; KEYWORD_TOKENS.len()];
+    let mut i = 0;
+    while i < words.len() {
+        words[i] = match KEYWORD_TOKENS[i].spelling() {
+            Some(word) => word,
+            None => panic!("a keyword token has a spelling"),
+        };
+        i += 1;
+    }
+    words
+};
 
 /// Reserved-word-shaped boolean literals. Lexed as `Token::Bool(_)`,
 /// not as keyword tokens, but still un-bindable as identifiers — so
@@ -1124,27 +1140,16 @@ impl Lexer {
         {
             if prefix == 'x' || prefix == 'X' {
                 self.advance_char(); // consume 'x'
-                return self.scan_hex_int(start);
+                return self.scan_radix_int(start, 16, "0x", "hex");
             }
             if prefix == 'b' || prefix == 'B' {
                 self.advance_char(); // consume 'b'
-                return self.scan_binary_int(start);
+                return self.scan_radix_int(start, 2, "0b", "binary");
             }
         }
 
-        let mut num = String::new();
-        num.push(first);
-
-        while let Some(ch) = self.peek() {
-            if ch.is_ascii_digit() || ch == '_' {
-                self.advance_char();
-                if ch != '_' {
-                    num.push(ch);
-                }
-            } else {
-                break;
-            }
-        }
+        let mut num = String::from(first);
+        self.digit_run(&mut num, 10);
 
         let mut is_float = false;
 
@@ -1153,16 +1158,7 @@ impl Lexer {
             is_float = true;
             self.advance_char(); // consume `.`
             num.push('.');
-            while let Some(ch) = self.peek() {
-                if ch.is_ascii_digit() || ch == '_' {
-                    self.advance_char();
-                    if ch != '_' {
-                        num.push(ch);
-                    }
-                } else {
-                    break;
-                }
-            }
+            self.digit_run(&mut num, 10);
         }
 
         // Check for scientific notation: e/E followed by optional +/- and digits
@@ -1184,16 +1180,7 @@ impl Lexer {
             if !self.peek().is_some_and(|c| c.is_ascii_digit()) {
                 return self.invalid_number(start, "expected digit after exponent");
             }
-            while let Some(ch) = self.peek() {
-                if ch.is_ascii_digit() || ch == '_' {
-                    self.advance_char();
-                    if ch != '_' {
-                        num.push(ch);
-                    }
-                } else {
-                    break;
-                }
-            }
+            self.digit_run(&mut num, 10);
         }
 
         if is_float {
@@ -1212,45 +1199,28 @@ impl Lexer {
         }
     }
 
-    fn scan_hex_int(&mut self, start: Span) -> Scanned {
-        let mut digits = String::new();
-        while let Some(ch) = self.peek() {
-            if ch.is_ascii_hexdigit() || ch == '_' {
-                self.advance_char();
-                if ch != '_' {
-                    digits.push(ch);
-                }
-            } else {
-                break;
+    /// Reads the digits of base `radix` that come next, and the `_`s
+    /// among them, onto `num` (without the `_`s).
+    fn digit_run(&mut self, num: &mut String, radix: u32) {
+        while let Some(ch) = self.peek().filter(|ch| ch.is_digit(radix) || *ch == '_') {
+            self.advance_char();
+            if ch != '_' {
+                num.push(ch);
             }
-        }
-        if digits.is_empty() {
-            return self.invalid_number(start, "expected hex digit after 0x");
-        }
-        match int_magnitude(&digits, 16) {
-            Some(val) => (Token::Int(val), start),
-            None => self.invalid_number(start, "hex literal too large"),
         }
     }
 
-    fn scan_binary_int(&mut self, start: Span) -> Scanned {
+    /// An integer of base `radix` behind its `prefix` (`0x` or `0b`);
+    /// `name` names its digits.
+    fn scan_radix_int(&mut self, start: Span, radix: u32, prefix: &str, name: &str) -> Scanned {
         let mut digits = String::new();
-        while let Some(ch) = self.peek() {
-            if ch == '0' || ch == '1' || ch == '_' {
-                self.advance_char();
-                if ch != '_' {
-                    digits.push(ch);
-                }
-            } else {
-                break;
-            }
-        }
+        self.digit_run(&mut digits, radix);
         if digits.is_empty() {
-            return self.invalid_number(start, "expected binary digit after 0b");
+            return self.invalid_number(start, &format!("expected {name} digit after {prefix}"));
         }
-        match int_magnitude(&digits, 2) {
+        match int_magnitude(&digits, radix) {
             Some(val) => (Token::Int(val), start),
-            None => self.invalid_number(start, "binary literal too large"),
+            None => self.invalid_number(start, &format!("{name} literal too large")),
         }
     }
 
@@ -1268,22 +1238,12 @@ impl Lexer {
         }
 
         let tok = match name.as_str() {
-            "let" => Token::Let,
-            "fn" => Token::Fn,
-            "type" => Token::Type,
-            "trait" => Token::Trait,
-            "match" => Token::Match,
-            "when" => Token::When,
-            "return" => Token::Return,
-            "pub" => Token::Pub,
-            "opaque" => Token::Opaque,
-            "import" => Token::Import,
-            "as" => Token::As,
-            "else" => Token::Else,
-            "where" => Token::Where,
             "true" => Token::Bool(true),
             "false" => Token::Bool(false),
-            _ => Token::Ident(intern::intern(&name)),
+            _ => match KEYWORDS.iter().position(|word| *word == name) {
+                Some(i) => KEYWORD_TOKENS[i].clone(),
+                None => Token::Ident(intern::intern(&name)),
+            },
         };
         (tok, start)
     }

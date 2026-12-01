@@ -55,24 +55,6 @@ fn binop_bp(op: BinOp) -> u8 {
     op.binding_power().0
 }
 
-fn binop_token(op: BinOp) -> Token {
-    match op {
-        BinOp::Add => Token::Plus,
-        BinOp::Sub => Token::Minus,
-        BinOp::Mul => Token::Star,
-        BinOp::Div => Token::Slash,
-        BinOp::Mod => Token::Percent,
-        BinOp::Eq => Token::EqEq,
-        BinOp::Neq => Token::NotEq,
-        BinOp::Lt => Token::Lt,
-        BinOp::Gt => Token::Gt,
-        BinOp::Leq => Token::LtEq,
-        BinOp::Geq => Token::GtEq,
-        BinOp::And => Token::AndAnd,
-        BinOp::Or => Token::OrOr,
-    }
-}
-
 /// Where an expression stands, as far as parentheses go.
 #[derive(Clone, Copy)]
 struct Ctx {
@@ -1826,7 +1808,7 @@ impl Printer<'_> {
         let first = self.expr(first, ctx.left(bp));
         let mut rest = Vec::new();
         for (op, right, closes) in chain.into_iter().rev() {
-            let op_doc = self.tok(binop_token(op));
+            let op_doc = self.tok(op.token());
             let right = self.expr(right, ctx.right(bp + 1));
             if matches!(op, BinOp::Add | BinOp::Sub) {
                 rest.extend([space(), op_doc, Doc::Line, right]);
