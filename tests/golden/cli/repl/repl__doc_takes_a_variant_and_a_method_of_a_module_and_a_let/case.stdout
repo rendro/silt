@@ -2,7 +2,6 @@ Silt REPL (type :quit to exit, :help for commands)
 pub type Shape { Circle(Float), Square(Float) }
 A shape.
 pub trait Describe {
-  -- Describe it.
   fn describe(self) -> String
 }
 Describe it.

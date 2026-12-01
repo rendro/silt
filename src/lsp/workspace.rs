@@ -986,29 +986,6 @@ impl Server {
         self.field_declaration(doc, crate::defs::TypeId(used.record), used.field)
     }
 
-    /// The declaration of the type `id` as it is written, for hover.
-    pub(super) fn type_declaration_text(
-        &self,
-        doc: &Document,
-        id: crate::defs::TypeId,
-    ) -> Option<String> {
-        let (session, module, td) = self.type_decl_of(doc, id)?;
-        let source = session
-            .sources()
-            .get(session.graph().module(module).file?)?;
-        let text = source
-            .text
-            .get(td.span.start as usize..td.span.end as usize)?;
-        // Another module sees an opaque type without what is in it: its
-        // header, `pub opaque type Email`.
-        let outside = doc.module.as_ref().is_some_and(|m| m.id != module);
-        if td.is_opaque && outside {
-            let header = text.split_once('{').map_or(text, |(header, _)| header);
-            return Some(header.trim_end().to_string());
-        }
-        Some(text.to_string())
-    }
-
     /// The definition of the type `id` of the session of the open
     /// document `doc`, as a target.
     pub(super) fn type_target(&self, doc: &Document, id: crate::defs::TypeId) -> Option<Target> {
