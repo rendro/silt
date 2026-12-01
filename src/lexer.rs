@@ -90,7 +90,7 @@ pub enum Token {
 impl Token {
     /// How a keyword or a mark is written; `None` for a token with a
     /// value (a literal, a name), `Error` and `Eof`.
-    pub const fn spelling(&self) -> Option<&'static str> {
+    pub(crate) const fn spelling(&self) -> Option<&'static str> {
         Some(match self {
             Token::Let => "let",
             Token::Fn => "fn",

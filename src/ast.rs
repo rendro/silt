@@ -238,7 +238,7 @@ pub mod prec {
         }
 
         /// The token that spells the operator.
-        pub fn token(self) -> Token {
+        pub(crate) fn token(self) -> Token {
             match self {
                 BinOp::Add => Token::Plus,
                 BinOp::Sub => Token::Minus,
