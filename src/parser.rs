@@ -1682,6 +1682,34 @@ impl<'src> Parser<'src> {
     /// trait or the impl fails with it.) Returns whether the body goes
     /// on. A line in the body that does not start with `fn` is no
     /// method: the error says what such a body holds.
+    /// The methods (`fn ...`) of a trait's or an impl's body (`what`),
+    /// and its `}`; `open` is its `{` (a trait written without one
+    /// has none).
+    fn parse_methods(
+        &mut self,
+        open: Option<Span>,
+        what: &str,
+        body: FnBody,
+    ) -> Result<Vec<FnDecl>> {
+        let mut methods = Vec::new();
+        loop {
+            self.skip_rejected();
+            if self.at(&Token::RBrace) {
+                self.advance();
+                break;
+            }
+            if let Some(open) = open
+                && self.at(&Token::Eof)
+            {
+                return Err(self.unclosed_body_err(what, open));
+            }
+            if !self.parse_method(&mut methods, body)? {
+                break;
+            }
+        }
+        Ok(methods)
+    }
+
     fn parse_method(&mut self, methods: &mut Vec<FnDecl>, body: FnBody) -> Result<bool> {
         let start = self.pos;
         self.fn_stub = None;
@@ -2548,23 +2576,8 @@ impl<'src> Parser<'src> {
                 );
             }
             for &(param, param_span) in &written {
-                let text = intern::resolve(param);
-                if !text.starts_with(char::is_lowercase) {
-                    let others = written.iter().map(|(other, _)| *other);
-                    return Err(Diagnostic::error(
-                        Code::NameCase,
-                        param_span,
-                        format!("type parameter '{text}' must be a lowercase type variable"),
-                    )
-                    .with_help(type_param_fix(&text, others)));
-                }
-                if !seen.insert(param) {
-                    return Err(Diagnostic::error(
-                        Code::InvalidDeclaration,
-                        param_span,
-                        format!("duplicate type variable '{text}' in type declaration"),
-                    ));
-                }
+                let others = written.iter().map(|(other, _)| *other);
+                check_type_param(&mut seen, param, param_span, others, "type")?;
                 params.push(param);
             }
         }
@@ -3110,27 +3123,11 @@ impl<'src> Parser<'src> {
                              (e.g. `trait TryInto(b) { ... }`)",
                     ));
                 };
-                let arg_str = intern::resolve(*arg_sym);
-                let first_char = arg_str.chars().next().unwrap_or('A');
-                if !first_char.is_lowercase() {
-                    let others = trait_args.iter().filter_map(|other| match &other.kind {
-                        TypeExprKind::Named { name, .. } => Some(*name),
-                        _ => None,
-                    });
-                    return Err(Diagnostic::error(
-                        Code::NameCase,
-                        arg_span,
-                        format!("trait parameter '{arg_str}' must be a lowercase type variable"),
-                    )
-                    .with_help(type_param_fix(&arg_str, others)));
-                }
-                if !seen.insert(*arg_sym) {
-                    return Err(Diagnostic::error(
-                        Code::InvalidDeclaration,
-                        arg_span,
-                        format!("duplicate type variable '{arg_str}' in trait declaration"),
-                    ));
-                }
+                let others = trait_args.iter().filter_map(|other| match &other.kind {
+                    TypeExprKind::Named { name, .. } => Some(*name),
+                    _ => None,
+                });
+                check_type_param(&mut seen, *arg_sym, arg_span, others, "trait")?;
                 params.push(*arg_sym);
             }
             // Trait-level where bounds on trait params:
@@ -3141,27 +3138,7 @@ impl<'src> Parser<'src> {
                 true => Some(self.advance().span),
                 false => None,
             };
-            // Trait body: methods (`fn ...`).
-            let mut methods = Vec::new();
-            let mut closed = true;
-            loop {
-                self.skip_rejected();
-                if self.at(&Token::RBrace) {
-                    break;
-                }
-                if let Some(open) = open
-                    && self.at(&Token::Eof)
-                {
-                    return Err(self.unclosed_body_err("trait body", open));
-                }
-                if !self.parse_method(&mut methods, FnBody::Optional)? {
-                    closed = false;
-                    break;
-                }
-            }
-            if closed {
-                self.expect(&Token::RBrace)?;
-            }
+            let methods = self.parse_methods(open, "trait body", FnBody::Optional)?;
             if let Some(error) = qualified_name_error {
                 return Err(error);
             }
@@ -3319,25 +3296,7 @@ impl<'src> Parser<'src> {
             // Multi-trait bounds via `+` are supported: `where a: Show + Hash`.
             let where_clauses = self.parse_where_clauses_opt()?;
             let open = self.expect(&Token::LBrace)?.span;
-            // Impl body: methods (`fn ...`).
-            let mut methods = Vec::new();
-            let mut closed = true;
-            loop {
-                self.skip_rejected();
-                if self.at(&Token::RBrace) {
-                    break;
-                }
-                if self.at(&Token::Eof) {
-                    return Err(self.unclosed_body_err("impl body", open));
-                }
-                if !self.parse_method(&mut methods, FnBody::NeededInImpl)? {
-                    closed = false;
-                    break;
-                }
-            }
-            if closed {
-                self.expect(&Token::RBrace)?;
-            }
+            let methods = self.parse_methods(Some(open), "impl body", FnBody::NeededInImpl)?;
             Ok(Decl::TraitImpl(TraitImpl {
                 trait_module,
                 trait_name: name,
@@ -3486,22 +3445,10 @@ impl<'src> Parser<'src> {
     // ── Type expressions ─────────────────────────────────────────────
 
     fn parse_type_expr(&mut self) -> Result<TypeExpr> {
-        // Depth guard mirroring parse_expr_bp / parse_pattern: type-expr
-        // recursion (nested generics, Fn types) was
-        // the one unguarded sibling — deep
-        // nesting overflowed even the 256MiB silt-main stack.
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            self.depth -= 1;
-            return Err(Diagnostic::error(
-                Code::NestingTooDeep,
-                self.span(),
-                "type nesting exceeds maximum depth",
-            ));
-        }
-        let result = self.parse_type_expr_inner();
-        self.depth -= 1;
-        let ty = result?;
+        let ty = self.nested(
+            "type nesting exceeds maximum depth",
+            Self::parse_type_expr_inner,
+        )?;
         // `Self::Item`, `Option::Int`: a path silt does not have, said
         // where the type ends rather than where the next construct
         // would have started.
@@ -4692,28 +4639,31 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_expr_bp(&mut self, min_bp: u8) -> Result<Expr> {
+        self.nested("expression nesting exceeds maximum depth", |p| {
+            // Height accounting (see `expr_height`): start from zero for
+            // this expression's own operands, then fold the finished
+            // height into the enclosing expression's tally.
+            let enclosing_height = std::mem::replace(&mut p.expr_height, 0);
+            let mut result = p.parse_expr_bp_inner(min_bp);
+            let too_deep = match &result {
+                Ok(expr) => p.check_expr_height(expr.span).err(),
+                Err(_) => None,
+            };
+            if let Some(too_deep) = too_deep {
+                result = Err(too_deep);
+            }
+            p.expr_height = enclosing_height.max(p.expr_height + 1);
+            result
+        })
+    }
+
+    /// `parse` one level deeper; past `MAX_DEPTH`, the error `what`.
+    fn nested<T>(&mut self, what: &str, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            self.depth -= 1;
-            return Err(Diagnostic::error(
-                Code::NestingTooDeep,
-                self.span(),
-                "expression nesting exceeds maximum depth",
-            ));
-        }
-        // Height accounting (see `expr_height`): start from zero for this
-        // expression's own operands, then fold the finished height into
-        // the enclosing expression's tally.
-        let enclosing_height = std::mem::replace(&mut self.expr_height, 0);
-        let mut result = self.parse_expr_bp_inner(min_bp);
-        let too_deep = match &result {
-            Ok(expr) => self.check_expr_height(expr.span).err(),
-            Err(_) => None,
+        let result = match self.depth > MAX_DEPTH {
+            true => Err(Diagnostic::error(Code::NestingTooDeep, self.span(), what)),
+            false => parse(self),
         };
-        if let Some(too_deep) = too_deep {
-            result = Err(too_deep);
-        }
-        self.expr_height = enclosing_height.max(self.expr_height + 1);
         self.depth -= 1;
         result
     }
@@ -5801,22 +5751,19 @@ impl<'src> Parser<'src> {
     // ── Patterns ─────────────────────────────────────────────────────
 
     fn parse_pattern(&mut self) -> Result<Pattern> {
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            self.depth -= 1;
-            // (The depth is the nesting of expressions and patterns
-            // together: the first pattern past it, a closure's parameter
-            // say, is the expressions'.)
-            let what = match self.pattern_depth {
-                0 => "expression nesting exceeds maximum depth",
-                _ => "pattern nesting exceeds maximum depth",
-            };
-            return Err(Diagnostic::error(Code::NestingTooDeep, self.span(), what));
-        }
-        self.pattern_depth += 1;
-        let result = self.parse_pattern_inner();
-        self.pattern_depth -= 1;
-        self.depth -= 1;
+        // (The depth is the nesting of expressions and patterns
+        // together: the first pattern past it, a closure's parameter
+        // say, is the expressions'.)
+        let what = match self.pattern_depth {
+            0 => "expression nesting exceeds maximum depth",
+            _ => "pattern nesting exceeds maximum depth",
+        };
+        let result = self.nested(what, |p| {
+            p.pattern_depth += 1;
+            let result = p.parse_pattern_inner();
+            p.pattern_depth -= 1;
+            result
+        });
         if self.pattern_depth == 0
             && let Ok(pattern) = &result
         {
@@ -5967,72 +5914,84 @@ impl<'src> Parser<'src> {
         Ok(pattern)
     }
 
-    /// Parse the tail of an integer range pattern after the `..` token
-    /// has been consumed: `[-]N`. The caller passes the already-signed
-    /// start bound. Used by both the positive (`N..`) and negated
-    /// (`-N..`) head paths in `parse_primary_pattern` so the four
-    /// `..[-]N` exits stay in lock-step.
-    fn parse_range_tail_int(&mut self, start: i64) -> Result<PatternKind> {
-        // The bound stands on the line of the `..`, and its digits on
-        // the line of its `-`.
-        match self.peek().clone() {
-            Token::Int(m) if !self.nl_before() => {
-                self.int_in_range(m)?;
-                self.advance();
-                Ok(PatternKind::Range(start, m))
-            }
-            Token::Minus if !self.nl_before() => {
-                self.advance();
-                match self.peek().clone() {
-                    Token::Int(m) if !self.nl_before() => {
-                        self.advance();
-                        Ok(PatternKind::Range(start, m.wrapping_neg()))
-                    }
-                    _ => Err(Diagnostic::error(
-                        Code::ExpectedPattern,
-                        self.span(),
-                        "expected integer after - in range pattern",
-                    )),
-                }
+    /// A number pattern at a number or a `-`: `[-]N`, or a range
+    /// `[-]N..[-]M` of two Ints or two Floats. The digits stand on the
+    /// line of their `-`, and the end on the line of the `..`.
+    fn parse_number_pattern(&mut self) -> Result<PatternKind> {
+        let negated = self.at(&Token::Minus);
+        if negated {
+            self.advance();
+        }
+        let start = match negated && self.nl_before() {
+            true => None,
+            false => self.pattern_number(None, negated)?,
+        };
+        let Some(start) = start else {
+            return Err(Diagnostic::error(
+                Code::ExpectedPattern,
+                self.span(),
+                "expected number after -",
+            ));
+        };
+        if !self.at_on_line(&Token::DotDot) {
+            return Ok(match start {
+                PatternNumber::Int(n) => PatternKind::Int(n),
+                PatternNumber::Float(n) => PatternKind::Float(n),
+            });
+        }
+        self.advance();
+        let negated = self.at_on_line(&Token::Minus);
+        if negated {
+            self.advance();
+        }
+        let end = match self.nl_before() {
+            true => None,
+            false => self.pattern_number(Some(start), negated)?,
+        };
+        let word = match start {
+            PatternNumber::Int(_) => "integer",
+            PatternNumber::Float(_) => "float",
+        };
+        match (start, end) {
+            (PatternNumber::Int(a), Some(PatternNumber::Int(b))) => Ok(PatternKind::Range(a, b)),
+            (PatternNumber::Float(a), Some(PatternNumber::Float(b))) => {
+                Ok(PatternKind::FloatRange(a, b))
             }
             _ => Err(Diagnostic::error(
                 Code::ExpectedPattern,
                 self.span(),
-                "expected integer end for range pattern",
+                match negated {
+                    true => format!("expected {word} after - in range pattern"),
+                    false => format!("expected {word} end for range pattern"),
+                },
             )),
         }
     }
 
-    /// Parse the tail of a float range pattern after the `..` token
-    /// has been consumed: `[-]F`. Mirrors `parse_range_tail_int` but
-    /// for `PatternKind::FloatRange`. Caller passes the already-signed
-    /// start bound.
-    fn parse_range_tail_float(&mut self, start: f64) -> Result<PatternKind> {
-        match self.peek().clone() {
-            Token::Float(m) if !self.nl_before() => {
-                self.advance();
-                Ok(PatternKind::FloatRange(start, m))
-            }
-            Token::Minus if !self.nl_before() => {
-                self.advance();
-                match self.peek().clone() {
-                    Token::Float(m) if !self.nl_before() => {
-                        self.advance();
-                        Ok(PatternKind::FloatRange(start, -m))
-                    }
-                    _ => Err(Diagnostic::error(
-                        Code::ExpectedPattern,
-                        self.span(),
-                        "expected float after - in range pattern",
-                    )),
+    /// The number token here, taken, of the kind of `like` (either kind
+    /// for `None`), with the sign `negated` gives it; `None` takes
+    /// nothing. An Int without a `-` is one that is in range;
+    /// `wrapping_neg`: the magnitude 2^63 is `i64::MIN` already (see
+    /// `Token::Int`).
+    fn pattern_number(
+        &mut self,
+        like: Option<PatternNumber>,
+        negated: bool,
+    ) -> Result<Option<PatternNumber>> {
+        let number = match (self.peek(), like) {
+            (&Token::Int(n), None | Some(PatternNumber::Int(_))) => {
+                if !negated {
+                    self.int_in_range(n)?;
                 }
+                PatternNumber::Int(if negated { n.wrapping_neg() } else { n })
             }
-            _ => Err(Diagnostic::error(
-                Code::ExpectedPattern,
-                self.span(),
-                "expected float end for range pattern",
-            )),
-        }
+            (&Token::Float(n), None | Some(PatternNumber::Float(_))) => {
+                PatternNumber::Float(if negated { -n } else { n })
+            }
+            _ => return Ok(None),
+        };
+        self.advance();
+        Ok(Some(number))
     }
 
     /// Shared tail for (possibly qualified) constructor-shaped patterns,
@@ -6271,26 +6230,7 @@ impl<'src> Parser<'src> {
                 let head = segments.pop().expect("one segment at least");
                 self.parse_constructor_pattern_tail(segments, head, start)
             }
-            Token::Int(n) => {
-                self.int_in_range(n)?;
-                self.advance();
-                // Check for range pattern: n..m
-                if self.at_on_line(&Token::DotDot) {
-                    self.advance();
-                    self.parse_range_tail_int(n).map(mk)
-                } else {
-                    Ok(mk(PatternKind::Int(n)))
-                }
-            }
-            Token::Float(n) => {
-                self.advance();
-                if self.at_on_line(&Token::DotDot) {
-                    self.advance();
-                    self.parse_range_tail_float(n).map(mk)
-                } else {
-                    Ok(mk(PatternKind::Float(n)))
-                }
-            }
+            Token::Int(_) | Token::Float(_) | Token::Minus => self.parse_number_pattern().map(mk),
             Token::Bool(b) => {
                 self.advance();
                 Ok(mk(PatternKind::Bool(b)))
@@ -6398,39 +6338,6 @@ impl<'src> Parser<'src> {
                 }
                 Ok(pattern)
             }
-            Token::Minus => {
-                // Negative number pattern: the digits stand on the
-                // line of the `-`.
-                self.advance();
-                match self.peek().clone() {
-                    Token::Int(n) if !self.nl_before() => {
-                        self.advance();
-                        // Check for range pattern: -n..m
-                        // `wrapping_neg`: the magnitude 2^63 is
-                        // `i64::MIN` already (see `Token::Int`).
-                        if self.at_on_line(&Token::DotDot) {
-                            self.advance();
-                            self.parse_range_tail_int(n.wrapping_neg()).map(mk)
-                        } else {
-                            Ok(mk(PatternKind::Int(n.wrapping_neg())))
-                        }
-                    }
-                    Token::Float(n) if !self.nl_before() => {
-                        self.advance();
-                        if self.at_on_line(&Token::DotDot) {
-                            self.advance();
-                            self.parse_range_tail_float(-n).map(mk)
-                        } else {
-                            Ok(mk(PatternKind::Float(-n)))
-                        }
-                    }
-                    _ => Err(Diagnostic::error(
-                        Code::ExpectedPattern,
-                        self.span(),
-                        "expected number after -",
-                    )),
-                }
-            }
             Token::Caret => {
                 self.advance();
                 match self.peek().clone() {
@@ -6502,6 +6409,13 @@ pub(crate) fn closure_head<'t>(tokens: impl IntoIterator<Item = &'t Token>) -> b
     false
 }
 
+/// The number of a number pattern.
+#[derive(Clone, Copy)]
+enum PatternNumber {
+    Int(i64),
+    Float(f64),
+}
+
 /// Whether `token`, behind the `}` of closure-shaped braces at the end
 /// of a `match` scrutinee, makes them a closure: it continues the
 /// expression they belong to, or opens a further block (the match
@@ -6519,6 +6433,35 @@ pub(crate) fn continues_after_braces(token: &Token, crossed_newline: bool) -> bo
                 token,
                 Token::Plus | Token::Minus | Token::Question | Token::LParen | Token::LBracket
             )
+}
+
+/// A parameter `param` of a type or trait declaration (`what`) is a
+/// lower-case name, written once (`seen` holds the ones before it);
+/// `others` are the parameters of the header, for the help.
+fn check_type_param(
+    seen: &mut HashSet<Symbol>,
+    param: Symbol,
+    span: Span,
+    others: impl Iterator<Item = Symbol>,
+    what: &str,
+) -> Result<()> {
+    let text = intern::resolve(param);
+    if !text.starts_with(char::is_lowercase) {
+        return Err(Diagnostic::error(
+            Code::NameCase,
+            span,
+            format!("{what} parameter '{text}' must be a lowercase type variable"),
+        )
+        .with_help(type_param_fix(&text, others)));
+    }
+    if !seen.insert(param) {
+        return Err(Diagnostic::error(
+            Code::InvalidDeclaration,
+            span,
+            format!("duplicate type variable '{text}' in {what} declaration"),
+        ));
+    }
+    Ok(())
 }
 
 /// The help of a type or trait parameter `text` that is no lower-case
