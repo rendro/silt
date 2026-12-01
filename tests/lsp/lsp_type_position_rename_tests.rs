@@ -10,9 +10,8 @@
 //! Root cause: `workspace::collect_references_in_expr` matched only
 //! `ExprKind::Ident`; `collect_references_in_decl` never walked
 //! `TypeExpr` trees; `collect_references_in_pattern` ignored
-//! Constructor/Record head names. `ast_walk::find_ident_in_decl` had
-//! the same blind spot, so definition/prepareRename couldn't even
-//! resolve type-position cursors.
+//! Constructor/Record head names, so definition/prepareRename couldn't
+//! even resolve type-position cursors.
 //!
 //! Lock: drive the live LSP server over stdio, rename the type at its
 //! DECLARATION, apply the returned WorkspaceEdit to the source, and

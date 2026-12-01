@@ -6,10 +6,8 @@
 //!   the new name — exactly the same bug round-71 fixed for `let`,
 //!   round-63 fixed for `fn`/`type`, but missed for `trait`.
 //!
-//! - **DX-4** — `TraitImpl::trait_name` and `TraitImpl::target_type`
-//!   were never visited by the LSP ident walker, so `find_ident` /
-//!   `references` / `rename` skipped both references inside the impl
-//!   header. Where-clause trait references and supertrait references
+//! - **DX-4** — `references` / `rename` find both references inside
+//!   an impl header (`TraitImpl::trait_name`, `TraitImpl::target_type`). Where-clause trait references and supertrait references
 //!   on `TraitDecl` were also unvisited.
 
 use std::sync::atomic::{AtomicU64, Ordering};
