@@ -1,0 +1,10 @@
+-- cmd: lsp
+-- lsp: hover 6:15
+-- stdout-contains: Fn(List(a), Fn(a) -> m(b)) -> m(List(b))
+-- Hover on an imported item writes a type constructor variable as
+-- `:type` does: `m`, `n`, ...
+import list.{ traverse }
+
+fn main() {
+  println(1)
+}

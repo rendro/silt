@@ -31,7 +31,6 @@ use crate::source::{SourceFile, Span};
 use crate::types::Type;
 
 use super::Server;
-use super::ast_walk::written_general;
 use super::conversions::span_to_range;
 use super::local_bindings::nearest_local_binding_for;
 use super::names::{DefUse, FieldUse, Names};
@@ -407,7 +406,7 @@ impl Server {
         let session = &self.projects.get(&module.project)?.session;
         keys.iter().find_map(|key| {
             let scheme = session.tables().scheme_of(def_of_key(session, key)?)?;
-            Some(written_general(&scheme))
+            Some(scheme.lettered())
         })
     }
 

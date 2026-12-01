@@ -19,7 +19,7 @@ use crate::lexer::Lexer;
 use crate::session::{Config, Entry, LockPolicy, ProjectSetup, Session};
 use crate::source::{FileId, SourceMap, SourceName, Span};
 use crate::typechecker::names::{Binding, Exports, ModuleScope};
-use crate::types::{Pred, RigidId, Scheme, TyVar, Type, substitute_vars};
+use crate::types::{Pred, Scheme, Type, substitute_vars};
 use crate::value::Value;
 use crate::vm::Vm;
 
@@ -433,9 +433,7 @@ fn written(
     call: Option<(&str, &[String])>,
     named: impl Fn(crate::defs::DefId, intern::Symbol) -> Option<String>,
 ) -> String {
-    let letters: HashMap<TyVar, Type> = (scheme.letters().into_iter())
-        .map(|(var, name)| (var, Type::Rigid(RigidId { var, name })))
-        .collect();
+    let letters = scheme.lettering();
     let show = |ty: &Type| -> String {
         Type::show_all(&[ty], |r, _| named(r.id.0, r.name))
             .pop()

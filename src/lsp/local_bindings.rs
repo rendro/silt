@@ -14,7 +14,6 @@ use crate::types::{Container, Type};
 use crate::defs::Res;
 use crate::typechecker::Tables;
 
-use super::ast_walk::written_general;
 use super::definitions::find_param_type;
 use super::fields::{RecordFields, record_field_types};
 use super::state::{LocalBinding, PatternName};
@@ -349,7 +348,7 @@ fn collect_pattern_bindings(
                 (Some(fields), Some(ty)) => Some(Type::Fun(fields.clone(), Box::new(ty.clone()))),
                 _ => match (pattern.res, out.tables) {
                     (Some(Res::Def(id)), Some(tables)) => {
-                        tables.scheme_of(id).map(|scheme| written_general(&scheme))
+                        tables.scheme_of(id).map(|scheme| scheme.lettered())
                     }
                     _ => None,
                 },
