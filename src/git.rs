@@ -459,7 +459,11 @@ fn git_url_problem(url: &str) -> Option<String> {
          in front (`git@host:dir/a@b`) or as an `ssh://` URL"
             .to_string()
     } else if has_accepted_url_form(url) {
-        format!("is not a valid URL: {}", not_a_url(url)?)
+        match not_a_url(url) {
+            Some(why) => format!("is not a valid URL: {why}"),
+            None if host_part_ends_early(url) => HOST_PART_ENDS_EARLY.to_string(),
+            None => return None,
+        }
     } else {
         match unaccepted_scheme(url) {
             Some(scheme) => format!(
@@ -823,12 +827,41 @@ fn is_scheme_url(url: &str) -> bool {
 }
 
 /// Of a `scheme://` URL, the bytes of the user and password of its
-/// authority, what stands between the `//` and the next `/`.
+/// authority ([`authority_of`]).
 fn authority_userinfo(url: &str) -> Option<std::ops::Range<usize>> {
-    let start = url.find("//")? + 2;
-    let authority = url[start..].split('/').next().unwrap_or_default();
+    let (start, authority) = authority_of(url)?;
     let at = authority.rfind('@')?;
     (at > 0).then_some(start..start + at)
+}
+
+/// Of a `scheme://` URL, where its authority starts and the authority:
+/// what stands between the `//` and the first `/`, `?` or `#`, as
+/// [`crate::url`] and git read it.
+fn authority_of(url: &str) -> Option<(usize, &str)> {
+    let start = url.find("//")? + 2;
+    let authority = url[start..]
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    Some((start, authority))
+}
+
+/// The rule of [`validate_git_url`] that the authority of a `scheme://`
+/// URL ends at a `/` ([`host_part_ends_early`]).
+pub(crate) const HOST_PART_ENDS_EARLY: &str = "must not hold `?` or `#` between its `//` and \
+     the next `/`: git ends the host at them (write one of a password as `%3F` or `%23`)";
+
+/// Whether the authority of the `scheme://` URL `url` ends at a `?` or
+/// a `#` (`https://first.example?x@second.example/r.git`): git then reads
+/// a host that the rest of the text does not show.
+pub(crate) fn host_part_ends_early(url: &str) -> bool {
+    is_scheme_url(url)
+        && authority_of(url).is_some_and(|(start, authority)| {
+            matches!(
+                url.as_bytes().get(start + authority.len()),
+                Some(b'?' | b'#')
+            )
+        })
 }
 
 /// Whether `url`, a value that [`validate_git_url`] accepts (a refused one
@@ -872,10 +905,11 @@ pub(crate) fn hide_userinfo(url: &str) -> String {
 
 /// `url` without the user and password of its authority and the `@`
 /// after them: `https://host/repo.git` for `https://ann:pw@host/repo.git`.
-/// Of a `scheme://` URL that is what stands between the `//` and the
-/// next `/`, as [`crate::url`] reads it: an `@` of the path is the
-/// path's (`https://h/team@lib/r.git`), where a message hides more
-/// ([`userinfo_place`]). Any other value is read as a message reads it.
+/// Of a `scheme://` URL the authority ends at the first `/`, `?` or `#`
+/// ([`authority_of`]), as [`crate::url`] and git read it: an `@` after
+/// it is not the user's (`https://h/team@lib/r.git`), where a message
+/// hides more ([`userinfo_place`]). Any other value is read as a message
+/// reads it.
 pub(crate) fn without_userinfo(url: &str) -> String {
     let place = match is_scheme_url(url) {
         true => authority_userinfo(url),
@@ -1930,6 +1964,42 @@ mod tests {
             Ok(()) => panic!("expected `{url}` to be rejected"),
             Err(e) => e.reason,
         }
+    }
+
+    /// The host part of a `scheme://` URL ends at `?` or `#` as git reads
+    /// it, so a URL whose text shows another host after them is refused;
+    /// a user and password, an `@` of the path and the form
+    /// `user@host:path` read as before. FAILS on the base: both were
+    /// accepted, and silt took `second.example` for the host git reached
+    /// at `first.example`.
+    #[test]
+    fn a_host_part_that_ends_at_a_query_or_a_fragment_is_refused() {
+        for url in [
+            "https://first.example?x@second.example/lib/r.git",
+            "https://first.example#x@second.example/lib/r.git",
+            "ssh://first.example?x@second.example/r.git",
+            "file://host#x@other/srv/r.git",
+        ] {
+            let reason = rejection_reason(url);
+            assert!(reason.starts_with(HOST_PART_ENDS_EARLY), "{url}: {reason}");
+        }
+        for url in [
+            "https://ann:pw@example.com/r.git",
+            "https://ann:p%3Fw@example.com/r.git",
+            "https://example.com/team@lib/r.git",
+            "https://example.com/r.git?x@y",
+            "git@example.com:team/r.git",
+        ] {
+            assert_eq!(validate_git_url(url), Ok(()), "{url}");
+        }
+        assert!(
+            rejection_reason("https://ann:p?w@example.com/r.git")
+                .starts_with("is not a valid URL: its user or password")
+        );
+        assert_ne!(
+            without_userinfo("https://first.example?x@second.example/lib/r.git"),
+            "https://second.example/lib/r.git"
+        );
     }
 
     /// A scheme in capitals is refused as one with its `//` left out is,

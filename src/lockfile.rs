@@ -639,6 +639,15 @@ pub(crate) fn parse_lockfile(text: &str, base: &Path) -> Result<Lockfile, LockPa
                             path: PathBuf::from(p),
                         }
                     } else if let Some(url) = src_table.get("git").and_then(|v| v.as_str()) {
+                        if git::host_part_ends_early(url) {
+                            return Err(LockParseError {
+                                span: source_value_span(index, "git"),
+                                ..bad(format!(
+                                    "[[package]] `{name}` git source: its URL {}",
+                                    git::HOST_PART_ENDS_EARLY
+                                ))
+                            });
+                        }
                         // Required: `rev` (always the resolved commit).
                         // Optional: at most one of `branch` or `tag` to
                         // recover the user's original ref intent.
@@ -931,6 +940,26 @@ mod tests {
             entry("https://second.example/other@lib/r.git", &b),
         ]);
         assert!(parse_lockfile(&hosts, Path::new(".")).is_ok());
+        // A host part that ends at `?` or `#` is refused: git reads the
+        // host before it, the rest of the text shows another. FAILS on the
+        // base: "it pins the repository https://***@second.example/lib/r.git
+        // at two commits".
+        for end in ['?', '#'] {
+            let url = format!("https://first.example{end}x@second.example/lib/r.git");
+            let text = lock(&[
+                entry("https://second.example/lib/r.git", &a),
+                entry(&url, &b),
+            ]);
+            let err = parse_lockfile(&text, Path::new(".")).expect_err("host part ends early");
+            assert_eq!(
+                err.message,
+                format!(
+                    "[[package]] `utils` git source: its URL {}",
+                    git::HOST_PART_ENDS_EARLY
+                ),
+                "{url}"
+            );
+        }
     }
 
     /// One local repository written two ways (relative to the lock's
