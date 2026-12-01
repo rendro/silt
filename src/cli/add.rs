@@ -103,7 +103,7 @@ impl From<PackageFailure> for AddError {
 /// Dispatch `silt add <name> <source-flag> [<ref-flag>]`.
 pub(crate) fn dispatch(args: &[String]) {
     if args[2..].iter().any(|a| a == "--help" || a == "-h") {
-        println!("Usage: silt add <name> --path <path>");
+        println!("Usage: {}", crate::cli::help::usage("add"));
         println!("       silt add <name> --git <url> --rev <sha>");
         println!("       silt add <name> --git <url> --branch <name>");
         println!("       silt add <name> --git <url> --tag <name>");

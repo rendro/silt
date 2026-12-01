@@ -13,7 +13,7 @@ use std::process;
 /// advertisement (`silt lsp  [feature: lsp]`).
 pub(crate) fn usage_text() -> String {
     let mut s = String::new();
-    s.push_str("Usage: silt lsp\n");
+    s.push_str(&format!("Usage: {}\n", crate::cli::help::usage("lsp")));
     s.push('\n');
     s.push_str("Start the silt language server. Communicates over stdio using the\n");
     s.push_str("Language Server Protocol — invoked automatically by editor extensions\n");

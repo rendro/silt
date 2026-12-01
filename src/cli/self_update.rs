@@ -9,7 +9,7 @@ pub(crate) fn dispatch(args: &[String]) {
     for arg in &args[2..] {
         match arg.as_str() {
             "--help" | "-h" => {
-                println!("Usage: silt self-update [--dry-run] [--force]");
+                println!("Usage: {}", crate::cli::help::usage("self-update"));
                 println!();
                 println!("Download the latest release binary and replace this one.");
                 println!();

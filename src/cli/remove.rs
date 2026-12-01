@@ -34,7 +34,7 @@ impl From<PackageFailure> for RemoveError {
 /// Dispatch `silt remove <name>`.
 pub(crate) fn dispatch(args: &[String]) {
     if args[2..].iter().any(|a| a == "--help" || a == "-h") {
-        println!("Usage: silt remove <name>");
+        println!("Usage: {}", crate::cli::help::usage("remove"));
         println!();
         println!("Remove a dependency from the current package's silt.toml,");
         println!("then regenerate silt.lock without it (and without what only");

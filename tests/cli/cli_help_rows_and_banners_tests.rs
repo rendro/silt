@@ -410,3 +410,51 @@ fn every_command_asks_whether_help_was_meant() {
         }
     }
 }
+
+/// Each command's own help starts with its usage line, and that line is
+/// the command's row of `silt --help`: one text each (`run` writes its
+/// program arguments in both, `fmt` its paths as `[<path>...]`).
+#[test]
+fn each_command_s_usage_line_is_its_row_of_the_help() {
+    let top = silt_cmd().arg("--help").output().expect("spawn silt");
+    let top = String::from_utf8_lossy(&top.stdout).into_owned();
+    let rows: Vec<&str> = (top.lines())
+        .filter(|line| line.starts_with("  silt "))
+        .filter_map(|line| line.trim_start().split("  ").next())
+        .collect();
+    assert!(
+        rows.contains(&"silt run [--watch] [<file.silt>] [-- <args>...]"),
+        "{top}"
+    );
+    assert!(rows.contains(&"silt fmt [--check] [<path>...]"), "{top}");
+    let commands = [
+        "run",
+        "check",
+        "test",
+        "fmt",
+        "repl",
+        "init",
+        "lsp",
+        "disasm",
+        "self-update",
+        "update",
+        "add",
+        "remove",
+    ];
+    for command in commands {
+        let out = silt_cmd()
+            .args([command, "--help"])
+            .output()
+            .expect("spawn silt");
+        let own = String::from_utf8_lossy(&out.stdout);
+        let usage = own
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("Usage: "))
+            .unwrap_or_else(|| panic!("silt {command} --help: {own}"));
+        assert!(
+            rows.contains(&usage),
+            "silt {command}: {usage:?} is no row of:\n{top}"
+        );
+    }
+}

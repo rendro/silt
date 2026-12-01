@@ -12,7 +12,7 @@ use crate::session::{Entry, EntryPoint, LockPolicy, TestKind, selected_tests};
 use crate::source::SourceMap;
 use crate::vm::{Exit, Vm};
 
-use crate::cli::help::test_usage_banner;
+use crate::cli::help::usage;
 use crate::cli::paths::{
     FILE_OR_DIRECTORY, HeldProgramFiles, PathArg, ProgramFiles, door_diagnostics, open_entry,
     package_test_files, path_arg, refuse_path,
@@ -46,7 +46,7 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, Option<String>) {
                 "takes no program arguments: '--' passes arguments to a program run by 'silt run'";
             crate::cli::usage_error("test", message);
         } else if args[i] == "--help" || args[i] == "-h" {
-            println!("Usage: {}", test_usage_banner());
+            println!("Usage: {}", usage("test"));
             println!();
             println!("Options:");
             println!("  --filter <pat>      Only run tests whose name contains <pat>");

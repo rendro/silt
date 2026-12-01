@@ -13,7 +13,7 @@ use std::process;
 /// pre-fix "feature not enabled" rebuild hint that blocked discovery.
 pub(crate) fn usage_text() -> String {
     let mut s = String::new();
-    s.push_str("Usage: silt repl\n");
+    s.push_str(&format!("Usage: {}\n", crate::cli::help::usage("repl")));
     s.push('\n');
     s.push_str("Start an interactive REPL session. Type :help inside for commands.\n");
     s

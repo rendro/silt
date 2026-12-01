@@ -9,7 +9,7 @@ use crate::session::{Entry, LockPolicy};
 use crate::source::SourceMap;
 use crate::vm::{Exit, Vm, VmError};
 
-use crate::cli::help::{asks_for_help, run_help_text, run_usage_banner};
+use crate::cli::help::{asks_for_help, run_help_text, usage};
 use crate::cli::package::{
     EntryPointKind, find_project_root, resolve_package_entry_point, resolve_package_entry_point_in,
 };
@@ -77,7 +77,7 @@ pub(crate) fn dispatch(args: &[String]) {
             Ok(Some(p)) => p.to_string_lossy().into_owned(),
             Ok(None) => {
                 crate::cli::no_file("run");
-                eprintln!("Usage: {}", run_usage_banner());
+                eprintln!("Usage: {}", usage("run"));
                 process::exit(1);
             }
             Err(()) => process::exit(1),

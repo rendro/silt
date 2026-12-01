@@ -29,7 +29,7 @@ pub(crate) fn dispatch(args: &[String]) {
         }
     }
     if wants_help {
-        println!("Usage: silt update [<name>...]");
+        println!("Usage: {}", crate::cli::help::usage("update"));
         println!();
         println!("Regenerate `silt.lock` from the current package's `silt.toml`.");
         println!("Resolves the full dependency tree, computes the checksums of git");

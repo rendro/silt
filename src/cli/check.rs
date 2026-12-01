@@ -9,7 +9,7 @@ use std::process;
 use crate::diagnostic::{Diagnostic, SourceView, render_human};
 use crate::session::{Entry, LockPolicy, Session};
 
-use crate::cli::help::check_usage_banner;
+use crate::cli::help::usage;
 use crate::cli::package::{EntryPointKind, resolve_package_entry_point_in};
 use crate::cli::paths::{
     CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProgramFiles, STDIN_NAME, door_diagnostics,
@@ -37,7 +37,7 @@ pub(crate) fn dispatch(args: &[String]) {
             Ok(Some(files)) => vec![files],
             Ok(None) => {
                 crate::cli::no_file("check");
-                eprintln!("Usage: {}", check_usage_banner());
+                eprintln!("Usage: {}", usage("check"));
                 process::exit(1);
             }
             Err(()) => process::exit(1),
@@ -75,7 +75,7 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
             deny_warnings = true;
             i += 1;
         } else if args[i] == "--help" || args[i] == "-h" {
-            println!("Usage: {}", check_usage_banner());
+            println!("Usage: {}", usage("check"));
             println!();
             println!("Options:");
             println!("  --format json       Emit diagnostics as JSON");

@@ -13,8 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 #[cfg(feature = "watch")]
-use crate::cli::help::{check_usage_banner, disasm_usage_banner, run_usage_banner};
-#[cfg(feature = "watch")]
 use crate::cli::package::find_project_root;
 #[cfg(feature = "watch")]
 #[cfg(feature = "watch")]
@@ -228,17 +226,8 @@ fn handle_watch(args: &[String]) {
             let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
             let in_package = matches!(find_project_root(&cwd), Ok(Some(_)));
             if !in_package {
-                let banner = match sub {
-                    "run" => format!("Usage: {}", run_usage_banner()),
-                    // Keep in sync with check_usage_banner().
-                    "check" => {
-                        format!("Usage: {}", check_usage_banner())
-                    }
-                    "disasm" => format!("Usage: {}", disasm_usage_banner()),
-                    _ => unreachable!(),
-                };
                 crate::cli::no_file(sub);
-                eprintln!("{banner}");
+                eprintln!("Usage: {}", crate::cli::help::usage(sub));
                 process::exit(1);
             }
         }

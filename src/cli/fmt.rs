@@ -41,7 +41,7 @@ pub(crate) fn dispatch(args: &[String]) {
             };
             tamper = Some((from.to_string(), to.to_string()));
         } else if arg == "--help" || arg == "-h" {
-            println!("Usage: silt fmt [--check] [files-or-dirs...]");
+            println!("Usage: {}", crate::cli::help::usage("fmt"));
             println!("       silt fmt [--check] -");
             println!();
             println!("Formats silt source files in place. Each positional may be a");

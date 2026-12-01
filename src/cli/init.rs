@@ -9,7 +9,7 @@ use std::process;
 pub(crate) fn dispatch(args: &[String]) {
     for arg in &args[2..] {
         if arg == "--help" || arg == "-h" {
-            println!("Usage: silt init [--lib]");
+            println!("Usage: {}", crate::cli::help::usage("init"));
             println!();
             println!("Create a new silt package in the current directory.");
             println!("Writes silt.toml and src/main.silt, a program, or with --lib");
