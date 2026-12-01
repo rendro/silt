@@ -515,7 +515,10 @@ fn a_symlink_in_a_path_dependency_is_rejected() {
 }
 
 /// A repository that holds a symbolic link is not checked out into the
-/// cache. FAILS on the base: the clone was cached and the link followed.
+/// cache, and is refused in one way whatever ref names it. FAILS on the
+/// base: the clone was cached and the link followed; and a short rev was
+/// refused in git's words, "the repository holds a symbolic link", with
+/// no help.
 #[cfg(unix)]
 #[test]
 fn a_symlink_in_a_git_dependency_is_rejected() {
@@ -531,40 +534,47 @@ fn a_symlink_in_a_git_dependency_is_rejected() {
     )
     .unwrap();
     std::os::unix::fs::symlink("/etc/hostname", repo.join("src/lib.silt")).unwrap();
-    commit_all(&ws, &repo, "a link");
+    let head = commit_all(&ws, &repo, "a link");
 
     let app = ws.join("app");
-    write_package(
-        &app,
-        "app",
-        &["remote = { git = \"../lib\", branch = \"main\" }"],
-        "main.silt",
-        "import remote\nfn main() {}\n",
-    );
+    for git_ref in [
+        "branch = \"main\"".to_string(),
+        format!("rev = \"{}\"", &head[..8]),
+    ] {
+        let dep = format!("remote = {{ git = \"../lib\", {git_ref} }}");
+        write_package(
+            &app,
+            "app",
+            &[&dep],
+            "main.silt",
+            "import remote\nfn main() {}\n",
+        );
 
-    let out = silt(&ws, &app, &["check"]);
+        let out = silt(&ws, &app, &["check"]);
 
-    let err = stderr(&out);
-    assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(
-        err.starts_with(
-            "error[package]: dependency `remote` contains a symbolic link: `src/lib.silt`"
-        ) && err.contains(" --> silt.toml:6:10"),
-        "{err}"
-    );
-    // Nothing was left in the cache for it.
-    let cached: Vec<PathBuf> = fs::read_dir(git_cache(&ws))
-        .map(|dirs| {
-            dirs.flatten()
-                .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten())
-                .map(|e| e.path())
-                .collect()
-        })
-        .unwrap_or_default();
-    assert!(
-        cached.is_empty(),
-        "the checkout must not be cached: {cached:?}"
-    );
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(
+            err.starts_with(
+                "error[package]: dependency `remote` contains a symbolic link: `src/lib.silt`"
+            ) && err.contains(" --> silt.toml:6:10")
+                && err.contains("= help: a dependency's files must be its own"),
+            "{git_ref}: {err}"
+        );
+        // Nothing was left in the cache for it.
+        let cached: Vec<PathBuf> = fs::read_dir(git_cache(&ws))
+            .map(|dirs| {
+                dirs.flatten()
+                    .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten())
+                    .map(|e| e.path())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            cached.is_empty(),
+            "the checkout must not be cached: {cached:?}"
+        );
+    }
     let _ = fs::remove_dir_all(&ws);
 }
 

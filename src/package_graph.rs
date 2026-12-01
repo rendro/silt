@@ -612,13 +612,13 @@ impl Resolver<'_> {
                 let root = match fetched {
                     Ok(root) => crate::source::canonical_path(&root),
                     Err(e) => {
-                        let d = match &e {
-                            GitError::Symlink { path } => {
-                                symlink_diagnostic(entry.value, &key_name, path)
-                            }
-                            _ => git_diagnostic(entry.value, &key_name, &url, ref_spec, &e),
-                        };
-                        self.diagnostics.push(d);
+                        self.diagnostics.push(git_diagnostic(
+                            entry.value,
+                            &key_name,
+                            &url,
+                            ref_spec,
+                            &e,
+                        ));
                         return None;
                     }
                 };
@@ -715,29 +715,22 @@ impl Resolver<'_> {
                 // commit, its URL written another way, keeps its pin
                 // under `silt check`, which writes the manifest's
                 // spelling; `silt update` would move every pin.
-                let respelled = entries.iter().find_map(|p| match (&p.source, &locked) {
-                    (
-                        LockedSource::Git {
-                            url: locked_url,
-                            ref_spec: locked_ref,
-                            resolved_sha: locked_sha,
+                let respelled = match &locked {
+                    LockedSource::Git {
+                        url,
+                        ref_spec,
+                        resolved_sha,
+                    } => self.in_lock(
+                        &crate::lockfile::repository_from(url, project),
+                        |p, locked_url, locked_ref, locked_sha| {
+                            (p.name == name
+                                && locked_sha == resolved_sha.as_str()
+                                && same_ref(ref_spec, locked_ref))
+                            .then(|| locked_url.to_string())
                         },
-                        LockedSource::Git {
-                            url,
-                            ref_spec,
-                            resolved_sha,
-                        },
-                    ) if locked_sha == resolved_sha
-                        && same_ref(ref_spec, locked_ref)
-                        && self.locks_repository(
-                            locked_url,
-                            &crate::lockfile::repository_from(url, project),
-                        ) =>
-                    {
-                        Some(locked_url.clone())
-                    }
+                    ),
                     _ => None,
-                });
+                };
                 let d = match respelled {
                     Some(locked_url) => respelled_diagnostic(entry.value, key_name, &locked_url),
                     None if entries.is_empty() => {
@@ -782,39 +775,40 @@ impl Resolver<'_> {
         crate::lockfile::repository_from(locked, &self.nodes[0].root) == repository
     }
 
-    /// The checksum the existing lock pins the checkout of `repository`
-    /// (a [`repository_form`]) at `commit` to.
-    fn locked_checksum(&self, repository: &str, commit: &str) -> Option<String> {
+    /// What `pick` takes of the first git entry of the existing lock
+    /// (given with its URL, ref and commit) that pins `repository` (a
+    /// [`repository_form`]), by any spelling of its URL.
+    fn in_lock<T>(
+        &self,
+        repository: &str,
+        pick: impl Fn(&LockedPackage, &str, &GitRef, &str) -> Option<T>,
+    ) -> Option<T> {
         let lock = self.existing.as_ref()?;
         lock.packages.iter().find_map(|p| match &p.source {
             LockedSource::Git {
-                url: locked_url,
+                url,
+                ref_spec,
                 resolved_sha,
-                ..
-            } if resolved_sha == commit && self.locks_repository(locked_url, repository) => {
-                Some(p.checksum.clone())
-            }
+            } => pick(p, url, ref_spec, resolved_sha)
+                .filter(|_| self.locks_repository(url, repository)),
             _ => None,
         })
     }
 
+    /// The checksum the existing lock pins the checkout of `repository`
+    /// (a [`repository_form`]) at `commit` to.
+    fn locked_checksum(&self, repository: &str, commit: &str) -> Option<String> {
+        self.in_lock(repository, |p, _, _, sha| {
+            (sha == commit).then(|| p.checksum.clone())
+        })
+    }
+
     /// The commit the existing lock pins `repository` (a
-    /// [`repository_form`]) at `ref_spec` to, when the lock has an entry
-    /// for that repository, by any spelling of its URL, with a matching
-    /// ref.
+    /// [`repository_form`]) at `ref_spec` to, when it has an entry of
+    /// it with a matching ref.
     fn pinned_commit(&self, repository: &str, ref_spec: &GitRef) -> Option<String> {
-        let lock = self.existing.as_ref()?;
-        lock.packages.iter().find_map(|p| match &p.source {
-            LockedSource::Git {
-                url: locked_url,
-                ref_spec: locked_ref,
-                resolved_sha,
-            } if same_ref(ref_spec, locked_ref)
-                && self.locks_repository(locked_url, repository) =>
-            {
-                Some(resolved_sha.clone())
-            }
-            _ => None,
+        self.in_lock(repository, |_, _, locked_ref, sha| {
+            same_ref(ref_spec, locked_ref).then(|| sha.to_string())
         })
     }
 
@@ -1374,8 +1368,12 @@ fn locked_git_url(written: &str, resolved: &str, project: &Path) -> String {
 }
 
 /// A git failure at the dependency `key` on `url` at `ref_spec`: git's
-/// message, then its own output as notes, each line marked as git's.
+/// message, then its own output as notes, each line marked as git's; a
+/// symbolic link in the checkout as at every other dependency.
 fn git_diagnostic(at: Span, key: &str, url: &str, ref_spec: &GitRef, err: &GitError) -> Diagnostic {
+    if let GitError::Symlink { path } = err {
+        return symlink_diagnostic(at, key, path);
+    }
     // `GitError`'s rendering escapes every value and puts git's output
     // on lines of its own.
     let rendered = err.to_string();
