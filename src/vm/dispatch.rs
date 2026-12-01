@@ -2,7 +2,7 @@
 
 use std::panic::AssertUnwindSafe;
 
-use super::arithmetic::ordering;
+use super::arithmetic::{ordering, refuse_fn};
 use super::runtime::{Again, Native, Step};
 use super::{Vm, VmError};
 use crate::value::{HostCall, HostFault, HostFn, HostShape, Value, given_type, witness_type};
@@ -187,12 +187,8 @@ impl Vm {
                 })
             })),
             ("hash", []) => {
-                // A function has no Hash: `Hash for Value` would give
-                // every closure one hash (src/value/key.rs).
-                if receiver.contains_fn() {
-                    return Some(Err(VmError::type_confusion(
-                        "type 'Fn' does not implement Hash",
-                    )));
+                if let Err(error) = refuse_fn("Hash", [receiver]) {
+                    return Some(Err(error));
                 }
                 use std::hash::{Hash, Hasher};
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();

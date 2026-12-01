@@ -288,21 +288,10 @@ impl Value {
         )
     }
 
-    /// Whether the value is a function, or has one inside it: the one
-    /// answer of the run time to whether a value can be compared,
-    /// ordered or hashed. The checker rejects those of a value that
-    /// holds a function (`Equal`, `Compare` and `Hash` are decided by
-    /// structure); where its answer does not reach (a key a callback
-    /// gave to `list.sort_by`), this stands behind it: two functions
-    /// would be ordered by their addresses, differently from run to
-    /// run. A channel, a handle and a connection are equal by
-    /// identity, and are not functions.
-    ///
-    /// Asked by the VM's `compare` (src/vm/arithmetic.rs), the gate of
-    /// `==` and `!=` (src/vm/run.rs), the `equal`, `compare` and
-    /// `hash` methods (src/vm/dispatch.rs) and the collection builtins
-    /// (`ensure_no_fn`, src/builtins/collections.rs). Locked by the goldens
-    /// tests/golden/typecheck/fn_compare/container_fn_compare_runtime_gate__*.
+    /// Whether the value is a function, or has one inside it: what the
+    /// run time's one gate of `Equal`, `Compare` and `Hash` asks
+    /// (`refuse_fn`, src/vm/arithmetic.rs). A channel, a handle and a
+    /// connection are equal by identity, and are not functions.
     pub(crate) fn contains_fn(&self) -> bool {
         // A value without parts answers by itself, before the worklist
         // is made: `==` on two Ints, Floats, Bools or Strings allocates
@@ -331,11 +320,7 @@ impl Value {
                 }
                 Value::Tuple(items) => pending.extend(items.iter()),
                 Value::Variant(variant) => pending.extend(variant.fields()),
-                Value::Set(items) => match items.holds_fn_known() {
-                    Some(true) => return true,
-                    Some(false) => {}
-                    None => pending.extend(items.iter()),
-                },
+                Value::Set(items) => pending.extend(items.iter()),
                 Value::Map(entries) => {
                     for (k, v) in entries.iter() {
                         pending.push(k);

@@ -373,10 +373,6 @@ fn the_set_is_its_model(set: &Set, model: &BTreeSet<Value>, before: &Set) {
         _ => assert!(len <= FLAT_MOST, "{len} side by side"),
     }
 
-    if let Some(holds) = set.holds_fn_known() {
-        assert_eq!(holds, model.iter().any(Value::contains_fn));
-    }
-    assert!(!set.holds_fn());
     let twin = Set::stored(model.iter().cloned().collect(), other_kind(set.kept_as()));
     let (value, twin) = (Value::Set(set.clone()), Value::Set(twin));
     assert!(value == twin);
@@ -575,38 +571,6 @@ proptest::proptest! {
             (set, model) = (next, next_model);
         }
     }
-}
-
-// ── The gate of the operations on two sets ─────────────────────────
-
-/// `set.union` of a set of 20,000 members and a set of one, a thousand
-/// times in a fold, walks the large set once to learn that it holds no
-/// function, not at each step: the answer is kept with the set and
-/// carried to the union. (Walking it at each step walks 20,000,000
-/// members.) The gate still answers as before: tests/golden/lang/
-/// collections/collection_builtin_fn_gate__*.
-#[test]
-fn a_fold_of_set_union_walks_the_set_it_grows_once() {
-    let (program, given) = crate::session::testing::compile_given(
-        r#"
-import list
-import set
-fn main() {
-  let big = set.from_list(list.map(1..20000) { x -> x })
-  let grown = list.fold(1..1000, big) { acc, i -> set.union(acc, set.from_list([0 - i])) }
-  host.give(set.length(grown))
-}
-import host
-"#,
-    )
-    .unwrap_or_else(|e| panic!("{e:?}"));
-    let before = super::map::walks::count();
-    crate::vm::Vm::new(crate::HostIo::process())
-        .run_program(&program)
-        .expect("it runs");
-    let walked = super::map::walks::count() - before;
-    assert_eq!(given.last(), Some(int(21_000)));
-    assert!(walked < 25_000, "{walked} members walked");
 }
 
 // ── Changes in place ───────────────────────────────────────────────
