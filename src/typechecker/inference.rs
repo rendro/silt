@@ -3878,6 +3878,7 @@ impl TypeChecker {
             ),
         };
         self.error(Code::TypeMismatch, message, span);
+        self.escaped_rigids.extend(own.iter().map(|r| r.var));
         (Vec::new(), true)
     }
 

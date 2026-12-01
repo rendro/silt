@@ -636,6 +636,15 @@ impl TypeChecker {
     /// Report a failed unification at `span`.
     pub(super) fn report_mismatch(&mut self, mismatch: Mismatch, span: Span) {
         for fault in mismatch.0 {
+            // (A variable said to escape its declaration is kept by the
+            // name it escaped into: its mismatches were said there.)
+            if let Some((got, expected)) = &fault.apart
+                && (super::inference::rigid_vars(got).into_iter())
+                    .chain(super::inference::rigid_vars(expected))
+                    .any(|r| self.escaped_rigids.contains(&r.var))
+            {
+                continue;
+            }
             let d = self.mismatch_diagnostic(fault, span, true);
             self.errors.push(d);
         }

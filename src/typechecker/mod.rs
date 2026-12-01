@@ -700,6 +700,11 @@ pub(crate) struct TypeChecker {
     /// an annotation variable would escape into, said once each
     /// (`bind`).
     pub(super) escaped_vars: std::collections::HashSet<TyVar>,
+    /// The type variables of an annotation or an `as` said to escape
+    /// into a name defined outside it (`kept_in_declaration`): that name
+    /// keeps the variable, and a mismatch of it (a call of a closure
+    /// whose parameter took it) says nothing more.
+    pub(super) escaped_rigids: std::collections::HashSet<TyVar>,
     /// What the use at each place a decode gap was refused at calls, as
     /// the program writes it (`again` of `Dec.again(..)`): a use nothing
     /// decides is named by it, not by the decoder inside.
@@ -1099,6 +1104,7 @@ impl TypeChecker {
             let_rings: std::collections::HashSet::new(),
             decided_by_use: Vec::new(),
             escaped_vars: std::collections::HashSet::new(),
+            escaped_rigids: std::collections::HashSet::new(),
             use_callees: HashMap::new(),
             impl_sigs: HashMap::new(),
             receiver_taken: false,
