@@ -78,8 +78,7 @@ const LOCKFILE_VERSION: i64 = 1;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lockfile {
     /// All packages in the dep graph, including the local (root)
-    /// package, in the order of [`LockedPackage::order`] ([`Lockfile::new`]),
-    /// which the file keeps.
+    /// package, by name and then by source, the order the file keeps.
     pub packages: Vec<LockedPackage>,
 }
 
