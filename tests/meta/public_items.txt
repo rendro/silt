@@ -1140,7 +1140,11 @@ src/typechecker/names.rs: pub types
 src/typechecker/names.rs: pub values
 src/typechecker/names.rs: pub values
 src/typeinfo.rs: pub arity
-src/typeinfo.rs: pub const $variant
+src/typeinfo.rs: pub const ERR
+src/typeinfo.rs: pub const JSON_NULL
+src/typeinfo.rs: pub const NONE
+src/typeinfo.rs: pub const OK
+src/typeinfo.rs: pub const SOME
 src/typeinfo.rs: pub const fn new
 src/typeinfo.rs: pub enum FieldType
 src/typeinfo.rs: pub enum Shape
