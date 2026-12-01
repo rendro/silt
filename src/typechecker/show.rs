@@ -1,5 +1,10 @@
 use super::*;
 
+/// How many characters a type a message writes short takes at most
+/// (`TypeChecker::show_type_short`), as many as the run time's decoder
+/// Errs give one (`decode::shown_short`).
+const SHORT_TYPE: usize = 200;
+
 impl TypeChecker {
     /// The signature of the generic function `f`, of the scheme
     /// `scheme`, as an editor's hover writes it (HK8): `fn ident(x: a) ->
@@ -212,6 +217,108 @@ impl TypeChecker {
     /// its name (`other.Shape`, with `shapes.Shape` imported too).
     pub(super) fn show_type(&self, ty: &Type) -> String {
         self.show_types(&[ty], true).pop().unwrap_or_default()
+    }
+
+    /// `ty` as a message names it ([`Self::show_type`]); but where that
+    /// is longer than [`SHORT_TYPE`] characters, written short, as the
+    /// run time's decoder Errs write a type (`decode::shown_short`): a run
+    /// of three or more of one wrapper (a list, a type at one argument) by
+    /// its count, `W^33(Int)`, and the text cut at [`SHORT_TYPE`]
+    /// characters with `…`.
+    pub(super) fn show_type_short(&self, ty: &Type) -> String {
+        /// The wrapper `ty` is with the one type it holds: a list, or a
+        /// named type at one argument (`None` for a list).
+        fn wrapper(ty: &Type) -> Option<(Option<TypeRef>, &Type)> {
+            match ty {
+                Type::Container(Container::List(t)) => Some((None, t)),
+                Type::Generic(head, args) if args.len() == 1 => Some((Some(*head), &args[0])),
+                _ => None,
+            }
+        }
+        fn write(this: &TypeChecker, ty: &Type, out: &mut String) {
+            if out.len() > SHORT_TYPE {
+                return;
+            }
+            let name = |head: Option<TypeRef>| match head {
+                Some(head) => this.show_type(&Type::Generic(head, Vec::new())),
+                None => "List".to_string(),
+            };
+            if let Some((head, mut inner)) = wrapper(ty) {
+                let mut run = 1;
+                while let Some((next_head, next)) = wrapper(inner)
+                    && next_head.map(|h| h.id) == head.map(|h| h.id)
+                {
+                    run += 1;
+                    inner = next;
+                }
+                out.push_str(&name(head));
+                match run {
+                    // (Too short a run to count: each written.)
+                    1 | 2 => {
+                        out.push('(');
+                        if let Some((_, t)) = wrapper(ty) {
+                            write(this, t, out);
+                        }
+                        out.push(')');
+                    }
+                    run => {
+                        out.push_str(&format!("^{run}("));
+                        write(this, inner, out);
+                        out.push(')');
+                    }
+                }
+                return;
+            }
+            let parts = |open: &str, ts: &[&Type], out: &mut String| {
+                out.push_str(open);
+                for (at, t) in ts.iter().enumerate() {
+                    if at > 0 {
+                        out.push_str(", ");
+                    }
+                    write(this, t, out);
+                    if out.len() > SHORT_TYPE {
+                        return;
+                    }
+                }
+                out.push(')');
+            };
+            match ty {
+                Type::Container(Container::Tuple(ts)) if ts.len() > 1 => {
+                    parts("(", &ts.iter().collect::<Vec<_>>(), out)
+                }
+                Type::Container(
+                    c @ (Container::Map(..) | Container::Set(_) | Container::Channel(_)),
+                ) => {
+                    let open = match c {
+                        Container::Map(..) => "Map(",
+                        Container::Set(_) => "Set(",
+                        _ => "Channel(",
+                    };
+                    parts(open, &c.parts().collect::<Vec<_>>(), out)
+                }
+                Type::Generic(head, args) if !args.is_empty() => parts(
+                    &format!("{}(", name(Some(*head))),
+                    &args.iter().collect::<Vec<_>>(),
+                    out,
+                ),
+                other => out.push_str(&this.show_type(other)),
+            }
+        }
+        let full = self.show_type(ty);
+        if full.len() <= SHORT_TYPE {
+            return full;
+        }
+        let mut out = String::new();
+        write(self, ty, &mut out);
+        if out.len() > SHORT_TYPE {
+            let mut end = SHORT_TYPE;
+            while !out.is_char_boundary(end) {
+                end -= 1;
+            }
+            out.truncate(end);
+            out.push('…');
+        }
+        out
     }
 
     /// The types of one message (see `show_apart`, `show_type`): a type

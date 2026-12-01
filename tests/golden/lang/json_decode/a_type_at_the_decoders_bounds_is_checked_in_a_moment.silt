@@ -1,0 +1,32 @@
+-- A type at the decoders' bounds: 2,047 instances, each at arguments
+-- of 2,047 types (`D2` doubles a tuple ten times). The checker's walks
+-- (a decoder's, the opaque types', the structural traits') meet each
+-- type once and each instance by its arguments' ids: it checks in a
+-- moment, where giving every instance its arguments afresh took
+-- seconds per walk.
+import json
+import set
+type L(a) { v: a }
+type R(a) { v: a }
+type T0(a) { l: T1(L(a)), r: T1(R(a)) }
+type T1(a) { l: T2(L(a)), r: T2(R(a)) }
+type T2(a) { l: T3(L(a)), r: T3(R(a)) }
+type T3(a) { l: T4(L(a)), r: T4(R(a)) }
+type T4(a) { l: T5(L(a)), r: T5(R(a)) }
+type T5(a) { l: T6(L(a)), r: T6(R(a)) }
+type T6(a) { l: T7(L(a)), r: T7(R(a)) }
+type T7(a) { l: T8(L(a)), r: T8(R(a)) }
+type T8(a) { l: T9(L(a)), r: T9(R(a)) }
+type T9(a) { l: T10(L(a)), r: T10(R(a)) }
+type T10(a) { v: a }
+type D2(a) = (a, a)
+fn shown(x: T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))) -> String { "{x}" }
+fn same(x: T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))) -> Bool { x == x }
+fn less(x: T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))) -> Bool { x < x }
+fn written(x: T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))) -> String { json.stringify(x) }
+fn kept(x: T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))) -> Set(T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))) { set.from_list([x]) }
+fn read(t: String) -> Result(T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int))))))))))), json.JsonError) { json.parse(t, T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))) }
+fn main() {
+  let _ = (shown, same, less, written, kept, read)
+  println("ok")
+}

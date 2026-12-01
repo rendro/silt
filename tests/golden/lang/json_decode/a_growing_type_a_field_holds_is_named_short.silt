@@ -1,0 +1,16 @@
+-- exit: 1
+-- A field whose declared type is a type parameter holds a type that
+-- grows with every level, here one whose arguments double at each:
+-- the refusal names it as the field holds it, written short (the run
+-- of wrappers by its count, the text cut at 200 characters).
+import json
+type W(a) { v: a }
+type G0(a) { f0: Option(G1(G2((a, a)))), f1: Option(a), f2: Option(G0(G0(Int))) }
+type G1(a) { f0: Option(W(G0(List(a)))), f1: Option(G1(W((a, Int)))) }
+type G2(a) { f0: Option(List(Int)), f1: Option(a) }
+fn main() {
+  match json.parse("""null""", Option(G0(Int))) {
+    Ok(_) -> println("RUN-OK")
+    Err(e) -> println("RUN-ERR {e}")
+  }
+}

@@ -8,6 +8,7 @@
 //! - Exhaustiveness checking for match expressions
 //! - Trait bounds: declared, inferred and owed at each use
 
+mod arena;
 mod builtin_checks;
 mod builtin_env;
 mod builtin_needs;
