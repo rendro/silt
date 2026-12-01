@@ -1981,10 +1981,15 @@ impl Progress {
     ///   response began, if none yet).
     ///
     /// So a client that reads nothing goes first once its time for a first
-    /// piece is over, however much its system took at the start and
-    /// however many such clients come a second; one seen reading keeps its
-    /// answer; and a fresh client goes after those that came before it and
-    /// are not seen reading.
+    /// piece is over, or about a second after the pieces its system took
+    /// at the start; one seen reading keeps its answer; and a fresh client
+    /// goes after those that came before it and are not seen reading. A
+    /// client that reads at 30 KB/s with default buffers is not seen
+    /// between its pieces, seconds apart: it goes with the second tier,
+    /// by when it came, so it keeps its answer while fewer clients that
+    /// read nothing come than the room holds answers in about 1.5 s
+    /// (those that took no piece) or about 4.5 s (those whose system took
+    /// pieces at the start).
     fn room_rank(&self, now: std::time::Instant) -> (u8, std::time::Instant) {
         let (had, last) = self.rank();
         if !had {
