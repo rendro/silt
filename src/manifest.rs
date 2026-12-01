@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use crate::diagnostic::{Code, Diagnostic};
 use crate::git::escape_for_display;
 use crate::intern::{self, Symbol};
-use crate::module::{builtin_modules, is_builtin_module};
+use crate::module::is_builtin_module;
 use crate::source::{FileId, SourceMap, SourceName, Span};
 
 // Re-exported for callers that want to construct or pattern-match
@@ -183,7 +183,7 @@ impl Manifest {
                 format!("invalid manifest: {}", escape_for_display(&message)),
             )
         };
-        validate_package_name_rules(&raw.package.name)
+        check_name("package name", &raw.package.name)
             .map_err(|m| invalid(at(&["package", "name"], false), m))?;
         validate_version(&raw.package.version)
             .map_err(|m| invalid(at(&["package", "version"], false), m))?;
@@ -193,7 +193,7 @@ impl Manifest {
             let keys = ["dependencies", raw_name.as_str()];
             let key = at(&keys, true);
             let value = at(&keys, false);
-            validate_dependency_name(&raw_name).map_err(|m| invalid(key, m))?;
+            check_name("dependency name", &raw_name).map_err(|m| invalid(key, m))?;
             let source = convert_dependency(&raw_name, raw_dep).map_err(|(place, m)| {
                 let inner = |inner: &str, key_itself: bool| {
                     find(&["dependencies", raw_name.as_str(), inner], key_itself)
@@ -370,13 +370,12 @@ pub(crate) fn is_silt_identifier(name: &str) -> bool {
 ///     manifest whose `name = "io"` collided with the stdlib `io`
 ///     module).
 ///
-/// The error wording mirrors what `silt add` already emits for
-/// builtin-colliding dep names (see `src/cli/add.rs:273-279`) so init,
-/// add, and the manifest loader report identical canonical shapes.
+/// The rules and their words are [`check_name`]'s, which `silt add` and
+/// the manifest loader use too.
 pub fn validate_package_name(name: &str) -> Result<(), String> {
     // The message is returned as text, not as an error type that escapes
     // when shown, so it is escaped here.
-    validate_package_name_rules(name).map_err(|m| escape_for_display(&m))
+    check_name("package name", name).map_err(|m| escape_for_display(&m))
 }
 
 /// Is `name` a reserved silt keyword? Consults both `lexer::KEYWORDS`
@@ -393,49 +392,23 @@ pub(crate) fn is_reserved_keyword(name: &str) -> bool {
     crate::lexer::KEYWORDS.contains(&name) || crate::lexer::KEYWORD_LITERALS.contains(&name)
 }
 
-/// The rules a `[package].name` follows: an identifier, not a builtin
-/// module, not a keyword.
-fn validate_package_name_rules(name: &str) -> Result<(), String> {
-    validate_identifier(name)?;
-    // Builtin-collision check: a manifest whose `[package].name`
-    // equals a stdlib module (`io`, `string`, …) is rejected for
-    // the same reason `silt add` rejects builtin-colliding dep
-    // names — the import name would shadow the stdlib. Routed
-    // through the same `is_builtin_module` predicate so init /
-    // add / load all share one source of truth.
+/// The rules a package's name (`what`: "package name") and a
+/// dependency's ("dependency name") follow, for init, add and the
+/// manifest alike: an identifier; not a builtin module (`io`, `string`),
+/// which the import name would shadow; not a keyword, which `import`
+/// cannot take.
+pub(crate) fn check_name(what: &str, name: &str) -> Result<(), String> {
+    if !is_silt_identifier(name) {
+        return Err(invalid_name(name));
+    }
     if is_builtin_module(name) {
         return Err(format!(
-            "package name `{name}` collides with builtin module `{name}`; \
-                 pick a different name"
-        ));
-    }
-    // Reserved-keyword check: a package named after a keyword
-    // (`loop`, `match`, …) lexes as that keyword, so `import loop`
-    // can never parse. Same import-shadowing footgun as the builtin
-    // collision above; share the predicate so init/add/load agree.
-    if is_reserved_keyword(name) {
-        return Err(format!(
-            "package name `{name}` is a reserved silt keyword; \
-                 pick a different name"
-        ));
-    }
-    Ok(())
-}
-
-/// The rules a dependency's name follows: an identifier, not a builtin
-/// module, not a keyword.
-fn validate_dependency_name(name: &str) -> Result<(), String> {
-    validate_identifier(name)?;
-    if builtin_modules().contains(&name) {
-        return Err(format!(
-            "dependency name `{name}` collides with builtin module `{name}`; \
-                 pick a different name"
+            "{what} `{name}` collides with builtin module `{name}`; pick a different name"
         ));
     }
     if is_reserved_keyword(name) {
         return Err(format!(
-            "dependency name `{name}` is a reserved silt keyword; \
-                 pick a different name"
+            "{what} `{name}` is a reserved silt keyword; pick a different name"
         ));
     }
     Ok(())
@@ -460,13 +433,6 @@ fn manifest_span(
         _ => key.span()?,
     };
     Some((range.start, range.end))
-}
-
-fn validate_identifier(name: &str) -> Result<(), String> {
-    match is_silt_identifier(name) {
-        true => Ok(()),
-        false => Err(invalid_name(name)),
-    }
 }
 
 /// The error for a module name that is not one of lowercase letters,

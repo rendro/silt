@@ -360,23 +360,7 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
     // Identifier rules first (cheap, deterministic), then collisions:
     // a name that's both invalid AND a builtin should report invalid
     // (the user's bigger problem).
-    if !crate::manifest::is_silt_identifier(&name) {
-        return Err(crate::manifest::invalid_name(&name).into());
-    }
-    if crate::module::is_builtin_module(&name) {
-        return Err(format!(
-            "dependency name `{name}` collides with builtin module `{name}`; \
-             pick a different name"
-        )
-        .into());
-    }
-    if crate::manifest::is_reserved_keyword(&name) {
-        return Err(format!(
-            "dependency name `{name}` is a reserved silt keyword; \
-             pick a different name"
-        )
-        .into());
-    }
+    crate::manifest::check_name("dependency name", &name)?;
     let already_present = manifest
         .dependencies
         .keys()
