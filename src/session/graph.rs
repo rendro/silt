@@ -334,7 +334,7 @@ impl ModuleGraph {
         let type_help = "write it as `type Point { x: Int, y: Int }`";
         // The part of the text a declaration is in.
         let part_of = |decl: &Decl| {
-            let at = decl_span(decl).start as usize;
+            let at = decl.span().start as usize;
             (parts.iter())
                 .find(|(range, _)| range.contains(&at))
                 .map(|(_, part)| *part)
@@ -346,7 +346,7 @@ impl ModuleGraph {
                 let part = part_of(decl);
                 // One spelling: a host module's declarations are all
                 // public, and none says so.
-                let at = decl_span(decl);
+                let at = decl.span();
                 if text
                     .get(at.start as usize..)
                     .is_some_and(|t| t.starts_with("pub "))
@@ -368,7 +368,7 @@ impl ModuleGraph {
                 }
                 if let Some(super::host::Part::Type(n)) = part {
                     declared[n] += 1;
-                    let span = decl_span(decl);
+                    let span = decl.span();
                     match decl {
                         Decl::Type(t) if matches!(t.body, ast::TypeBody::Alias(_)) => {
                             signature_problems.push(
@@ -435,7 +435,7 @@ impl ModuleGraph {
                     signature_problems.push(
                         Diagnostic::error(
                             Code::HostSignature,
-                            decl_span(decl),
+                            decl.span(),
                             "a host function is declared by a `fn` header with no body",
                         )
                         .with_help(help),
@@ -1241,16 +1241,6 @@ fn param_names(pattern: &ast::Pattern, names: &mut Vec<(Symbol, Span)>) {
             }
         }
         _ => {}
-    }
-}
-
-fn decl_span(decl: &Decl) -> Span {
-    match decl {
-        Decl::Fn(f) => f.span,
-        Decl::Type(t) => t.span,
-        Decl::Trait(t) => t.span,
-        Decl::TraitImpl(i) => i.span,
-        Decl::Import(_, span) | Decl::Let { span, .. } => *span,
     }
 }
 

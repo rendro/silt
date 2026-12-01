@@ -832,7 +832,7 @@ impl Printer<'_> {
         let mut imports: Vec<(&ImportTarget, usize, Doc)> = Vec::new();
         let mut others: Vec<(usize, Doc)> = Vec::new();
         for (index, decl) in program.decls.iter().enumerate() {
-            if self.cur.offset() != decl_start(decl) {
+            if self.cur.offset() != decl.span().start {
                 self.cur
                     .fail("a declaration does not start where the previous one ends");
                 break;
@@ -2826,15 +2826,5 @@ impl Printer<'_> {
                 ])
             }
         }
-    }
-}
-
-fn decl_start(decl: &Decl) -> u32 {
-    match decl {
-        Decl::Fn(f) => f.span.start,
-        Decl::Type(t) => t.span.start,
-        Decl::Trait(t) => t.span.start,
-        Decl::TraitImpl(t) => t.span.start,
-        Decl::Import(_, span) | Decl::Let { span, .. } => span.start,
     }
 }

@@ -288,26 +288,21 @@ fn decl_shapes(source: &str, lexed: &Lexed, program: &Program) -> Shapes {
 }
 
 fn describe(decl: &Decl) -> (String, Span) {
-    match decl {
-        Decl::Fn(f) => (format!("function `{}`", f.name), f.span),
-        Decl::Type(t) => (format!("type `{}`", t.name), t.span),
-        Decl::Trait(t) => (format!("trait `{}`", t.name), t.span),
-        Decl::TraitImpl(t) => (
-            format!(
-                "the implementation of trait `{}` for `{}`",
-                t.trait_name, t.target_type
-            ),
-            t.span,
+    let label = match decl {
+        Decl::Fn(f) => format!("function `{}`", f.name),
+        Decl::Type(t) => format!("type `{}`", t.name),
+        Decl::Trait(t) => format!("trait `{}`", t.name),
+        Decl::TraitImpl(t) => format!(
+            "the implementation of trait `{}` for `{}`",
+            t.trait_name, t.target_type
         ),
-        Decl::Import(target, span) => (format!("the import of `{}`", target.module()), *span),
-        Decl::Let { pattern, span, .. } => {
-            let label = match &pattern.kind {
-                PatternKind::Ident(name) => format!("the top-level binding `{name}`"),
-                _ => "a top-level binding".to_string(),
-            };
-            (label, *span)
-        }
-    }
+        Decl::Import(target, _) => format!("the import of `{}`", target.module()),
+        Decl::Let { pattern, .. } => match &pattern.kind {
+            PatternKind::Ident(name) => format!("the top-level binding `{name}`"),
+            _ => "a top-level binding".to_string(),
+        },
+    };
+    (label, decl.span())
 }
 
 fn compare_programs(before: &[DeclShape], after: &[DeclShape]) -> Result<(), Refusal> {

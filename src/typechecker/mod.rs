@@ -1532,18 +1532,10 @@ impl TypeChecker {
     fn report_at_cell(&mut self, program: &Program) {
         // (The cell's first declarations are the session's: the imports
         // of what the earlier cells bind.)
-        let Some(at) = program
-            .decls
-            .iter()
-            .map(|decl| match decl {
-                Decl::Fn(f) => f.span,
-                Decl::Let { span, .. } => *span,
-                Decl::Type(t) => t.span,
-                Decl::Trait(t) => t.span,
-                Decl::TraitImpl(t) => t.span,
-                Decl::Import(_, span) => *span,
+        let Some(at) =
+            program.decls.iter().map(Decl::span).rfind(|span| {
+                span.file != Span::BUILTIN.file && !self.taken_up.contains(&span.file)
             })
-            .rfind(|span| span.file != Span::BUILTIN.file && !self.taken_up.contains(&span.file))
         else {
             return;
         };
