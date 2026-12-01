@@ -168,7 +168,11 @@ An annotation in the body that writes one of the signature's variables
 means the same variable (`let first: a = x`). A variable that a `let`
 annotation introduces itself is any type for that `let`:
 `let id: Fn(b) -> b = { y -> y }` is general in `b`, and
-`let n: b = 1` is an error.
+`let n: b = 1` is an error. So is giving the variable to a name defined
+outside the `let`: in `fn conv(x) { let y: b = x  y }` the parameter `x`
+would be of type `b` while `y` is of every type, and the checker says
+``the type variable `b` would escape its declaration: `x` is defined
+outside it``.
 
 Functions that call each other may leave their return types out and
 still annotate parameters with variables: inside the group two such

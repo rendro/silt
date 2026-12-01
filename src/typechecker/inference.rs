@@ -3844,6 +3844,44 @@ impl TypeChecker {
         (rigidify(&declared, &own), own)
     }
 
+    /// The type variables an annotation or an `as` introduced (`own`),
+    /// when the scope checked a level deeper for it has ended, and
+    /// whether one of them escaped. A name defined outside the
+    /// declaration whose type one of them reached (`let y = (x as b)`,
+    /// `x` a parameter) would make the value of every type while `x`
+    /// stays of `b`: that is said, and the declaration is general in
+    /// none of them.
+    fn kept_in_declaration(
+        &mut self,
+        own: Vec<RigidId>,
+        env: &TypeEnv,
+        span: Span,
+    ) -> (Vec<RigidId>, bool) {
+        let outside = self.tables.vars.level();
+        let Some(r) = (own.iter()).find(|r| self.tables.vars.level_of(r.var) <= outside) else {
+            return (own, false);
+        };
+        let holder = env
+            .local_names()
+            .find(|(_, scheme)| rigid_vars(&self.apply(&scheme.ty)).contains(r));
+        let message = match holder {
+            Some((name, _)) => format!(
+                "the type variable `{0}` would escape its declaration: `{name}` is defined \
+                 outside it and cannot have a type that mentions `{0}`",
+                r.name
+            ),
+            None => format!(
+                "the type variable `{0}` would escape its declaration: inside it `{0}` \
+                 stands for any type, but here it would become the type of a value \
+                 defined outside",
+                r.name
+            ),
+        };
+        self.error(Code::TypeMismatch, message, span);
+        self.escaped_rigids.extend(own.iter().map(|r| r.var));
+        (Vec::new(), true)
+    }
+
     /// The scheme of a `let` that generalises: `generalize`, and general
     /// in the type variables its annotation introduced (`own`).
     fn generalize_let(&mut self, ty: &Type, own: &[RigidId]) -> Scheme {
@@ -5095,6 +5133,13 @@ impl TypeChecker {
 
             ExprKind::Ascription(inner, type_expr) => {
                 let all_of_let = self.let_value == Some(span);
+                // (A value elsewhere is checked a level deeper: a name
+                // defined outside the `as` that its type variables
+                // reach is told apart from the value's own parts.)
+                let instance = !all_of_let && self.is_syntactic_value(inner);
+                if instance {
+                    self.enter_level();
+                }
                 let inner_ty = self.infer_expr(inner, env);
                 // The type variables it introduces are rigid, as those of
                 // a `let` annotation: the value is of the type whatever
@@ -5106,14 +5151,37 @@ impl TypeChecker {
                 // the enclosing signature is that variable.)
                 let (declared, own) = self.resolve_let_annotation(type_expr);
                 self.ascribed_vars.extend(own.iter().map(|r| r.var));
-                self.unify(&inner_ty, &declared, span);
+                // (Of a value that has no type, from an error said
+                // already, the `as` says nothing more.)
+                let unknown = matches!(self.apply(&inner_ty), Type::Error);
+                if !unknown {
+                    self.unify(&inner_ty, &declared, span);
+                }
+                if instance {
+                    self.exit_level();
+                }
                 match own.is_empty() {
+                    _ if unknown => Type::Error,
+                    true if instance => {
+                        self.keep_monomorphic(&inner_ty);
+                        self.keep_monomorphic(&declared);
+                        declared
+                    }
                     true => declared,
                     false if all_of_let => {
                         self.ascribed.extend(own);
                         declared
                     }
-                    false if self.is_syntactic_value(inner) => release_rigid(&declared, &own).0,
+                    false if instance => {
+                        let (own, escaped) = self.kept_in_declaration(own, env, span);
+                        let ty = match escaped {
+                            true => Type::Error,
+                            false => release_rigid(&declared, &own).0,
+                        };
+                        self.keep_monomorphic(&inner_ty);
+                        self.keep_monomorphic(&ty);
+                        ty
+                    }
                     false => declared,
                 }
             }
@@ -5271,6 +5339,10 @@ impl TypeChecker {
                             Scheme::mono(ty)
                         } else if is_value {
                             self.exit_level();
+                            let (own, escaped) = self.kept_in_declaration(own, env, value_span);
+                            if escaped {
+                                val_ty = Type::Error;
+                            }
                             self.passing_on = value.is_closure_literal().then_some(*name);
                             let scheme = self.generalize_let(&val_ty, &own);
                             self.passing_on = None;
@@ -5307,10 +5379,14 @@ impl TypeChecker {
                         // all the names'.
                         if is_value {
                             self.exit_level();
+                            let (own, escaped) = self.kept_in_declaration(own, env, value_span);
                             let mut bounds = Vec::new();
                             for (name, at) in pattern.binders() {
                                 if let Some(bound) = env.lookup(name).cloned() {
-                                    let scheme = self.generalize_let(&bound.ty, &own);
+                                    let scheme = match escaped {
+                                        true => Scheme::mono(Type::Error),
+                                        false => self.generalize_let(&bound.ty, &own),
+                                    };
                                     let places = self.pattern_places(&scheme, &mut bounds);
                                     if !places.is_empty() {
                                         self.ev.pattern_lets.insert(at, places);

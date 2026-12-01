@@ -300,6 +300,11 @@ pub(crate) fn builtin_trait_of_method(method: &str) -> Option<TraitId> {
 pub(crate) const VALUE_DRIVEN_TRAITS: &[&str] =
     &["Compare", "Display", "Equal", "Hash", "Encode", "Decode"];
 
+/// The builtin traits of type constructors: a program writes impls of
+/// them, and a builtin bounded by one (`list.sequence`) calls the
+/// methods of the impl it is passed.
+pub(crate) const CONSTRUCTOR_TRAITS: &[&str] = &["Functor", "Applicative", "Monad"];
+
 /// Whether a value of a type with the trait `t` is passed with the
 /// trait's dictionary: a trait a program declares, or a builtin one that
 /// is not found by the value ([`VALUE_DRIVEN_TRAITS`]).

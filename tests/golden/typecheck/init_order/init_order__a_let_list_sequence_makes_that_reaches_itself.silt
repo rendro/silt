@@ -1,0 +1,21 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: the top-level `let` 'w' needs its own value to be initialised: w -> W.pure -> f2 -> f -> g -> w
+-- The Applicative impl list.sequence calls puts `f2` in the value, and
+-- `f2` reads the value: refused, as `W.pure(1)` written out is.
+import list
+fn f2(n: Int) -> Int { 1 + f(n) }
+fn idd(n: Int) -> Int { n }
+type W(a) { W(a, Fn(Int) -> Int) }
+trait Functor for W(_) {
+  fn map(w, f) { match w { W(x, h) -> W(f(x), h) } }
+}
+trait Applicative for W(_) {
+  fn pure(x) { W(x, f2) }
+  fn map2(xs, ys, f) { match (xs, ys) { (W(x, _), W(y, _)) -> W(f(x, y), f2) } }
+}
+let w = list.sequence([W(1, idd)])
+let g = match w { W(_, h) -> h }
+fn f(n: Int) -> Int { match n { 0 -> 0
+  _ -> g(n - 1) } }
+fn main() { println(f(3)) }

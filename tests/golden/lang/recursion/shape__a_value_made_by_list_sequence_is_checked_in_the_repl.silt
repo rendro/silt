@@ -1,0 +1,8 @@
+-- cmd: repl
+-- stdin: import list\nfn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\nfn idd(n: Int) -> Int { n }\ntype W(a) { W(a, Fn(Int) -> Int) }\ntrait Functor for W(_) {\n  fn map(w, f) { match w { W(x, h) -> W(f(x), h) } }\n}\ntrait Applicative for W(_) {\n  fn pure(x) { W(x, f2) }\n  fn map2(xs, ys, f) { match (xs, ys) { (W(x, _), W(y, _)) -> W(f(x, y), f2) } }\n}\nlet w = list.sequence([W(1, idd)])\nlet g = match w { W(_, h) -> h }\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\n:quit\n
+-- stderr-contains: `list.sequence` calls `W.pure` here
+-- stderr-contains: `W.pure` passes `f2` here
+-- stdout-contains: 105
+-- list.sequence calls the Applicative impl of the constructor it is used
+-- at: a value it made holds what the impl named (`f2`), so the function
+-- defined again to call `g` is refused and the old one stays (f(5) is 105).

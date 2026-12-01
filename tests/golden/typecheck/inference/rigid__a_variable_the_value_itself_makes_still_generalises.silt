@@ -1,0 +1,13 @@
+-- The variables of `as` and of a `let` annotation reach only what the
+-- value makes itself: each `let` here is general.
+fn main() {
+  let h = ({ x -> x } as Fn(a) -> a)
+  let k: Fn(b) -> b = { y -> y }
+  let e = ([] as List(c))
+  let (f, _) = (({ x -> x } as Fn(a) -> a), 1)
+  let n = ({ x -> x } as Fn(a) -> a)(3)
+  let m = { q -> let r: Fn(d) -> d = { z -> z }
+    r(q) }
+  println("{h(1)} {h("s")} {k(2)} {k(true)} {[1, ..e]} {["s", ..e]}")
+  println("{f(4)} {f("t")} {n} {m(5)}")
+}

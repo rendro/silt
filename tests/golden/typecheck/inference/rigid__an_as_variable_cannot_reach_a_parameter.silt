@@ -1,0 +1,24 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: the type variable `b` would escape its declaration: `x` is defined outside it and cannot have a type that mentions `b`
+-- A `let` of an `as` of a parameter, and an `as` in a closure and in a
+-- tuple (of an instance): each would make the Int of every type.
+import string
+fn conv(x) {
+  let y = (x as b)
+  y
+}
+fn conv2(x) {
+  let k = { -> (x as b) }
+  k()
+}
+fn conv3(x) {
+  let (y, _) = ((x as b), 1)
+  y
+}
+fn main() {
+  let s: String = conv(2)
+  let t: String = conv2(2)
+  let u: String = conv3(2)
+  println(string.length(s) + string.length(t) + string.length(u))
+}

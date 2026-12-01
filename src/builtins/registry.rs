@@ -97,6 +97,11 @@ pub struct Row {
     /// one for each bound of a trait whose impls are passed
     /// (`list.traverse`'s `where m: Applicative`).
     pub dicts: usize,
+    /// Whether one of those dictionaries can be of an impl a program
+    /// writes: a bound of a trait of type constructors (`where m:
+    /// Applicative`), whose methods the row calls. (Number's impls are
+    /// all builtin.)
+    pub(crate) program_dicts: bool,
     /// The cargo feature the row needs beyond its module's, if any.
     pub feature: Option<&'static str>,
     /// Whether the row's feature and its module's are built.
@@ -122,6 +127,14 @@ pub struct Row {
 impl Row {
     pub(crate) fn is_constant(&self) -> bool {
         !self.signature.starts_with("fn ")
+    }
+
+    /// Whether a call runs code a program writes: a decoder decodes with
+    /// the `json.Decode` impls of the type it decodes into and of its
+    /// fields' types, and a row bounded by a trait of type constructors
+    /// (`list.sequence`) calls the methods of the impl it is passed.
+    pub(crate) fn runs_program_impls(&self) -> bool {
+        self.decoding.is_some() || self.program_dicts
     }
 
     /// The number of values a call passes: the dictionaries, then the
@@ -658,6 +671,7 @@ fn rows(name: &'static str, enabled: bool, specs: Vec<RowSpec>) -> Vec<Row> {
                 module: name,
                 params: Vec::new(),
                 dicts: 0,
+                program_dicts: false,
                 feature: spec.feature.map(|(feature, _)| feature),
                 enabled: on,
                 decoding: spec.decoding,
@@ -694,6 +708,8 @@ fn rows(name: &'static str, enabled: bool, specs: Vec<RowSpec>) -> Vec<Row> {
         row.dicts = (f.where_clauses.iter())
             .filter(|wc| !crate::defs::VALUE_DRIVEN_TRAITS.contains(&&*resolve(wc.trait_name)))
             .count();
+        row.program_dicts = (f.where_clauses.iter())
+            .any(|wc| crate::defs::CONSTRUCTOR_TRAITS.contains(&&*resolve(wc.trait_name)));
         if !row.is_constant() {
             row.params = f
                 .params

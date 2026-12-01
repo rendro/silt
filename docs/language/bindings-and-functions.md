@@ -189,7 +189,10 @@ What a `let`'s value can reach is decided by four rules:
   another module, and code of another module can call the methods this
   module's impls give that module's traits (and the builtin traits):
   a `let` that mentions another module's function is initialised after
-  every `let` those methods read.
+  every `let` those methods read. A builtin bounded by a trait of type
+  constructors (`list.sequence` and `list.traverse`, `where m:
+  Applicative`) calls the methods of the impl for the constructor it is
+  used at, as `W.pure(x)` written out does.
 - **A call through a trait with a value whose type is a bounded type
   variable (`fn f(x: a) where a: Label { Label.label(x) }`) reaches every
   impl of the method in the module**, whichever value the call is given.

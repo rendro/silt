@@ -10,7 +10,9 @@ use super::*;
 /// variables still at the deeper level when it ends are the ones no
 /// outer binding mentions: those are generalised. Binding a variable to
 /// a type lowers the variables of the type to its own level, so a
-/// variable an outer binding has reached is never generalised.
+/// variable an outer binding has reached is never generalised. (The
+/// same holds of an annotation's rigid variable: `levels` has one for
+/// it too.)
 #[derive(Clone, Default)]
 pub(crate) struct TyVarSupply {
     /// The substitution: maps type variables to their resolved types.
@@ -101,7 +103,12 @@ impl TyVarSupply {
     }
 
     /// Lower the unresolved variables of `t` to `level`, those above it.
+    /// A rigid variable of an annotation or an `as` is lowered too: a
+    /// binding outside the declaration that reaches it is told so.
     pub(super) fn lower(&mut self, t: &Type, level: u32) {
+        for r in super::inference::rigid_vars(t) {
+            self.levels[r.var] = self.levels[r.var].min(level);
+        }
         for v in free_vars_in(t) {
             match self.subst[v].take() {
                 Some(resolved) => {
@@ -629,6 +636,15 @@ impl TypeChecker {
     /// Report a failed unification at `span`.
     pub(super) fn report_mismatch(&mut self, mismatch: Mismatch, span: Span) {
         for fault in mismatch.0 {
+            // (A variable said to escape its declaration is kept by the
+            // name it escaped into: its mismatches were said there.)
+            if let Some((got, expected)) = &fault.apart
+                && (super::inference::rigid_vars(got).into_iter())
+                    .chain(super::inference::rigid_vars(expected))
+                    .any(|r| self.escaped_rigids.contains(&r.var))
+            {
+                continue;
+            }
             let d = self.mismatch_diagnostic(fault, span, true);
             self.errors.push(d);
         }
@@ -700,8 +716,33 @@ impl TypeChecker {
             true => "the type written after `as`",
             false => "the annotation",
         };
+        // (Two of two places, one after `as` and one not, each named
+        // with its own.)
+        let ascribed = (named.iter())
+            .filter(|r| self.ascribed_vars.contains(&r.var))
+            .count();
+        let mixed = ascribed > 0 && ascribed < named.len();
+        let place = |r: &RigidId| match self.ascribed_vars.contains(&r.var) {
+            true => format!("`{}` (written after `as`)", r.name),
+            false if (self.sig_names.values()).any(|t| matches!(t, Type::Rigid(s) if s == r)) => {
+                format!("`{}` (of the signature)", r.name)
+            }
+            false => format!("`{}` (of the annotation)", r.name),
+        };
         match named.as_slice() {
             [] => d,
+            [r, s, ..] if mixed && constructors => d.with_note(format!(
+                "{} and {} are type constructor variables: each stands for any type \
+                 constructor, so the code must check whichever ones they are",
+                place(r),
+                place(s)
+            )),
+            [r, s, ..] if mixed => d.with_note(format!(
+                "{} and {} are type variables: each stands for any type, so the code \
+                 must check whichever types they are",
+                place(r),
+                place(s)
+            )),
             // (Of type constructor variables, `m(Int)`.)
             [r] if constructors => d.with_note(format!(
                 "`{}` is a type constructor variable of {of}: it stands for any type \

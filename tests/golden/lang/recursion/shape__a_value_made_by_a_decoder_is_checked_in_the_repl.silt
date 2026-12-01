@@ -1,0 +1,9 @@
+-- cmd: repl
+-- stdin: import json\nfn f(n: Int) -> Int { n + 100 }\nfn f2(n: Int) -> Int { 1 + f(n) }\ntype Bx { h: Fn(Int) -> Int }\ntrait json.Decode for Bx {\n  fn decode(value: json.Value) -> Result(Self, json.JsonError) { Ok(Bx { h: f2 }) }\n}\nlet g = match json.parse("1", Bx) { Ok(b) -> b.h\n Err(_) -> { x -> x } }\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> g(n - 1) } }\nf(5)\n:quit\n
+-- stderr-contains: `json.parse` calls `Bx.decode` here
+-- stderr-contains: `Bx.decode` passes `f2` here
+-- stdout-contains: 105
+-- A builtin decoder runs the json.Decode impl of what it decodes into: a
+-- value it made holds what the impl named (`f2`), as a file's
+-- initialisation order says (g -> Bx.decode -> f2 -> f -> g). The function
+-- defined again to call `g` is refused and the old one stays (f(5) is 105).

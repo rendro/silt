@@ -1391,6 +1391,40 @@ mod tests {
         Repl::new(ProjectSetup::None)
     }
 
+    /// A value made by code that runs the entries' impls of a trait no
+    /// entry declares (a decoder runs the json.Decode impls) holds those
+    /// impls once, at the first such call its check follows: what the
+    /// check adds grows with the impls, not with their square (it added
+    /// them all again for each impl body that runs such code).
+    #[test]
+    fn a_value_holds_the_impls_code_outside_runs_once() {
+        const N: usize = 30;
+        let mut repl = repl();
+        assert!(repl.eval("import json").committed);
+        for i in 0..N {
+            let body = match i {
+                0 => "Ok(B0 { h: { x -> x } })".to_string(),
+                _ => format!(
+                    "match json.decode(value, B{}) {{ Ok(b) -> Ok(B{i} {{ h: b.h }})\n Err(e) -> Err(e) }}",
+                    i - 1
+                ),
+            };
+            let entry = format!(
+                "type B{i} {{ h: Fn(Int) -> Int }}\ntrait json.Decode for B{i} {{\n  fn decode(value: json.Value) -> Result(Self, json.JsonError) {{ {body} }}\n}}"
+            );
+            let evaluation = repl.eval(&entry);
+            assert!(evaluation.committed, "`{entry}` must run");
+        }
+        let before = crate::session::reach_steps();
+        let entry = format!("let g = json.parse(\"1\", B{})", N - 1);
+        assert!(repl.eval(&entry).committed, "`{entry}` must run");
+        let steps = crate::session::reach_steps() - before;
+        assert!(
+            (N..3 * N).contains(&steps),
+            "the walk of `g` added {steps} methods for {N} impls"
+        );
+    }
+
     /// A bound an entry leaves to a later entry, which decides the type
     /// it is of (what is sent on a channel), gets its evidence from the
     /// later entry: the earlier entry's evidence names it as pending, the

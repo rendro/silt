@@ -15,6 +15,8 @@
 
 mod analysis;
 mod cells;
+#[cfg(all(test, feature = "repl"))]
+pub(crate) use cells::reach_steps;
 mod entry;
 mod graph;
 mod host;

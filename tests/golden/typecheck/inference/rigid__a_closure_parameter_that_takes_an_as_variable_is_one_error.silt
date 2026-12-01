@@ -1,0 +1,20 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: the type variable `a` would escape its declaration: `x` is defined outside it and cannot have a type that mentions `a`
+-- stderr-contains: the type variable `b` would escape its declaration: `y` is defined outside it and cannot have a type that mentions `b`
+-- stderr-not-contains: expected a
+-- stderr-not-contains: expected b
+-- A closure's parameter that takes the variable of an `as` (or of a `let`
+-- annotation) inside it is said once, at the `as`: its calls say nothing
+-- more.
+fn main() {
+  let k = { x -> (x as a) }
+  println(k(1))
+  println(k("s"))
+  let m = { y ->
+    let z: b = y
+    z
+  }
+  println(m(2))
+  println(m(true))
+}
