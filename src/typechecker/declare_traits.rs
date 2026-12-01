@@ -523,7 +523,7 @@ impl TypeChecker {
             }
         }
         for prelude in crate::defs::PRELUDE_TRAITS {
-            if !super::SEALED_TRAIT_NAMES.contains(prelude) {
+            if !crate::defs::SEALED_TRAITS.contains(prelude) {
                 candidates.push((prelude.to_string(), format!("`{prelude}`")));
             }
         }
@@ -1055,7 +1055,7 @@ impl TypeChecker {
         // "missing method" errors when validate_trait_impls runs the
         // preregistered impls against the user's new body.
         let trait_name_str = resolve(t.name);
-        if BUILTIN_TRAIT_NAMES.contains(&trait_name_str.as_str()) {
+        if crate::defs::PRELUDE_TRAITS.contains(&trait_name_str.as_str()) {
             self.error(
                 Code::InvalidTraitDeclaration,
                 format!("trait '{trait_name_str}' is a builtin trait and cannot be redefined"),
@@ -1730,9 +1730,9 @@ impl TypeChecker {
         let mut errors = Vec::new();
         decls.retain(|decl| match decl {
             Decl::TraitImpl(ti)
-                if self
-                    .impl_trait(ti)
-                    .is_some_and(|t| SEALED_TRAIT_NAMES.iter().any(|n| t.is_builtin(n))) =>
+                if self.impl_trait(ti).is_some_and(|t| {
+                    crate::defs::SEALED_TRAITS.iter().any(|n| t.is_builtin(n))
+                }) =>
             {
                 errors.push((ti.trait_name, ti.span));
                 false
@@ -2196,10 +2196,9 @@ impl TypeChecker {
             // A builtin type is stamped with the structural traits it
             // has: that is no impl. (Where an impl of one may be
             // written is `impl_in_its_module`'s to say.)
-            let structural_method = STRUCTURAL_METHODS
-                .iter()
-                .find(|(name, _)| trait_key.is_builtin(name))
-                .map(|(_, method)| intern(method));
+            let structural_method = (crate::defs::STRUCTURAL_TRAITS.iter())
+                .find(|name| trait_key.is_builtin(name))
+                .map(|name| intern(&name.to_ascii_lowercase()));
             let stamp = structural_method.is_some_and(|method| {
                 self.tables
                     .impl_methods
@@ -4219,9 +4218,7 @@ impl TypeChecker {
     /// alone, at any depth of a value shown, encoded or decoded
     /// (`Display`, `json.Encode`, `json.Decode`): a type has one.
     fn reached_at_any_depth(tr: TraitKey) -> bool {
-        STRUCTURAL_METHODS
-            .iter()
-            .any(|(name, _)| tr.is_builtin(name))
+        (crate::defs::STRUCTURAL_TRAITS.iter()).any(|name| tr.is_builtin(name))
     }
 
     /// Whether the impl `ti` is for some instantiations of its type only

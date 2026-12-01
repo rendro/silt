@@ -242,6 +242,9 @@ fn pub_items(text: &str) -> Vec<String> {
     let mut block_comments = 0usize;
     // A `pub use a::{b, c};` re-export, until its `}`: one item per name.
     let mut braces: Option<String> = None;
+    // In the table of typeinfo.rs's `builtin_types!`: a variant of a row
+    // written `pub NAME` is the item `pub const NAME`.
+    let mut in_table = false;
     for line in text.lines() {
         if let Some(open) = &mut braces {
             open.push_str(line);
@@ -251,6 +254,19 @@ fn pub_items(text: &str) -> Vec<String> {
             }
             continue;
         }
+        if in_table {
+            in_table = line.trim() != "}";
+            let mut words = line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            while let Some(word) = words.next() {
+                if word == "pub"
+                    && let Some(name) = words.find(|w| !w.is_empty())
+                {
+                    items.push(format!("pub const {name}"));
+                }
+            }
+            continue;
+        }
+        in_table = line.trim() == "builtin_types! {";
         if !in_string
             && raw_hashes.is_none()
             && block_comments == 0
@@ -259,7 +275,12 @@ fn pub_items(text: &str) -> Vec<String> {
             match rest.starts_with("use ") && rest.contains('{') {
                 true if rest.contains('}') => items.extend(braces_items(rest)),
                 true => braces = Some(rest.to_string()),
-                false => items.push(item_head(rest)),
+                // (A macro's template, `pub const $variant`, is no item: its
+                // invocation's are.)
+                false => match item_head(rest) {
+                    head if head.contains('$') => {}
+                    head => items.push(head),
+                },
             }
         }
         // Where the line leaves the reader: in a string or a comment, or not.
@@ -409,6 +430,34 @@ fn the_reader_of_public_items_skips_strings_and_comments() {
             "pub use crate::x::b",
             "pub struct S",
             "pub mod m"
+        ]
+    );
+}
+
+/// A variant of a `builtin_types!` row written `pub NAME` is the item
+/// `pub const NAME`; the macro's template is none.
+#[test]
+fn the_reader_of_public_items_reads_the_builtin_types_table() {
+    let text = [
+        "    (@bv $ty:ident $n:expr; pub $variant:ident) => {",
+        "        pub const $variant: BuiltinVariant = BuiltinVariant::new(ty::$ty, $n);",
+        "    };",
+        "builtin_types! {",
+        "    RESULT \"Result\" [pub OK, pub ERR],",
+        "    STEP \"Step\" [STOP, CONTINUE],",
+        "    JSON_VALUE \"Value\" [pub JSON_NULL, JSON_BOOL,",
+        "        JSON_INT],",
+        "}",
+        "pub fn after() {}",
+    ]
+    .join("\n");
+    assert_eq!(
+        pub_items(&text),
+        [
+            "pub const OK",
+            "pub const ERR",
+            "pub const JSON_NULL",
+            "pub fn after"
         ]
     );
 }

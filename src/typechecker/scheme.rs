@@ -647,9 +647,8 @@ impl TypeChecker {
             .filter_map(|wanted| match &wanted.goal {
                 Goal::Pred(Pred::Trait { tr, subject, .. })
                     if !tr.is_builtin("Decode")
-                        && !STRUCTURAL_METHODS
-                            .iter()
-                            .any(|(name, _)| tr.is_builtin(name))
+                        && !(crate::defs::STRUCTURAL_TRAITS.iter())
+                            .any(|name| tr.is_builtin(name))
                         && !self.waits_for_outer(subject) =>
                 {
                     match self.apply(subject) {
@@ -770,10 +769,7 @@ impl TypeChecker {
             if tr.is_builtin("Decode") {
                 continue;
             }
-            if STRUCTURAL_METHODS
-                .iter()
-                .any(|(name, _)| tr.is_builtin(name))
-            {
+            if (crate::defs::STRUCTURAL_TRAITS.iter()).any(|name| tr.is_builtin(name)) {
                 if let Type::Var(v) = self.apply(subject)
                     && !undecided.contains(&v)
                 {

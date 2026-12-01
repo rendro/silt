@@ -3,234 +3,62 @@
 
 use super::*;
 
-/// The declarations of the builtin traits of the prelude, as a program
-/// would write them, with the documentation an editor shows for each.
+/// The declarations of the builtin traits of the prelude
+/// ([`BUILTIN_TRAITS`]), with the documentation an editor shows for
+/// each ([`BUILTIN_TRAIT_DOCS`]).
 ///
-/// It returns the same `TraitDecl` shape a parser produces for a trait
-/// a program writes, so `register_trait_decl_inner` registers the
-/// builtins and the user traits one way (the duplicate-method check,
-/// supertraits, where clauses).
-///
-/// The built-ins, each method a signature only:
-/// - `Display`: `fn display(self) -> String`.
-/// - `Compare`: `fn compare(self, other: Self) -> Int`.
-/// - `Equal`:   `fn equal(self, other: Self) -> Bool`.
-/// - `Hash`:    `fn hash(self) -> Int`.
-/// - `Number`:  `fn from_int(n: Int) -> Self`.
-/// - the traits of type constructors (`CONSTRUCTOR_TRAITS`).
+/// The parser gives them the `TraitDecl` shape of a trait a program
+/// writes, so `register_trait_decl_inner` registers the builtins and
+/// the user traits one way (the duplicate-method check, supertraits,
+/// where clauses).
 pub(crate) fn builtin_trait_decls() -> Vec<TraitDecl> {
-    let dummy_span = Span::BUILTIN;
-    let self_sym = intern("self");
-    let other_sym = intern("other");
-
-    fn self_param(self_sym: Symbol, span: Span) -> Param {
-        Param {
-            kind: ParamKind::Data,
-            pattern: Pattern::new(PatternKind::Ident(self_sym), span),
-            ty: None,
-        }
-    }
-    fn other_param(other_sym: Symbol, span: Span) -> Param {
-        // `other: Self`
-        Param {
-            kind: ParamKind::Data,
-            pattern: Pattern::new(PatternKind::Ident(other_sym), span),
-            ty: Some(TypeExpr::new(TypeExprKind::SelfType, span)),
-        }
-    }
-    fn unit_body(span: Span) -> Expr {
-        Expr::new(ExprKind::Unit, span)
-    }
-    fn named_ret(name: &str, span: Span) -> Option<TypeExpr> {
-        Some(TypeExpr::new(
-            TypeExprKind::Named {
-                module: None,
-                name: intern(name),
-                name_span: span,
-            },
-            span,
-        ))
-    }
-    fn sig_only_method(name: &str, params: Vec<Param>, ret: &str, span: Span) -> FnDecl {
-        FnDecl {
-            name: intern(name),
-            params,
-            return_type: named_ret(ret, span),
-            where_clauses: Vec::new(),
-            body: unit_body(span),
-            is_pub: true,
-            deep: None,
-            span,
-            // Synthesized built-in: no source identifier — mirror `span`.
-            name_span: span,
-            is_recovery_stub: false,
-            is_signature_only: true,
-            doc: None,
-        }
-    }
-
-    let mut decls = vec![
-        // trait Display { fn display(self) -> String }
-        TraitDecl {
-            name: intern("Display"),
-            name_span: dummy_span,
-            params: Vec::new(),
-            supertraits: Vec::new(),
-            param_where_clauses: Vec::new(),
-            methods: vec![sig_only_method(
-                "display",
-                vec![self_param(self_sym, dummy_span)],
-                "String",
-                dummy_span,
-            )],
-            is_pub: true,
-            span: dummy_span,
-            doc: Some(
-                // (A builtin trait's doc, shown on hover: no file's names. own name)
-                "How a value is shown: `println`, `print`, interpolation and\n\
-                 `string.from` show it so. A type has it by its structure, or by an\n\
-                 impl written in the module that declares the type."
-                    .to_string(),
-            ),
-        },
-        // trait Compare: Equal { fn compare(self, other: Self) -> Int }
-        // What is ordered can be compared for equality.
-        TraitDecl {
-            name: intern("Compare"),
-            name_span: dummy_span,
-            params: Vec::new(),
-            supertraits: vec![TraitRef {
-                module: None,
-                name: intern("Equal"),
-                args: Vec::new(),
-                span: dummy_span,
-                res: None,
-            }],
-            param_where_clauses: Vec::new(),
-            methods: vec![sig_only_method(
-                "compare",
-                vec![
-                    self_param(self_sym, dummy_span),
-                    other_param(other_sym, dummy_span),
-                ],
-                "Int",
-                dummy_span,
-            )],
-            is_pub: true,
-            span: dummy_span,
-            doc: Some(
-                "The order of values: `<`, `>`, `<=` and `>=` need it. A type made of\n\
-                 types that have it has it by its structure; an impl is an error."
-                    .to_string(),
-            ),
-        },
-        // trait Equal { fn equal(self, other: Self) -> Bool }
-        TraitDecl {
-            name: intern("Equal"),
-            name_span: dummy_span,
-            params: Vec::new(),
-            supertraits: Vec::new(),
-            param_where_clauses: Vec::new(),
-            methods: vec![sig_only_method(
-                "equal",
-                vec![
-                    self_param(self_sym, dummy_span),
-                    other_param(other_sym, dummy_span),
-                ],
-                "Bool",
-                dummy_span,
-            )],
-            is_pub: true,
-            span: dummy_span,
-            doc: Some(
-                "Whether two values are equal: `==` and `!=` need it. A type made of\n\
-                 types that have it has it by its structure; an impl is an error."
-                    .to_string(),
-            ),
-        },
-        // trait Number: Equal + Compare + Hash + Display {
-        //   fn from_int(n: Int) -> Self }: the types arithmetic is on,
-        // Int and Float, which have the four, and the number of the
-        // type that an Int is.
-        TraitDecl {
-            name: intern("Number"),
-            name_span: dummy_span,
-            params: Vec::new(),
-            supertraits: ["Equal", "Compare", "Hash", "Display"]
-                .into_iter()
-                .map(|name| TraitRef {
-                    module: None,
-                    name: intern(name),
-                    args: Vec::new(),
-                    span: dummy_span,
-                    res: None,
-                })
-                .collect(),
-            param_where_clauses: Vec::new(),
-            methods: vec![FnDecl {
-                return_type: Some(TypeExpr::new(TypeExprKind::SelfType, dummy_span)),
-                ..sig_only_method(
-                    "from_int",
-                    vec![Param {
-                        kind: ParamKind::Data,
-                        pattern: Pattern::new(PatternKind::Ident(intern("n")), dummy_span),
-                        ty: named_ret("Int", dummy_span),
-                    }],
-                    "Int",
-                    dummy_span,
-                )
-            }],
-            is_pub: true,
-            span: dummy_span,
-            doc: Some(
-                "The types arithmetic is on, `Int` and `Float`: `+`, `-`, `*`, `/`,\n\
-                 `%` and unary `-` need it. No other type has it. It brings `Equal`,\n\
-                 `Compare`, `Hash` and `Display`, which both have. `from_int` makes\n\
-                 the number of the type: `a.from_int(0)`, `Float.from_int(2)`."
-                    .to_string(),
-            ),
-        },
-        // trait Hash { fn hash(self) -> Int }
-        TraitDecl {
-            name: intern("Hash"),
-            name_span: dummy_span,
-            params: Vec::new(),
-            supertraits: Vec::new(),
-            param_where_clauses: Vec::new(),
-            methods: vec![sig_only_method(
-                "hash",
-                vec![self_param(self_sym, dummy_span)],
-                "Int",
-                dummy_span,
-            )],
-            is_pub: true,
-            span: dummy_span,
-            doc: Some(
-                "A value as a map's key or a set's element. A type made of types that\n\
-                 have it has it by its structure; an impl is an error."
-                    .to_string(),
-            ),
-        },
-    ];
-    // The traits of type constructors, as HK14 writes them: their
-    // impls are passed with dictionaries, like a program's traits.
-    let constructors = crate::builtins::registry::parse(CONSTRUCTOR_TRAITS);
-    decls.extend(constructors.decls.into_iter().map(|decl| match decl {
-        Decl::Trait(mut td) => {
-            td.doc = CONSTRUCTOR_TRAIT_DOCS
-                .iter()
-                .find(|(name, _)| resolve(td.name) == *name)
-                .map(|(_, doc)| doc.to_string());
-            td
-        }
-        _ => unreachable!("the text declares traits"),
-    }));
-    decls
+    let program = crate::builtins::registry::parse(BUILTIN_TRAITS);
+    (program.decls.into_iter())
+        .map(|decl| match decl {
+            Decl::Trait(mut td) => {
+                td.doc = BUILTIN_TRAIT_DOCS
+                    .iter()
+                    .find(|(name, _)| resolve(td.name) == *name)
+                    .map(|(_, doc)| doc.to_string());
+                td
+            }
+            _ => unreachable!("the text declares traits"),
+        })
+        .collect()
 }
 
-/// What hover says of each builtin trait of type constructors, as the
+/// What hover says of each builtin trait of the prelude, as the
 /// built-in traits' table of docs/language/traits.md does.
-const CONSTRUCTOR_TRAIT_DOCS: &[(&str, &str)] = &[
+const BUILTIN_TRAIT_DOCS: &[(&str, &str)] = &[
+    (
+        "Display",
+        // (A builtin trait's doc, shown on hover: no file's names. own name)
+        "How a value is shown: `println`, `print`, interpolation and\n\
+         `string.from` show it so. A type has it by its structure, or by an\n\
+         impl written in the module that declares the type.",
+    ),
+    (
+        "Compare",
+        "The order of values: `<`, `>`, `<=` and `>=` need it. A type made of\n\
+         types that have it has it by its structure; an impl is an error.",
+    ),
+    (
+        "Equal",
+        "Whether two values are equal: `==` and `!=` need it. A type made of\n\
+         types that have it has it by its structure; an impl is an error.",
+    ),
+    (
+        "Number",
+        "The types arithmetic is on, `Int` and `Float`: `+`, `-`, `*`, `/`,\n\
+         `%` and unary `-` need it. No other type has it. It brings `Equal`,\n\
+         `Compare`, `Hash` and `Display`, which both have. `from_int` makes\n\
+         the number of the type: `a.from_int(0)`, `Float.from_int(2)`.",
+    ),
+    (
+        "Hash",
+        "A value as a map's key or a set's element. A type made of types that\n\
+         have it has it by its structure; an impl is an error.",
+    ),
     (
         "Functor",
         "`map` over a type constructor. `List`, `Option`, `Result`, `Channel`;\n\
@@ -248,10 +76,19 @@ const CONSTRUCTOR_TRAIT_DOCS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The declarations of the builtin traits of type constructors, in the
-/// order of their methods that a dictionary of an impl of one holds
-/// (`builtins::applicative::PURE`, `MAP2`).
-const CONSTRUCTOR_TRAITS: &str = "\
+/// The builtin traits of the prelude as a program would write them.
+/// What is ordered can be compared for equality; `Number`, the types
+/// arithmetic is on (`Int` and `Float`), has the four and makes the
+/// number of its type that an `Int` is. The traits of type
+/// constructors (HK14) are passed with dictionaries, like a program's
+/// traits, their methods in the order a dictionary of an impl of one
+/// holds them (`builtins::applicative::PURE`, `MAP2`).
+const BUILTIN_TRAITS: &str = "\
+pub trait Display { fn display(self) -> String }
+pub trait Compare: Equal { fn compare(self, other: Self) -> Int }
+pub trait Equal { fn equal(self, other: Self) -> Bool }
+pub trait Number: Equal + Compare + Hash + Display { fn from_int(n: Int) -> Self }
+pub trait Hash { fn hash(self) -> Int }
 pub trait Functor {
   fn map(xs: Self(a), f: Fn(a) -> b) -> Self(b)
 }
@@ -267,7 +104,7 @@ pub trait Monad: Applicative {
 /// Register the builtin traits of the prelude ([`builtin_trait_decls`])
 /// through the unified `register_trait_decl_inner` pipeline: the code
 /// path a program's `trait X { fn ... }` takes, minus the
-/// `BUILTIN_TRAIT_NAMES` redefinition check (which is keyed off user
+/// `PRELUDE_TRAITS` redefinition check (which is keyed off user
 /// input and lives on `register_trait_decl_user`). Which of them are
 /// traits of type constructors is settled first, as for a program's.
 /// Before the builtin functions: a row's bound names one
@@ -310,7 +147,7 @@ pub(super) fn register_builtin_trait_impls(checker: &mut TypeChecker) {
     }
 
     // ── The structural traits of the builtin types ──────────────
-    let all_auto_traits: &[&str] = STRUCTURAL_TRAIT_NAMES;
+    let all_auto_traits = crate::builtins::registry::DERIVED;
     let non_ordering_traits: &[&str] = &["Equal", "Hash", "Display"];
 
     // Primitives + List: all four.

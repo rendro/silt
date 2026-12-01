@@ -563,229 +563,111 @@ impl TypeTable {
     }
 }
 
-/// The ids of the builtin types values are built of: the first
-/// definitions of the builtins ([`crate::defs::builtin_types`] begins
-/// with [`RUNTIME_BUILTIN_TYPES`]).
-// Every builtin type has its id here, also those of features this
-// build leaves out: an id is a place in the table.
-#[cfg_attr(
-    not(all(feature = "http", feature = "postgres", feature = "tcp")),
-    allow(dead_code)
-)]
-pub(crate) mod ty {
-    use crate::defs::{DefId, TypeId};
+/// The builtin types values are built of, each with its variants:
+/// [`ty`] numbers the types and [`bv`] the variants of each by their
+/// place, and [`RUNTIME_BUILTIN_TYPES`] names the types.
+macro_rules! builtin_types {
+    ($($ty:ident $name:literal [$($variants:tt)*],)*) => {
+        /// The ids of the builtin types values are built of: the first
+        /// definitions of the builtins ([`crate::defs::builtin_types`]
+        /// begins with [`RUNTIME_BUILTIN_TYPES`]).
+        // Every builtin type has its id here, also those of features this
+        // build leaves out: an id is a place in the table.
+        #[cfg_attr(
+            not(all(feature = "http", feature = "postgres", feature = "tcp")),
+            allow(dead_code)
+        )]
+        pub(crate) mod ty {
+            use crate::defs::{DefId, TypeId};
 
-    pub(crate) const RESULT: TypeId = TypeId(DefId(0));
-    pub(crate) const OPTION: TypeId = TypeId(DefId(1));
-    pub(crate) const STEP: TypeId = TypeId(DefId(2));
-    pub(crate) const CHANNEL_RESULT: TypeId = TypeId(DefId(3));
-    pub(crate) const CHANNEL_OP: TypeId = TypeId(DefId(4));
-    pub(crate) const WEEKDAY: TypeId = TypeId(DefId(5));
-    pub(crate) const METHOD: TypeId = TypeId(DefId(6));
-    pub(crate) const IO_ERROR: TypeId = TypeId(DefId(7));
-    pub(crate) const JSON_ERROR: TypeId = TypeId(DefId(8));
-    pub(crate) const TOML_ERROR: TypeId = TypeId(DefId(9));
-    pub(crate) const INT_ERROR: TypeId = TypeId(DefId(10));
-    pub(crate) const HTTP_ERROR: TypeId = TypeId(DefId(11));
-    pub(crate) const REGEX_ERROR: TypeId = TypeId(DefId(12));
-    pub(crate) const POSTGRES_ERROR: TypeId = TypeId(DefId(13));
-    pub(crate) const TCP_ERROR: TypeId = TypeId(DefId(14));
-    pub(crate) const TIME_ERROR: TypeId = TypeId(DefId(15));
-    pub(crate) const BYTES_ERROR: TypeId = TypeId(DefId(16));
-    pub(crate) const PG_POOL: TypeId = TypeId(DefId(17));
-    pub(crate) const PG_TX: TypeId = TypeId(DefId(18));
-    pub(crate) const PG_CURSOR: TypeId = TypeId(DefId(19));
-    pub(crate) const DATE: TypeId = TypeId(DefId(20));
-    pub(crate) const TIME: TypeId = TypeId(DefId(21));
-    pub(crate) const DATE_TIME: TypeId = TypeId(DefId(22));
-    pub(crate) const DURATION: TypeId = TypeId(DefId(23));
-    pub(crate) const INSTANT: TypeId = TypeId(DefId(24));
-    pub(crate) const FILE_STAT: TypeId = TypeId(DefId(25));
-    pub(crate) const RESPONSE: TypeId = TypeId(DefId(26));
-    pub(crate) const REQUEST: TypeId = TypeId(DefId(27));
-    pub(crate) const NOTIFICATION: TypeId = TypeId(DefId(28));
-    pub(crate) const FLOAT_ERROR: TypeId = TypeId(DefId(29));
-    pub(crate) const CRYPTO_ERROR: TypeId = TypeId(DefId(30));
-    pub(crate) const UUID_ERROR: TypeId = TypeId(DefId(31));
-    pub(crate) const SELECTED: TypeId = TypeId(DefId(32));
-    pub(crate) const JSON_VALUE: TypeId = TypeId(DefId(33));
-    pub(crate) const CSV_ERROR: TypeId = TypeId(DefId(34));
-    pub(crate) const URL_ERROR: TypeId = TypeId(DefId(35));
-    pub(crate) const RUNTIME_ERROR: TypeId = TypeId(DefId(36));
-    pub(crate) const SIGNAL: TypeId = TypeId(DefId(37));
+            builtin_types!(@ty 0; $($ty)*);
 
-    /// The type of the run time's own marker value, which no program
-    /// can name: an id past any definition.
-    pub(crate) const MAP_ERROR: TypeId = TypeId(DefId(u32::MAX - 1));
+            /// The type of the run time's own marker value, which no program
+            /// can name: an id past any definition.
+            pub(crate) const MAP_ERROR: TypeId = TypeId(DefId(u32::MAX - 1));
+        }
+
+        /// The variants of the builtin enums, and of the builtin handle
+        /// types a builtin builds as variants (`PgPool(id)`).
+        // Every variant of a builtin enum has its id here, also those of
+        // features this build leaves out: an id is a place in its enum.
+        #[cfg_attr(
+            not(all(feature = "http", feature = "postgres", feature = "tcp")),
+            allow(dead_code)
+        )]
+        pub mod bv {
+            use super::{BuiltinVariant, ty};
+
+            $(builtin_types!(@bv $ty 0; $($variants)*);)*
+        }
+
+        /// The builtin types whose ids are the constants of [`ty`], in that
+        /// order.
+        pub(crate) const RUNTIME_BUILTIN_TYPES: &[&str] = &[$($name),*];
+    };
+    (@ty $n:expr;) => {};
+    (@ty $n:expr; $ty:ident $($rest:ident)*) => {
+        pub(crate) const $ty: TypeId = TypeId(DefId($n));
+        builtin_types!(@ty $n + 1; $($rest)*);
+    };
+    (@bv $ty:ident $n:expr;) => {};
+    (@bv $ty:ident $n:expr; pub $variant:ident $(, $($rest:tt)*)?) => {
+        pub const $variant: BuiltinVariant = BuiltinVariant::new(ty::$ty, $n);
+        builtin_types!(@bv $ty $n + 1; $($($rest)*)?);
+    };
+    (@bv $ty:ident $n:expr; $variant:ident $(, $($rest:tt)*)?) => {
+        pub(crate) const $variant: BuiltinVariant = BuiltinVariant::new(ty::$ty, $n);
+        builtin_types!(@bv $ty $n + 1; $($($rest)*)?);
+    };
 }
 
-/// The variants of the builtin enums, and of the builtin handle types a
-/// builtin builds as variants (`PgPool(id)`).
-// Every variant of a builtin enum has its id here, also those of features this
-// build leaves out: an id is a place in its enum.
-#[cfg_attr(
-    not(all(feature = "http", feature = "postgres", feature = "tcp")),
-    allow(dead_code)
-)]
-pub mod bv {
-    use super::{BuiltinVariant, ty};
-
-    pub const OK: BuiltinVariant = BuiltinVariant::new(ty::RESULT, 0);
-    pub const ERR: BuiltinVariant = BuiltinVariant::new(ty::RESULT, 1);
-    pub const SOME: BuiltinVariant = BuiltinVariant::new(ty::OPTION, 0);
-    pub const NONE: BuiltinVariant = BuiltinVariant::new(ty::OPTION, 1);
-    pub(crate) const STOP: BuiltinVariant = BuiltinVariant::new(ty::STEP, 0);
-    pub(crate) const CONTINUE: BuiltinVariant = BuiltinVariant::new(ty::STEP, 1);
-    pub(crate) const MESSAGE: BuiltinVariant = BuiltinVariant::new(ty::CHANNEL_RESULT, 0);
-    pub(crate) const EMPTY: BuiltinVariant = BuiltinVariant::new(ty::CHANNEL_RESULT, 1);
-    pub(crate) const CLOSED: BuiltinVariant = BuiltinVariant::new(ty::CHANNEL_RESULT, 2);
-    pub(crate) const RECV: BuiltinVariant = BuiltinVariant::new(ty::CHANNEL_OP, 0);
-    pub(crate) const SEND: BuiltinVariant = BuiltinVariant::new(ty::CHANNEL_OP, 1);
-    pub(crate) const RECEIVED: BuiltinVariant = BuiltinVariant::new(ty::SELECTED, 0);
-    pub(crate) const SENT: BuiltinVariant = BuiltinVariant::new(ty::SELECTED, 1);
-    pub(crate) const MONDAY: BuiltinVariant = BuiltinVariant::new(ty::WEEKDAY, 0);
-    pub(crate) const TUESDAY: BuiltinVariant = BuiltinVariant::new(ty::WEEKDAY, 1);
-    pub(crate) const WEDNESDAY: BuiltinVariant = BuiltinVariant::new(ty::WEEKDAY, 2);
-    pub(crate) const THURSDAY: BuiltinVariant = BuiltinVariant::new(ty::WEEKDAY, 3);
-    pub(crate) const FRIDAY: BuiltinVariant = BuiltinVariant::new(ty::WEEKDAY, 4);
-    pub(crate) const SATURDAY: BuiltinVariant = BuiltinVariant::new(ty::WEEKDAY, 5);
-    pub(crate) const SUNDAY: BuiltinVariant = BuiltinVariant::new(ty::WEEKDAY, 6);
-    pub(crate) const GET: BuiltinVariant = BuiltinVariant::new(ty::METHOD, 0);
-    pub(crate) const POST: BuiltinVariant = BuiltinVariant::new(ty::METHOD, 1);
-    pub(crate) const PUT: BuiltinVariant = BuiltinVariant::new(ty::METHOD, 2);
-    pub(crate) const PATCH: BuiltinVariant = BuiltinVariant::new(ty::METHOD, 3);
-    pub(crate) const DELETE: BuiltinVariant = BuiltinVariant::new(ty::METHOD, 4);
-    pub(crate) const HEAD: BuiltinVariant = BuiltinVariant::new(ty::METHOD, 5);
-    pub(crate) const OPTIONS: BuiltinVariant = BuiltinVariant::new(ty::METHOD, 6);
-    pub(crate) const IO_NOT_FOUND: BuiltinVariant = BuiltinVariant::new(ty::IO_ERROR, 0);
-    pub(crate) const IO_FOLDER_NOT_FOUND: BuiltinVariant = BuiltinVariant::new(ty::IO_ERROR, 1);
-    pub(crate) const IO_PERMISSION_DENIED: BuiltinVariant = BuiltinVariant::new(ty::IO_ERROR, 2);
-    pub(crate) const IO_ALREADY_EXISTS: BuiltinVariant = BuiltinVariant::new(ty::IO_ERROR, 3);
-    pub(crate) const IO_INVALID_INPUT: BuiltinVariant = BuiltinVariant::new(ty::IO_ERROR, 4);
-    pub(crate) const IO_INTERRUPTED: BuiltinVariant = BuiltinVariant::new(ty::IO_ERROR, 5);
-    pub(crate) const IO_UNEXPECTED_EOF: BuiltinVariant = BuiltinVariant::new(ty::IO_ERROR, 6);
-    pub(crate) const IO_WRITE_ZERO: BuiltinVariant = BuiltinVariant::new(ty::IO_ERROR, 7);
-    pub(crate) const IO_OTHER: BuiltinVariant = BuiltinVariant::new(ty::IO_ERROR, 8);
-    pub(crate) const JSON_SYNTAX: BuiltinVariant = BuiltinVariant::new(ty::JSON_ERROR, 0);
-    pub(crate) const JSON_TYPE_MISMATCH: BuiltinVariant = BuiltinVariant::new(ty::JSON_ERROR, 1);
-    pub(crate) const JSON_MISSING_FIELD: BuiltinVariant = BuiltinVariant::new(ty::JSON_ERROR, 2);
-    pub(crate) const JSON_OTHER: BuiltinVariant = BuiltinVariant::new(ty::JSON_ERROR, 3);
-    pub(crate) const TOML_SYNTAX: BuiltinVariant = BuiltinVariant::new(ty::TOML_ERROR, 0);
-    pub(crate) const TOML_TYPE_MISMATCH: BuiltinVariant = BuiltinVariant::new(ty::TOML_ERROR, 1);
-    pub(crate) const TOML_MISSING_FIELD: BuiltinVariant = BuiltinVariant::new(ty::TOML_ERROR, 2);
-    pub(crate) const TOML_OTHER: BuiltinVariant = BuiltinVariant::new(ty::TOML_ERROR, 3);
-    pub(crate) const TOML_UNKNOWN_FIELD: BuiltinVariant = BuiltinVariant::new(ty::TOML_ERROR, 4);
-    pub(crate) const INT_EMPTY: BuiltinVariant = BuiltinVariant::new(ty::INT_ERROR, 0);
-    pub(crate) const INT_INVALID_DIGIT: BuiltinVariant = BuiltinVariant::new(ty::INT_ERROR, 1);
-    pub(crate) const INT_OVERFLOW: BuiltinVariant = BuiltinVariant::new(ty::INT_ERROR, 2);
-    pub(crate) const INT_UNDERFLOW: BuiltinVariant = BuiltinVariant::new(ty::INT_ERROR, 3);
-    pub(crate) const FLOAT_EMPTY: BuiltinVariant = BuiltinVariant::new(ty::FLOAT_ERROR, 0);
-    pub(crate) const FLOAT_INVALID_DIGIT: BuiltinVariant = BuiltinVariant::new(ty::FLOAT_ERROR, 1);
-    pub(crate) const FLOAT_OVERFLOW: BuiltinVariant = BuiltinVariant::new(ty::FLOAT_ERROR, 2);
-    pub(crate) const FLOAT_UNDERFLOW: BuiltinVariant = BuiltinVariant::new(ty::FLOAT_ERROR, 3);
-    pub(crate) const FLOAT_NOT_FINITE: BuiltinVariant = BuiltinVariant::new(ty::FLOAT_ERROR, 4);
-    pub(crate) const CRYPTO_INVALID_LENGTH: BuiltinVariant =
-        BuiltinVariant::new(ty::CRYPTO_ERROR, 0);
-    pub(crate) const CRYPTO_OTHER: BuiltinVariant = BuiltinVariant::new(ty::CRYPTO_ERROR, 1);
-    pub(crate) const UUID_INVALID: BuiltinVariant = BuiltinVariant::new(ty::UUID_ERROR, 0);
-    pub(crate) const URL_INVALID: BuiltinVariant = BuiltinVariant::new(ty::URL_ERROR, 0);
-    pub(crate) const URL_INVALID_PART: BuiltinVariant = BuiltinVariant::new(ty::URL_ERROR, 1);
-    pub(crate) const CSV_SYNTAX: BuiltinVariant = BuiltinVariant::new(ty::CSV_ERROR, 0);
-    pub(crate) const CSV_TYPE_MISMATCH: BuiltinVariant = BuiltinVariant::new(ty::CSV_ERROR, 1);
-    pub(crate) const CSV_MISSING_FIELD: BuiltinVariant = BuiltinVariant::new(ty::CSV_ERROR, 2);
-    pub(crate) const CSV_OTHER: BuiltinVariant = BuiltinVariant::new(ty::CSV_ERROR, 3);
-    pub(crate) const HTTP_CONNECT: BuiltinVariant = BuiltinVariant::new(ty::HTTP_ERROR, 0);
-    pub(crate) const HTTP_TLS: BuiltinVariant = BuiltinVariant::new(ty::HTTP_ERROR, 1);
-    pub(crate) const HTTP_TIMEOUT: BuiltinVariant = BuiltinVariant::new(ty::HTTP_ERROR, 2);
-    pub(crate) const HTTP_INVALID_URL: BuiltinVariant = BuiltinVariant::new(ty::HTTP_ERROR, 3);
-    pub(crate) const HTTP_INVALID_RESPONSE: BuiltinVariant = BuiltinVariant::new(ty::HTTP_ERROR, 4);
-    pub(crate) const HTTP_CLOSED_EARLY: BuiltinVariant = BuiltinVariant::new(ty::HTTP_ERROR, 5);
-    pub(crate) const HTTP_TOO_MANY_REDIRECTS: BuiltinVariant =
-        BuiltinVariant::new(ty::HTTP_ERROR, 6);
-    pub(crate) const HTTP_OTHER: BuiltinVariant = BuiltinVariant::new(ty::HTTP_ERROR, 7);
-    pub(crate) const REGEX_INVALID_PATTERN: BuiltinVariant =
-        BuiltinVariant::new(ty::REGEX_ERROR, 0);
-    pub(crate) const REGEX_TOO_BIG: BuiltinVariant = BuiltinVariant::new(ty::REGEX_ERROR, 1);
-    pub(crate) const PG_CONNECT: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 0);
-    pub(crate) const PG_TLS: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 1);
-    pub(crate) const PG_AUTH_FAILED: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 2);
-    pub(crate) const PG_QUERY: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 3);
-    pub(crate) const PG_TYPE_MISMATCH: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 4);
-    pub(crate) const PG_NO_SUCH_COLUMN: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 5);
-    pub(crate) const PG_CLOSED: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 6);
-    pub(crate) const PG_TIMEOUT: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 7);
-    pub(crate) const PG_TXN_ABORTED: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 8);
-    pub(crate) const PG_OTHER: BuiltinVariant = BuiltinVariant::new(ty::POSTGRES_ERROR, 9);
-    pub(crate) const TCP_CONNECT: BuiltinVariant = BuiltinVariant::new(ty::TCP_ERROR, 0);
-    pub(crate) const TCP_BIND: BuiltinVariant = BuiltinVariant::new(ty::TCP_ERROR, 1);
-    pub(crate) const TCP_TLS: BuiltinVariant = BuiltinVariant::new(ty::TCP_ERROR, 2);
-    pub(crate) const TCP_CLOSED: BuiltinVariant = BuiltinVariant::new(ty::TCP_ERROR, 3);
-    pub(crate) const TCP_TIMEOUT: BuiltinVariant = BuiltinVariant::new(ty::TCP_ERROR, 4);
-    pub(crate) const TCP_OTHER: BuiltinVariant = BuiltinVariant::new(ty::TCP_ERROR, 5);
-    pub(crate) const TIME_PARSE_FORMAT: BuiltinVariant = BuiltinVariant::new(ty::TIME_ERROR, 0);
-    pub(crate) const TIME_OUT_OF_RANGE: BuiltinVariant = BuiltinVariant::new(ty::TIME_ERROR, 1);
-    pub(crate) const TIME_INVALID_FORMAT: BuiltinVariant = BuiltinVariant::new(ty::TIME_ERROR, 2);
-    pub(crate) const BYTES_INVALID_UTF8: BuiltinVariant = BuiltinVariant::new(ty::BYTES_ERROR, 0);
-    pub(crate) const BYTES_INVALID_HEX: BuiltinVariant = BuiltinVariant::new(ty::BYTES_ERROR, 1);
-    pub(crate) const BYTES_INVALID_BASE64: BuiltinVariant = BuiltinVariant::new(ty::BYTES_ERROR, 2);
-    pub(crate) const BYTES_BYTE_OUT_OF_RANGE: BuiltinVariant =
-        BuiltinVariant::new(ty::BYTES_ERROR, 3);
-    pub(crate) const PG_POOL: BuiltinVariant = BuiltinVariant::new(ty::PG_POOL, 0);
-    pub(crate) const PG_TX: BuiltinVariant = BuiltinVariant::new(ty::PG_TX, 0);
-    pub(crate) const PG_CURSOR: BuiltinVariant = BuiltinVariant::new(ty::PG_CURSOR, 0);
-    pub const JSON_NULL: BuiltinVariant = BuiltinVariant::new(ty::JSON_VALUE, 0);
-    pub(crate) const JSON_BOOL: BuiltinVariant = BuiltinVariant::new(ty::JSON_VALUE, 1);
-    pub(crate) const JSON_INT: BuiltinVariant = BuiltinVariant::new(ty::JSON_VALUE, 2);
-    pub(crate) const JSON_FLOAT: BuiltinVariant = BuiltinVariant::new(ty::JSON_VALUE, 3);
-    pub(crate) const JSON_STRING: BuiltinVariant = BuiltinVariant::new(ty::JSON_VALUE, 4);
-    pub(crate) const JSON_ARRAY: BuiltinVariant = BuiltinVariant::new(ty::JSON_VALUE, 5);
-    pub(crate) const JSON_OBJECT: BuiltinVariant = BuiltinVariant::new(ty::JSON_VALUE, 6);
-    pub(crate) const SIGNAL_INTERRUPT: BuiltinVariant = BuiltinVariant::new(ty::SIGNAL, 0);
-    pub(crate) const SIGNAL_TERMINATE: BuiltinVariant = BuiltinVariant::new(ty::SIGNAL, 1);
+builtin_types! {
+    RESULT "Result" [pub OK, pub ERR],
+    OPTION "Option" [pub SOME, pub NONE],
+    STEP "Step" [STOP, CONTINUE],
+    CHANNEL_RESULT "ChannelResult" [MESSAGE, EMPTY, CLOSED],
+    CHANNEL_OP "ChannelOp" [RECV, SEND],
+    WEEKDAY "Weekday" [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY],
+    METHOD "Method" [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS],
+    IO_ERROR "IoError" [IO_NOT_FOUND, IO_FOLDER_NOT_FOUND, IO_PERMISSION_DENIED, IO_ALREADY_EXISTS,
+        IO_INVALID_INPUT, IO_INTERRUPTED, IO_UNEXPECTED_EOF, IO_WRITE_ZERO, IO_OTHER],
+    JSON_ERROR "JsonError" [JSON_SYNTAX, JSON_TYPE_MISMATCH, JSON_MISSING_FIELD, JSON_OTHER],
+    TOML_ERROR "TomlError" [TOML_SYNTAX, TOML_TYPE_MISMATCH, TOML_MISSING_FIELD, TOML_OTHER,
+        TOML_UNKNOWN_FIELD],
+    INT_ERROR "IntError" [INT_EMPTY, INT_INVALID_DIGIT, INT_OVERFLOW, INT_UNDERFLOW],
+    HTTP_ERROR "HttpError" [HTTP_CONNECT, HTTP_TLS, HTTP_TIMEOUT, HTTP_INVALID_URL,
+        HTTP_INVALID_RESPONSE, HTTP_CLOSED_EARLY, HTTP_TOO_MANY_REDIRECTS, HTTP_OTHER],
+    REGEX_ERROR "RegexError" [REGEX_INVALID_PATTERN, REGEX_TOO_BIG],
+    POSTGRES_ERROR "PostgresError" [PG_CONNECT, PG_TLS, PG_AUTH_FAILED, PG_QUERY, PG_TYPE_MISMATCH,
+        PG_NO_SUCH_COLUMN, PG_CLOSED, PG_TIMEOUT, PG_TXN_ABORTED, PG_OTHER],
+    TCP_ERROR "TcpError" [TCP_CONNECT, TCP_BIND, TCP_TLS, TCP_CLOSED, TCP_TIMEOUT, TCP_OTHER],
+    TIME_ERROR "TimeError" [TIME_PARSE_FORMAT, TIME_OUT_OF_RANGE, TIME_INVALID_FORMAT],
+    BYTES_ERROR "BytesError" [BYTES_INVALID_UTF8, BYTES_INVALID_HEX, BYTES_INVALID_BASE64,
+        BYTES_BYTE_OUT_OF_RANGE],
+    PG_POOL "PgPool" [PG_POOL],
+    PG_TX "PgTx" [PG_TX],
+    PG_CURSOR "PgCursor" [PG_CURSOR],
+    DATE "Date" [],
+    TIME "Time" [],
+    DATE_TIME "DateTime" [],
+    DURATION "Duration" [],
+    INSTANT "Instant" [],
+    FILE_STAT "FileStat" [],
+    RESPONSE "Response" [],
+    REQUEST "Request" [],
+    NOTIFICATION "Notification" [],
+    FLOAT_ERROR "FloatError" [FLOAT_EMPTY, FLOAT_INVALID_DIGIT, FLOAT_OVERFLOW, FLOAT_UNDERFLOW,
+        FLOAT_NOT_FINITE],
+    CRYPTO_ERROR "CryptoError" [CRYPTO_INVALID_LENGTH, CRYPTO_OTHER],
+    UUID_ERROR "UuidError" [UUID_INVALID],
+    SELECTED "Selected" [RECEIVED, SENT],
+    JSON_VALUE "Value" [pub JSON_NULL, JSON_BOOL, JSON_INT, JSON_FLOAT, JSON_STRING, JSON_ARRAY,
+        JSON_OBJECT],
+    CSV_ERROR "CsvError" [CSV_SYNTAX, CSV_TYPE_MISMATCH, CSV_MISSING_FIELD, CSV_OTHER],
+    URL_ERROR "UrlError" [URL_INVALID, URL_INVALID_PART],
+    RUNTIME_ERROR "RuntimeError" [],
+    SIGNAL "Signal" [SIGNAL_INTERRUPT, SIGNAL_TERMINATE],
 }
-
-/// The builtin types whose ids are the constants of [`ty`], in that
-/// order.
-pub(crate) const RUNTIME_BUILTIN_TYPES: &[&str] = &[
-    "Result",
-    "Option",
-    "Step",
-    "ChannelResult",
-    "ChannelOp",
-    "Weekday",
-    "Method",
-    "IoError",
-    "JsonError",
-    "TomlError",
-    "IntError",
-    "HttpError",
-    "RegexError",
-    "PostgresError",
-    "TcpError",
-    "TimeError",
-    "BytesError",
-    "PgPool",
-    "PgTx",
-    "PgCursor",
-    "Date",
-    "Time",
-    "DateTime",
-    "Duration",
-    "Instant",
-    "FileStat",
-    "Response",
-    "Request",
-    "Notification",
-    "FloatError",
-    "CryptoError",
-    "UuidError",
-    "Selected",
-    "Value",
-    "CsvError",
-    "UrlError",
-    "RuntimeError",
-    "Signal",
-];
 
 /// The variants of the builtin handle types a builtin builds as variants;
 /// the builtin enums' variants are those of

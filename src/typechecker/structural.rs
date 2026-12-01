@@ -22,9 +22,7 @@ impl TypeChecker {
         for decl in decls {
             if let Decl::TraitImpl(ti) = decl
                 && let Some(tr) = self.named_trait(ti.trait_res, ti.trait_name)
-                && WRITABLE_STRUCTURAL_TRAITS
-                    .iter()
-                    .any(|name| tr.is_builtin(name))
+                && crate::defs::writable_structural().any(|name| tr.is_builtin(name))
                 && let Some(target) = self.impl_target(ti)
                 && self.impl_is_here(ti, target)
                 && !self.impl_for_instance(ti)

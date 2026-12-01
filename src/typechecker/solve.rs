@@ -1905,10 +1905,12 @@ impl TypeChecker {
     /// always; `Display` and `json.Encode` unless an impl of it is
     /// written for the head.
     pub(super) fn by_structure(&self, trait_name: TraitKey, head: TypeRef) -> bool {
-        if ["Equal", "Compare", "Hash"]
-            .iter()
-            .any(|name| trait_name.is_builtin(name))
-        {
+        let Some(name) =
+            (crate::defs::STRUCTURAL_TRAITS.iter()).find(|name| trait_name.is_builtin(name))
+        else {
+            return false;
+        };
+        if crate::defs::SEALED_TRAITS.contains(name) {
             return true;
         }
         // An impl is written for the head: in this module (`written`,
@@ -1916,19 +1918,15 @@ impl TypeChecker {
         // earlier REPL cell, or by silt itself (a builtin error enum's
         // `Display`): its method is a row of the impls' methods. A
         // method `display` of another trait is no `Display` impl.
-        let Some((_, method)) = STRUCTURAL_METHODS.iter().find(|(name, _)| {
-            WRITABLE_STRUCTURAL_TRAITS.contains(name) && trait_name.is_builtin(name)
-        }) else {
-            return false;
-        };
+        let method = intern(&name.to_ascii_lowercase());
         // (Of impls for some instantiations, `json.Decode for Box(Int)`,
         // each has a row of its own.)
         !self.written.contains(&(trait_name, head))
             && (self.tables.impl_methods)
-                .get(head, intern(method), trait_name)
+                .get(head, method, trait_name)
                 .is_none()
             && (self.tables.impl_methods)
-                .args_of(head, intern(method), trait_name)
+                .args_of(head, method, trait_name)
                 .is_empty()
     }
 
@@ -2999,7 +2997,8 @@ impl TypeChecker {
     /// (`Tables::has_structural_name`) and no written impl of the trait.
     fn structural_provider(&self, ty: TypeRef, method: Symbol) -> Option<TraitKey> {
         let name = resolve(method);
-        let (tr_name, _) = STRUCTURAL_METHODS.iter().find(|(_, m)| *m == name)?;
+        let tr_name =
+            (crate::defs::STRUCTURAL_TRAITS.iter()).find(|t| t.to_ascii_lowercase() == name)?;
         let tr = TraitKey::builtin(tr_name);
         (self.tables.has_structural_name(tr, ty)
             && self.by_structure(tr, ty)
