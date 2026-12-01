@@ -133,30 +133,47 @@ impl TypeChecker {
         walk: &mut OpaqueWalk,
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
-        // (A type that grows with every level is refused as one no
-        // decoder has, `undecodable_field`: the walk ends at the first
-        // way that meets one.)
-        if walk.grew {
+        // (A type that grows with every level, or at arguments holding
+        // more types than a decoder reads, which may double with every
+        // level, is not looked into: refused so where the type is decoded,
+        // by the checker or, on a route, the run time. The walk goes on
+        // with the fields beside it: an opaque type there is still found.
+        // However deep, an opaque type is still found.)
+        // (After `PAST_LIMIT` such parts, a type whose fields grow every
+        // way, the walk ends: it would take every way of taking them.)
+        if walk.past >= super::decodable::PAST_LIMIT {
             return None;
         }
-        // (Nor past arguments holding more types than a decoder reads,
-        // which may double with every level: refused so where the type is
-        // decoded. However deep, an opaque type is still found.)
+        // (A type with a written `json.Decode` impl at these arguments is
+        // the impl's to decode: the run time looks neither into it nor at
+        // its limits, so it is never past one. The arguments the impl
+        // leaves to their own decoders are looked into, each on a walk of
+        // its own.)
+        if self.has_decode_impl_at(head, args) {
+            if !walk.impls.insert(Type::Generic(head, args.to_vec())) {
+                return None;
+            }
+            walk.way.push(super::decodable::step(head.id, args));
+            let found = self.opaque_decoded_in(head, args, walk, viewer);
+            walk.way.pop();
+            return found;
+        }
         if (!walk.way.is_empty() && super::decodable::too_large(args))
             || (!walk.constant
                 && super::decodable::grows_on(&walk.way, head.id, args, self.type_grows(head)))
         {
-            walk.grew = true;
+            walk.past += 1;
             return None;
         }
         if !walk.seen.insert(Type::Generic(head, args.to_vec())) {
             return None;
         }
         // (Past the types a decoder looks into, refused where it is
-        // decoded: the walk ends a while past the count.)
+        // decoded: a while past the count, a type met is not looked
+        // into, but for being an opaque type itself.)
         if walk.seen.len() > super::decodable::WALK_LIMIT {
-            walk.grew = true;
-            return None;
+            walk.past += 1;
+            return (self.opaque_outside_of(head, viewer)).map(|module| (head, module));
         }
         walk.way.push(super::decodable::step(head.id, args));
         let found = self.opaque_decoded_in(head, args, walk, viewer);
@@ -473,15 +490,18 @@ impl TypeChecker {
 }
 
 /// A walk of `TypeChecker::opaque_decoded`: the instances it looked
-/// into, those it is inside on its way down (`decodable::Way`), and
-/// whether it met a type that grows (it ends there). `constant`: the
-/// walk is in a field whose declared type names no parameter of its type
-/// (`f: Option(T(W(Int)))`), whose instances do not grow.
+/// into, those it is inside on its way down (`decodable::Way`), and how
+/// many parts past a decoder's limits it passed over.
+/// `constant`: the walk is in a field whose declared type names no
+/// parameter of its type (`f: Option(T(W(Int)))`), whose instances do
+/// not grow.
 #[derive(Default)]
 struct OpaqueWalk {
     seen: super::decodable::TypeSet,
+    /// The instances with a written `json.Decode` impl it met.
+    impls: super::decodable::TypeSet,
     way: super::decodable::Way,
-    grew: bool,
+    past: usize,
     constant: bool,
 }
 

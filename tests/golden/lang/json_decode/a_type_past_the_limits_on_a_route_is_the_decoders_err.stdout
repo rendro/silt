@@ -9,4 +9,4 @@ Err cannot decode field `x` of `Page`: its type N(W^32(Int)) is nested too deepl
 Ok 1
 Err cannot decode field `x` of `Page`: its type N(W^32(Int)) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 Err cannot decode a field of variant `Node` of `T`: its type T(List^8(Int)) grows with every level
-Err cannot decode field `v` of `L`: its type L(L(R^7(L^14(Int)))) is nested too deeply: a decoder reads 4,096 types at their arguments in one decoded type
+Err cannot decode field `v` of `L`: the decoded type holds more than 4,096 types at their arguments, and a decoder reads 4,096 in one decoded type; the count passes 4,096 at this field, of type L(L(R^7(L^14(Int))))

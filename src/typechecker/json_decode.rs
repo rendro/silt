@@ -242,8 +242,8 @@ impl TypeChecker {
     /// walk sees them. None of a builtin type, of a type with a written
     /// `json.Decode` impl (the impl reads it), of one at these arguments
     /// the walk `walk` looked into already (a type may hold itself;
-    /// `W(Int)` and `W(a)` of one type are two), and none once the walk
-    /// met a type that grows on its way (`decodable::grows_on`: `kids:
+    /// `W(Int)` and `W(a)` of one type are two), and none of one that
+    /// grows on the walk's way (`decodable::grows_on`: `kids:
     /// List(T(List(a)))` has no end of instances, and the decoded type is
     /// refused as growing with every level, `undecodable_field`); else
     /// the instance joins the walk's. However deep a type that does not
@@ -265,18 +265,20 @@ impl TypeChecker {
         {
             return None;
         }
-        if walk.grew {
+        let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
+        // (Nor a type nested inside another at arguments past what a
+        // decoder reads, which is refused so where it is decoded: such
+        // arguments may double with every level. The walk goes on with the
+        // fields beside it.)
+        // (After `PAST_LIMIT` such parts, the walk ends.)
+        if walk.past >= super::decodable::PAST_LIMIT {
             return None;
         }
-        let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
-        // (Nor past a type nested inside another at arguments past what a
-        // decoder reads, which is refused so where it is decoded: such
-        // arguments may double with every level.)
         if (!walk.way.is_empty() && super::decodable::too_deep(&args))
             || (!walk.constant
                 && super::decodable::grows_on(&walk.way, head.id, &args, self.type_grows(head)))
         {
-            walk.grew = true;
+            walk.past += 1;
             return None;
         }
         if !walk.seen.insert(Type::Generic(head, args.clone())) {
@@ -284,9 +286,9 @@ impl TypeChecker {
         }
         // (A type that holds more types at their arguments than a decoder
         // looks into is refused where it is decoded, `undecodable_field`:
-        // the walk ends a while past the count.)
+        // a while past the count, a type met is not looked into.)
         if walk.seen.len() > super::decodable::WALK_LIMIT {
-            walk.grew = true;
+            walk.past += 1;
             return None;
         }
         let fields = self.tables.decoded_fields(head, &args);
@@ -1778,8 +1780,8 @@ impl TypeChecker {
 
 /// A walk through the fields of decoded types
 /// (`TypeChecker::structure_fields`): the instances it looked into,
-/// those it is inside on its way down (`decodable::Way`), and whether it
-/// met a type that grows (it ends there: the decoded type is refused as
+/// and those it is inside on its way down (`decodable::Way`): a type that
+/// grows on it is not looked into (the decoded type is refused as
 /// growing). `below_top`: the walk is inside a type's fields; the type
 /// arguments of a type at the top are each looked into on a walk of
 /// their own (`at_top`), as no decoder may read them (`Page(G(Int), c)`
@@ -1820,7 +1822,8 @@ impl TypeChecker {
 pub(super) struct FieldWalk {
     seen: super::decodable::TypeSet,
     way: super::decodable::Way,
-    grew: bool,
+    /// How many parts past a decoder's limits the walk passed over.
+    past: usize,
     below_top: bool,
     constant: bool,
     /// Of each type met, whether it has a written `json.Decode` impl

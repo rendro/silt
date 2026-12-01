@@ -458,7 +458,7 @@ fn field_columns(
             return Err(unsound(caller, "columns"));
         };
         if !fields.iter().any(|(name, _)| **name == **key) {
-            let ty = decode::shown(&vm.runtime, element);
+            let ty = decode::shown_short(&vm.runtime, element);
             return Err(VmError::new(format!(
                 "{caller}: the map names the field `{key}`, and {ty} has no field of that name"
             )));

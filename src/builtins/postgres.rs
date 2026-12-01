@@ -3396,6 +3396,33 @@ enum Mend {
     None,
 }
 
+/// `expected`, a type as `decode::shown_short` writes it, with the
+/// lists and options it is at its top written in full (`List^3(Int)`
+/// as `List(List(List(Int)))`), as `mend` reads a type.
+fn lists_in_full(expected: &str) -> std::borrow::Cow<'_, str> {
+    if !expected.contains('^') {
+        return std::borrow::Cow::Borrowed(expected);
+    }
+    let (mut heads, mut closes, mut rest) = (String::new(), 0, expected);
+    // (Each head at the top: `List(..)`, `Option(..)` or a run, `List^n(..)`.)
+    while let Some((head, count, inner)) = ["List", "Option"].iter().find_map(|head| {
+        let after = rest.strip_prefix(head)?;
+        let (count, after) = match after.strip_prefix('^') {
+            Some(after) => {
+                let (n, after) = after.split_once('(')?;
+                (n.parse::<usize>().ok()?, after)
+            }
+            None => (1, after.strip_prefix('(')?),
+        };
+        Some((*head, count, after.strip_suffix(')')?))
+    }) {
+        heads.push_str(&format!("{head}(").repeat(count));
+        closes += count;
+        rest = inner;
+    }
+    std::borrow::Cow::Owned(format!("{heads}{rest}{}", ")".repeat(closes)))
+}
+
 /// What the message of a `TypeMismatch` of a field of the type
 /// `expected` whose actual part is `actual` says to do. Nothing for a
 /// NULL, which a cast leaves NULL, nor for what a `json` or `jsonb`
@@ -3405,7 +3432,10 @@ enum Mend {
 /// field that only a document fills (a record, a map, a tuple, a type
 /// with a `json.Decode` impl: any type but those a column of another
 /// type holds, and lists of them) says so; any other is cast.
+/// (`expected` as `decode::shown_short` writes it: a run of three
+/// lists or more as `List^n(..)`.)
 fn mend(expected: &str, actual: &str) -> Mend {
+    let expected = &*lists_in_full(expected);
     let head = actual.split(':').next().unwrap_or(actual);
     if actual == "NULL" || matches!(head.trim_end_matches("[]"), "json" | "jsonb") {
         return Mend::None;
@@ -4079,6 +4109,10 @@ mod tests {
             assert_eq!(mend("List(Option(Int))", actual), Mend::Cast, "{actual}");
             assert_eq!(mend("List(List(Option(time.Date)))", actual), Mend::Cast);
             assert_eq!(mend("List(Option(Meta))", actual), Mend::JsonArray);
+            // (As `decode::shown_short` writes a run of three lists.)
+            assert_eq!(mend("List^3(Int)", actual), Mend::Cast, "{actual}");
+            assert_eq!(mend("List^3(Option(time.Date))", actual), Mend::Cast);
+            assert_eq!(mend("List(Option(List^4(Meta)))", actual), Mend::JsonArray);
             // (An `Instant` is filled from a `timestamptz` or a document.)
             let instant = |array| Mend::Instant { array };
             // (An infinity is no Instant whatever the column: below.)

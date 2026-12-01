@@ -73,6 +73,18 @@ impl TypeSet {
 /// for what they count otherwise.
 pub(crate) const WALK_LIMIT: usize = 2 * INSTANCE_LIMIT;
 
+/// How many parts past a decoder's limits (a type that grows on the way,
+/// arguments too large or deep, a type past `WALK_LIMIT`) a walk for an
+/// opaque type or an Option in an Option passes over and goes on with the
+/// fields beside them: a type whose fields each grow would otherwise be
+/// walked every way of taking them, up to `WALK_LIMIT` types. Only a part
+/// the run time's check refuses before it reads a document counts: one
+/// with a written `json.Decode` impl is the impl's to decode, and is
+/// neither looked into nor past a limit. So a walk that reaches the bound
+/// has met a type the decoder refuses whole, and an opaque type it then
+/// leaves unseen is never decoded.
+pub(crate) const PAST_LIMIT: usize = 1024;
+
 /// The instances a walk for the field a decoder has no decoder for
 /// looked into (`undecodable_field`), each a type at its arguments for a
 /// family, found by their shape: a type may hold thousands
@@ -90,6 +102,12 @@ pub(crate) struct Instances {
     len: usize,
     /// Of each type met, whether it has a written `json.Decode` impl.
     impls: HashMap<crate::defs::TypeId, bool>,
+    /// The instances a walk aside looked into: those in a type argument
+    /// of a type a field holds (`G(Int)` of `Q(G(Int))`), looked into
+    /// for what no decoder has, not counted with these (`aside`).
+    aside: Option<Box<Instances>>,
+    /// These are the instances of a walk aside.
+    is_aside: bool,
 }
 
 impl Instances {
@@ -143,6 +161,20 @@ impl Instances {
     /// How many it holds.
     pub(crate) fn len(&self) -> usize {
         self.len
+    }
+
+    /// The instances of the walk aside (these, on a walk aside): one for
+    /// the whole decoded type.
+    pub(crate) fn aside(&mut self) -> &mut Instances {
+        if self.is_aside {
+            return self;
+        }
+        self.aside.get_or_insert_with(|| {
+            Box::new(Instances {
+                is_aside: true,
+                ..Instances::default()
+            })
+        })
     }
 
     /// Whether the type `id` has a written `json.Decode` impl, `ask`ed

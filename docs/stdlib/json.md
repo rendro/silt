@@ -120,8 +120,12 @@ one that holds more than 4,096 types at their arguments in all (types
 whose fields each hold the next at two other arguments, `l: T1(L(a))`
 and `r: T1(R(a))`, make twice as many with every level, though none
 grows and none is deep). The type given to the decoder is not counted
-itself. A field of type `json.Value` can hold such a part, to be decoded
-on its own.
+itself; the parts of a tuple given to it (also in a list, an option or a
+map) are counted together, as the fields of a record are. A type in a
+type argument that no field reads (`G(Int)` of `Q(G(Int))`, where no
+field of `Q` names its parameter) is not decoded, and none of this is
+asked of it. A field of type `json.Value` can hold such a part, to be
+decoded on its own.
 
 The checker refuses such a type where it is written at the call
 (`json.parse(text, T(Int))`), with the types of the fields under it. One

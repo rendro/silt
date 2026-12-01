@@ -462,7 +462,25 @@ impl TypeChecker {
         owner: &[crate::defs::ModuleId],
         span: Span,
     ) -> Option<Diagnostic> {
-        let mut refusal = self.read_refusal(builtin_name, decoding, written, ty, owner, span)?;
+        let counted = &mut Counted::default();
+        self.decode_refusal_in(builtin_name, decoding, written, ty, owner, span, counted)
+    }
+
+    /// [`Self::decode_refusal`] of `ty`, a part of the decoded type
+    /// `counted` counts the types of (or that type itself).
+    #[allow(clippy::too_many_arguments)]
+    fn decode_refusal_in(
+        &self,
+        builtin_name: &str,
+        decoding: Decoding,
+        written: Option<Symbol>,
+        ty: &Type,
+        owner: &[crate::defs::ModuleId],
+        span: Span,
+        counted: &mut Counted,
+    ) -> Option<Diagnostic> {
+        let mut refusal =
+            self.read_refusal(builtin_name, decoding, written, ty, owner, span, counted)?;
         // (A type variable of an unannotated function is shown by the
         // name the code gives it where the type is written: `W(t)`, not
         // `W(_)`.)
@@ -534,6 +552,7 @@ impl TypeChecker {
     }
 
     /// [`Self::decode_refusal`] in a decoder's words.
+    #[allow(clippy::too_many_arguments)]
     fn read_refusal(
         &self,
         builtin_name: &str,
@@ -542,6 +561,7 @@ impl TypeChecker {
         ty: &Type,
         owner: &[crate::defs::ModuleId],
         span: Span,
+        counted: &mut Counted,
     ) -> Option<Diagnostic> {
         let shown_builtin = self.written_builtin(builtin_name);
         // (A generic alias written alone that reaches the decoder through
@@ -589,13 +609,14 @@ impl TypeChecker {
                         false => part_with_head(ty, head),
                     };
                     if let Some(part) = part {
-                        return self.decode_refusal(
+                        return self.decode_refusal_in(
                             builtin_name,
                             decoding,
                             Some(name),
                             part,
                             owner,
                             span,
+                            counted,
                         );
                     }
                 }
@@ -626,7 +647,15 @@ impl TypeChecker {
             && let Some(part) = (parts.into_iter())
                 .find(|part| !matches!(part, Type::Var(_)) && self.holds_open_vars(part))
         {
-            return self.decode_refusal(builtin_name, decoding, None, part, owner, span);
+            return self.decode_refusal_in(
+                builtin_name,
+                decoding,
+                None,
+                part,
+                owner,
+                span,
+                counted,
+            );
         }
         // (`None` and `Some(None)` are written alike: no decoder tells
         // them apart.)
@@ -642,8 +671,14 @@ impl TypeChecker {
             && let Some(parts) = decoded_parts(ty)
             && !self.open_type_arguments.contains(&span)
         {
-            return (parts.into_iter())
-                .find_map(|part| self.part_refusal(builtin_name, decoding, ty, part, owner, span));
+            // (One decoded type: the types its parts hold are counted
+            // together, `(A, B)` as a record of the two is.)
+            if counted.whole.is_none() {
+                counted.whole = Some(ty.clone());
+            }
+            return (parts.into_iter()).find_map(|part| {
+                self.part_refusal(builtin_name, decoding, ty, part, owner, span, counted)
+            });
         }
         let head = match ty {
             Type::Int | Type::Float | Type::String | Type::Bool => {
@@ -824,7 +859,7 @@ impl TypeChecker {
                 (head, args),
                 family,
                 decoding.routed,
-                &mut Default::default(),
+                &mut counted.seen,
                 &mut Vec::new(),
             )?;
             let (place, has, kind) = match found.in_variant {
@@ -844,12 +879,6 @@ impl TypeChecker {
                      and {} types in all",
                     super::decodable::ARGUMENT_DEPTH_LIMIT,
                     super::shape::thousands(super::decodable::ARGUMENT_SIZE_LIMIT)
-                )
-            } else if found.many {
-                format!(
-                    "{NESTED_TOO_DEEPLY}: a decoder reads {} types at their arguments in one \
-                     decoded type",
-                    super::shape::thousands(super::decodable::INSTANCE_LIMIT)
                 )
             } else if found.part == found.field_type {
                 "which has no decoder".to_string()
@@ -879,6 +908,34 @@ impl TypeChecker {
                 true => self.show_type(ty),
                 false => type_name,
             };
+            // More types at their arguments than a decoder reads in one
+            // decoded type: the type, of all its parts, and where the
+            // count passes the limit (the field is no deeper than others).
+            if found.many {
+                let whole = match &counted.whole {
+                    Some(whole) => self.show_type(whole),
+                    None => type_name,
+                };
+                let at = match found.in_variant {
+                    true => "a field of variant",
+                    false => "field",
+                };
+                let of = match found.nested || counted.whole.is_some() {
+                    true => format!(" of `{}`", found.record),
+                    false => String::new(),
+                };
+                let limit = super::shape::thousands(super::decodable::INSTANCE_LIMIT);
+                return refusal(
+                    Code::Undecodable,
+                    format!(
+                        "`{shown_builtin}` cannot decode `{whole}`: it holds more than {limit} \
+                         types at their arguments, and a decoder reads {limit} in one decoded \
+                         type; the count passes {limit} at {at} `{}`{of}",
+                        found.field
+                    ),
+                    &help,
+                );
+            }
             return refusal(
                 Code::Undecodable,
                 format!(
@@ -1039,6 +1096,7 @@ impl TypeChecker {
     /// says, given `whole` at `span`, if `part` of it, a type its list,
     /// option, map or tuple holds, has no decoder: a record or enum type
     /// as the decoder judges it given that type.
+    #[allow(clippy::too_many_arguments)]
     fn part_refusal(
         &self,
         builtin: &str,
@@ -1047,6 +1105,7 @@ impl TypeChecker {
         part: &Type,
         owner: &[crate::defs::ModuleId],
         span: Span,
+        counted: &mut Counted,
     ) -> Option<Diagnostic> {
         let shown_builtin = self.written_builtin(builtin);
         use crate::builtins::registry::decoding::Leaf;
@@ -1099,8 +1158,9 @@ impl TypeChecker {
             {
                 None
             }
-            (None, Some(parts), _) => (parts.into_iter())
-                .find_map(|inner| self.part_refusal(builtin, decoding, whole, inner, owner, span)),
+            (None, Some(parts), _) => (parts.into_iter()).find_map(|inner| {
+                self.part_refusal(builtin, decoding, whole, inner, owner, span, counted)
+            }),
             // A record or enum type of the program.
             (None, None, Type::Generic(t, _))
                 if !no_instance
@@ -1114,7 +1174,8 @@ impl TypeChecker {
                     in_option: false,
                     routed: decoding.routed,
                 };
-                let refusal = self.decode_refusal(builtin, decoding, None, part, owner, span)?;
+                let refusal =
+                    self.decode_refusal_in(builtin, decoding, None, part, owner, span, counted)?;
                 // (Needed in full: the whole type the use gives, its list
                 // too, `List(Box(Option(a)))`.)
                 match refusal.code == Code::InvalidMethodCall {
@@ -1378,6 +1439,12 @@ impl TypeChecker {
                     many: false,
                 });
             }
+            // (The types the field reads; not those in a type argument of
+            // one of them, `G(Int)` of `Q(G(Int))`: a field of `Q` reads
+            // it, if one does, and it is counted and judged there, as the
+            // run time's decoder counts and judges it.)
+            let mut read = Vec::new();
+            self.read_instances(&ty, &mut read);
             for (nested_record, nested_args) in nested {
                 let family = family.nested();
                 let has_impl =
@@ -1402,6 +1469,12 @@ impl TypeChecker {
                         many: false,
                     });
                 }
+                // (One in a type argument is looked into for what no decoder
+                // has, on a walk aside, not counted with the decoded type's
+                // and past the limits not refused: `Option(Option(Int))` in
+                // `W(..)` of `W(W(..))` is refused, though the decoder
+                // meets the limits first, and none of `G(Int)` of `Q(G(Int))`
+                // is read when no field of `Q` reads it.)
                 let grows = !constant
                     && super::decodable::grows_on(
                         way,
@@ -1409,6 +1482,33 @@ impl TypeChecker {
                         &nested_args,
                         self.type_grows(nested_record),
                     );
+                let is_read = (read.iter()).any(
+                    |r| matches!(r, Type::Generic(h, a) if *h == nested_record && *a == nested_args),
+                );
+                if !is_read {
+                    let aside = seen.aside();
+                    let past = (aside.len() >= super::decodable::INSTANCE_LIMIT
+                        && !aside.contains(nested_record.id, &nested_args, family))
+                        || super::decodable::too_deep(&nested_args)
+                        || grows;
+                    if past {
+                        continue;
+                    }
+                    let found = self.undecodable_field(
+                        (nested_record, &nested_args),
+                        family,
+                        true,
+                        aside,
+                        way,
+                    );
+                    if let Some(found) = found {
+                        return Some(UndecodableField {
+                            nested: true,
+                            ..found
+                        });
+                    }
+                    continue;
+                }
                 // (Past the decoder's limits, a type that came on a route
                 // is the run-time decoder's to refuse.)
                 let past = (seen.len() >= super::decodable::INSTANCE_LIMIT
@@ -1455,13 +1555,20 @@ impl TypeChecker {
                 // This field gives a type ever deeper arguments: the type
                 // that declares it, the field as it declares it.
                 if grows {
+                    // (A field whose declared type is a parameter, `v: a`,
+                    // does not grow: it holds the growing type, named as it
+                    // holds it there.)
+                    let field_type = match declared {
+                        Type::Var(_) | Type::Rigid(_) => self.show_type(&ty),
+                        _ => self.show_type(
+                            &self.with_names(&declared, &self.tables.named_type_params(record)),
+                        ),
+                    };
                     return Some(UndecodableField {
                         record: resolve(record.name),
                         field: resolve(field),
                         in_variant,
-                        field_type: self.show_type(
-                            &self.with_names(&declared, &self.tables.named_type_params(record)),
-                        ),
+                        field_type,
                         part: String::new(),
                         map_key: false,
                         nested: false,
@@ -1600,6 +1707,17 @@ pub(super) fn decoded_parts(ty: &Type) -> Option<Vec<&Type>> {
     }
 }
 
+/// The count of the types at their arguments a decoder looks into in
+/// one decoded type (`decodable::INSTANCE_LIMIT`), over all its parts
+/// at once (`(A, B)`: those of `A` and of `B`, as the run time
+/// counts them); and that type, if it has parts, which the refusal of
+/// passing the count names.
+#[derive(Default)]
+struct Counted {
+    seen: super::decodable::Instances,
+    whole: Option<Type>,
+}
+
 /// A walk of `TypeChecker::read_params`: the types it is inside, and
 /// what each type it answered reads.
 #[derive(Default)]
@@ -1633,6 +1751,35 @@ impl TypeChecker {
             }
         }
         out
+    }
+
+    /// The record and enum types `ty`, a field's type, holds where a
+    /// decoder reads them first: itself, or through a list, an option, a
+    /// map's values and a tuple's parts, and in a type argument of a type
+    /// with a written `json.Decode` impl that the impl reads. Not in one
+    /// of another type, `G(Int)` of `Q(G(Int))`: a field of `Q` reads it,
+    /// if one does, as the walk into `Q` finds.
+    fn read_instances<'t>(&self, ty: &'t Type, out: &mut Vec<&'t Type>) {
+        match ty {
+            Type::Generic(t, args) if t.id == crate::typeinfo::ty::OPTION && args.len() == 1 => {
+                self.read_instances(&args[0], out)
+            }
+            // (A type with a written `json.Decode` impl is the impl's to
+            // decode, and not looked into: what it gives each argument
+            // that the impl reads is read here.)
+            Type::Generic(t, args) if !args.is_empty() && self.has_decode_impl(*t) => {
+                out.push(ty);
+                let read = self.read_params(*t, &mut Default::default());
+                for (at, arg) in args.iter().enumerate() {
+                    if read.get(at).copied().unwrap_or(true) {
+                        self.read_instances(arg, out);
+                    }
+                }
+            }
+            Type::Generic(..) => out.push(ty),
+            Type::Container(c) => c.parts().for_each(|part| self.read_instances(part, out)),
+            _ => {}
+        }
     }
 
     /// Of each parameter of the record or enum type `head`, whether a

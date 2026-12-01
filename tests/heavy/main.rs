@@ -6,6 +6,7 @@
 
 mod checker_scaling;
 mod decode_scaling;
+mod decode_walks;
 #[path = "../frontend/fmt_property/mod.rs"]
 mod fmt_property;
 mod fmt_property_sweep_tests;

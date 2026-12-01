@@ -1,0 +1,1 @@
+pub opaque type Email { addr: String }

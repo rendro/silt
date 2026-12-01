@@ -1,0 +1,34 @@
+-- A tuple whose parts together hold more types at their arguments than
+-- a decoder reads, given to a function that hands it to `json.parse`:
+-- the decoder counts the parts together, as the checker counts a tuple
+-- written at the call, and returns its `Err` before it reads the
+-- document, naming where the count passes the limit. One part twice is
+-- counted once, and the decoder reads the document.
+import json
+type L(a) { v: a }
+type R(a) { v: a }
+type T0(a) { l: T1(L(a)), r: T1(R(a)) }
+type T1(a) { l: T2(L(a)), r: T2(R(a)) }
+type T2(a) { l: T3(L(a)), r: T3(R(a)) }
+type T3(a) { l: T4(L(a)), r: T4(R(a)) }
+type T4(a) { l: T5(L(a)), r: T5(R(a)) }
+type T5(a) { l: T6(L(a)), r: T6(R(a)) }
+type T6(a) { l: T7(L(a)), r: T7(R(a)) }
+type T7(a) { l: T8(L(a)), r: T8(R(a)) }
+type T8(a) { l: T9(L(a)), r: T9(R(a)) }
+type T9(a) { l: T10(L(a)), r: T10(R(a)) }
+type T10(a) { v: a }
+
+fn go(text, t) { json.parse(text, t) }
+
+fn said(result: Result(a, json.JsonError)) -> String {
+  match result {
+    Ok(_) -> "Ok"
+    Err(e) -> "Err {e}"
+  }
+}
+
+fn main() {
+  println(said(go("null", (T0(Int), T0(Int)))))
+  println(said(go("null", (T0(Int), T0(Bool)))))
+}

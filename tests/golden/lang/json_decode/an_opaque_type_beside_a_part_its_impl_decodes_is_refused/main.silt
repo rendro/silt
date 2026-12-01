@@ -1,0 +1,33 @@
+-- exit: 1
+-- An opaque type of another module beside a field whose type has its
+-- own `json.Decode` impl, at arguments past the size limit: the impl
+-- decodes that field, so it is no part the decoder refuses, and the look
+-- for opaque types goes on to the next field: the checker refuses the
+-- opaque type, written at the call and through a function.
+import json
+import mail
+
+type D2(a) = (a, a)
+type Ph(a) { x: Int }
+trait json.Decode for Ph(a) {
+  fn decode(value: json.Value) -> Result(Ph(a), json.JsonError) {
+    Ok(Ph { x: 1 })
+  }
+}
+type Top(t) {
+  f0: Ph(t),
+  e: mail.Email,
+}
+
+fn go2(text, t) {
+  json.parse(text, t)
+}
+
+fn main() {
+  let doc = """{"f0": 1, "e": {"addr": "a@b"}}"""
+  let _ = go2(doc, Top(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))))))
+  match json.parse(doc, Top(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int))))))))))))))) {
+    Ok(t) -> println("DECODED {t.f0.x}")
+    Err(e) -> println("ERR {e}")
+  }
+}

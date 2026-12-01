@@ -1,0 +1,28 @@
+-- exit: 1
+-- A tuple given to a decoder, also in a map, is one decoded type: the
+-- types at their arguments its parts hold are counted together, as those
+-- of the fields of a record are. Each part alone holds fewer than 4,096;
+-- both together hold more, and the checker refuses the type where it is
+-- written at the call, naming where the count passes the limit: for
+-- json.parse, toml.parse_map and json.decode.
+import json
+import toml
+type L(a) { v: a }
+type R(a) { v: a }
+type T0(a) { l: T1(L(a)), r: T1(R(a)) }
+type T1(a) { l: T2(L(a)), r: T2(R(a)) }
+type T2(a) { l: T3(L(a)), r: T3(R(a)) }
+type T3(a) { l: T4(L(a)), r: T4(R(a)) }
+type T4(a) { l: T5(L(a)), r: T5(R(a)) }
+type T5(a) { l: T6(L(a)), r: T6(R(a)) }
+type T6(a) { l: T7(L(a)), r: T7(R(a)) }
+type T7(a) { l: T8(L(a)), r: T8(R(a)) }
+type T8(a) { l: T9(L(a)), r: T9(R(a)) }
+type T9(a) { l: T10(L(a)), r: T10(R(a)) }
+type T10(a) { v: a }
+
+fn main() {
+  let _ = json.parse("[]", Map(String, (T0(Int), T0(Bool))))
+  let _ = toml.parse_map("", (T0(Int), T0(Bool)))
+  let _ = json.decode(json.Null, (T0(Int), T0(Bool)))
+}

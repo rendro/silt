@@ -1,0 +1,28 @@
+-- A record type whose field holds a type in a type argument no field of
+-- that type reads (`G(Int)` of `Q(G(Int))`, `Q` reading no `a`) is
+-- decoded, though `G` grows with every level: nothing of it is read. So
+-- where the record is written at the call, in a list in a field, and
+-- where it reaches the decoder through a function.
+import json
+type G(a) { v: a, kids: List(G(List(a))) }
+type Q(a) { x: Int }
+type Rr { f: Q(G(Int)) }
+type Rl { f: List(Q(List(G(Int)))) }
+type Rt(t) { f: Q(t) }
+
+fn go(text, t) { json.parse(text, t) }
+
+fn main() {
+  match json.parse("""{"f": {"x": 1}}""", Rr) {
+    Ok(r) -> println("written: Ok {r.f.x}")
+    Err(e) -> println("written: Err {e}")
+  }
+  match json.parse("""{"f": [{"x": 2}]}""", Rl) {
+    Ok(r) -> println("in a list: Ok {r.f}")
+    Err(e) -> println("in a list: Err {e}")
+  }
+  match go("""{"f": {"x": 3}}""", Rt(G(Int))) {
+    Ok(r) -> println("route: Ok {r.f.x}")
+    Err(e) -> println("route: Err {e}")
+  }
+}
