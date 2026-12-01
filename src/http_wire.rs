@@ -137,6 +137,19 @@ pub(crate) const CONNS_MAX: usize = 1024;
 /// that read nothing.
 pub(crate) const HEAD_SLOW: Duration = Duration::from_secs(1);
 
+/// The pace, in bytes a second, at which a client that reads its answer
+/// keeps it, at the limits of the servers: 30 KB/s.
+pub(crate) const READ_PACE: usize = 30_000;
+
+/// How long a response that waits for its client may go without its
+/// first piece before it goes first at the end of the room for
+/// responses ([`UNSENT_MAX`]): the time a client that reads at
+/// [`READ_PACE`] needs to read what its system took at once, at most
+/// this. A client that reads takes its first piece well within it
+/// (measured on Linux with the client's default buffers, whose system
+/// lets more come in small steps at first, as they grow).
+pub(crate) const ROOM_FIRST_PIECE_SLOW: Duration = Duration::from_millis(1500);
+
 /// How long the client of a response that waits for it may go without
 /// taking more of it before its connection may be closed to make room
 /// for another, at [`CONNS_MAX`]. A client that reads its answer at
@@ -161,10 +174,13 @@ pub(crate) const FIRST_PIECE_SLOW: Duration = Duration::from_secs(1);
 /// clients that have yet to take them, together: each response of which
 /// the system did not take all at once, counted whole (the server holds
 /// it whole until the client has taken the rest). A response that does
-/// not fit closes the connections whose clients have not been seen
-/// reading (no piece of their responses since their first second), the
-/// oldest first, then those whose clients have taken nothing for the
-/// longest, until it does.
+/// not fit closes, until it does: first the connections whose clients
+/// have taken no piece in the time their first may take
+/// ([`ROOM_FIRST_PIECE_SLOW`]), then those whose clients are no longer
+/// seen reading (their last piece older than a quarter more than the
+/// longest they went without one, at least [`FIRST_PIECE_SLOW`] and at
+/// most [`SEND_SLOW`]), the oldest first, then those whose clients have
+/// taken nothing for the longest.
 pub(crate) const UNSENT_MAX: usize = 256 * 1024 * 1024;
 
 /// How long the server waits before it accepts again after an accept
