@@ -2743,6 +2743,25 @@ impl TypeChecker {
         // What the impl's header asks of its variables, which are the
         // subject's parts now, is owed by the same use. (The impl for
         // every tuple or function says nothing of the parts.)
+        // (Of a trait found by the value, asked once of a use at one known
+        // type, as the walks of a type meet each type once: a type that
+        // holds itself through the impl's variables, `Rec { f:
+        // Slot(List(Rec)) }` of `Slot(a) where a: Display`, comes back to
+        // the same impl at the same type.)
+        let linked = linked && {
+            let at = crate::types::canonical::canonicalize(
+                &self.tables.resolver,
+                &self.apply(&resolved),
+            );
+            let asked = self.headers_asked.entry((lookup, span)).or_default();
+            let again = super::evidence::has_dictionary(trait_name)
+                || !free_vars_in(&at).is_empty()
+                || !asked.contains(&at);
+            if again {
+                asked.push(at);
+            }
+            again
+        };
         let mut subs = Vec::with_capacity(header.len());
         for (index, pred) in header.into_iter().enumerate() {
             let dictionary = super::evidence::passes_dictionary(&pred);
