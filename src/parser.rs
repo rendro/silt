@@ -441,6 +441,15 @@ enum FnBody {
     NeededInImpl,
 }
 
+/// The braces that are open behind `kind`, of `open` before it.
+fn braces_behind(open: usize, kind: &Token) -> usize {
+    match kind {
+        Token::LBrace | Token::HashBrace => open + 1,
+        Token::RBrace => open.saturating_sub(1),
+        _ => open,
+    }
+}
+
 /// Delimiter depth before each token; see `Parser::delim_depth`.
 fn delimiter_depths(tokens: &[Tok]) -> Vec<i32> {
     let mut depths = Vec::with_capacity(tokens.len());
@@ -554,17 +563,7 @@ impl<'src> Parser<'src> {
     /// two on one line get "each statement must start on its own line".
     pub(crate) fn parse_cell(&mut self, wrapper: Symbol) -> (Program, Vec<Diagnostic>) {
         self.top_level_item = "statement";
-        if matches!(
-            self.peek(),
-            Token::Fn
-                | Token::Type
-                | Token::Trait
-                | Token::Pub
-                | Token::Opaque
-                | Token::Import
-                | Token::Let
-        ) || self.deep_fn_at(self.pos)
-        {
+        if self.decl_starts_at(self.pos) {
             return self.parse_program_recovering();
         }
         let start = self.span();
@@ -949,9 +948,12 @@ impl<'src> Parser<'src> {
                         break;
                     }
                     _ if depth == 0 && !empty && tok.newlines_before > 0 => break,
-                    Token::LParen | Token::LBracket | Token::LBrace | Token::StringStart(_) => {
-                        depth += 1
-                    }
+                    Token::LParen
+                    | Token::LBracket
+                    | Token::LBrace
+                    | Token::HashBrace
+                    | Token::HashBracket
+                    | Token::StringStart(_) => depth += 1,
                     Token::RParen | Token::RBracket | Token::RBrace | Token::StringEnd(_) => {
                         depth = depth.saturating_sub(1)
                     }
@@ -1485,16 +1487,7 @@ impl<'src> Parser<'src> {
         if self.nl_before() {
             return None;
         }
-        let starts_decl = matches!(
-            self.peek(),
-            Token::Fn
-                | Token::Type
-                | Token::Trait
-                | Token::Pub
-                | Token::Opaque
-                | Token::Import
-                | Token::Let
-        ) || self.deep_fn_at(self.pos);
+        let starts_decl = self.decl_starts_at(self.pos);
         let after_foreign_keyword = matches!(
             self.pos.checked_sub(1).and_then(|i| self.tokens.get(i)),
             Some(Tok { kind: Token::Ident(prev), .. }) if Self::foreign_keyword_hint(&intern::resolve(*prev)).is_some()
@@ -1511,40 +1504,20 @@ impl<'src> Parser<'src> {
     /// take the rest of the file with it). A `let` or a `type` inside
     /// the failed declaration is no declaration.
     fn synchronize(&mut self, start: usize) {
-        // The braces that are open behind `kind`, of `open` before it.
-        let behind = |open: usize, kind: &Token| match kind {
-            Token::LBrace | Token::HashBrace => open + 1,
-            Token::RBrace => open.saturating_sub(1),
-            _ => open,
-        };
-        let mut open = self.tokens[start..self.pos]
-            .iter()
-            .fold(0, |open, tok| behind(open, &tok.kind));
+        let mut open = self.braces_open(start);
         // A declaration that failed at its first token is behind it.
         let mut first = self.pos == start;
         loop {
             match self.peek() {
                 Token::Eof => break,
-                Token::Fn
-                | Token::Type
-                | Token::Trait
-                | Token::Pub
-                | Token::Opaque
-                | Token::Import
-                | Token::Let
-                    if !first && self.nl_before() && (open == 0 || self.at_margin()) =>
+                _ if self.decl_starts_at(self.pos)
+                    && !first
+                    && self.nl_before()
+                    && (open == 0 || self.at_margin()) =>
                 {
                     break;
                 }
-                Token::Ident(_)
-                    if self.deep_fn_at(self.pos)
-                        && !first
-                        && self.nl_before()
-                        && (open == 0 || self.at_margin()) =>
-                {
-                    break;
-                }
-                kind => open = behind(open, kind),
+                kind => open = braces_behind(open, kind),
             }
             first = false;
             self.advance();
@@ -1568,6 +1541,7 @@ impl<'src> Parser<'src> {
     /// names of a `let`. (A function has its recovery stub; an impl
     /// binds no name.)
     fn names_of_failed(&mut self, failed: std::ops::Range<usize>) {
+        let depth = &self.delim_depth[failed.clone()];
         let tokens = &self.tokens[failed];
         let name = |tok: &Tok| match tok.kind {
             Token::Ident(name) => Some(name),
@@ -1615,20 +1589,15 @@ impl<'src> Parser<'src> {
             // Several such declarations in a row fail as one item: each
             // starts outside braces and parentheses with two names.
             Some(Token::Ident(_)) => {
-                let mut depth = 0i32;
-                let mut starts = Vec::new();
-                for (i, tok) in rest.iter().enumerate() {
-                    match tok.kind {
-                        Token::LBrace | Token::LParen | Token::LBracket => depth += 1,
-                        Token::RBrace | Token::RParen | Token::RBracket => depth -= 1,
-                        Token::Ident(_)
-                            if depth == 0 && rest.get(i + 1).and_then(name).is_some() =>
-                        {
-                            starts.push(i)
-                        }
-                        _ => {}
-                    }
-                }
+                // (`rest` is the end of `tokens`.)
+                let depth = &depth[tokens.len() - rest.len()..];
+                let starts: Vec<usize> = (0..rest.len())
+                    .filter(|&i| {
+                        depth[i] == depth[0]
+                            && name(&rest[i]).is_some()
+                            && rest.get(i + 1).and_then(name).is_some()
+                    })
+                    .collect();
                 for (k, &at) in starts.iter().enumerate() {
                     let end = starts.get(k + 1).copied().unwrap_or(rest.len());
                     let one = &rest[at..end];
@@ -1655,7 +1624,7 @@ impl<'src> Parser<'src> {
         let mut depth = 0;
         for (i, tok) in tokens.iter().enumerate() {
             match tok.kind {
-                Token::LBrace => depth += 1,
+                Token::LBrace | Token::HashBrace => depth += 1,
                 Token::RBrace => depth -= 1,
                 Token::Ident(variant)
                     if depth == 1
@@ -1751,36 +1720,21 @@ impl<'src> Parser<'src> {
     /// comes first: the body is not closed (it is being typed), and the
     /// declaration is the file's.
     fn skip_member(&mut self, start: usize) -> bool {
-        let behind = |open: usize, kind: &Token| match kind {
-            Token::LBrace | Token::HashBrace => open + 1,
-            Token::RBrace => open.saturating_sub(1),
-            _ => open,
-        };
-        let mut open = self.tokens[start..self.pos]
-            .iter()
-            .fold(0, |open, tok| behind(open, &tok.kind));
+        let mut open = self.braces_open(start);
         // A member that failed where the next one starts on its line
         // (`fn f() fn g() { ... }`, `f` has no body) ends there.
         let failed_at = self.pos;
         loop {
             match self.peek() {
                 Token::Eof => return false,
-                Token::Fn
-                | Token::Type
-                | Token::Trait
-                | Token::Pub
-                | Token::Opaque
-                | Token::Import
-                | Token::Let
-                    if self.nl_before() && self.at_margin() =>
-                {
+                _ if self.decl_starts_at(self.pos) && self.nl_before() && self.at_margin() => {
                     return false;
                 }
                 Token::RBrace if open == 0 => return true,
                 Token::Fn if open == 0 && (self.nl_before() || self.pos == failed_at) => {
                     return true;
                 }
-                kind => open = behind(open, kind),
+                kind => open = braces_behind(open, kind),
             }
             self.advance();
         }
@@ -1990,6 +1944,29 @@ impl<'src> Parser<'src> {
                 ))
             }
         }
+    }
+
+    /// Whether a declaration starts at the token `at`: a declaration
+    /// keyword, `pub`, `opaque` or `deep fn`.
+    fn decl_starts_at(&self, at: usize) -> bool {
+        matches!(
+            self.tokens.get(at).map(|tok| &tok.kind),
+            Some(
+                Token::Fn
+                    | Token::Type
+                    | Token::Trait
+                    | Token::Pub
+                    | Token::Opaque
+                    | Token::Import
+                    | Token::Let
+            )
+        ) || self.deep_fn_at(at)
+    }
+
+    /// The braces that are open behind the tokens from `start` up to
+    /// the current one.
+    fn braces_open(&self, start: usize) -> usize {
+        (self.tokens[start..self.pos].iter()).fold(0, |open, tok| braces_behind(open, &tok.kind))
     }
 
     /// Whether the tokens from `at` on are `deep fn`: the word `deep`
@@ -2398,20 +2375,7 @@ impl<'src> Parser<'src> {
         let end = self.pos.min(self.tokens.len());
         let start = (0..end)
             .rev()
-            .find(|&i| {
-                self.delim_depth[i] == 0
-                    && self.starts_line[i]
-                    && matches!(
-                        self.tokens[i].kind,
-                        Token::Fn
-                            | Token::Pub
-                            | Token::Trait
-                            | Token::Type
-                            | Token::Let
-                            | Token::Opaque
-                            | Token::Import
-                    )
-            })
+            .find(|&i| self.delim_depth[i] == 0 && self.starts_line[i] && self.decl_starts_at(i))
             .unwrap_or(0);
         (self.tokens[start..end].iter())
             .filter_map(|tok| match tok.kind {

@@ -1,0 +1,5 @@
+error[parse]: silt has no `enum`: a type with variants is `type Color { Red, Green }`
+ --> failed_enum__a_variant_behind_a_map.silt:6:1
+   |
+ 6 | enum C { A = #{ "k": 1 }, B }
+   | ^^^^ silt has no `enum`: a type with variants is `type Color { Red, Green }`

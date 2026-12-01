@@ -1,0 +1,5 @@
+error[parse]: `let` bindings are immutable: rebind with `let x = ...` in a new scope
+ --> record_of_another_language__a_map_value_first.silt:7:13
+   |
+ 7 |   let p = { x = #{ "a": 1 }, 5 }
+   |             ^ `let` bindings are immutable: rebind with `let x = ...` in a new scope
