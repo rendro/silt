@@ -3,7 +3,7 @@ use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{self, Symbol};
 use crate::lexer::{Comment, CommentKind, Lexed, MAX_SYNTAX_ERRORS, Tok, Token};
 use crate::source::Span;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 
@@ -386,7 +386,10 @@ pub struct Parser<'src> {
     unknown: Vec<Symbol>,
     /// The impls refused at a trait name in lower case
     /// (`Program::refused_impls`).
-    refused_impls: Vec<(Symbol, Symbol)>,
+    refused_impls: Vec<RefusedImpl>,
+    /// The names of the traits the file declares or imports, by their
+    /// names folded (`folded`): read once, for `trait_spelled`.
+    trait_spellings: Option<HashMap<String, Vec<Symbol>>>,
     depth: usize,
     /// How many of the `depth` levels are patterns.
     pattern_depth: usize,
@@ -485,6 +488,7 @@ impl<'src> Parser<'src> {
             skipped: false,
             unknown: Vec::new(),
             refused_impls: Vec::new(),
+            trait_spellings: None,
             tokens,
             delim_depth,
             starts_line,
@@ -2890,6 +2894,45 @@ impl<'src> Parser<'src> {
             .collect())
     }
 
+    /// The trait the file declares or imports whose name is `text` but
+    /// for case and `_` (`MyShape` of `my_shape`), if there is one such
+    /// name: read from the tokens, as the declaration may come later
+    /// (once for the file: `trait_spellings`).
+    fn trait_spelled(&mut self, text: &str) -> Option<String> {
+        let tokens = &self.tokens;
+        let spellings = self.trait_spellings.get_or_insert_with(|| {
+            let mut spellings: HashMap<String, Vec<Symbol>> = HashMap::new();
+            // (Inside the braces of `import m.{ .. }`.)
+            let (mut after_import, mut import_list) = (false, false);
+            for (i, tok) in tokens.iter().enumerate() {
+                if tok.newlines_before > 0 && !import_list {
+                    after_import = false;
+                }
+                match &tok.kind {
+                    Token::Import => after_import = true,
+                    Token::LBrace if after_import => import_list = true,
+                    Token::RBrace if import_list => (after_import, import_list) = (false, false),
+                    Token::Ident(name) => {
+                        let declared = i > 0 && tokens[i - 1].kind == Token::Trait;
+                        let spelled = intern::resolve(*name);
+                        if (declared || import_list) && spelled.starts_with(char::is_uppercase) {
+                            let names = spellings.entry(folded(&spelled)).or_default();
+                            if !names.contains(name) {
+                                names.push(*name);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            spellings
+        });
+        match spellings.get(&folded(text)).map(Vec::as_slice) {
+            Some([one]) => Some(intern::resolve(*one).to_string()),
+            _ => None,
+        }
+    }
+
     /// The text of `span` as written, when it stands on one line (for a
     /// help that repeats what the program wrote).
     fn written(&self, span: Span) -> Option<&'src str> {
@@ -3167,13 +3210,28 @@ impl<'src> Parser<'src> {
                 let target = self.parse_type_expr().ok();
                 self.errors.truncate(errors);
                 let target_end = target.as_ref().map(|target| target.span.end);
-                if let Some(
-                    TypeExprKind::Named { name: head, .. }
-                    | TypeExprKind::Generic { name: head, .. },
-                ) = target.as_ref().map(|target| &target.kind)
-                {
-                    let trait_name = intern::intern(&capitalized(&text));
-                    self.refused_impls.push((trait_name, *head));
+                // (The trait the module declares or imports under the name
+                // but for case and `_`, `MyShape` of `my_shape`, else the
+                // name with a capital.)
+                let meant = match trait_module {
+                    None => self.trait_spelled(&text),
+                    Some(_) => None,
+                };
+                // (Of another module's trait, the name as the naming rule
+                // writes it: `geo.my_shape` is `geo.MyShape`.)
+                let meant = meant.unwrap_or_else(|| match trait_module {
+                    None => capitalized(&text),
+                    Some(_) => camel_cased(&text),
+                });
+                if let Some(target) = target {
+                    self.refused_impls.push(RefusedImpl {
+                        trait_module,
+                        trait_name: intern::intern(&meant),
+                        trait_name_span: name_span,
+                        trait_res: None,
+                        trait_args: trait_args.clone(),
+                        target,
+                    });
                 }
                 let one_line = |written: Option<&'src str>| written.filter(|w| !w.contains('\n'));
                 let header = target_end.and_then(|end| {
@@ -3186,7 +3244,7 @@ impl<'src> Parser<'src> {
                         end,
                         ..span
                     }))?;
-                    Some(format!("{before}{}{after}", capitalized(&text)))
+                    Some(format!("{before}{meant}{after}"))
                 });
                 let refusal = Diagnostic::error(
                     Code::NameCase,
@@ -3195,7 +3253,7 @@ impl<'src> Parser<'src> {
                 );
                 return Err(match header {
                     Some(header) => refusal.with_help(format!("write `{header}`")),
-                    None => refusal.with_help(format!("write `{}`", capitalized(&text))),
+                    None => refusal.with_help(format!("write `{meant}`")),
                 });
             }
             let target_span = self.span();
@@ -3353,6 +3411,20 @@ impl<'src> Parser<'src> {
         // anything else there starts the next declaration.
         if self.at(&Token::Dot) {
             self.advance();
+            // `import shapes.circle`: a module path is one name, and the
+            // items of a module are imported in braces.
+            if let Token::Ident(item) = self.peek() {
+                let (module, item) = (intern::resolve(name), intern::resolve(*item));
+                return Err(Diagnostic::error(
+                    Code::UnsupportedSyntax,
+                    self.span(),
+                    format!("a module path is one name: there is no module `{module}.{item}`"),
+                )
+                .with_help(format!(
+                    "a file in a subdirectory of src/ is not a module; to import `{item}` of \
+                     module '{module}', write `import {module}.{{ {item} }}`"
+                )));
+            }
             let open = self.expect(&Token::LBrace)?.span;
             let items = self.comma_list(
                 "selective import list",
@@ -6566,6 +6638,21 @@ fn field_fix(field: &str, ty: Option<&str>) -> String {
         Some(ty) => format!("write `{field}: {ty}`"),
         None => format!("write `{field}`"),
     }
+}
+
+/// A name folded for a comparison that does not see case or `_`:
+/// `my_shape`, `MyShape` and `My_Shape` are one.
+fn folded(name: &str) -> String {
+    name.chars()
+        .filter(|c| *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// `name` with each of its `_`-separated parts capitalised and the `_`
+/// left out: `my_shape` is `MyShape`.
+fn camel_cased(name: &str) -> String {
+    name.split('_').map(capitalized).collect()
 }
 
 /// `name` with its first character in upper case, for "did you mean"

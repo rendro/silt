@@ -1,0 +1,38 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: remove `when true` at 15:18 and 16:15: the guards always hold, and an arm with a guard covers no value; the arm at 17:5 then never matches: remove it
+-- stderr-contains: help: remove `when true` at 23:13, 24:13, 25:13, 26:13, 27:13, 28:13 and 3 more: the guards always hold, and an arm with a guard covers no value
+-- stderr-not-contains: warning
+-- The help of a match that covers every value only without its
+-- `when true` guards names the guards whose arms would still be
+-- reached (an arm behind the arms before it, read without their
+-- guards, would not be), says which arms would then never match, and
+-- names at most six places.
+type Size { S1, S2, S3, S4, S5, S6, S7, S8, S9 }
+
+fn f(o: Option(Int)) -> Int {
+  match o {
+    Some(n) when true -> n
+    None when true -> 0
+    _ when true -> 9
+  }
+}
+
+fn g(s: Size) -> Int {
+  match s {
+    S1 when true -> 1
+    S2 when true -> 2
+    S3 when true -> 3
+    S4 when true -> 4
+    S5 when true -> 5
+    S6 when true -> 6
+    S7 when true -> 7
+    S8 when true -> 8
+    S9 when true -> 9
+  }
+}
+
+fn main() {
+  println(f(None))
+  println(g(S1))
+}

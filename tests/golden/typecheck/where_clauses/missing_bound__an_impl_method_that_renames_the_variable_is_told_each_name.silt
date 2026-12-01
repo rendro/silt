@@ -1,0 +1,39 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: type variable `n` is not known to implement trait 'Number', which '+' needs
+-- stderr-contains: help: add `where n: Number`; on the method in trait 'Twice', which names it `a`, add `where a: Number`: the impl's method has the bounds the trait declares for it
+-- stderr-contains: help: add `where m: Number`; on the method in trait 'Half', which names it `a`, add `where a: Number`: the impl's method has the bounds the trait declares for it
+-- stderr-not-contains: `a` is not known
+-- An impl's method may name a type variable of its trait's method
+-- otherwise (`x: n` where the trait writes `x: a`): the error and the
+-- help name it as the impl writes it, and the trait's method by its own
+-- name. A variable of the impl's header that happens to share the
+-- trait's name (`a` of `for Box(a)`) is not taken for it.
+type W { v: Int }
+
+type Box(a) { v: a }
+
+trait Twice {
+  fn twice(self, x: a) -> a
+}
+
+trait Twice for W {
+  fn twice(self, x: n) -> n {
+    x + x
+  }
+}
+
+trait Half {
+  fn half(self, x: a) -> a
+}
+
+trait Half for Box(a) {
+  fn half(self, x: m) -> m {
+    x / x
+  }
+}
+
+fn main() {
+  println(Twice.twice(W { v: 1 }, 2))
+  println(Half.half(Box { v: "s" }, 2))
+}

@@ -499,7 +499,7 @@ impl TypeChecker {
             origin.span,
             format!(
                 "type variable `{}` is not known to implement trait '{bound}'{needs}",
-                r.name
+                self.method_var_name(r)
             ),
         )
         .with_help(self.bound_help(r, trait_name, &bound));
@@ -510,28 +510,91 @@ impl TypeChecker {
     /// rigid variable `r`: the bound to add or write in the `where`
     /// clause. A type variable of an impl's method has the bounds the
     /// trait's method declares: the help says to write it there too.
+    ///
+    /// In an impl's method the variable is the trait method's, named
+    /// there as the trait writes it (`r.name`) and here as the impl's
+    /// method writes it (`method_var_name`): each place is told its
+    /// own name. A trait of another package is not the program's to
+    /// change: the help says the bound cannot be had.
     fn bound_help(&self, r: RigidId, trait_name: TraitKey, bound: &str) -> String {
-        let help = self.where_help(r, trait_name, bound);
-        match self.impl_method_of {
-            Some(tr)
-                if !self.header_params.contains(&r.name)
-                    && crate::defs::builtin_trait_of_id(tr.id.0).is_none() =>
-            {
-                format!(
-                    "{help}; write the same on the method in trait '{}': the impl's method has \
-                     the bounds the trait declares for it",
-                    self.show_trait(tr)
-                )
-            }
-            _ => help,
+        let written = self.method_var_name(r);
+        let help = self.where_help((written, r), trait_name, bound);
+        let Some(tr) = self.impl_method_of else {
+            return help;
+        };
+        if self.is_header_var(r) || crate::defs::builtin_trait_of_id(tr.id.0).is_some() {
+            return help;
+        }
+        let shown = self.show_trait(tr);
+        if !self.trait_of_this_package(tr) {
+            return format!(
+                "trait '{shown}' declares no bound `{}: {bound}` on this method, and an impl's \
+                 method has only the bounds its trait declares: the body cannot need it",
+                r.name
+            );
+        }
+        match written == r.name {
+            true => format!(
+                "{help}; write the same on the method in trait '{shown}': the impl's method has \
+                 the bounds the trait declares for it"
+            ),
+            false => format!(
+                "{help}; on the method in trait '{shown}', which names it `{}`, {}: the impl's \
+                 method has the bounds the trait declares for it",
+                r.name,
+                self.where_help((r.name, r), trait_name, bound)
+            ),
         }
     }
 
-    /// [`Self::bound_help`] in the function or method at hand.
-    fn where_help(&self, r: RigidId, trait_name: TraitKey, bound: &str) -> String {
+    /// The name the signature at hand writes for the annotation variable
+    /// `r`: in an impl's method, the variable is the trait method's, and
+    /// the impl's method may write it with another name (`x: n` where
+    /// the trait writes `x: a`).
+    pub(super) fn method_var_name(&self, r: RigidId) -> Symbol {
+        if self.impl_method_of.is_none() {
+            return r.name;
+        }
+        let mut names: Vec<Symbol> = (self.sig_names.keys())
+            .copied()
+            .filter(|name| matches!(self.sig_type_var(*name), Some(Type::Rigid(s)) if s == r))
+            .collect();
+        names.sort_by_key(|name| resolve(*name));
+        match names.contains(&r.name) {
+            true => r.name,
+            false => names.first().copied().unwrap_or(r.name),
+        }
+    }
+
+    /// Whether the annotation variable `r` is one of the impl's header
+    /// (`a` of `for Box(a)`), by what it is, not by its name: a variable
+    /// of the trait's method may have the name of one of the header's.
+    fn is_header_var(&self, r: RigidId) -> bool {
+        (self.header_params.iter())
+            .any(|name| matches!(self.sig_type_var(*name), Some(Type::Rigid(s)) if s == r))
+    }
+
+    /// Whether the trait `tr` is declared in a module of the package of
+    /// the module checked: one the program can change.
+    fn trait_of_this_package(&self, tr: TraitKey) -> bool {
+        let Some(def) = self.def(tr.id.0) else {
+            return true;
+        };
+        let packages = &self.tables.module_packages;
+        packages.get(&def.module) == packages.get(&self.module)
+    }
+
+    /// [`Self::bound_help`] in the function or method at hand, for the
+    /// variable `r` written `name`.
+    fn where_help(
+        &self,
+        (name, r): (Symbol, RigidId),
+        trait_name: TraitKey,
+        bound: &str,
+    ) -> String {
         match self.default_body_of {
             // A default body may also have the trait from a supertrait.
-            Some(own) if resolve(r.name) == "Self" => format!(
+            Some(own) if resolve(name) == "Self" => format!(
                 "add `where Self: {bound}`, or make `{bound}` a supertrait: `trait {}: {bound}`",
                 self.show_trait(own)
             ),
@@ -552,8 +615,8 @@ impl TypeChecker {
                     match covered.is_empty() {
                         true => format!(
                             "add `+ {bound}` to the bounds of `{}`: `where {}: {}`",
-                            r.name,
-                            r.name,
+                            name,
+                            name,
                             written.join(" + ")
                         ),
                         false => {
@@ -568,16 +631,16 @@ impl TypeChecker {
                             format!(
                                 "write `{}: {}` in place of `{}: {}` in the `where` clause: \
                                  `{bound}` brings {} too",
-                                r.name,
+                                name,
                                 written.join(" + "),
-                                r.name,
+                                name,
                                 now.join(" + "),
                                 covered.join(" and ")
                             )
                         }
                     }
                 }
-                None => format!("add `where {}: {bound}`", r.name),
+                None => format!("add `where {}: {bound}`", name),
             },
         }
     }
@@ -5441,6 +5504,29 @@ impl TypeChecker {
             } => {
                 let cond_ty = self.infer_expr(condition, env);
                 self.unify(&cond_ty, &Type::Bool, condition.span);
+                // A condition that is the literal `true` or `false` is a
+                // warning, as such a guard or condition of a `match` is:
+                // `true` tests nothing, and after `false` nothing runs.
+                let warning = match condition.kind {
+                    ExprKind::Bool(true) => Some(
+                        Diagnostic::warning(
+                            Code::ConstantCondition,
+                            condition.span,
+                            "this condition is always true: remove the `when`",
+                        )
+                        .with_help("its `else` never runs"),
+                    ),
+                    ExprKind::Bool(false) => Some(
+                        Diagnostic::warning(
+                            Code::ConstantCondition,
+                            condition.span,
+                            "the code after this `when` never runs: its condition is `false`",
+                        )
+                        .with_help("write the `else` body in its place"),
+                    ),
+                    _ => None,
+                };
+                self.errors.extend(warning);
 
                 // Type check the else body — it must diverge (return / panic)
                 let else_ty = self.infer_expr(else_body, env);

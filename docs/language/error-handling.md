@@ -342,6 +342,10 @@ fn process(input) {
 }
 ```
 
+A condition that is the literal `true` or `false` is a warning
+(`W0304`): `when true` never runs its `else`, and nothing after
+`when false` runs.
+
 ## Never Type
 
 `return` and `panic()` produce the `Never` type, which unifies with any

@@ -429,6 +429,27 @@ impl TypeExpr {
     }
 }
 
+/// An impl refused at its header for a trait name in lower case
+/// (`Program::refused_impls`): the trait as it would be named, and the
+/// type the impl is for as written.
+#[derive(Debug, Clone)]
+pub struct RefusedImpl {
+    /// The trait's qualifier and name as the help writes them: `Shape`
+    /// of `trait shape for Box(a)`, or the trait the module declares or
+    /// imports whose name is the written one but for case and `_`
+    /// (`MyShape` of `trait my_shape`).
+    pub trait_module: Option<Qualifier>,
+    pub trait_name: Symbol,
+    pub trait_name_span: Span,
+    /// What the trait's name names; filled in by the resolver.
+    pub trait_res: Option<Res>,
+    /// The trait arguments the header writes (`Int` of `conv(Int)`).
+    pub trait_args: Vec<TypeExpr>,
+    /// The type the impl is for (`Box(a)`, `geo.Box`, `(Int, Int)`),
+    /// its names filled in by the resolver.
+    pub target: TypeExpr,
+}
+
 /// A segment written before a name, with its span: the `m` of `m.Shape`,
 /// or each of `m` and `Shape` in the pattern `m.Shape.Circle(r)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -887,10 +908,9 @@ pub struct Program {
     /// use of one is no error of its own. Empty for a text that parses.
     pub unknown: Vec<Symbol>,
     /// The impls refused at their header for a trait name in lower case
-    /// (`trait shape for Box(a)`): the trait as it would be named
-    /// (`Shape`) and the head of the type (`Box`). The refusal is the
-    /// error: a use of the trait for the type is not reported again.
-    pub refused_impls: Vec<(Symbol, Symbol)>,
+    /// (`trait shape for Box(a)`). The refusal is the error: a use of the
+    /// trait for a type the impl would be for is not reported again.
+    pub refused_impls: Vec<RefusedImpl>,
     pub statements: StatementMarks,
     /// For a REPL input: the evidence of predicates earlier inputs left
     /// to it (`crate::evidence::Evidence::Pending`), which it decided;

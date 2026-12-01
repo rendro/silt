@@ -751,6 +751,27 @@ impl TypeChecker {
         Some((found.ok().flatten()?, matched))
     }
 
+    /// Of the arms of a match with the guard `when true`, read as if each
+    /// guard were gone: the guards of those still reached after the arms
+    /// before them, and the patterns of those that then never match.
+    fn when_true_reached(&self, arms: &[MatchArm], pats: &[Pat]) -> (Vec<Span>, Vec<Span>) {
+        let (mut reached, mut unreached) = (Vec::new(), Vec::new());
+        let mut before: Vec<&Pat> = Vec::new();
+        let mut cells = 0;
+        for (arm, pat) in arms.iter().zip(pats) {
+            match (guard_literal(arm), arm.guard.as_deref()) {
+                (Some(true), Some(guard)) => match self.covered_by(&before, pat, &mut cells) {
+                    Ok(true) => unreached.push(arm.pattern.span),
+                    _ => reached.push(guard.span),
+                },
+                (_, Some(_)) => continue,
+                (_, None) => {}
+            }
+            before.push(pat);
+        }
+        (reached, unreached)
+    }
+
     /// Report a `match` whose arms leave a value of the scrutinee's type
     /// unmatched. `pats` are the lowered patterns of `arms`, one each.
     pub(super) fn check_exhaustiveness(
@@ -791,7 +812,9 @@ impl TypeChecker {
                 let guarded = !arms.is_empty() && rows.is_empty();
                 // (An arm `when true` would count, written without it: when
                 // the arms cover every value so, the help names each such
-                // guard, which is then not warned of as well.)
+                // guard whose arm is still reached once the guards before
+                // it are gone, and each arm that then never matches. None
+                // of the guards is then warned of as well.)
                 let when_true: Vec<Span> = (arms.iter())
                     .filter(|arm| guard_literal(arm) == Some(true))
                     .filter_map(|arm| arm.guard.as_deref().map(|guard| guard.span))
@@ -804,25 +827,37 @@ impl TypeChecker {
                     && matches!(self.cover_together(&without_guards, &mut 0), Ok(true)))
                 .then(|| {
                     named = when_true.clone();
-                    let places: Vec<String> = (when_true.iter())
-                        .filter_map(|guard| self.line_col(*guard))
-                        .map(|(line, col)| format!("{line}:{col}"))
-                        .collect();
-                    let at = match places.as_slice() {
-                        [] => String::new(),
-                        [one] => format!(" at {one}"),
-                        [first @ .., last] => format!(" at {} and {last}", first.join(", ")),
+                    let (reached, unreached) = self.when_true_reached(arms, pats);
+                    let at = |spans: &[Span]| {
+                        const SHOWN: usize = 6;
+                        let mut places: Vec<String> = (spans.iter())
+                            .filter_map(|at| self.line_col(*at))
+                            .map(|(line, col)| format!("{line}:{col}"))
+                            .take(SHOWN)
+                            .collect();
+                        if spans.len() > SHOWN {
+                            places.push(format!("{} more", spans.len() - SHOWN));
+                        }
+                        match places.as_slice() {
+                            [] => String::new(),
+                            [one] => format!(" at {one}"),
+                            [first @ .., last] => format!(" at {} and {last}", first.join(", ")),
+                        }
                     };
-                    match when_true.len() {
-                        1 => format!(
-                            "remove `when true`{at}: the guard always holds, and an arm with a \
-                             guard covers no value"
-                        ),
-                        _ => format!(
-                            "remove `when true`{at}: the guards always hold, and an arm with a \
-                             guard covers no value"
-                        ),
-                    }
+                    let guards = match reached.len() {
+                        1 => "the guard always holds",
+                        _ => "the guards always hold",
+                    };
+                    let then = match unreached.len() {
+                        0 => String::new(),
+                        1 => format!("; the arm{} then never matches: remove it", at(&unreached)),
+                        _ => format!("; the arms{} then never match: remove them", at(&unreached)),
+                    };
+                    format!(
+                        "remove `when true`{}: {guards}, and an arm with a guard covers no \
+                         value{then}",
+                        at(&reached)
+                    )
                 });
                 let help = help.or_else(|| {
                     guarded.then(|| {

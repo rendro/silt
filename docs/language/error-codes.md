@@ -165,4 +165,4 @@ line names the fix, which is the one way to silence it.
 | `W0301` | A `deep fn` the recursion check would accept without `deep`. |
 | `W0302` | A `let`-bound `_name` in scope at a tail call that ends its block: the call lets it go before it runs. |
 | `W0303` | An arm of a `match`, or an alternative of an arm's or-pattern, that never matches: the arms before it take every value it would. In a `match` without a scrutinee, an arm after one that always matches (`_`, or the condition `true`). |
-| `W0304` | A condition or guard that is the literal `true` or `false`: in a `match` without a scrutinee, a condition `true` is `_` written another way; in a match on a value, a guard `when true` tests nothing; a condition or guard `false` is an arm that never runs. |
+| `W0304` | A condition or guard that is the literal `true` or `false`: in a `match` without a scrutinee, a condition `true` is `_` written another way; in a match on a value, a guard `when true` tests nothing; a condition or guard `false` is an arm that never runs; the condition of a `when ... else` statement: `true` never runs the `else`, and after `false` nothing runs. |

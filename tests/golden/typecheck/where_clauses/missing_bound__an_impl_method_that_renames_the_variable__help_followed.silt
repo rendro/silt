@@ -1,0 +1,31 @@
+-- The help of missing_bound__an_impl_method_that_renames_the_variable_is_told_each_name,
+-- followed: each method writes the bound with its own name, and the
+-- program runs.
+type W { v: Int }
+
+type Box(a) { v: a }
+
+trait Twice {
+  fn twice(self, x: a) -> a where a: Number
+}
+
+trait Twice for W {
+  fn twice(self, x: n) -> n where n: Number {
+    x + x
+  }
+}
+
+trait Half {
+  fn half(self, x: a) -> a where a: Number
+}
+
+trait Half for Box(a) {
+  fn half(self, x: m) -> m where m: Number {
+    x / x
+  }
+}
+
+fn main() {
+  println(Twice.twice(W { v: 1 }, 2))
+  println(Half.half(Box { v: "s" }, 2))
+}
