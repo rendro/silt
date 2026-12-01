@@ -49,10 +49,11 @@ fi
 # requests and responses, requests and responses (*.http); for the one
 # that reads JSON and TOML, such texts; for the one that reads a
 # package's files, silt.toml and silt.lock texts; for the csv reader's,
-# csv texts; and for the server of the editor's messages, framed
-# messages (*.lsp).
+# csv texts; for the server of the editor's messages, framed
+# messages (*.lsp); and for the target of typed programs, the bytes of
+# a generator's choices (*.choices).
 seeds() {
-  find "$corpus_dir" -type f \( -name '*.silt' -o -name '*.http' -o -name '*.json' -o -name '*.toml' -o -name '*.lock' -o -name '*.csv' -o -name '*.lsp' \) "$@"
+  find "$corpus_dir" -type f \( -name '*.silt' -o -name '*.http' -o -name '*.json' -o -name '*.toml' -o -name '*.lock' -o -name '*.csv' -o -name '*.lsp' -o -name '*.choices' \) "$@"
 }
 
 count=$(seeds | wc -l)

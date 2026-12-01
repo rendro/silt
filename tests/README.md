@@ -199,6 +199,15 @@ Its inputs, by class:
   test computes, or stop at the integer overflow it predicts. A program
   is named by its seed and number, `generated/1/532`, and a finding is
   shown with the smallest program that still has it;
+- typed programs (`tests/oracle/typed.rs`, also the generator of the
+  fuzz target `fuzz_typed`): a program is written from its types down,
+  generic and recursive records and enums, aliases, impls of `Show`,
+  `Display`, `json.Decode` and `json.Encode` with bounds, generic
+  functions, and a `main` that builds, compares, hashes, shows, encodes
+  and decodes values of those types; each use asks of its type what it
+  needs, so nine in ten programs at least must check clean (the test
+  fails otherwise). A program is named `typed/<seed>/<number>`;
+  `SILT_ORACLE_TYPED_DUMP=<dir>` writes the programs there instead;
 - the corpora: the seeds of the fuzz targets that read silt source
   (`fuzz/corpus/`), the examples, and the repro corpus
   (`tests/golden/repros/`). Most of these do not check clean or have no
@@ -214,12 +223,12 @@ sweep once a day (the `oracle` job of `.github/workflows/fuzz-nightly.yml`).
 
 | Variable | Meaning |
 |---|---|
-| `SILT_ORACLE_FULL=1` | the full sweep: 20,000,000 steps a run instead of 1,000,000, 10,000 generated programs instead of 400, the cut inputs held against `cut.txt` |
+| `SILT_ORACLE_FULL=1` | the full sweep: 20,000,000 steps a run instead of 1,000,000, 10,000 generated programs instead of 400 and 3,000 typed ones instead of 150, the cut inputs held against `cut.txt` |
 | `SILT_ORACLE_STEPS=<n>` | the step budget of each run |
 | `SILT_ORACLE_ONLY=<text>` | only the inputs whose name holds the text |
 | `SILT_ORACLE_WORKERS=<n>` | the number of threads (default: 2) |
 | `SILT_ORACLE_REPORT=<file>` | append the counts, every finding and the verdict of each input to the file |
-| `SILT_ORACLE_SEED=<n>` | the seed of the generated programs (default 1) |
+| `SILT_ORACLE_SEED=<n>` | the seed of the generated and the typed programs (default 1) |
 
 A finding is a defect of silt, not of the input. One that is known and
 reported has a line in `tests/oracle/skip.txt` that names it; the suite

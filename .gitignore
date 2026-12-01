@@ -17,6 +17,8 @@
 # committed seed has one.
 /fuzz/corpus/fuzz_run/*
 !/fuzz/corpus/fuzz_run/*.*
+/fuzz/corpus/fuzz_typed/*
+!/fuzz/corpus/fuzz_typed/*.*
 /fuzz/corpus/fuzz_decode/*
 !/fuzz/corpus/fuzz_decode/*.*
 /fuzz/corpus/fuzz_package_files/*
