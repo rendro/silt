@@ -9,6 +9,8 @@
 
 use super::{Decoding, Module, RowSpec, build_module, f, k, module};
 use crate::builtins::collections::{list, map, set};
+#[cfg(feature = "http")]
+use crate::builtins::http;
 use crate::builtins::numeric::{self, float, int, math};
 #[cfg(feature = "postgres")]
 use crate::builtins::postgres;
@@ -16,8 +18,8 @@ use crate::builtins::prelude;
 #[cfg(feature = "tcp")]
 use crate::builtins::tcp;
 use crate::builtins::{
-    applicative, bytes, concurrency, core, crypto, csv, http, io, json, process, regex, stream,
-    string, time, toml, url, uuid,
+    applicative, bytes, concurrency, core, crypto, csv, http_error, io, json, process, regex,
+    stream, string, time, toml, url, uuid,
 };
 
 /// The functions of the prelude: called by their bare names, each
@@ -509,7 +511,7 @@ pub(super) fn modules() -> Vec<Module> {
                 pub type HttpError { Connect(String), Tls(String), Timeout, InvalidUrl(String), InvalidResponse(String), ClosedEarly, TooManyRedirects, Other(String) }\n\
             ",
             derives: [("Response", &["Equal", "Hash", "Display"]), ("Request", &["Equal", "Hash", "Display"])],
-            error: "HttpError" => http::error_text,
+            error: "HttpError" => http_error::error_text,
             rows: [
                 f("fn get(u: Url) -> Result(Response, HttpError)", "HTTP GET request", http::get).feature("http"),
                 f("fn request(method: Method, u: Url, body: Bytes, headers: Map(String, String)) -> Result(Response, HttpError)", "HTTP request with method, URL, body, headers", http::request).feature("http"),

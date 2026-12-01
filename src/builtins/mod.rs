@@ -15,7 +15,9 @@ pub(crate) mod csv;
 pub(crate) mod data;
 pub(crate) mod decode;
 pub(crate) mod guard;
+#[cfg(feature = "http")]
 pub mod http;
+pub(crate) mod http_error;
 pub(crate) mod io;
 pub(crate) mod json;
 pub(crate) mod numeric;
