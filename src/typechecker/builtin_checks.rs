@@ -22,7 +22,7 @@ use crate::types::canonical::canonicalize;
 const MAP_KEY: &str = "a decoded map's key type must be String";
 
 /// What a refusal of a type nested past the decoder's limits says of it
-/// (`UndecodableField::deep`).
+/// (`Lack::Deep`).
 pub(super) const NESTED_TOO_DEEPLY: &str = "which is nested too deeply";
 
 /// The help of a refusal of a field whose type holds an Option in an
@@ -135,25 +135,29 @@ struct UndecodableField {
     in_variant: bool,
     /// The field's type.
     field_type: String,
-    /// The part of the field's type that has no decoder.
-    part: String,
-    /// The part is a map whose keys are no `String`s.
-    map_key: bool,
+    why: Lack,
     /// The record type is nested in the one given to the decoder (it
     /// may be that one itself, in a field of its own).
     nested: bool,
+}
+
+/// Why a decoder cannot decode a field (`UndecodableField::why`).
+enum Lack {
+    /// The part of the field's type that has no decoder, and whether it
+    /// is a map whose keys are no `String`s.
+    Part(String, bool),
     /// The field's type grows with every level: it gives the generic
     /// type that declares it ever deeper arguments (`n:
     /// Option(T(List(a)))` in `type T(a)`); `field_type` is as declared.
-    grows: bool,
+    Grows,
     /// The type arguments of a type in the field's type are nested past
     /// what a decoder looks into (`decodable::too_deep`), though it does
     /// not grow.
-    deep: bool,
+    Deep,
     /// The decoded type holds more types at their arguments than a
     /// decoder looks into (`decodable::INSTANCE_LIMIT`): this field's
     /// passed it.
-    many: bool,
+    Many,
 }
 
 /// The note that names the way a type takes to the builtin `builtin`
@@ -873,35 +877,15 @@ impl TypeChecker {
             } else {
                 String::new()
             };
-            let part = if found.grows {
-                "which grows with every level".to_string()
-            } else if found.deep {
-                format!(
-                    "{NESTED_TOO_DEEPLY}: a decoder reads type arguments {} levels deep \
-                     and {} types in all",
-                    super::decodable::ARGUMENT_DEPTH_LIMIT,
-                    super::shape::thousands(super::decodable::ARGUMENT_SIZE_LIMIT)
-                )
-            } else if found.part == found.field_type {
-                "which has no decoder".to_string()
-            } else if found.part.starts_with("a ") || found.part.starts_with("an ") {
-                // (What a family has no form for, said in words: `a list`
-                // in a cell of a CSV row.)
-                format!("and {} has no decoder", found.part)
-            } else {
-                format!("and `{}` has no decoder", found.part)
-            };
-            let part = match found.map_key {
-                true => format!("{part}, as {MAP_KEY}"),
-                false => part,
-            };
-            let help = match found.part.as_str() {
-                OPTION_IN_OPTION => OPTION_IN_OPTION_HELP.to_string(),
-                _ if found.deep || found.many => format!(
+            let help = match &found.why {
+                Lack::Part(part, _) if part == OPTION_IN_OPTION => OPTION_IN_OPTION_HELP.to_string(),
+                Lack::Deep | Lack::Many => format!(
                     "write a part of it as `{}` in a field, and decode that value on its own",
                     self.written_builtin("json.Value")
                 ),
-                "Bytes" => format!("{decodable_types_help}{}", family.bytes_help()),
+                Lack::Part(part, _) if part == "Bytes" => {
+                    format!("{decodable_types_help}{}", family.bytes_help())
+                }
                 _ => decodable_types_help.clone(),
             };
             // (A type with a variable of an unannotated function written in
@@ -913,7 +897,7 @@ impl TypeChecker {
             // More types at their arguments than a decoder reads in one
             // decoded type: the type, of all its parts, and where the
             // count passes the limit (the field is no deeper than others).
-            if found.many {
+            if let Lack::Many = found.why {
                 let whole = match &counted.whole {
                     Some(whole) => self.show_type(whole),
                     None => type_name,
@@ -938,6 +922,31 @@ impl TypeChecker {
                     &help,
                 );
             }
+            let part = match &found.why {
+                Lack::Grows => "which grows with every level".to_string(),
+                Lack::Deep => format!(
+                    "{NESTED_TOO_DEEPLY}: a decoder reads type arguments {} levels deep \
+                     and {} types in all",
+                    super::decodable::ARGUMENT_DEPTH_LIMIT,
+                    super::shape::thousands(super::decodable::ARGUMENT_SIZE_LIMIT)
+                ),
+                Lack::Part(part, map_key) => {
+                    let part = if *part == found.field_type {
+                        "which has no decoder".to_string()
+                    } else if part.starts_with("a ") || part.starts_with("an ") {
+                        // (What a family has no form for, said in words: `a list`
+                        // in a cell of a CSV row.)
+                        format!("and {part} has no decoder")
+                    } else {
+                        format!("and `{part}` has no decoder")
+                    };
+                    match map_key {
+                        true => format!("{part}, as {MAP_KEY}"),
+                        false => part,
+                    }
+                }
+                Lack::Many => unreachable!("refused above"),
+            };
             return refusal(
                 Code::Undecodable,
                 format!(
@@ -1385,6 +1394,16 @@ impl TypeChecker {
         };
         for ((field, declared, constant), ty) in declared.fields.iter().zip(fields) {
             let (field, constant) = (*field, *constant);
+            let refused = |arena: &Arena, why| {
+                Some(UndecodableField {
+                    record: record_shown(arena),
+                    field: resolve(field),
+                    in_variant,
+                    field_type: self.show_type(&arena.to_type(ty)),
+                    why,
+                    nested: false,
+                })
+            };
             // (A field whose declared type names no parameter, `f:
             // Option(T(W(Int)))`, holds the same instances at every
             // argument: they do not grow, however many such fields.)
@@ -1395,18 +1414,7 @@ impl TypeChecker {
             }
             let (lacking, map_key, nested) = self.judged_field(arena, ty, family, seen);
             if let Some(part) = lacking {
-                return Some(UndecodableField {
-                    record: record_shown(arena),
-                    field: resolve(field),
-                    in_variant,
-                    field_type: self.show_type(&arena.to_type(ty)),
-                    part,
-                    map_key,
-                    nested: false,
-                    grows: false,
-                    deep: false,
-                    many: false,
-                });
+                return refused(arena, Lack::Part(part, map_key));
             }
             // (The types the field reads; not those in a type argument of
             // one of them, `G(Int)` of `Q(G(Int))`: a field of `Q` reads
@@ -1425,18 +1433,8 @@ impl TypeChecker {
                 // (A type with impls for some instantiations only, none
                 // of them this one: no decoder has it.)
                 if has_impl {
-                    return Some(UndecodableField {
-                        record: record_shown(arena),
-                        field: resolve(field),
-                        in_variant,
-                        field_type: self.show_type(&arena.to_type(ty)),
-                        part: self.show_type(&arena.to_type(nested_at)),
-                        map_key: false,
-                        nested: false,
-                        grows: false,
-                        deep: false,
-                        many: false,
-                    });
+                    let part = self.show_type(&arena.to_type(nested_at));
+                    return refused(arena, Lack::Part(part, false));
                 }
                 // (One in a type argument is looked into for what no decoder
                 // has, on a walk aside, not counted with the decoded type's
@@ -1490,34 +1488,12 @@ impl TypeChecker {
                 if seen.len() >= super::decodable::INSTANCE_LIMIT
                     && !seen.contains(nested_at, family)
                 {
-                    return Some(UndecodableField {
-                        record: record_shown(arena),
-                        field: resolve(field),
-                        in_variant,
-                        field_type: self.show_type(&arena.to_type(ty)),
-                        part: String::new(),
-                        map_key: false,
-                        nested: false,
-                        grows: false,
-                        deep: false,
-                        many: true,
-                    });
+                    return refused(arena, Lack::Many);
                 }
                 // A type written deeper than a decoder looks: the field
                 // at the type's arguments.
                 if arena.too_deep(&nested_args) && !grows {
-                    return Some(UndecodableField {
-                        record: record_shown(arena),
-                        field: resolve(field),
-                        in_variant,
-                        field_type: self.show_type(&arena.to_type(ty)),
-                        part: String::new(),
-                        map_key: false,
-                        nested: false,
-                        grows: false,
-                        deep: true,
-                        many: false,
-                    });
+                    return refused(arena, Lack::Deep);
                 }
                 // This field gives a type ever deeper arguments: the type
                 // that declares it, the field as it declares it.
@@ -1538,12 +1514,8 @@ impl TypeChecker {
                         field: resolve(field),
                         in_variant,
                         field_type,
-                        part: String::new(),
-                        map_key: false,
+                        why: Lack::Grows,
                         nested: false,
-                        grows: true,
-                        deep: false,
-                        many: false,
                     });
                 }
                 if let Some(found) = self.undecodable_field(
