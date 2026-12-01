@@ -1799,25 +1799,9 @@ impl Server {
 struct Budget {
     max: usize,
     open: Mutex<Open>,
-    /// The connections that wait for their next request, by when they
-    /// began to wait (oldest first).
-    idle: Mutex<std::collections::BTreeMap<u64, Idler>>,
-    /// Where the next of `idle` is put.
-    idle_keys: std::sync::atomic::AtomicU64,
-    unsent: Mutex<Unsents>,
-    /// Where the next of `unsent`'s responses is put.
-    unsent_keys: std::sync::atomic::AtomicU64,
-    /// The requests whose bodies are coming, by when they began to come
-    /// (oldest first).
-    coming: Mutex<std::collections::BTreeMap<u64, Coming>>,
-    /// Where the next of `coming` is put.
-    coming_keys: std::sync::atomic::AtomicU64,
-    /// The connections refused, whose clients may still send, by when
-    /// they were refused (oldest first): what comes is read and dropped
-    /// ([`Conn::drain`]).
-    refused: Mutex<std::collections::BTreeMap<u64, Refused>>,
-    /// Where the next of `refused` is put.
-    refused_keys: std::sync::atomic::AtomicU64,
+    /// The connections that may be closed to make room for another
+    /// ([`Budget::close_one_for_room`], [`Unsent::hold`]).
+    marks: Mutex<Marks>,
 }
 
 /// The connections open ([`Budget`]).
@@ -1835,24 +1819,69 @@ struct Open {
     )>,
 }
 
-/// The responses that wait for their clients ([`Budget`]): how many
-/// bytes they hold together, and each, by when it began to wait (oldest
-/// first).
+/// The connections that may be closed to make room ([`Budget`]), each
+/// by when it was marked (oldest first), and how many bytes the
+/// responses among them that wait for their clients hold together.
 #[cfg(feature = "http")]
 #[derive(Default)]
-struct Unsents {
-    bytes: usize,
-    responses: std::collections::BTreeMap<u64, Untaken>,
+struct Marks {
+    all: std::collections::BTreeMap<u64, Marked>,
+    /// Where the next is put.
+    next: u64,
+    unsent: usize,
 }
 
-/// A response that waits for its client ([`Unsents`]).
+/// A connection that may be closed to make room ([`Marks`]).
 #[cfg(feature = "http")]
-struct Untaken {
+struct Marked {
     stream: Arc<TcpStreamHandle>,
-    bytes: usize,
-    progress: Arc<Progress>,
     /// The connection's place among those open ([`Opened::handed`]).
     place: Arc<AtomicBool>,
+    doing: Doing,
+}
+
+/// What a connection that may be closed to make room is doing.
+#[cfg(feature = "http")]
+enum Doing {
+    /// It waits for its next request, since `since`. `begun`: bytes
+    /// of the request were there when the wait began
+    /// ([`wire::Reader::begun`]); `heard`: bytes have come since
+    /// ([`Reads`]).
+    Idle {
+        begun: Arc<AtomicBool>,
+        heard: Arc<AtomicBool>,
+        since: std::time::Instant,
+    },
+    /// The body of its request comes ([`Coming`]).
+    Body(Arc<Progress>),
+    /// Its response waits for its client, with as many bytes
+    /// ([`Unsent`]).
+    Sending(usize, Arc<Progress>),
+    /// It was refused, and its client may still send: what comes is
+    /// read and dropped ([`Conn::drain`]).
+    Refused,
+}
+
+#[cfg(feature = "http")]
+impl Marks {
+    /// Mark `marked`: where it is put.
+    fn insert(&mut self, marked: Marked) -> u64 {
+        let key = self.next;
+        self.next += 1;
+        if let Doing::Sending(bytes, _) = marked.doing {
+            self.unsent += bytes;
+        }
+        self.all.insert(key, marked);
+        key
+    }
+
+    fn remove(&mut self, key: u64) -> Option<Marked> {
+        let marked = self.all.remove(&key)?;
+        if let Doing::Sending(bytes, _) = marked.doing {
+            self.unsent -= bytes;
+        }
+        Some(marked)
+    }
 }
 
 /// How a response that waits for its client goes, or the body of a
@@ -2034,24 +2063,17 @@ impl Budget {
         Budget {
             max,
             open: Mutex::default(),
-            idle: Mutex::default(),
-            idle_keys: Default::default(),
-            unsent: Mutex::default(),
-            unsent_keys: Default::default(),
-            coming: Mutex::default(),
-            coming_keys: Default::default(),
-            refused: Mutex::default(),
-            refused_keys: Default::default(),
+            marks: Mutex::default(),
         }
     }
 
     /// Close a connection to make room for a new one: the one that has
     /// waited longest for its next request and has had none of it,
     /// without a word; else the one that has waited longest for a
-    /// request whose head has been coming for more than
-    /// [`wire::HEAD_SLOW`] at `now`, with a 408; else the one refused
-    /// longest ago, whose client may still send, without a word (it has
-    /// had its answer); else, of the
+    /// request, of those that have had part of one, once it has waited
+    /// for more than [`wire::FIRST_PIECE_SLOW`] at `now`, with a 408;
+    /// else the one refused longest ago, whose client may still send,
+    /// without a word (it has had its answer); else, of the
     /// responses whose clients take nothing of them and the bodies whose
     /// clients send nothing of them, the one that goes first by
     /// [`Progress::rank`], if it has gone without a piece long enough
@@ -2059,79 +2081,53 @@ impl Budget {
     /// task ends as one whose client went away. `None` if no connection is
     /// any of these; `Some(true)` if its place is handed to the new
     /// connection, and `Some(false)` if it had given its place back
-    /// already (it ended).
+    /// already (it ended). (A client that reads its answer takes a piece
+    /// of it now and then; one that reads none has taken nothing since
+    /// the system's buffers filled. So with a client that sends its
+    /// body.)
     fn close_one_for_room(&self, now: std::time::Instant) -> Option<bool> {
-        self.close_idle_for_room(now)
-            .or_else(|| self.close_refused_for_room())
-            .or_else(|| self.close_stalled_for_room(now))
-    }
-
-    /// Of [`Budget::close_one_for_room`]: a connection refused.
-    fn close_refused_for_room(&self) -> Option<bool> {
-        let (_, refused) = self.refused.lock().pop_first()?;
-        let handed = !refused.place.swap(true, Ordering::SeqCst);
-        refused.stream.shut_down();
-        Some(handed)
-    }
-
-    /// Of [`Budget::close_one_for_room`]: a connection that waits for a
-    /// request.
-    fn close_idle_for_room(&self, now: std::time::Instant) -> Option<bool> {
-        let mut idle = self.idle.lock();
-        let waits = idle.iter().find(|(_, idler)| idler.waits());
-        let slow = || {
-            (idle.iter())
-                .find(|(_, idler)| now.saturating_duration_since(idler.since) > wire::HEAD_SLOW)
+        let mut marks = self.marks.lock();
+        let first = |pick: &dyn Fn(&Doing) -> bool| {
+            (marks.all.iter())
+                .find(|(_, marked)| pick(&marked.doing))
+                .map(|(key, _)| *key)
         };
-        let (key, slow) = (waits.map(|(key, _)| (*key, false)))
-            .or_else(|| slow().map(|(key, _)| (*key, true)))?;
-        let idler = idle.remove(&key)?;
-        drop(idle);
-        let handed = !idler.place.swap(true, Ordering::SeqCst);
-        if slow {
-            let _ = idler.stream.write_last_in_turn(&timed_out());
-        }
-        idler.stream.shut_down();
-        Some(handed)
-    }
-
-    /// Of [`Budget::close_one_for_room`]: a connection whose client
-    /// takes nothing of its response, or sends nothing of its body. (A
-    /// client that reads its answer takes a piece of it now and then; one
-    /// that reads none has taken nothing since the system's buffers
-    /// filled. So with a client that sends its body.)
-    fn close_stalled_for_room(&self, now: std::time::Instant) -> Option<bool> {
-        #[derive(PartialEq, Eq, PartialOrd, Ord)]
-        enum Stalled {
-            Response(u64),
-            Body(u64),
-        }
-        let mut unsent = self.unsent.lock();
-        let mut coming = self.coming.lock();
-        let responses = (unsent.responses.iter())
-            .map(|(key, waiting)| (waiting.progress.rank(), Stalled::Response(*key)));
-        let bodies = (coming.iter()).map(|(key, body)| (body.progress.rank(), Stalled::Body(*key)));
-        let (_, first) = (responses.chain(bodies))
-            .filter(|(rank, _)| stalled(*rank, now))
-            .min()?;
-        let (stream, place, refused) = match first {
-            Stalled::Response(key) => {
-                let waiting = unsent.responses.remove(&key)?;
-                unsent.bytes -= waiting.bytes;
-                (waiting.stream, waiting.place, false)
-            }
-            Stalled::Body(key) => {
-                let body = coming.remove(&key)?;
-                (body.stream, body.place, true)
-            }
+        let waits = |doing: &Doing| {
+            matches!(doing, Doing::Idle { begun, heard, .. }
+                if !begun.load(Ordering::SeqCst) && !heard.load(Ordering::SeqCst))
         };
-        drop((unsent, coming));
-        let handed = !place.swap(true, Ordering::SeqCst);
+        let slow = |doing: &Doing| {
+            matches!(doing, Doing::Idle { since, .. }
+                if now.saturating_duration_since(*since) > wire::FIRST_PIECE_SLOW)
+        };
+        let refused = |doing: &Doing| matches!(doing, Doing::Refused);
+        let quiet = || {
+            (marks.all.iter())
+                .filter_map(|(key, marked)| {
+                    let (body, progress) = match &marked.doing {
+                        Doing::Sending(_, progress) => (false, progress),
+                        Doing::Body(progress) => (true, progress),
+                        _ => return None,
+                    };
+                    let rank = progress.rank();
+                    stalled(rank, now).then_some((rank, body, *key))
+                })
+                .min()
+                .map(|(_, body, key)| (key, body))
+        };
+        // (With a 408, or without a word.)
+        let (key, answered) = (first(&waits).map(|key| (key, false)))
+            .or_else(|| first(&slow).map(|key| (key, true)))
+            .or_else(|| first(&refused).map(|key| (key, false)))
+            .or_else(quiet)?;
+        let closed = marks.remove(key)?;
+        drop(marks);
+        let handed = !closed.place.swap(true, Ordering::SeqCst);
         // (A send fails, as a read does, and the task ends.)
-        if refused {
-            let _ = stream.write_last_in_turn(&timed_out());
+        if answered {
+            let _ = closed.stream.write_last_in_turn(&timed_out());
         }
-        stream.shut_down();
+        closed.stream.shut_down();
         Some(handed)
     }
 }
@@ -2214,7 +2210,10 @@ const SEND_PIECE: usize = 16 * 1024;
 /// have been taken, or the connection given up. Its [`Progress`] says
 /// when the client last took a piece of them.
 #[cfg(feature = "http")]
-struct Unsent(Arc<Budget>, u64, Arc<Progress>);
+struct Unsent {
+    _mark: Mark,
+    progress: Arc<Progress>,
+}
 
 #[cfg(feature = "http")]
 impl Unsent {
@@ -2256,123 +2255,88 @@ impl Unsent {
         taken: usize,
         now: std::time::Instant,
     ) -> Unsent {
-        let key = budget.unsent_keys.fetch_add(1, Ordering::Relaxed);
         let progress = Arc::new(Progress::new(now, stream, taken));
         let mut closed = Vec::new();
-        {
-            let mut unsent = budget.unsent.lock();
-            while unsent.bytes.saturating_add(bytes) > wire::UNSENT_MAX {
-                let stalled = (unsent.responses.iter())
-                    .map(|(key, waiting)| (waiting.progress.room_rank(now), *key))
-                    .min()
-                    .map(|(_, key)| key);
-                let Some(waiting) = stalled.and_then(|key| unsent.responses.remove(&key)) else {
+        let key = {
+            let mut marks = budget.marks.lock();
+            while marks.unsent.saturating_add(bytes) > wire::UNSENT_MAX {
+                let stalled = (marks.all.iter())
+                    .filter_map(|(key, marked)| match &marked.doing {
+                        Doing::Sending(_, progress) => Some((progress.room_rank(now), *key)),
+                        _ => None,
+                    })
+                    .min();
+                let Some(marked) = stalled.and_then(|(_, key)| marks.remove(key)) else {
                     break;
                 };
-                unsent.bytes -= waiting.bytes;
-                closed.push(waiting.stream);
+                closed.push(marked.stream);
             }
-            unsent.bytes += bytes;
-            let waiting = Untaken {
+            let doing = Doing::Sending(bytes, progress.clone());
+            marks.insert(Marked {
                 stream: stream.clone(),
-                bytes,
-                progress: progress.clone(),
                 place,
-            };
-            unsent.responses.insert(key, waiting);
-        }
+                doing,
+            })
+        };
         // (Their sends fail, and their tasks end.)
         for stream in closed {
             stream.shut_down();
         }
-        Unsent(budget.clone(), key, progress)
+        Unsent {
+            _mark: Mark(budget.clone(), key),
+            progress,
+        }
     }
 
     /// Where the pieces the client takes are counted.
     fn progress(&self) -> Arc<Progress> {
-        self.2.clone()
+        self.progress.clone()
+    }
+}
+
+/// A connection's entry among those that may be closed to make room
+/// ([`Marks`]), until this is dropped: when what it does is over.
+#[cfg(feature = "http")]
+struct Mark(Arc<Budget>, u64);
+
+#[cfg(feature = "http")]
+impl Mark {
+    /// Mark the connection on `stream`, which has `place` among those
+    /// open, as `doing`.
+    fn new(
+        budget: &Arc<Budget>,
+        stream: &Arc<TcpStreamHandle>,
+        place: Arc<AtomicBool>,
+        doing: Doing,
+    ) -> Mark {
+        let marked = Marked {
+            stream: stream.clone(),
+            place,
+            doing,
+        };
+        Mark(budget.clone(), budget.marks.lock().insert(marked))
     }
 }
 
 #[cfg(feature = "http")]
-impl Drop for Unsent {
+impl Drop for Mark {
     fn drop(&mut self) {
-        let mut unsent = self.0.unsent.lock();
-        if let Some(waiting) = unsent.responses.remove(&self.1) {
-            unsent.bytes -= waiting.bytes;
-        }
+        self.0.marks.lock().remove(self.1);
     }
 }
 
-/// A connection that waits for its next request, as the servers see it
-/// ([`Budget::idle`]).
-#[cfg(feature = "http")]
-struct Idler {
-    stream: Arc<TcpStreamHandle>,
-    /// Bytes of the request were there when the wait began
-    /// ([`wire::Reader::begun`]).
-    begun: Arc<AtomicBool>,
-    /// Bytes have come since the wait began ([`Reads`]).
-    heard: Arc<AtomicBool>,
-    /// When the wait began.
-    since: std::time::Instant,
-    /// The connection's place among those open ([`Opened::handed`]).
-    place: Arc<AtomicBool>,
-}
-
-#[cfg(feature = "http")]
-impl Idler {
-    /// Whether the connection has had nothing of its next request: its
-    /// client sends nothing.
-    fn waits(&self) -> bool {
-        !self.begun.load(Ordering::SeqCst) && !self.heard.load(Ordering::SeqCst)
-    }
-}
-
-/// A connection's place among those that wait for a request
-/// ([`Budget::idle`]), until this is dropped: when its wait is over.
-#[cfg(feature = "http")]
-struct IdleMark(Arc<Budget>, u64);
-
-#[cfg(feature = "http")]
-impl IdleMark {
-    fn new(budget: &Arc<Budget>, idler: Idler) -> IdleMark {
-        let key = budget.idle_keys.fetch_add(1, Ordering::Relaxed);
-        budget.idle.lock().insert(key, idler);
-        IdleMark(budget.clone(), key)
-    }
-}
-
-#[cfg(feature = "http")]
-impl Drop for IdleMark {
-    fn drop(&mut self) {
-        self.0.idle.lock().remove(&self.1);
-    }
-}
-
-/// A request whose body is coming, as the servers see it
-/// ([`Budget::coming`]).
+/// A request whose body is coming ([`Doing::Body`]), until this is
+/// dropped: when its body has come, or it is given up. Meanwhile the
+/// pieces of the body that the connection reads are counted in
+/// `arriving` ([`Reads`]).
 #[cfg(feature = "http")]
 struct Coming {
-    stream: Arc<TcpStreamHandle>,
-    progress: Arc<Progress>,
-    /// The connection's place among those open ([`Opened::handed`]).
-    place: Arc<AtomicBool>,
-}
-
-/// A request's place among those whose bodies are coming
-/// ([`Budget::coming`]), until this is dropped: when its body has come,
-/// or it is given up. Meanwhile the pieces of the body that the
-/// connection reads are counted in `arriving` ([`Reads`]).
-#[cfg(feature = "http")]
-struct ComingMark {
-    budget: Arc<Budget>,
-    key: u64,
+    _mark: Mark,
     arriving: Arc<Mutex<Option<Arc<Progress>>>>,
 }
 
 #[cfg(feature = "http")]
-impl ComingMark {
+impl Coming {
     /// The body of the request on `stream` begins to come now; its
     /// pieces are counted in `arriving`.
     fn new(
@@ -2380,59 +2344,20 @@ impl ComingMark {
         stream: &Arc<TcpStreamHandle>,
         place: Arc<AtomicBool>,
         arriving: &Arc<Mutex<Option<Arc<Progress>>>>,
-    ) -> ComingMark {
+    ) -> Coming {
         let progress = Arc::new(Progress::of_body(std::time::Instant::now()));
         *arriving.lock() = Some(progress.clone());
-        let key = budget.coming_keys.fetch_add(1, Ordering::Relaxed);
-        let body = Coming {
-            stream: stream.clone(),
-            progress,
-            place,
-        };
-        budget.coming.lock().insert(key, body);
-        ComingMark {
-            budget: budget.clone(),
-            key,
+        Coming {
+            _mark: Mark::new(budget, stream, place, Doing::Body(progress)),
             arriving: arriving.clone(),
         }
     }
 }
 
 #[cfg(feature = "http")]
-impl Drop for ComingMark {
+impl Drop for Coming {
     fn drop(&mut self) {
         *self.arriving.lock() = None;
-        self.budget.coming.lock().remove(&self.key);
-    }
-}
-
-/// A connection refused, as the servers see it ([`Budget::refused`]).
-#[cfg(feature = "http")]
-struct Refused {
-    stream: Arc<TcpStreamHandle>,
-    /// The connection's place among those open ([`Opened::handed`]).
-    place: Arc<AtomicBool>,
-}
-
-/// A connection's place among those refused ([`Budget::refused`]),
-/// until this is dropped: when the client has stopped sending, or its
-/// time is over.
-#[cfg(feature = "http")]
-struct RefusedMark(Arc<Budget>, u64);
-
-#[cfg(feature = "http")]
-impl RefusedMark {
-    fn new(budget: &Arc<Budget>, refused: Refused) -> RefusedMark {
-        let key = budget.refused_keys.fetch_add(1, Ordering::Relaxed);
-        budget.refused.lock().insert(key, refused);
-        RefusedMark(budget.clone(), key)
-    }
-}
-
-#[cfg(feature = "http")]
-impl Drop for RefusedMark {
-    fn drop(&mut self) {
-        self.0.refused.lock().remove(&self.1);
     }
 }
 
@@ -2721,8 +2646,8 @@ pub(crate) fn request_url(target: &str, headers: &[(String, String)], local: &st
 
 /// The read half of a connection, for the reader of its requests.
 /// The second is set when bytes come: the connection was heard from
-/// ([`Idler::heard`]). The third counts them, while a body comes
-/// ([`ComingMark`]).
+/// ([`Doing::Idle`]). The third counts them, while a body comes
+/// ([`Coming`]).
 #[cfg(feature = "http")]
 struct Reads(
     Arc<TcpStreamHandle>,
@@ -2948,7 +2873,7 @@ struct Conn {
     arriving: Arc<Mutex<Option<Arc<Progress>>>>,
     /// The connection's place among those that wait for their next
     /// request, while it waits for one.
-    idle: Option<IdleMark>,
+    idle: Option<Mark>,
     /// The connection as the program's [`Budget`] counts it: `None`
     /// once another task goes on with it.
     opened: Option<Opened>,
@@ -2973,7 +2898,7 @@ enum ConnState {
         in_body: bool,
         /// The request's place among those whose bodies are coming,
         /// while its body is being read.
-        body: Option<ComingMark>,
+        body: Option<Coming>,
         /// Completed when the head is there and a body follows.
         body_follows: Arc<Cell<()>>,
         /// When the wait for the head, or for the body, is over.
@@ -3007,7 +2932,7 @@ enum ConnState {
     /// The server has said its last word, a refusal: what the client
     /// still sends is read and dropped. At the limit of connections, it
     /// is closed to make room.
-    Draining(crate::vm::IoOp, RefusedMark),
+    Draining(crate::vm::IoOp, Mark),
     /// The frame has returned.
     Ended,
 }
@@ -3138,14 +3063,12 @@ impl Conn {
         // limit of connections, one that has waited longest and had
         // nothing of it is closed.
         self.heard.store(false, Ordering::SeqCst);
-        let idler = Idler {
-            stream: self.stream.clone(),
+        let idle = Doing::Idle {
             begun: self.begun.clone(),
             heard: self.heard.clone(),
             since: std::time::Instant::now(),
-            place: (self.opened.as_ref()).map_or_else(Default::default, Opened::handed),
         };
-        self.idle = Some(IdleMark::new(&self.server.budget, idler));
+        self.idle = Some(self.mark(idle));
         let got: Arc<Mutex<Option<Got>>> = Arc::default();
         let body_follows: Arc<Cell<()>> = Cell::new();
         let (reader, stream, stopped) = (
@@ -3234,11 +3157,10 @@ impl Conn {
         // The rest waits in the server until the client takes it, and
         // the response with it (the operation holds all of its bytes):
         // with every response that waits so, within the room.
-        let place = (self.opened.as_ref()).map_or_else(Default::default, Opened::handed);
         let unsent = Unsent::hold(
             &self.server.budget,
             &self.stream,
-            place,
+            self.place(),
             bytes.len(),
             written,
         );
@@ -3294,19 +3216,19 @@ impl Conn {
             },
         );
         let wait = op.wait(vm, Limit::Own(wire::REFUSAL_TIME));
-        self.state = ConnState::Draining(op, self.refused());
+        self.state = ConnState::Draining(op, self.mark(Doing::Refused));
         Step::park(wait)
     }
 
-    /// The connection's place among those refused, at the limit of
-    /// connections the first to be closed after those that wait for a
-    /// request.
-    fn refused(&self) -> RefusedMark {
-        let refused = Refused {
-            stream: self.stream.clone(),
-            place: (self.opened.as_ref()).map_or_else(Default::default, Opened::handed),
-        };
-        RefusedMark::new(&self.server.budget, refused)
+    /// The connection's entry among those that may be closed to make
+    /// room, as `doing`.
+    fn mark(&self, doing: Doing) -> Mark {
+        Mark::new(&self.server.budget, &self.stream, self.place(), doing)
+    }
+
+    /// The connection's place among those open ([`Opened::handed`]).
+    fn place(&self) -> Arc<AtomicBool> {
+        (self.opened.as_ref()).map_or_else(Default::default, Opened::handed)
     }
 
     /// The handler failed, and its task with it. The request is
@@ -3417,10 +3339,12 @@ impl Conn {
                 Fired::Arm(1, _) if !in_body => {
                     let deadline = vm.runtime.io.deadline_after(wire::TRANSFER_TIME);
                     let wait = op.wait(vm, Limit::None).deadline(deadline);
-                    let place =
-                        (self.opened.as_ref()).map_or_else(Default::default, Opened::handed);
-                    let body =
-                        ComingMark::new(&self.server.budget, &self.stream, place, &self.arriving);
+                    let body = Coming::new(
+                        &self.server.budget,
+                        &self.stream,
+                        self.place(),
+                        &self.arriving,
+                    );
                     self.state = ConnState::Reading {
                         op,
                         got,
@@ -3458,7 +3382,7 @@ impl Conn {
                         // heard out.
                         let _ = self.stream.write_last_in_turn(&bytes);
                         let wait = op.wait(vm, Limit::Own(wire::REFUSAL_TIME));
-                        self.state = ConnState::Draining(op, self.refused());
+                        self.state = ConnState::Draining(op, self.mark(Doing::Refused));
                         Go::Step(Step::park(wait))
                     }
                 },
@@ -4754,11 +4678,11 @@ mod conns_max_tests {
         assert_eq!(a.budget.open.lock().count, 0);
     }
 
-    /// At the limit, with no connection that waits for a request, the
-    /// one whose head has been coming longest is answered 408 and closed
-    /// to make room, once it has been coming for more than
-    /// `wire::HEAD_SLOW`: a client that trickles its head holds no
-    /// connection for long.
+    /// At the limit, with no connection that waits for a request and
+    /// has had nothing of it, the one that has waited longest of those
+    /// that have had part of one is answered 408 and closed to make room,
+    /// once it has waited for more than `wire::FIRST_PIECE_SLOW`: a
+    /// client that trickles its head holds no connection for long.
     #[test]
     fn at_the_limit_a_head_that_trickles_is_answered_408_and_closed() {
         use std::io::Write;
@@ -4782,7 +4706,7 @@ mod conns_max_tests {
             "a head that has come for half a second is closed"
         );
         assert!(!slow.stream.is_closed());
-        let late = began + wire::HEAD_SLOW + Duration::from_secs(1);
+        let late = began + wire::FIRST_PIECE_SLOW + Duration::from_secs(1);
         assert!(server.room_for_one_more(late).is_ok(), "no room was made");
         let answer = all_of(slow_client);
         assert!(
@@ -4822,7 +4746,7 @@ mod conns_max_tests {
         assert!(matches!(refused.state, ConnState::Draining(..)));
         let made = server.room_for_one_more(Instant::now());
         assert!(made.is_ok(), "no room was made");
-        assert!(server.budget.refused.lock().is_empty());
+        assert!(server.budget.marks.lock().all.is_empty());
         let answer = all_of(client);
         assert!(
             answer.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
@@ -4843,7 +4767,7 @@ mod conns_max_tests {
         let mut vm = Vm::new(crate::HostIo::process());
         let server = keeping(&vm, 8);
         let budget = &server.budget;
-        let held = || budget.unsent.lock().bytes;
+        let held = || budget.marks.lock().unsent;
         let (first, _c1) = connection_of(&mut vm, &server);
         let (second, _c2) = connection_of(&mut vm, &server);
         let (third, _c3) = connection_of(&mut vm, &server);
@@ -4909,7 +4833,7 @@ mod conns_max_tests {
         assert!(!reading.stream.is_closed(), "the one that reads was closed");
         assert!(!late.stream.is_closed());
         drop((a, b, c));
-        assert_eq!(budget.unsent.lock().bytes, 0);
+        assert_eq!(budget.marks.lock().unsent, 0);
         drop((reading, idle, late));
     }
 
@@ -5023,7 +4947,12 @@ mod conns_max_tests {
                 "the answer did not wait"
             );
         }
-        let waiting = || server.budget.unsent.lock().responses.len();
+        let waiting = || {
+            let marks = server.budget.marks.lock();
+            (marks.all.values())
+                .filter(|marked| matches!(marked.doing, Doing::Sending(..)))
+                .count()
+        };
         assert_eq!(waiting(), 2);
         assert!(
             server.room_for_one_more(Instant::now()).is_err(),
@@ -5101,9 +5030,13 @@ mod conns_max_tests {
             .write_all(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 100000\r\n\r\nab")
             .expect("a head and a part of a body");
         body_comes(&mut vm, &mut slow);
-        let progress = match server.budget.coming.lock().values().next() {
-            Some(body) => body.progress.clone(),
-            None => panic!("the body is not counted among those that come"),
+        let body =
+            (server.budget.marks.lock().all.values()).find_map(|marked| match &marked.doing {
+                Doing::Body(progress) => Some(progress.clone()),
+                _ => None,
+            });
+        let Some(progress) = body else {
+            panic!("the body is not counted among those that come");
         };
         let began = progress.began;
         assert!(
@@ -5133,7 +5066,7 @@ mod conns_max_tests {
         let late = last + wire::SEND_SLOW + Duration::from_secs(1);
         let made = server.room_for_one_more(late);
         assert!(made.is_ok(), "no room was made");
-        assert!(server.budget.coming.lock().is_empty());
+        assert!(server.budget.marks.lock().all.is_empty());
         let answer = all_of(slow_client);
         assert!(
             answer.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
@@ -5163,7 +5096,7 @@ mod conns_max_tests {
         let a = Unsent::hold(budget, &fresh.stream, no_place(), 10, 0);
         let oldest = a.progress().began;
         let arriving = Arc::default();
-        let body = ComingMark::new(budget, &sending.stream, no_place(), &arriving);
+        let body = Coming::new(budget, &sending.stream, no_place(), &arriving);
         let b = Unsent::hold(budget, &taking.stream, no_place(), 10, 0);
         let began = b.progress().began;
         b.progress().took(began + Duration::from_millis(1));
@@ -5191,8 +5124,8 @@ mod conns_max_tests {
         assert_eq!(budget.close_one_for_room(late), Some(true));
         assert_eq!(closed(all()), [true, true, true]);
         drop((a, body, b));
-        assert_eq!(budget.unsent.lock().bytes, 0);
-        assert!(budget.coming.lock().is_empty() && arriving.lock().is_none());
+        assert_eq!(budget.marks.lock().unsent, 0);
+        assert!(budget.marks.lock().all.is_empty() && arriving.lock().is_none());
         drop((fresh, sending, taking));
     }
 
@@ -5222,7 +5155,7 @@ mod conns_max_tests {
         assert!(!reading.stream.is_closed(), "the one that reads was closed");
         assert!(!late.stream.is_closed());
         drop((a, b, c));
-        assert_eq!(budget.unsent.lock().bytes, 0);
+        assert_eq!(budget.marks.lock().unsent, 0);
         drop((reading, fresh, late));
     }
 
@@ -5310,7 +5243,7 @@ mod conns_max_tests {
         hold(8, 8000);
         assert_eq!(closed(), [0, 1, 4, 5, 6], "a reader was closed");
         drop(held);
-        assert_eq!(budget.unsent.lock().bytes, 0);
+        assert_eq!(budget.marks.lock().unsent, 0);
         drop(conns);
     }
 
