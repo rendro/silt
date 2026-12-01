@@ -226,7 +226,6 @@ src/builtins/registry/decoding.rs: pub fn decodes_enums
 src/builtins/registry/decoding.rs: pub fn help
 src/builtins/registry/decoding.rs: pub fn honours_impls
 src/builtins/registry/decoding.rs: pub fn json_value
-src/builtins/registry/decoding.rs: pub fn lacks
 src/builtins/registry/decoding.rs: pub fn leaves
 src/builtins/registry/decoding.rs: pub fn name
 src/builtins/registry/decoding.rs: pub fn nested
