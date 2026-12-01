@@ -962,6 +962,71 @@ pub(crate) enum Child<'a> {
 }
 
 impl Expr {
+    /// Whether initialising a `let` with `self` runs no code, the value
+    /// restriction's syntactic values: a literal, a name, a closure, `as`
+    /// of one (`({ x -> x } as Fn(a) -> a)` is the closure), a name
+    /// through its module, enum, trait or type (`m.f`, `Color.Red`,
+    /// `Greet.greet`, `Box.default`, an alias's too), and a tuple, list,
+    /// record, map, set or variant (`Some(1)`) of them. Each name it reads
+    /// outside closures, and each variant it applies, goes to `read`.
+    /// Told from the definitions `defs`; the builtin environment, which
+    /// has none, knows the builtins' and applies no variant.
+    pub(crate) fn is_syntactic_value(
+        &self,
+        defs: Option<&crate::defs::DefTable>,
+        read: &mut impl FnMut(Option<Res>),
+    ) -> bool {
+        use crate::defs::DefKind;
+        let kind = |res: Option<Res>| match (res, defs) {
+            (Some(Res::Def(id)), Some(defs)) => Some(defs.get(id).kind),
+            (Some(Res::Def(id)), None) => {
+                crate::typechecker::names::builtin_def(id).map(|d| d.kind)
+            }
+            _ => None,
+        };
+        match &self.kind {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::StringLit(..)
+            | ExprKind::Unit
+            | ExprKind::Lambda { .. } => true,
+            ExprKind::Ident(_) => {
+                read(self.res);
+                true
+            }
+            ExprKind::Ascription(inner, _) => inner.is_syntactic_value(defs, read),
+            ExprKind::FieldAccess(obj, ..) => {
+                read(self.res);
+                matches!(self.res, Some(Res::Def(_)))
+                    || matches!(
+                        kind(obj.res),
+                        Some(DefKind::Trait(_) | DefKind::Type(_) | DefKind::TypeAlias)
+                    )
+            }
+            ExprKind::Tuple(elems) | ExprKind::SetLit(elems) => {
+                elems.iter().all(|e| e.is_syntactic_value(defs, read))
+            }
+            ExprKind::List(elems) => elems.iter().all(|e| match e {
+                ListElem::Single(e) => e.is_syntactic_value(defs, read),
+                ListElem::Spread(_) => false,
+            }),
+            ExprKind::RecordCreate { fields, .. } => {
+                fields.iter().all(|(_, e)| e.is_syntactic_value(defs, read))
+            }
+            ExprKind::Map(entries) => entries
+                .iter()
+                .all(|(k, v)| k.is_syntactic_value(defs, read) && v.is_syntactic_value(defs, read)),
+            ExprKind::Call(callee, args) => {
+                defs.is_some() && matches!(kind(callee.res), Some(DefKind::Variant { .. })) && {
+                    read(callee.res);
+                    args.iter().all(|e| e.is_syntactic_value(defs, read))
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// Call `f` with each node directly inside `self`, in source order,
     /// until it breaks: the subexpressions, and the patterns of a
     /// closure's parameters, of a `match` arm, of a `let` and a `when`.

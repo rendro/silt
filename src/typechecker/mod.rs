@@ -2141,7 +2141,7 @@ impl TypeChecker {
         span: Span,
         env: &mut TypeEnv,
     ) -> bool {
-        let is_value = self.is_syntactic_value(value);
+        let is_value = value.is_syntactic_value(self.defs.as_deref(), &mut |_| {});
         if let PatternKind::Ident(name) = &pattern.kind
             && value.is_closure_literal()
         {
