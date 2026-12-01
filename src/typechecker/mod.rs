@@ -869,9 +869,6 @@ pub(crate) struct TypeChecker {
     /// Of those, the ones imported by item, with the module each was
     /// imported from (`names::ModuleScope::refused_imports`).
     pub(super) refused_imports: HashMap<Symbol, crate::defs::ModuleId>,
-    /// The trait and type of each impl whose header was refused: a use
-    /// of the trait for the type owes no second error.
-    pub(super) refused_impl_heads: std::collections::HashSet<(TraitKey, TypeRef)>,
     /// The places of the bounds reported as naming no trait
     /// (`unknown_bound`): each is reported once.
     pub(super) reported_bounds: std::collections::HashSet<Span>,
@@ -1155,7 +1152,6 @@ impl TypeChecker {
             rejected_types: std::collections::HashSet::new(),
             refused_traits: std::collections::HashSet::new(),
             refused_imports: HashMap::new(),
-            refused_impl_heads: std::collections::HashSet::new(),
             reported_bounds: std::collections::HashSet::new(),
             bare_variants: HashMap::new(),
             blanket_traits: std::collections::HashSet::new(),
