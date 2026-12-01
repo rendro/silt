@@ -2452,8 +2452,8 @@ impl Vm {
             let step = self.encode_json("json.encode", &receiver)?;
             return self.enter_step(step);
         }
-        // A builtin trait's method the type has natively (display,
-        // equal, compare, hash).
+        // A structural trait's method the type has natively (compare,
+        // hash).
         match self.dispatch_trait_method(&receiver, method_name, &self.stack[receiver_slot + 1..]) {
             Some(result) => {
                 self.stack.truncate(receiver_slot);

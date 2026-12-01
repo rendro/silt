@@ -2,6 +2,7 @@
 
 use std::panic::AssertUnwindSafe;
 
+use super::arithmetic::ordering;
 use super::runtime::{Again, Native, Step};
 use super::{Vm, VmError};
 use crate::value::{HostCall, HostFault, HostFn, HostShape, Value, given_type, witness_type};
@@ -168,121 +169,37 @@ impl Vm {
 
     /// The methods of the structural traits a program calls,
     /// `Compare.compare` and `Hash.hash`, for a value whose type has the
-    /// trait by its structure. Returns Some(result) if handled, None
-    /// otherwise.
+    /// trait by its structure (the checker decided it has): `compare`
+    /// is the order of `<` as -1, 0 or 1, `hash` the hash a map key
+    /// gets. None for any other call.
     pub(super) fn dispatch_trait_method(
         &self,
         receiver: &Value,
         method: &str,
         extra_args: &[Value],
     ) -> Option<Result<Value, VmError>> {
-        match method {
-            "compare" => {
-                if extra_args.len() != 1 {
-                    return Some(Err(VmError::new("compare() takes 1 argument".into())));
-                }
-                let other = &extra_args[0];
-                // Execution-site backstop mirroring `ordering_with_fn_gate`
-                // (src/vm/arithmetic.rs): reject operands that are, or
-                // transitively contain, a function-shaped leaf before any
-                // arm can defer to `Value::cmp`, which orders closures of
-                // two functions by the functions' addresses — an
-                // ASLR-nondeterministic result for a
-                // polymorphic `fn cmp(a: x, b: x) -> Int { Compare.compare(a, b) }`
-                // laundering a container of functions past the typechecker.
-                if receiver.contains_fn() || other.contains_fn() {
-                    return Some(Err(VmError::new(
-                        "type 'Fn' does not implement Compare".into(),
-                    )));
-                }
-                let ord = match (receiver, other) {
-                    (Value::Int(a), Value::Int(b)) => a.cmp(b),
-                    (Value::Float(a), Value::Float(b)) => a.cmp(b),
-                    (Value::String(a, _), Value::String(b, _)) => a.cmp(b),
-                    // Bytes byte by byte, a shorter prefix first.
-                    (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
-                    (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
-                    // List vs List: a list has Compare when its
-                    // elements do, and is ordered element by element
-                    // (`Value::cmp`).
-                    (Value::List(_), Value::List(_)) => receiver.cmp(other),
-                    // `Compare` is structural: `Ord for Value`
-                    // (src/value/key.rs) orders records by their
-                    // declared fields and variants by declaration, for
-                    // `<` and for `Compare.compare`.
-                    (Value::Variant(..), Value::Variant(..))
-                    | (Value::Record(..), Value::Record(..)) => receiver.cmp(other),
-                    //
-                    // Unit vs Unit: all units are equal.
-                    (Value::Unit, Value::Unit) => std::cmp::Ordering::Equal,
-                    // A tuple is ordered part by part.
-                    (Value::Tuple(_), Value::Tuple(_)) => receiver.cmp(other),
-                    _ => {
-                        return Some(Err(VmError::new(format!(
-                            "compare() not supported between {} and {}",
-                            receiver.kind(),
-                            other.kind()
-                        ))));
-                    }
-                };
-                let result = match ord {
+        match (method, extra_args) {
+            ("compare", [other]) => Some(ordering(receiver, other).map(|order| {
+                Value::Int(match order {
                     std::cmp::Ordering::Less => -1,
                     std::cmp::Ordering::Equal => 0,
                     std::cmp::Ordering::Greater => 1,
-                };
-                Some(Ok(Value::Int(result)))
-            }
-            "hash" => {
-                // `Hash` is structural.
-                //
-                // `Value` already implements `std::hash::Hash` with a
-                // canonical bit-hash for floats (see `impl Hash for Value` in src/value/key.rs).
-                // We reuse that impl via `DefaultHasher` so the result
-                // matches `HashMap<Value, Value>` keying.
-                if !extra_args.is_empty() {
-                    return Some(Err(VmError::new("hash() takes no arguments".into())));
-                }
-                // Execution-site backstop mirroring the `"compare"` arm
-                // above: a receiver that is, or transitively contains, a
-                // function-shaped leaf has no Hash (the checker rejects
-                // `Hash.hash([{ y -> y }])`; a
-                // function has none of the structural traits). The
-                // std `Hash` impl on `Value` hashes every closure as a
-                // constant discriminant tag ("not meaningfully
-                // hashable", src/value/key.rs), so two distinct closures
-                // would hash identically and collide silently.
+                })
+            })),
+            ("hash", []) => {
+                // A function has no Hash: `Hash for Value` would give
+                // every closure one hash (src/value/key.rs).
                 if receiver.contains_fn() {
-                    return Some(Err(VmError::new(
-                        "type 'Fn' does not implement Hash".into(),
+                    return Some(Err(VmError::type_confusion(
+                        "type 'Fn' does not implement Hash",
                     )));
                 }
-                // The types that have `Hash`.
-                match receiver {
-                    Value::Int(_)
-                    | Value::Float(_)
-                    | Value::Bool(_)
-                    | Value::String(_, _)
-                    | Value::List(_)
-                    | Value::Tuple(_)
-                    | Value::Map(_)
-                    | Value::Set(_)
-                    | Value::Variant(..)
-                    | Value::Record(..)
-                    | Value::Bytes(_)
-                    | Value::Unit => {
-                        use std::collections::hash_map::DefaultHasher;
-                        use std::hash::{Hash, Hasher};
-                        let mut hasher = DefaultHasher::new();
-                        receiver.hash(&mut hasher);
-                        // Preserve the full hash width via bit-cast — the
-                        // typechecker declares the return type as `Int`
-                        // (i64), and a wrapping reinterpretation is
-                        // cheaper and more collision-resistant than
-                        // truncation.
-                        Some(Ok(Value::Int(hasher.finish() as i64)))
-                    }
-                    _ => None,
-                }
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                receiver.hash(&mut hasher);
+                // The full width, bit for bit, as the Int the checker
+                // gives `hash`.
+                Some(Ok(Value::Int(hasher.finish() as i64)))
             }
             _ => None,
         }

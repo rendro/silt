@@ -169,51 +169,19 @@ pub(super) fn ordering(a: &Value, b: &Value) -> Result<Ordering, VmError> {
     }
 }
 
-/// [`ordering`] of operands that are not two Ints.
-fn other_ordering(a: &Value, b: &Value) -> Result<Ordering, VmError> {
-    Ok(match (a, b) {
-        (Value::Float(a), Value::Float(b)) => a.cmp(b),
-        (Value::String(a, _), Value::String(b, _)) => a.cmp(b),
-        // Bytes byte by byte, each unsigned, a shorter prefix first.
-        (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
-        // A URL by its whole text.
-        (Value::Url(a), Value::Url(b)) => a.cmp(b),
-        // Lists are ordered element by element (`Value::cmp`), after
-        // the function-leaf gate (see `ordering_with_fn_gate` below).
-        (Value::List(_), Value::List(_)) => ordering_with_fn_gate(a, b)?,
-        // Records of one type are ordered by their fields.
-        (Value::Record(ra), Value::Record(rb)) if ra.type_id() == rb.type_id() => {
-            ordering_with_fn_gate(a, b)?
-        }
-        (Value::Variant(..), Value::Variant(..)) => ordering_with_fn_gate(a, b)?,
-        // What has `Compare` is ordered: a tuple part by part, `false`
-        // before `true`, `()` equal to itself.
-        (Value::Tuple(_), Value::Tuple(_)) => ordering_with_fn_gate(a, b)?,
-        (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
-        (Value::Unit, Value::Unit) => Ordering::Equal,
-        // Two functions, of whatever kinds: to a program each is an
-        // `Fn`.
-        _ if a.is_fn() && b.is_fn() => ordering_with_fn_gate(a, b)?,
-        _ => {
-            return Err(VmError::type_confusion(format!(
-                "unsupported operation: cannot compare {} and {}",
-                a.kind(),
-                b.kind()
-            )));
-        }
-    })
-}
-
-/// Order two container-shaped operands element-wise via `Value::cmp`,
-/// first rejecting any operand that transitively contains a
-/// function-shaped leaf (`Value::contains_fn`, src/value/mod.rs).
+/// [`ordering`] of operands that are not two Ints: as for `==`, the
+/// two must be of one kind and hold no function, and are then ordered
+/// as `Value::cmp` orders them (src/value/key.rs: a Float by its value,
+/// a String, Bytes and a URL by their text, `false` before `true`, a
+/// list, a tuple, a record and a variant part by part).
 ///
 /// The checker rejects ordering a value that holds a function
-/// (`Compare` is decided by structure): this is the backstop at the
+/// (`Compare` is decided by structure): the gate is the backstop at the
 /// execution site. Without it `Value::cmp` would order the `VmClosure`
-/// leaves of two functions by where the functions are (src/value/key.rs),
-/// a result that depends on heap allocation order.
-fn ordering_with_fn_gate(a: &Value, b: &Value) -> Result<Ordering, VmError> {
+/// leaves of two functions by where the functions are, a result that
+/// depends on heap allocation order.
+fn other_ordering(a: &Value, b: &Value) -> Result<Ordering, VmError> {
+    check_same_type(a, b)?;
     if a.contains_fn() || b.contains_fn() {
         return Err(VmError::type_confusion(
             "type 'Fn' does not implement Compare",
