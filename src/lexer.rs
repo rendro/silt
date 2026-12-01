@@ -1275,7 +1275,6 @@ impl Lexer {
             "match" => Token::Match,
             "when" => Token::When,
             "return" => Token::Return,
-            // "select" is no longer a keyword; it's now channel.select
             "pub" => Token::Pub,
             "opaque" => Token::Opaque,
             "import" => Token::Import,
@@ -1418,12 +1417,6 @@ impl Lexer {
                 if self.peek() == Some('>') {
                     self.advance_char();
                     (Token::Arrow, start)
-                } else if self.peek() == Some('-') {
-                    // Line comment — shouldn't happen here since we skip comments above,
-                    // but handle it just in case
-                    self.skip_line_comment();
-                    self.record_comment(CommentKind::Line, start);
-                    self.next_token()
                 } else {
                     (Token::Minus, start)
                 }
@@ -1677,25 +1670,6 @@ fn is_stray(c: char) -> bool {
     }
 }
 
-/// Escape control characters in a string-token payload for `Token`'s
-/// `Display` impl (`StringLit`/`StringStart`/`StringMiddle`/`StringEnd`).
-///
-/// `scan_string`/`scan_triple_string` accept raw control bytes and raw
-/// newlines inside string bodies, so without this gate a parser
-/// diagnostic like `expected declaration, found "a\u{1}b"` would embed
-/// the raw byte (an invisible offender in logs/LSP JSON) and a raw
-/// newline would split the quoted found-token across the rendered
-/// header and its `= note:` continuation line. Only control characters
-/// (`char::is_control`: C0 incl. `\n`/`\t`/`\r`, DEL, C1) are escaped
-/// via `escape_default`; printable non-ASCII passes through unchanged.
-/// This mirrors the `unexpected character` control-char escape in
-/// `scan_token` above. Safe to apply here: `Token`'s `Display` is
-/// consumed only by parser diagnostics — the formatter renders from
-/// the AST and pattern-matches token variants, and fuzz invariants use
-/// `Debug`.
-/// The value of an integer literal's digits (underscores removed). The
-/// magnitude 2^63 is `i64::MIN` (see `Token::Int`); anything larger is too
-/// large.
 /// What is wrong with the number literal `raw` as it is written, when it
 /// is not in the one spelling of its number: a `_` only between two
 /// digits, the prefixes `0x` and `0b` and the exponent `e` in lower
@@ -1805,6 +1779,9 @@ fn number_spelling(raw: &str) -> Option<String> {
     Some(format!("{first}: write `{prefix}{fixed}`"))
 }
 
+/// The value of an integer literal's digits (underscores removed). The
+/// magnitude 2^63 is `i64::MIN` (see `Token::Int`); anything larger is too
+/// large.
 fn int_magnitude(digits: &str, radix: u32) -> Option<i64> {
     const MIN_MAGNITUDE: u64 = i64::MIN.unsigned_abs();
     match u64::from_str_radix(digits, radix) {

@@ -4474,16 +4474,6 @@ impl<'src> Parser<'src> {
             let span = self.span();
 
             // G1: if / while / for
-            //
-            // `break` and `continue` used to be guarded here too, but the
-            // check fired on ANY bare identifier reference (next is
-            // on the next line, `}` or the end of the file), which made the formatter's
-            // paren-stripping non-roundtrip: `(break)` → `break` would
-            // re-parse as an error. Bare `break`/`continue` are valid
-            // identifier references syntactically; if they're not
-            // bound, the typechecker already produces an "undefined
-            // variable" diagnostic. So we drop them from the G1 hint
-            // and rely on the name-resolution error instead.
             if let Some(msg) = Self::foreign_keyword_hint(&text) {
                 // Fire only when the next token could plausibly start the
                 // erroneous construct: an expression-start token (paren,
@@ -5205,7 +5195,6 @@ impl<'src> Parser<'src> {
                     Ok(self.mk_expr(ExprKind::Return(Some(Box::new(val))), span))
                 }
             }
-            // select is no longer a keyword; use channel.select([...])
             _ => {
                 if self.at_double_slash() {
                     return Err(Diagnostic::error(
