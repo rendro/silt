@@ -23,12 +23,7 @@ pub(crate) fn dispatch(args: &[String]) {
         match arg.as_str() {
             "--help" | "-h" => wants_help = true,
             other if other.starts_with('-') => {
-                eprintln!(
-                    "error: silt update: unknown flag '{}'",
-                    escape_for_display(other)
-                );
-                eprintln!("Run 'silt update --help' for usage.");
-                process::exit(1);
+                crate::cli::usage_error("update", &crate::cli::unknown_flag(other, &[]));
             }
             name => names.push(name.to_string()),
         }

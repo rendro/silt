@@ -25,12 +25,7 @@ pub(crate) fn dispatch(args: &[String]) {
     // Reject unknown flags before proceeding.
     for arg in &args[2..] {
         if arg.starts_with('-') && arg != "--help" && arg != "-h" && arg != "--lib" {
-            eprintln!(
-                "error: silt init: unknown flag '{}'",
-                crate::git::escape_for_display(arg)
-            );
-            eprintln!("Run 'silt init --help' for usage.");
-            process::exit(1);
+            crate::cli::usage_error("init", &crate::cli::unknown_flag(arg, &[]));
         }
     }
     // Reject positional arguments. Users coming from `cargo new <name>`

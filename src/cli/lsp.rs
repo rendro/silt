@@ -23,21 +23,14 @@ pub(crate) fn usage_text() -> String {
 
 #[cfg(feature = "lsp")]
 pub(crate) fn dispatch(args: &[String]) {
-    for arg in &args[2..] {
-        if arg == "--help" || arg == "-h" {
-            print!("{}", usage_text());
-            process::exit(0);
-        }
+    if args[2..].iter().any(|arg| arg == "--help" || arg == "-h") {
+        print!("{}", usage_text());
+        process::exit(0);
     }
     // Reject unknown flags before starting the server.
     for arg in &args[2..] {
         if arg.starts_with('-') && arg != "--help" && arg != "-h" {
-            eprintln!(
-                "error: silt lsp: unknown flag '{}'",
-                crate::git::escape_for_display(arg)
-            );
-            eprintln!("Run 'silt lsp --help' for usage.");
-            process::exit(1);
+            crate::cli::usage_error("lsp", &crate::cli::unknown_flag(arg, &[]));
         }
     }
     // Reject positional arguments — the LSP server reads/writes
@@ -47,12 +40,8 @@ pub(crate) fn dispatch(args: &[String]) {
     // `silt fmt`, `silt run`, `silt update`, and `silt add`.
     for arg in &args[2..] {
         if !arg.starts_with('-') {
-            eprintln!(
-                "error: silt lsp: unexpected argument '{}'",
-                crate::git::escape_for_display(arg)
-            );
-            eprintln!("Run 'silt lsp --help' for usage.");
-            process::exit(1);
+            let shown = crate::git::escape_for_display(arg);
+            crate::cli::usage_error("lsp", &format!("unexpected argument '{shown}'"));
         }
     }
     // (The protocol has a server end with 1 when the editor ended the

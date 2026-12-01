@@ -15,8 +15,6 @@ use crate::cli::package::{PackageFailure, die_on_manifest_error, find_project_ro
 enum RemoveError {
     /// A message of one line.
     Message(String),
-    /// A usage error: the message, then a line pointing at `--help`.
-    Usage(String),
     /// Diagnostics in the manifests or the lockfile.
     Package(PackageFailure),
 }
@@ -56,11 +54,6 @@ pub(crate) fn dispatch(args: &[String]) {
             eprintln!("error: silt remove: {}", escape_for_display(&message));
             process::exit(1);
         }
-        Err(RemoveError::Usage(message)) => {
-            eprintln!("error: silt remove: {}", escape_for_display(&message));
-            eprintln!("Run 'silt remove --help' for usage.");
-            process::exit(1);
-        }
     }
 }
 
@@ -72,11 +65,10 @@ fn remove(args: &[String]) -> Result<(), RemoveError> {
     // One name, which is no flag.
     let name = match args {
         [name] if !name.starts_with('-') => name.clone(),
-        _ => {
-            return Err(RemoveError::Usage(
-                "expected the name of one dependency: silt remove <name>".into(),
-            ));
-        }
+        _ => crate::cli::usage_error(
+            "remove",
+            "expected the name of one dependency: silt remove <name>",
+        ),
     };
 
     let cwd = std::env::current_dir().map_err(|e| format!("failed to determine cwd: {e}"))?;

@@ -62,11 +62,9 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, Option<String>) {
         } else if args[i] == "--" {
             // The tests are functions of the files, called with no
             // arguments: nothing could read what would follow.
-            eprintln!(
-                "error: silt test: takes no program arguments: '--' passes arguments to a program run by 'silt run'"
-            );
-            eprintln!("Run 'silt test --help' for usage.");
-            process::exit(1);
+            let message =
+                "takes no program arguments: '--' passes arguments to a program run by 'silt run'";
+            crate::cli::usage_error("test", message);
         } else if args[i] == "--help" || args[i] == "-h" {
             println!("Usage: {}", test_usage_banner());
             println!();
@@ -84,18 +82,8 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, Option<String>) {
             process::exit(0);
         } else if args[i].starts_with('-') {
             // Unknown flag — don't silently treat as a filename.
-            let suggestion = match args[i].as_str() {
-                "--filters" | "-filter" | "-f" => " (did you mean --filter?)",
-                "--h" | "-help" => " (did you mean --help?)",
-                _ => "",
-            };
-            eprintln!(
-                "error: silt test: unknown flag '{}'{}",
-                crate::git::escape_for_display(&args[i]),
-                suggestion
-            );
-            eprintln!("Run 'silt test --help' for usage.");
-            process::exit(1);
+            let near: (&[&str], &str) = (&["--filters", "-filter", "-f"], "--filter");
+            crate::cli::usage_error("test", &crate::cli::unknown_flag(&args[i], &[near]));
         } else {
             paths.push(args[i].clone());
             i += 1;

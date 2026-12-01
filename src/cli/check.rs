@@ -60,9 +60,7 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
         if args[i] == "--" {
             // `silt check` runs no program, so it takes no program
             // arguments: `--` is an argument too many.
-            eprintln!("error: silt check: unexpected extra argument '--'");
-            eprintln!("Run 'silt check --help' for usage.");
-            process::exit(1);
+            crate::cli::usage_error("check", "unexpected extra argument '--'");
         } else if args[i] == "--format" || args[i].starts_with("--format=") {
             if format == OutputFormat::Json {
                 crate::cli::once_only("check", "--format");
@@ -111,18 +109,8 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
             i += 1;
         } else if args[i].starts_with('-') {
             // Unknown flag — don't silently treat as a filename.
-            let suggestion = match args[i].as_str() {
-                "--formats" | "-format" | "-f" => " (did you mean --format?)",
-                "--h" | "-help" => " (did you mean --help?)",
-                _ => "",
-            };
-            eprintln!(
-                "error: silt check: unknown flag '{}'{}",
-                crate::git::escape_for_display(&args[i]),
-                suggestion
-            );
-            eprintln!("Run 'silt check --help' for usage.");
-            process::exit(1);
+            let near: (&[&str], &str) = (&["--formats", "-format", "-f"], "--format");
+            crate::cli::usage_error("check", &crate::cli::unknown_flag(&args[i], &[near]));
         } else {
             files.push(args[i].clone());
             i += 1;
@@ -130,9 +118,8 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
     }
     // Stdin is read once, and is the program: no file goes with it.
     if files.len() > 1 && files.iter().any(|f| f == "-") {
-        eprintln!("error: silt check: '-' reads the program from stdin, and takes no other file");
-        eprintln!("Run 'silt check --help' for usage.");
-        process::exit(1);
+        let message = "'-' reads the program from stdin, and takes no other file";
+        crate::cli::usage_error("check", message);
     }
     (files, format, deny_warnings)
 }

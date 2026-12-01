@@ -61,17 +61,8 @@ pub(crate) fn dispatch(args: &[String]) {
             files.push(arg.clone());
         } else if arg.starts_with('-') {
             // Unknown flag — don't silently treat as a filename.
-            let suggestion = match arg.as_str() {
-                "--checks" | "--Check" | "-check" | "-c" => " (did you mean --check?)",
-                "--h" | "-help" => " (did you mean --help?)",
-                _ => "",
-            };
-            eprintln!(
-                "error: silt fmt: unknown flag '{}'{suggestion}",
-                crate::git::escape_for_display(arg)
-            );
-            eprintln!("Run 'silt fmt --help' for usage.");
-            process::exit(1);
+            let near: (&[&str], &str) = (&["--checks", "--Check", "-check", "-c"], "--check");
+            crate::cli::usage_error("fmt", &crate::cli::unknown_flag(arg, &[near]));
         } else {
             files.push(arg.clone());
         }
@@ -79,9 +70,8 @@ pub(crate) fn dispatch(args: &[String]) {
     if files.iter().any(|f| f == "-") {
         // Stdin is read once, and is the program: no file goes with it.
         if files.len() > 1 {
-            eprintln!("error: silt fmt: '-' reads the program from stdin, and takes no other file");
-            eprintln!("Run 'silt fmt --help' for usage.");
-            process::exit(1);
+            let message = "'-' reads the program from stdin, and takes no other file";
+            crate::cli::usage_error("fmt", message);
         }
         format_stdin(check_mode, tamper.as_ref());
     }

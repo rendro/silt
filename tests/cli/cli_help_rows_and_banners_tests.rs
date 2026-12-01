@@ -364,3 +364,49 @@ fn test_silt_help_all_rows_desc_column_aligned() {
         );
     }
 }
+
+/// `--h` and `-help` stand for `--help` in every command that says a
+/// flag is unknown: each asks whether help was meant, on the same two
+/// lines.
+#[test]
+fn every_command_asks_whether_help_was_meant() {
+    let mut commands = vec![
+        "run",
+        "check",
+        "test",
+        "fmt",
+        "init",
+        "disasm",
+        "self-update",
+        "update",
+        "add",
+    ];
+    if cfg!(feature = "repl") {
+        commands.push("repl");
+    }
+    if cfg!(feature = "lsp") {
+        commands.push("lsp");
+    }
+    for command in commands {
+        for typo in ["--h", "-help"] {
+            let out = silt_cmd()
+                .args([command, typo])
+                .output()
+                .expect("spawn silt");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "silt {command} {typo}: {stderr}"
+            );
+            assert_eq!(
+                stderr,
+                format!(
+                    "error: silt {command}: unknown flag '{typo}' (did you mean --help?)\n\
+                     Run 'silt {command} --help' for usage.\n"
+                ),
+                "silt {command} {typo}"
+            );
+        }
+    }
+}

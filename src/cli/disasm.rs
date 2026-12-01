@@ -73,24 +73,15 @@ pub(crate) fn arguments(args: &[String]) -> Option<String> {
         if arg == "--" {
             // `silt disasm` runs no program, so it takes no program
             // arguments: `--` is an argument too many.
-            eprintln!("error: silt disasm: unexpected extra argument '--'");
-            eprintln!("Run 'silt disasm --help' for usage.");
-            process::exit(1);
+            crate::cli::usage_error("disasm", "unexpected extra argument '--'");
         } else if arg.starts_with('-') && arg != "--help" && arg != "-h" {
-            eprintln!(
-                "error: silt disasm: unknown flag '{}'",
-                crate::git::escape_for_display(arg)
-            );
-            eprintln!("Run 'silt disasm --help' for usage.");
-            process::exit(1);
+            crate::cli::usage_error("disasm", &crate::cli::unknown_flag(arg, &[]));
         } else if !arg.starts_with('-') {
-            if positional.is_none() {
-                positional = Some(arg.clone());
-            } else {
-                eprintln!("error: silt disasm: unexpected extra argument '{arg}'");
-                eprintln!("Run 'silt disasm --help' for usage.");
-                process::exit(1);
+            if positional.is_some() {
+                let message = format!("unexpected extra argument '{arg}'");
+                crate::cli::usage_error("disasm", &message);
             }
+            positional = Some(arg.clone());
         }
     }
     positional

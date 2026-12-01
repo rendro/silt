@@ -266,6 +266,27 @@ pub(crate) fn once_only(command: &str, flag: &str) -> ! {
     std::process::exit(1);
 }
 
+/// A usage error of `silt <command>`: the message, then where the usage
+/// is; exit 1.
+pub(crate) fn usage_error(command: &str, message: &str) -> ! {
+    eprintln!("error: silt {command}: {message}");
+    eprintln!("Run 'silt {command} --help' for usage.");
+    std::process::exit(1);
+}
+
+/// What a usage error says of `flag`, a flag the command does not take,
+/// with the flag it most likely stands for: `near` pairs misspellings
+/// with the flag each stands for, and `--h` and `-help` stand for
+/// `--help` in every command.
+pub(crate) fn unknown_flag(flag: &str, near: &[(&[&str], &str)]) -> String {
+    let shown = crate::git::escape_for_display(flag);
+    let help: (&[&str], &str) = (&["--h", "-help"], "--help");
+    match (near.iter().chain([&help])).find(|(misspelled, _)| misspelled.contains(&flag)) {
+        Some((_, meant)) => format!("unknown flag '{shown}' (did you mean {meant}?)"),
+        None => format!("unknown flag '{shown}'"),
+    }
+}
+
 /// The first line of the usage error of `silt <command>` given no file
 /// outside a package, where there is no `src/main.silt` to take.
 pub(crate) fn no_file(command: &str) {
