@@ -126,7 +126,7 @@ pub struct BuiltinId(pub(crate) u16);
 /// `crate::session::ModuleGraph::modules`; or a builtin pseudo-module
 /// (the prelude, `list`, ...). Defined here, below the session, as the
 /// checker and the compiler name modules too.
-#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, Default)]
 pub struct ModuleId(pub u32);
 
 impl ModuleId {
