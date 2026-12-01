@@ -1180,6 +1180,47 @@ fn an_at_in_the_path_of_a_url_names_no_user() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// A local repository whose directory's name starts with `..`, and the
+/// project's parent directory, are locked as local URLs, so a command
+/// that only reads the lock finds their pins. FAILS on the base: the lock
+/// wrote `..repo` and `..`, which read as no local path, and `silt
+/// disasm` found "no pin for this source".
+#[test]
+fn a_local_repository_is_locked_as_a_local_url() {
+    let ws = fresh_workspace("local_url_lock");
+    if !git_installed() {
+        return;
+    }
+    let main = "import dep\nfn main() { println(dep.one()) }\n";
+    let named = ws.join("named");
+    let repo = named.join("..repo");
+    write_package(&repo, "dep", &[], "lib.silt", "pub fn one() -> Int { 1 }\n");
+    commit_all(&ws, &repo, "one");
+    let parent = ws.join("parent");
+    write_package(
+        &parent,
+        "dep",
+        &[],
+        "lib.silt",
+        "pub fn one() -> Int { 1 }\n",
+    );
+    commit_all(&ws, &parent, "one");
+    for (app, url, locked) in [
+        (named, "./..repo", "./..repo"),
+        (parent.join("app"), "../", "../"),
+    ] {
+        let dep = format!("dep = {{ git = \"{url}\", branch = \"main\" }}");
+        write_package(&app, "app", &[&dep], "main.silt", main);
+        let out = silt(&ws, &app, &["check"]);
+        assert_eq!(out.status.code(), Some(0), "{url}: {}", stderr(&out));
+        let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+        assert!(lock.contains(&format!("git = \"{locked}\"")), "{lock}");
+        let out = silt(&ws, &app, &["disasm"]);
+        assert_eq!(out.status.code(), Some(0), "{url}: {}", stderr(&out));
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
 /// The REPL names a place in a fetched dependency as `silt run` does.
 /// FAILS before the review fix: the file's path in the cache.
 #[cfg(feature = "repl")]

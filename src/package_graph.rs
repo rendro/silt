@@ -1376,12 +1376,7 @@ fn locked_git_url(written: &str, resolved: &str, project: &Path) -> String {
     if !(written.starts_with("./") || written.starts_with("../")) {
         return written.to_string();
     }
-    match crate::lockfile::relative_path(project, Path::new(resolved)) {
-        Some(rel) if rel.starts_with("..") => rel,
-        Some(rel) if rel == "." => "./".to_string(),
-        Some(rel) => format!("./{rel}"),
-        None => resolved.to_string(),
-    }
+    crate::lockfile::local_url(project, Path::new(resolved)).unwrap_or_else(|| resolved.to_string())
 }
 
 /// A git failure at the dependency `key` on `url` at `ref_spec`: git's
@@ -1716,6 +1711,15 @@ mod tests {
             "./vendor/r"
         );
         assert_eq!(locked_git_url("/abs/r", "/abs/r", project), "/abs/r");
+        // Each reads as a local path again. FAILS on the base: `..repo`
+        // and `..`, which read as no local path, so their pins were never
+        // found.
+        assert_eq!(
+            locked_git_url("./..repo", &resolved("./..repo"), project),
+            "./..repo"
+        );
+        assert_eq!(locked_git_url("../", &resolved("../"), project), "../");
+        assert_eq!(locked_git_url("./", &resolved("./"), project), "./");
         assert_eq!(
             locked_git_url(
                 "https://example.com/r.git",

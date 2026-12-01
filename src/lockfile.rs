@@ -383,6 +383,18 @@ pub(crate) fn relative_path(base: &Path, target: &Path) -> Option<String> {
     }
 }
 
+/// `target` as a local git URL relative to the directory `base`
+/// ([`relative_path`]), written so that it reads as a local path:
+/// starting with `../`, or `./` (`./` itself for `base`); `None` when
+/// there is no relative form.
+pub(crate) fn local_url(base: &Path, target: &Path) -> Option<String> {
+    relative_path(base, target).map(|relative| match relative.as_str() {
+        "." | ".." => format!("{relative}/"),
+        _ if relative.starts_with("../") => relative,
+        _ => format!("./{relative}"),
+    })
+}
+
 impl From<std::io::Error> for ChecksumError {
     fn from(e: std::io::Error) -> Self {
         ChecksumError::Io(e)

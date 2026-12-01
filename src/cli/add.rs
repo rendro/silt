@@ -498,11 +498,11 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
             // Render the inline table. Key order is fixed (`git` first,
             // then the ref form) so manifests stay diffable across
             // different runs and machines.
-            let stored_url = if local_relative {
-                manifest_relative_url(&root, Path::new(&url))
-            } else {
-                url.clone()
-            };
+            let stored_url = match local_relative {
+                true => crate::lockfile::local_url(&root, Path::new(&url)),
+                false => None,
+            }
+            .unwrap_or_else(|| url.clone());
             let mut inline = toml_edit::InlineTable::new();
             inline.insert(
                 "git",
@@ -658,17 +658,5 @@ fn invalid_git_url(cwd: &Path, url: &str, error: &crate::git::InvalidGitUrl) -> 
         )
     } else {
         error.sentence(&subject)
-    }
-}
-
-/// The local git URL `url` (absolute) as silt.toml stores it: relative
-/// to the manifest's directory `root`, with `/` between its parts on
-/// every system and starting with `./` or `../`, so that it is read as
-/// a local path; or absolute when there is no relative form.
-fn manifest_relative_url(root: &Path, url: &Path) -> String {
-    match crate::lockfile::relative_path(root, url) {
-        Some(relative) if relative == ".." || relative.starts_with("../") => relative,
-        Some(relative) => format!("./{relative}"),
-        None => url.display().to_string(),
     }
 }
