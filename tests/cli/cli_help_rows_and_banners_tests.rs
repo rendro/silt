@@ -6,8 +6,8 @@
 //!
 //! - G1: `silt disasm` usage banner single-source-of-truth
 //!       (three drifting banners canonicalized to `Usage: silt disasm [--watch] [<file.silt>]`
-//!       via a `disasm_usage_banner()` helper, mirroring the round-23 pattern for
-//!       `silt run`).
+//!       read from its row of the `help::USAGE` table by `help::usage`, as
+//!       every command's usage line is).
 //! - G2: top-level `silt --help` rows advertise key subcommand flags
 //!       (`check [--format json]`, `test [--filter <pattern>]`, `disasm [--watch]`).
 //! - G3: `silt disasm --help` advertises `--watch` in an Options section
