@@ -149,45 +149,6 @@ fn builtin_through(checker: &TypeChecker, ty: &Type) -> bool {
     }
 }
 
-/// Whether initialising a `let` with the value `expr` runs nothing: the
-/// value restriction's syntactic values, and a map or set literal of
-/// them. The top-level names it reads (outside closures) are added to
-/// `reads`.
-fn plain_value(
-    checker: &TypeChecker,
-    expr: &Expr,
-    reads: &mut Vec<Option<crate::defs::Res>>,
-) -> bool {
-    match &expr.kind {
-        ExprKind::Ident(_) | ExprKind::FieldAccess(..) => {
-            reads.push(expr.res);
-            checker.is_syntactic_value(expr)
-        }
-        ExprKind::Tuple(elems) | ExprKind::SetLit(elems) => {
-            elems.iter().all(|e| plain_value(checker, e, reads))
-        }
-        ExprKind::List(elems) => elems.iter().all(|e| match e {
-            ListElem::Single(e) => plain_value(checker, e, reads),
-            ListElem::Spread(_) => false,
-        }),
-        ExprKind::Map(entries) => entries
-            .iter()
-            .all(|(k, v)| plain_value(checker, k, reads) && plain_value(checker, v, reads)),
-        ExprKind::RecordCreate { fields, .. } => {
-            fields.iter().all(|(_, e)| plain_value(checker, e, reads))
-        }
-        // (`as` runs nothing: `({ ... } as Fn(Int) -> Int)` is the closure.)
-        ExprKind::Ascription(inner, _) => plain_value(checker, inner, reads),
-        ExprKind::Call(callee, args) => {
-            checker.is_syntactic_value(expr) && {
-                reads.push(callee.res);
-                args.iter().all(|e| plain_value(checker, e, reads))
-            }
-        }
-        _ => checker.is_syntactic_value(expr),
-    }
-}
-
 /// The nodes of `nodes` that reach themselves over `next` (each node's
 /// successors, by node): those of a strongly connected part of more than
 /// one, and one that needs itself.
@@ -974,7 +935,7 @@ impl TypeChecker {
         for &start in &lets {
             let mut reads = Vec::new();
             if let Some(value) = nodes[start].body
-                && plain_value(self, value, &mut reads)
+                && value.is_syntactic_value(self.defs.as_deref(), &mut |res| reads.push(res))
             {
                 let mut read: Vec<usize> = Vec::new();
                 for res in reads {

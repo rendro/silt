@@ -106,7 +106,10 @@ impl Server {
         // the type of the expression around the annotation).
         let named_type = self.type_named_at(uri, cursor);
         if let Some(ty) = named_type
-            && let Some(text) = self.type_declaration_text(doc, ty)
+            && let Some(module) = doc.module.as_ref()
+            && let Some(project) = self.projects.get(&module.project)
+            && let Some(text) = (project.session)
+                .declared_text(ty.0, project.session.defs().get(ty.0).module != module.id)
         {
             let mut value = super::conversions::code_block(&text);
             if let Named::Definition(info) = self.named_at(uri, cursor)

@@ -14,9 +14,13 @@ type T {
   B(Int),
 }
 Two kinds.
-trait Sh { fn sh(self) -> String }
+trait Sh {
+  fn sh(self) -> String
+}
 Says it short.
-trait Sh { fn sh(self) -> String }
+trait Sh {
+  fn sh(self) -> String
+}
 Says it short.
 half(n: Int) -> Int
 Halves.
