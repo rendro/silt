@@ -844,12 +844,10 @@ impl TypeChecker {
         let closures = std::mem::take(&mut self.closure_spans);
         let mut kept = Vec::new();
         for mut error in std::mem::take(&mut self.errors) {
-            let in_full =
-                error.code == Code::InvalidMethodCall && error.message.contains(" in full here: ");
-            if !in_full {
+            let Some(in_full) = self.in_full_of(&error) else {
                 kept.push(error);
                 continue;
-            }
+            };
             let span = error.span;
             if return_errors.iter().any(|at| within(*at, span)) {
                 continue;
@@ -858,26 +856,19 @@ impl TypeChecker {
             // write is no type the program can take as a parameter: the
             // impl would be picked from a value (`{ x -> Dec.again(Box { v:
             // x }, s) }`), which the help says, with the type route.
-            let letter = in_full_letter(&error.message);
+            let letter = in_full.letter;
             // (`Self` of a trait's default method, in a type made of it,
             // `R { v: self }`: no annotation gives it in full, a type
             // parameter the method takes and hands on does.)
-            if letter == Some(intern("Self")) {
-                let help = match in_full_type(&error.message) {
-                    Some(shown) => format!(
-                        "take the type as a parameter, `type t`, and hand on `{}`",
-                        with_letter(&shown, "Self", "t")
-                    ),
-                    None => "take the type as a parameter, `type t`".to_string(),
-                };
-                error.help = vec![help];
+            if let Some(shown) = in_full.self_as_t {
+                error.help = vec![format!(
+                    "take the type as a parameter, `type t`, and hand on `{shown}`"
+                )];
                 kept.push(error);
                 continue;
             }
             let closure = (closures.iter())
-                .filter(|(at, written)| {
-                    within(*at, span) && letter.is_some_and(|l| !written.contains(&l))
-                })
+                .filter(|(at, written)| within(*at, span) && !written.contains(&letter))
                 .min_by_key(|(at, _)| at.end - at.start)
                 .map(|(at, _)| *at);
             // A closure a `let` keeps for its later use to decide: that
@@ -892,18 +883,17 @@ impl TypeChecker {
                         .min_by_key(|site| site.span.end - site.span.start)
                 })
                 .flatten();
-            let unwritten =
-                function.filter(|site| letter.is_some_and(|l| !site.written.contains(&l)));
+            let unwritten = function.filter(|site| !site.written.contains(&letter));
             if closure.is_some() || function.is_none() || unwritten.is_some() {
-                let head = in_full_head(&error.message);
+                let head = in_full.head;
                 // (Named by what the use calls, as written.)
                 let callee = (self.use_callees.get(&span).map(|callee| resolve(*callee)))
-                    .or_else(|| in_full_callee(&error.message));
+                    .or_else(|| in_full.callee.clone());
                 // (A builtin that writes what a decoder reads back,
                 // `csv.stringify`, decodes nothing: it writes rows. The
                 // refusal names it by its own name; the use as written.)
-                let writer = (in_full_callee(&error.message))
-                    .and_then(|shown| self.builtin_of_written(&shown))
+                let writer = (in_full.callee.as_deref())
+                    .and_then(|shown| self.builtin_of_written(shown))
                     .is_some_and(|builtin| super::builtin_checks::writes(&builtin));
                 let what = match callee {
                     Some(callee) => format!("this use of '{callee}'"),
@@ -983,11 +973,7 @@ impl TypeChecker {
 
     pub(super) fn settle_undecided_decodes(&mut self) {
         for (span, error) in std::mem::take(&mut self.undecided_decodes) {
-            let in_full = |e: &Diagnostic| {
-                e.span == span
-                    && e.code == Code::InvalidMethodCall
-                    && e.message.contains(" in full here: ")
-            };
+            let in_full = |e: &Diagnostic| e.span == span && self.in_full_of(e).is_some();
             match self.errors.iter().position(in_full) {
                 Some(first) => {
                     let mut index = 0;
@@ -1495,61 +1481,6 @@ fn take_pred(
             owners.push(owner);
         }
     }
-}
-
-/// The function or method an in-full refusal names: `twice` of
-/// "`twice` needs the type ...", `again` of "method 'again' of trait
-/// 'Dec' needs the type ...".
-fn in_full_callee(message: &str) -> Option<String> {
-    if let Some(rest) = message.strip_prefix('`') {
-        return rest.split('`').next().map(str::to_string);
-    }
-    let rest = message.strip_prefix("method '")?;
-    rest.split('\'').next().map(str::to_string)
-}
-
-/// The letter an in-full refusal says is known only by its type: `a` of
-/// "... `Box(a)` in full here: `a` is known only by its type".
-fn in_full_letter(message: &str) -> Option<Symbol> {
-    let (_, rest) = message.split_once(" in full here: `")?;
-    rest.split('`').next().map(intern)
-}
-
-/// The type an in-full refusal names: `Box(a)` of "needs the type
-/// `Box(a)` in full".
-fn in_full_type(message: &str) -> Option<String> {
-    let (_, rest) = message.split_once("needs the type `")?;
-    rest.split('`').next().map(str::to_string)
-}
-
-/// `shown`, a type as a message shows it, with each name `letter` in it
-/// written `by`: `R(t)` of `R(Self)`.
-fn with_letter(shown: &str, letter: &str, by: &str) -> String {
-    let mut out = String::new();
-    let mut word = String::new();
-    let flush = |word: &mut String, out: &mut String| {
-        out.push_str(if word == letter { by } else { word });
-        word.clear();
-    };
-    for c in shown.chars() {
-        match c.is_alphanumeric() || c == '_' || c == '.' {
-            true => word.push(c),
-            false => {
-                flush(&mut word, &mut out);
-                out.push(c);
-            }
-        }
-    }
-    flush(&mut word, &mut out);
-    out
-}
-
-/// The head of the type an in-full refusal names, if it names one with
-/// type arguments: `Box` of "needs the type `Box(a)` in full".
-fn in_full_head(message: &str) -> Option<String> {
-    let (_, rest) = message.split_once("needs the type `")?;
-    let (head, _) = rest.split_once('(')?;
-    (!head.contains('`')).then(|| head.to_string())
 }
 
 impl TypeChecker {

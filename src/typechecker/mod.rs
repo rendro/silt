@@ -602,6 +602,9 @@ pub(crate) struct TypeChecker {
     pub(super) valued_vars: std::collections::HashSet<TyVar>,
     /// The places refused by `refuse_type_without_value`, once each.
     pub(super) full_type_refused: std::collections::HashSet<Span>,
+    /// Each refusal of a use as needing its type in full, by its place
+    /// and message (`in_full`), as `settle_in_full_refusals` reads it.
+    pub(super) in_full: std::cell::RefCell<HashMap<(Span, String), InFull>>,
     /// The uses that give a decoder a type nothing decides, with their
     /// refusal (`settle_undecided_decodes`).
     pub(super) undecided_decodes: Vec<(Span, Diagnostic)>,
@@ -2685,6 +2688,22 @@ fn in_reach(
 
 #[cfg(test)]
 mod tests;
+
+/// A refusal of a use as needing its type in full (`twice` needs the
+/// type `Box(a)` in full here: `a` is known only by its type), as
+/// `settle_in_full_refusals` reads it.
+#[derive(Clone, Debug)]
+pub(crate) struct InFull {
+    /// The function or method the refusal names: `twice`, `again` of
+    /// "method 'again' of trait 'Dec'"; none for a trait.
+    pub(super) callee: Option<String>,
+    /// The first letter it says is known only by its type.
+    pub(super) letter: Symbol,
+    /// The head of the type, if it has type arguments: `Box` of `Box(a)`.
+    pub(super) head: Option<String>,
+    /// Of a letter `Self`: the type with `t` written for it, `R(t)`.
+    pub(super) self_as_t: Option<String>,
+}
 
 /// A function that can take a parameter for a type, as
 /// `settle_in_full_refusals` reads it: its place, its name, its

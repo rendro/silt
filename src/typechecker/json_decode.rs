@@ -1313,8 +1313,7 @@ impl TypeChecker {
             };
             // (Needed in full: named as a later use decided it, by the
             // letters the program wrote, `Box(List((t, a)))`.)
-            if diagnostic.code == Code::InvalidMethodCall
-                && diagnostic.message.contains(" in full here: ")
+            if self.in_full_of(&diagnostic).is_some()
                 && let Some(decided) =
                     self.decided_in_full_text(&resolve(named), &gap.subject, gap.origin.span)
             {
@@ -1648,16 +1647,8 @@ impl TypeChecker {
         if unvalued.is_empty() || !free_vars_in(&decided).is_empty() {
             return None;
         }
-        let (said, help) = super::inference::known_only_by_type(&unvalued, &unvalued);
-        let message = format!(
-            "`{builtin}` needs the type `{}` in full here: {said}",
-            self.show_type(&decided)
-        );
-        let diagnostic = Diagnostic::error(Code::InvalidMethodCall, span, message);
-        Some(match help {
-            Some(help) => diagnostic.with_help(help),
-            None => diagnostic,
-        })
+        let what = (format!("`{builtin}`"), Some(builtin.to_string()));
+        Some(self.in_full(span, what, &decided, (&unvalued, &unvalued)))
     }
 
     /// Whether every part of `ty`, a type a later use decided, is given

@@ -427,7 +427,7 @@ impl TypeChecker {
         if (self.errors.iter()).any(|e| {
             e.span == span
                 && (e.message == diagnostic.message
-                    || (e.code == Code::InvalidMethodCall && e.message.contains(" in full here: "))
+                    || self.in_full_of(e).is_some()
                     || (nested.is_some() && option_in_option_named(&e.message).is_some()))
         }) {
             return;
@@ -1093,16 +1093,9 @@ impl TypeChecker {
         if unheld.is_empty() {
             return None;
         }
-        let (said, help) = super::inference::known_only_by_type(&unheld, &unheld);
-        let message = format!(
-            "`{shown_builtin}` needs the type `{}` in full here: {said}",
-            self.show_type(&substitute_vars(ty, &names))
-        );
-        let diagnostic = Diagnostic::error(Code::InvalidMethodCall, span, message);
-        Some(match help {
-            Some(help) => diagnostic.with_help(help),
-            None => diagnostic,
-        })
+        let what = (format!("`{shown_builtin}`"), Some(shown_builtin));
+        let ty = substitute_vars(ty, &names);
+        Some(self.in_full(span, what, &ty, (&unheld, &unheld)))
     }
 
     /// The error of the decoder `builtin`, which decodes as `decoding`
