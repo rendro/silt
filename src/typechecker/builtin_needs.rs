@@ -9,6 +9,7 @@
 
 use super::solve::{Goal, Origin};
 use super::*;
+use crate::builtins::registry::decoding::Decoding;
 use std::rc::Rc;
 
 /// A use of a function or a method that gives a type to an annotation
@@ -657,7 +658,7 @@ impl TypeChecker {
         within: Option<Type>,
     ) -> bool {
         let key = (self.rigid_rep_var(r.var), in_body);
-        let need = super::builtin_checks::unrouted(check.unwritten());
+        let need = super::builtin_checks::rerouted(check.unwritten(), Decoding::unrouted);
         let needs = self.builtin_needs.entry(key).or_default();
         if needs.contains(&need) {
             return false;
@@ -1731,9 +1732,9 @@ impl TypeChecker {
     /// type argument still unknown (`type_of_var` of it applied), read
     /// without building it: every call reads each waiting call's.
     fn takes_open_type(&self, ty: &Type) -> bool {
-        match self.resolved(ty) {
+        match self.head(ty) {
             Type::Generic(name, args) if name.is_builtin(crate::defs::TYPE_OF) => {
-                (args.first()).is_some_and(|arg| matches!(self.resolved(arg), Type::Var(_)))
+                (args.first()).is_some_and(|arg| matches!(self.head(arg), Type::Var(_)))
             }
             Type::Fun(params, ret) => {
                 (params.iter().chain([&**ret])).any(|ty| self.takes_open_type(ty))
@@ -1745,7 +1746,7 @@ impl TypeChecker {
     /// Whether `ty`, as the session has it now, has a variable nothing
     /// decided yet, read without building it.
     fn has_variable(&self, ty: &Type) -> bool {
-        match self.resolved(ty) {
+        match self.head(ty) {
             Type::Var(_) => true,
             Type::Fun(params, ret) => {
                 params.iter().any(|t| self.has_variable(t)) || self.has_variable(ret)
@@ -1754,17 +1755,6 @@ impl TypeChecker {
             Type::Container(c) => c.parts().any(|t| self.has_variable(t)),
             _ => false,
         }
-    }
-
-    /// `ty` with the variables it is at its outside followed to what they
-    /// stand for.
-    fn resolved<'a>(&'a self, mut ty: &'a Type) -> &'a Type {
-        while let Type::Var(v) = ty
-            && let Some(Some(bound)) = self.tables.vars.subst.get(*v)
-        {
-            ty = bound;
-        }
-        ty
     }
 
     /// Point each of the calls `open` of trait methods whose type argument
@@ -2122,7 +2112,7 @@ impl TypeChecker {
         owners.extend(use_.also.iter().copied());
         if self.decodes_whole_refused(check, &whole, &owners) {
             let passer = (note.then_some(use_.passer), &use_.through[..]);
-            let check = super::builtin_checks::routed(check);
+            let check = super::builtin_checks::rerouted(check, Decoding::routed);
             self.check_builtin_argument(check, &whole, passer, &owners, use_.origin);
         }
     }

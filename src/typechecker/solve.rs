@@ -2948,7 +2948,7 @@ impl TypeChecker {
         if let Some((name, _)) = crate::defs::builtin_trait_of_id(id) {
             return Some(TraitKey::builtin(name));
         }
-        let def = self.defs.as_ref()?.get(id);
+        let def = self.def(id)?;
         match def.kind {
             crate::defs::DefKind::Trait(t) => Some(TraitKey {
                 id: t,

@@ -1457,7 +1457,7 @@ impl TypeChecker {
                         // the record (`kids: List(Tree(a))`) or another
                         // generic record of the module resolves.
                         if !td.params.is_empty() {
-                            let vars = td.params.iter().map(|_| self.fresh_tyvar_id()).collect();
+                            let vars = td.params.iter().map(|_| self.fresh_tv().1).collect();
                             self.tables.record_param_var_ids.insert(ty, vars);
                         }
                     }

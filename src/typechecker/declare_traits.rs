@@ -1406,7 +1406,7 @@ impl TypeChecker {
             // (A default body's names are checked with the body; a
             // method without one names its parameters once all the same.)
             if m.is_signature_only {
-                self.check_fn_params_duplicate_bindings(&m.params);
+                self.check_duplicate_bindings(m.params.iter().map(|p| &p.pattern));
             }
             let applied = self.check_signature_kinds(m);
             let outer_signature = std::mem::replace(&mut self.resolving_signature, true);

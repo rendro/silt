@@ -305,18 +305,8 @@ impl TypeChecker {
     }
 
     pub(super) fn trait_bounds(&self, preds: &[Pred]) -> Vec<BoundKey> {
-        preds
-            .iter()
-            .filter(|pred| passes_dictionary(pred))
-            .filter_map(|pred| match pred {
-                Pred::Trait {
-                    tr, args, subject, ..
-                } => {
-                    let var = self.bound_var(subject)?;
-                    Some((var, *tr, args.clone()))
-                }
-                _ => None,
-            })
+        (self.bound_preds(preds).into_iter())
+            .map(|(bound, _)| bound)
             .collect()
     }
 
