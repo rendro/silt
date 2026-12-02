@@ -306,60 +306,6 @@ impl TypeChecker {
         Some((fields, args))
     }
 
-    /// Owe, of each use of the definition the decode of `ty` at `origin`
-    /// is in, the decoder's judgement of `ty` whole at the type the use
-    /// gives each annotation variable an `Option` in `ty` holds directly
-    /// (`Option(t)`, `List(Option(t))`): `t` given `Option(Int)` makes an
-    /// Option in an Option, which no decoder has, and the bound `t:
-    /// json.Decode` holds of `Option(Int)`. The need is the variable's,
-    /// as a toml decoder's is (`check_builtin_argument`).
-    pub(super) fn owe_option_around_rigid(
-        &mut self,
-        ty: &Type,
-        origin: Origin,
-        owners: &[crate::defs::ModuleId],
-    ) {
-        fn walk(ty: &Type, out: &mut Vec<Type>) {
-            match ty {
-                Type::Generic(head, args) => {
-                    if head.is_builtin("Option")
-                        && let Some(arg @ Type::Rigid(_)) = args.first()
-                    {
-                        out.push(arg.clone());
-                    }
-                    args.iter().for_each(|arg| walk(arg, out));
-                }
-                Type::Container(Container::List(t)) | Type::Container(Container::Set(t)) => {
-                    walk(t, out)
-                }
-                Type::Container(Container::Map(k, v)) => {
-                    walk(k, out);
-                    walk(v, out);
-                }
-                Type::Container(Container::Tuple(parts)) => {
-                    parts.iter().for_each(|part| walk(part, out))
-                }
-                _ => {}
-            }
-        }
-        let mut rigids = Vec::new();
-        walk(ty, &mut rigids);
-        if rigids.is_empty() {
-            return;
-        }
-        let check = crate::types::BuiltinCheck::Decodes {
-            // (The decoder's key in the registry: not a text)
-            builtin: origin.callee.unwrap_or_else(|| intern("json.parse")),
-            decoding: Decoding::JSON,
-            written: None,
-        };
-        let around = self.owing_within.replace(ty.clone());
-        for rigid in rigids {
-            self.check_builtin_argument(check, &rigid, (None, &[]), owners, origin);
-        }
-        self.owing_within = around;
-    }
-
     /// Owe, of each type variable directly in an `Option` in `ty`, a type
     /// the decode at `origin` gives `json.Decode`, or in a field of a type
     /// in it (`x: Option(a)` of `R(t)`), that it is no `Option` there:
