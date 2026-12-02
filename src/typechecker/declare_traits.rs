@@ -1263,10 +1263,20 @@ impl TypeChecker {
         }
     }
 
-    /// Report each supertrait of `t` written with another number of type
-    /// arguments than the supertrait has parameters
-    /// (`trait Bad: Holds(Int, String)` for `trait Holds(a)`).
-    pub(super) fn check_supertrait_arity(&mut self, t: &TraitDecl) {
+    /// Report each supertrait of `t`, and each bound of its methods (with a
+    /// body or without), written with another number of type arguments
+    /// than its trait has parameters (`trait Bad: Holds(Int, String)` for
+    /// `trait Holds(a)`).
+    pub(super) fn check_trait_arity(&mut self, t: &TraitDecl) {
+        for m in &t.methods {
+            for wc in &m.where_clauses {
+                if let Some(tr) = (self.named_trait(wc.trait_res, wc.trait_name))
+                    .filter(|tr| self.tables.traits.contains_key(tr))
+                {
+                    self.trait_args_fit(tr, wc.trait_args.len(), m.span);
+                }
+            }
+        }
         let own: std::collections::HashSet<Symbol> = t.params.iter().copied().collect();
         for r in &t.supertraits {
             let Some(sup) = (self.named_trait(r.res, r.name))
@@ -1470,8 +1480,8 @@ impl TypeChecker {
             known_vars.extend(own.iter().map(|(v, _)| *v));
             var_names.extend(own);
             // The method's own bounds. (An unknown trait in one is
-            // reported here for a method without a body; a default
-            // method's is reported where its body is checked.)
+            // reported here; another number of trait arguments once every
+            // trait of the module is declared, `check_trait_arity`.)
             let mut bounds: Vec<Pred> = Vec::new();
             for wc in &m.where_clauses {
                 // (A trait method's bound on a variable its signature
@@ -1491,10 +1501,7 @@ impl TypeChecker {
                             || *bound == key
                             || self.own_traits.values().any(|own| own == bound)
                     });
-                if bound.is_none()
-                    && m.is_signature_only
-                    && wc.trait_res != Some(crate::defs::Res::Error)
-                {
+                if bound.is_none() && wc.trait_res != Some(crate::defs::Res::Error) {
                     self.unknown_bound(wc);
                 }
                 let (Some(Type::Var(tv)), Some(bound)) =
@@ -1606,7 +1613,7 @@ impl TypeChecker {
     /// any type (`Carry(Int(b))`, `Carry(Tuple)`). An argument that is no
     /// type at all (`Self`, a name that is neither a type nor a
     /// parameter) is reported in the words for a supertrait's argument
-    /// (`check_supertrait_arity`), not here, and is no type.
+    /// (`check_trait_arity`), not here, and is no type.
     fn resolve_supertrait_args(
         &mut self,
         supertraits: &[(TraitKey, Vec<TypeExpr>)],
@@ -1624,7 +1631,7 @@ impl TypeChecker {
                     .map(|te| {
                         let reported = self.errors.len();
                         let ty = self.resolve_type_expr(te, &mut names);
-                        // (What `check_supertrait_arity` reports in its own
+                        // (What `check_trait_arity` reports in its own
                         // words is not reported again here; what else is
                         // wrong in the argument is, as in any type. An
                         // argument the resolver had nothing to say of
@@ -3368,14 +3375,29 @@ impl TypeChecker {
         );
     }
 
+    /// The trait the bound `wc` of a function or an impl's method (at
+    /// `span`) names, judged where the signature is registered: none where
+    /// it names no trait (`unknown_bound`; a bound the resolver resolved
+    /// to nothing, it reported why) or is given another number of trait
+    /// arguments (`trait_args_fit`).
+    pub(super) fn judge_bound(&mut self, wc: &WhereClause, span: Span) -> Option<TraitKey> {
+        if wc.trait_res == Some(crate::defs::Res::Error) {
+            return None;
+        }
+        let Some(tr) = (self.named_trait(wc.trait_res, wc.trait_name))
+            .filter(|t| self.tables.traits.contains_key(t))
+        else {
+            self.unknown_bound(wc);
+            return None;
+        };
+        self.trait_args_fit(tr, wc.trait_args.len(), span)
+            .then_some(tr)
+    }
+
     /// The error of the bound `wc` that names no trait, in a `where`
     /// clause of a function, a trait's header, a trait's or an impl's
-    /// method or a host function: at the trait's name, once (an impl's
-    /// method is declared, and then its body checked, against the bound).
+    /// method or a host function: at the trait's name.
     pub(super) fn unknown_bound(&mut self, wc: &WhereClause) {
-        if !self.reported_bounds.insert(wc.trait_name_span) {
-            return;
-        }
         let is = (self.what_the_name_is(wc.trait_res, (wc.trait_module, wc.trait_name), true))
             .map_or_else(String::new, |is| format!(": {is}"));
         self.error(
@@ -3406,27 +3428,10 @@ impl TypeChecker {
             has_declared_type,
             misshapen,
         } = at;
-        // A bound the resolver resolved to nothing: it reported why.
-        if wc.trait_res == Some(crate::defs::Res::Error) {
-            return;
-        }
-        let type_param = &wc.type_param;
-        let trait_args = &wc.trait_args;
-        let Some(trait_key) = self
-            .named_trait(wc.trait_res, wc.trait_name)
-            .filter(|t| self.tables.traits.contains_key(t))
-        else {
-            self.unknown_bound(wc);
+        let Some(trait_key) = self.judge_bound(wc, method.span) else {
             return;
         };
-        let trait_name = &trait_key;
-        // The bound's arity must match the trait's declared
-        // param count (see trait_args_fit — it dedupes
-        // against the identical diagnostic the check of the
-        // method's body emits for the same span).
-        if !self.trait_args_fit(*trait_name, trait_args.len(), method.span) {
-            return;
-        }
+        let (type_param, trait_args, trait_name) = (&wc.type_param, &wc.trait_args, &trait_key);
         // Resolve the bound's trait args through the method's
         // param_map (which sees both the impl-level binders
         // and any method-local type annos). Empty for
@@ -4539,8 +4544,7 @@ impl TypeChecker {
     /// A bound of another number is no bare "implements Cast" check:
     /// `verify_trait_obligation` compares the arguments only at one
     /// number, so `where a: Cast(Int, String)` of `trait Cast(to)` would
-    /// meet any `Cast(*)` impl. (A method's bound passes the registration
-    /// and the body check: said once at a place.)
+    /// meet any `Cast(*)` impl.
     pub(super) fn trait_args_fit(&mut self, tr: TraitKey, got: usize, span: Span) -> bool {
         let Some(info) = self.tables.traits.get(&tr) else {
             return true;
@@ -4558,9 +4562,7 @@ impl TypeChecker {
                 params.join(", ")
             ),
         };
-        if !(self.errors.iter()).any(|e| e.message == msg && e.span == span) {
-            self.error(Code::ArityMismatch, msg, span);
-        }
+        self.error(Code::ArityMismatch, msg, span);
         false
     }
 }

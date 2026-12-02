@@ -3056,40 +3056,6 @@ impl TypeChecker {
 
     /// `check_body`, with the body's `type a` parameters known.
     fn check_body_in(&mut self, f: &mut FnDecl, sig: &FnSig, env: &mut TypeEnv) {
-        // Validate where clauses
-        for wc in &f.where_clauses {
-            // A bound the resolver resolved to nothing: it reported why.
-            if wc.trait_res == Some(crate::defs::Res::Error) {
-                continue;
-            }
-            let trait_args = &wc.trait_args;
-            let Some(trait_name) = self
-                .named_trait(wc.trait_res, wc.trait_name)
-                .filter(|t| self.tables.traits.contains_key(t))
-            else {
-                self.unknown_bound(wc);
-                continue;
-            };
-            // A where-clause bound
-            // must supply exactly the trait's declared number of type
-            // arguments. Zero args on a parameterized trait
-            // (`trait Cast(to)` + `where a: Cast`) would leave the implied
-            // `to` unresolved; a nonzero length MISMATCH
-            // (`where a: Cast(Int, String)`) is worse — the
-            // parameterized-trait verification in
-            // `verify_trait_obligation` only runs its
-            // positional arg-compatibility zip when the bound's and
-            // the impl's arg lists have equal length, so a mismatched
-            // bound would degrade to a bare "implements Cast"
-            // check and match ANY `Cast(*)` impl. The arity check
-            // lives at the user-written syntax sites (here, plus the
-            // impl-level and method-level where-clause loops in
-            // `register_trait_impl`) because bare `&[]` is legitimate
-            // for supertrait sub-obligations inside
-            // `verify_trait_obligation` itself.
-            self.trait_args_fit(trait_name, trait_args.len(), f.span);
-        }
-
         let param_types = sig.params.clone();
         let ret_type = sig.ret.clone();
         for r in &sig.rigid {

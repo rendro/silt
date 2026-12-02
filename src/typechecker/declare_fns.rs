@@ -406,14 +406,17 @@ impl TypeChecker {
         // trait arguments (`a: TryInto(b)`) are resolved through
         // `param_map`.
         for wc in &f.where_clauses {
+            // (The registry's bounds name traits declared after it.)
+            if !self.registry_rows {
+                self.judge_bound(wc, f.span);
+            }
             let type_param = &wc.type_param;
             let trait_name = &wc.trait_name;
             let trait_args = &wc.trait_args;
             if let Some(ty) = param_map.get(type_param) {
                 let resolved = self.apply(ty);
-                // An unknown trait is reported when the body is checked
-                // (or was, by the resolver); what the variable is bounded
-                // by is then not known.
+                // Of an unknown trait (reported above), what the variable
+                // is bounded by is not known.
                 if let Type::Var(tv) = resolved
                     && self
                         .named_trait(wc.trait_res, *trait_name)
