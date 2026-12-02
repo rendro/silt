@@ -10,19 +10,11 @@ error[type]: method 'f2' is not declared in trait 'Tr'
  12 | trait Tr for json.Value { fn f2(self) -> Int { 2 } }
     |                           ^^^^^^^^^^^^^^^^^^^^^^^^ method 'f2' is not declared in trait 'Tr'
 
-error[type]: trait 'Conv' expects 1 type argument, got 0 in impl for 'json.Value'
+error[type]: `Conv` takes 1 type argument here: write `Conv(a)`
  --> impl_and_pattern_messages_write_another_modules_names.silt:14:1
     |
  14 | trait Conv for json.Value { fn conv(self) -> Int { 1 } }
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trait 'Conv' expects 1 type argument, got 0 in impl for 'json.Value'
-
-error[type]: type mismatch: expected Fn(json.Value) -> a, got Fn(json.Value) -> Int
- --> impl_and_pattern_messages_write_another_modules_names.silt:14:29
-    |
- 14 | trait Conv for json.Value { fn conv(self) -> Int { 1 } }
-    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^ type mismatch: expected Fn(json.Value) -> a, got Fn(json.Value) -> Int
-  = note: the part that differs: expected a, got Int
-  = note: `a` is a type variable of the annotation: it stands for any type, so the code must check whichever type that is
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Conv` takes 1 type argument here: write `Conv(a)`
 
 error[type]: trait impl 'Encode' for 'P' is missing method 'encode'
  --> impl_and_pattern_messages_write_another_modules_names.silt:16:1

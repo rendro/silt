@@ -2290,8 +2290,10 @@ impl TypeChecker {
     /// checker), its trait arguments and type as the module's names
     /// resolve, kept by the trait and the type's head (`head` where the
     /// checker knows it): a use the impl would be for owes no error of
-    /// its own (`refused_covers`). What does not resolve (`_`, an
-    /// argument too many) is any type.
+    /// its own (`refused_covers`). What does not resolve (`_`) is any
+    /// type; of another number of trait arguments than the trait's
+    /// parameters, the header's go as far as the parameters, the rest any
+    /// type.
     pub(super) fn refuse_header(
         &mut self,
         tr: TraitKey,
@@ -2303,9 +2305,13 @@ impl TypeChecker {
         // (The header's variables are one in its trait arguments and its
         // type.)
         let mut vars = HashMap::new();
-        let args: Vec<Type> = (trait_args.iter())
+        let mut args: Vec<Type> = (trait_args.iter())
             .map(|arg| self.resolve_type_expr(arg, &mut vars))
             .collect();
+        if let Some(info) = self.tables.traits.get(&tr) {
+            let params = info.params.len();
+            args.resize_with(params, || self.fresh_var());
+        }
         let ty = self.resolve_type_expr(target, &mut vars);
         self.errors.truncate(reported);
         let Some(head) = head.or_else(|| self.type_name_for_impl(&ty)) else {

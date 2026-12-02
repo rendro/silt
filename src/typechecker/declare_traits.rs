@@ -1269,19 +1269,12 @@ impl TypeChecker {
     pub(super) fn check_supertrait_arity(&mut self, t: &TraitDecl) {
         let own: std::collections::HashSet<Symbol> = t.params.iter().copied().collect();
         for r in &t.supertraits {
-            let Some(params) = self
-                .named_trait(r.res, r.name)
-                .and_then(|sup| self.tables.traits.get(&sup))
-                .map(|info| info.params.clone())
+            let Some(sup) = (self.named_trait(r.res, r.name))
+                .filter(|sup| self.tables.traits.contains_key(sup))
             else {
                 continue;
             };
-            // (In the one form for a number of type arguments, as a
-            // type's: `Sup` takes no type arguments: write `Sup`.)
-            if params.len() != r.args.len() {
-                let message = trait_arguments_message(r.name, &params);
-                self.error(Code::ArityMismatch, message, r.span);
-            }
+            self.trait_args_fit(sup, r.args.len(), r.span);
             // (A supertrait's arguments are types and the trait's own
             // parameters: what else they wrote was read as no type at all,
             // which every impl's type then met.)
@@ -2356,13 +2349,7 @@ impl TypeChecker {
         // `verify_trait_obligation`; unresolved tyvars are added as
         // impl-level constraints so body checking sees them.
         let trait_info_clone = self.tables.traits.get(&trait_key).cloned();
-        self.check_impl_trait_args(
-            ti,
-            &trait_info_clone,
-            impl_key,
-            target_type,
-            &mut impl_param_map,
-        );
+        self.check_impl_trait_args(ti, &trait_info_clone, impl_key, &mut impl_param_map);
 
         self.check_impl_method_names(ti, trait_key);
 
@@ -2519,7 +2506,9 @@ impl TypeChecker {
             self.error_help(Code::UnknownTrait, (message, help), ti.span);
             return None;
         };
-        if !self.impl_header_fits(ti, trait_key, written) {
+        if !self.impl_header_fits(ti, trait_key, written)
+            || !self.trait_args_fit(trait_key, ti.trait_args.len(), ti.span)
+        {
             let kind = match ti.target_type_args.is_empty() {
                 true => TypeExprKind::Named {
                     module: ti.target_module,
@@ -2658,25 +2647,12 @@ impl TypeChecker {
         ti: &TraitImpl,
         trait_info_clone: &Option<TraitInfo>,
         impl_key: ImplKey,
-        target_type: TypeRef,
         impl_param_map: &mut HashMap<Symbol, Type>,
     ) {
         if let Some(trait_info) = &trait_info_clone {
-            if ti.trait_args.len() != trait_info.params.len() {
-                let expected = trait_info.params.len();
-                self.error(
-                    Code::ArityMismatch,
-                    format!(
-                        "trait '{}' expects {} {}, got {} in impl for '{}'",
-                        self.impl_trait_name(ti),
-                        expected,
-                        inference::plural(expected, "type argument", "type arguments"),
-                        ti.trait_args.len(),
-                        self.impl_target_name(ti, target_type),
-                    ),
-                    ti.span,
-                );
-            } else if !ti.trait_args.is_empty() {
+            // (Of another number than the trait's parameters, the impl was
+            // refused at its header: `impl_head`.)
+            if !ti.trait_args.is_empty() {
                 // Resolve each supplied trait arg through impl_param_map
                 // so lowercase names bind to the same fresh tyvars used
                 // by the impl's methods. Stash for later verification by
@@ -2848,11 +2824,11 @@ impl TypeChecker {
         }
         // The bound's arity must match the trait's
         // declared param count in BOTH directions (see
-        // check_where_bound_arity). Skip registering the malformed
+        // trait_args_fit). Skip registering the malformed
         // bound — a length-mismatched arg list would sail past
         // verify_trait_obligation's equal-length zip guard and
         // degrade to a bare "implements the trait" check.
-        if !self.check_where_bound_arity(*trait_name, trait_args.len(), ti.span) {
+        if !self.trait_args_fit(*trait_name, trait_args.len(), ti.span) {
             return;
         }
         // Resolve the bound's trait args through the impl's
@@ -3445,10 +3421,10 @@ impl TypeChecker {
         };
         let trait_name = &trait_key;
         // The bound's arity must match the trait's declared
-        // param count (see check_where_bound_arity — it dedupes
+        // param count (see trait_args_fit — it dedupes
         // against the identical diagnostic the check of the
         // method's body emits for the same span).
-        if !self.check_where_bound_arity(*trait_name, trait_args.len(), method.span) {
+        if !self.trait_args_fit(*trait_name, trait_args.len(), method.span) {
             return;
         }
         // Resolve the bound's trait args through the method's
@@ -4552,46 +4528,37 @@ impl TypeChecker {
         self.error_help(Code::DuplicateDeclaration, (message, help), ti.span);
     }
 
-    /// A where-clause bound must
-    /// supply exactly the trait's declared number of type arguments.
-    /// Returns `true` when the arity matches (or the trait is unknown
-    /// — the caller has already reported that).
+    /// Whether the trait `tr` is given as many type arguments, `got`, as it
+    /// has parameters, at an impl's header, a where clause or a
+    /// supertrait; if not, reported at `span` in the one form for a number
+    /// of type arguments, as a type's: "`Sup` takes no type arguments:
+    /// write `Sup`", "`Holds` takes 1 type argument here: write
+    /// `Holds(a)`". (`true` for a trait not known: reported where it is
+    /// named.)
     ///
-    /// Both directions are soundness-relevant, not just hygiene: the
-    /// parameterized-trait verification in `verify_trait_obligation`
-    /// only runs its positional arg-compatibility zip when
-    /// `impl_args.len() == bound_trait_args.len()`, so a
-    /// length-mismatched bound like `where a: Cast(Int, String)` on a
-    /// one-param `trait Cast(to)` would degrade to a bare
-    /// "implements Cast" check, matching (and dispatching through!)
-    /// any `Cast(*)` impl. Zero args on a parameterized trait
-    /// would leave the implied params unresolved as well.
-    ///
-    /// Callers: the fn-level where-clause loop in
-    /// `check_body`, and the impl-level and method-level
-    /// where-clause loops in `register_trait_impl`. Method-level
-    /// bounds pass through BOTH the registration site and the body
-    /// check, so the emit dedupes on (message, span) to keep the
-    /// diagnostic single.
-    pub(super) fn check_where_bound_arity(
-        &mut self,
-        trait_name: TraitKey,
-        got: usize,
-        span: Span,
-    ) -> bool {
-        let Some(info) = self.tables.traits.get(&trait_name) else {
+    /// A bound of another number is no bare "implements Cast" check:
+    /// `verify_trait_obligation` compares the arguments only at one
+    /// number, so `where a: Cast(Int, String)` of `trait Cast(to)` would
+    /// meet any `Cast(*)` impl. (A method's bound passes the registration
+    /// and the body check: said once at a place.)
+    pub(super) fn trait_args_fit(&mut self, tr: TraitKey, got: usize, span: Span) -> bool {
+        let Some(info) = self.tables.traits.get(&tr) else {
             return true;
         };
-        if got == info.params.len() {
+        let params: Vec<String> = info.params.iter().map(|p| resolve(*p)).collect();
+        if got == params.len() {
             return true;
         }
-        // (In the one form for a number of type arguments.)
-        let msg = trait_arguments_message(trait_name.name, &info.params.clone());
-        if !self
-            .errors
-            .iter()
-            .any(|e| e.message == msg && e.span == span)
-        {
+        let name = tr.name;
+        let msg = match params.len() {
+            0 => format!("`{name}` takes no type arguments: write `{name}`"),
+            n => format!(
+                "`{name}` takes {n} {} here: write `{name}({})`",
+                inference::plural(n, "type argument", "type arguments"),
+                params.join(", ")
+            ),
+        };
+        if !(self.errors.iter()).any(|e| e.message == msg && e.span == span) {
             self.error(Code::ArityMismatch, msg, span);
         }
         false
@@ -4735,24 +4702,6 @@ impl MetIndex {
         at.dedup();
         at
     }
-}
-
-/// What is wrong with the trait `name`, written with another number of
-/// type arguments than its parameters `params`, in the one form for a
-/// number of type arguments, as a type's: "`Sup` takes no type
-/// arguments: write `Sup`", "`Holds` takes 1 type argument here: write
-/// `Holds(a)`".
-fn trait_arguments_message(name: Symbol, params: &[Symbol]) -> String {
-    if params.is_empty() {
-        return format!("`{name}` takes no type arguments: write `{name}`");
-    }
-    let names: Vec<String> = params.iter().map(|p| resolve(*p).to_string()).collect();
-    format!(
-        "`{name}` takes {} {} here: write `{name}({})`",
-        params.len(),
-        inference::plural(params.len(), "type argument", "type arguments"),
-        names.join(", ")
-    )
 }
 
 /// A part of a supertrait argument that is no type there (`Self`, a name

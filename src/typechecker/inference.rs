@@ -3087,7 +3087,7 @@ impl TypeChecker {
             // `register_trait_impl`) because bare `&[]` is legitimate
             // for supertrait sub-obligations inside
             // `verify_trait_obligation` itself.
-            self.check_where_bound_arity(trait_name, trait_args.len(), f.span);
+            self.trait_args_fit(trait_name, trait_args.len(), f.span);
         }
 
         let param_types = sig.params.clone();
