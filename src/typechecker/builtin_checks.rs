@@ -769,19 +769,7 @@ impl TypeChecker {
                 // (As a decode of it through its trait says: the one impl
                 // there is, if one.)
                 return lacks.then(|| {
-                    let message = match self.only_decode_impl(head) {
-                        Some(only) => format!(
-                            "type `{}` does not implement trait `{}`: the only impl is for `{}`",
-                            self.show_type(ty),
-                            self.written_builtin("json.Decode"),
-                            self.show_type(&only)
-                        ),
-                        None => format!(
-                            "type '{}' does not implement trait '{}'",
-                            self.show_type(ty),
-                            self.written_builtin("json.Decode")
-                        ),
-                    };
+                    let message = self.not_decoding(ty, head);
                     Diagnostic::error(Code::MissingTraitImpl, span, message)
                 });
             }
@@ -1206,13 +1194,15 @@ impl TypeChecker {
                                 (true, _) => format!(", as {MAP_KEY}"),
                                 // (As a decode of it at the top says.)
                                 (false, Type::Generic(head, _)) if no_instance => {
-                                    match self.only_decode_impl(*head) {
-                                        Some(only) => format!(
-                                            ": the only impl is for `{}`",
-                                            self.show_type(&only)
-                                        ),
-                                        None => String::new(),
-                                    }
+                                    (self.only_decode_impl(*head)).map_or_else(
+                                        String::new,
+                                        |only| {
+                                            format!(
+                                                ": {}",
+                                                super::solve::only_impl(&self.show_type(&only))
+                                            )
+                                        },
+                                    )
                                 }
                                 (false, _) => String::new(),
                             }
