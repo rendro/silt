@@ -67,7 +67,8 @@ pub(super) fn exprs_at(program: &Program, cursor: usize) -> Vec<&Expr> {
             Decl::Trait(t) => &t.methods[..],
             _ => continue,
         };
-        for f in methods {
+        // (A method with no body has none to walk.)
+        for f in methods.iter().filter(|f| !f.is_signature_only) {
             walk(&f.body, cursor, &mut out);
         }
     }

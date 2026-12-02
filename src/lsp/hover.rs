@@ -46,7 +46,7 @@ impl Server {
             && let Some(ty) = access
                 .ty
                 .as_ref()
-                .filter(|ty| !matches!(ty, crate::types::Type::Var(_)))
+                .filter(|ty| !matches!(ty, crate::types::Type::Var(_) | crate::types::Type::Error))
         {
             return Some(markdown(super::conversions::code_block(&format!(
                 "{}: {}",
