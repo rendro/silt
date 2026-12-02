@@ -678,21 +678,10 @@ impl TypeChecker {
                 return false;
             }
         }
-        let Some(impl_ty) = self.tables.impl_self_types.get(&key) else {
+        if !self.tables.impl_self_types.contains_key(&key) {
             return true;
-        };
-        let mut mapping: HashMap<TyVar, Type> = HashMap::new();
-        super::builtin_needs::match_type(impl_ty, &ty, &free_vars_in(impl_ty), &mut mapping);
-        if let Some(impl_args) = self.tables.impl_trait_args.get(&key) {
-            for (written, asked) in impl_args.iter().zip(args) {
-                super::builtin_needs::match_type(
-                    written,
-                    asked,
-                    &free_vars_in(written),
-                    &mut mapping,
-                );
-            }
         }
+        let mapping = self.impl_vars_at(key, &ty, args);
         (self.tables.impl_preds.get(&key).into_iter().flatten()).all(|pred| match pred {
             Pred::Trait {
                 tr: bound,
@@ -848,35 +837,12 @@ impl TypeChecker {
                 }
                 // (The supertrait's impl for those trait arguments.)
                 let self_type = self.tables.impl_self_types.get(impl_key).cloned();
-                let super_key = (self.impl_reached(
-                    *supertrait,
-                    *type_name,
+                let super_key = self.impl_for_use(
+                    (*supertrait, *type_name),
                     self_type.as_ref(),
+                    &enclosing_args,
                     &expected_super_args,
-                ))
-                .or_else(|| {
-                    // (Of several that could be it, the one that is it at
-                    // this impl's every type: `Get(a) for Box(a)` for
-                    // `Sub(a) for Box(a)`, beside `Get(String) for
-                    // Box(Int)`.)
-                    let ours = self_type.as_ref()?;
-                    (self.tables.impl_args_of(*supertrait, *type_name).iter())
-                        .map(|at| (*supertrait, *type_name, *at))
-                        .find(|key| {
-                            let args = (self.tables.impl_trait_args.get(key))
-                                .cloned()
-                                .unwrap_or_default();
-                            args.len() == expected_super_args.len()
-                                && self.super_args_hold(
-                                    *key,
-                                    ours,
-                                    &enclosing_args,
-                                    &expected_super_args,
-                                    &args,
-                                )
-                        })
-                })
-                .or_else(|| self.tables.one_impl(*supertrait, *type_name));
+                );
                 let actual_super_args = (super_key)
                     .and_then(|key| self.tables.impl_trait_args.get(&key))
                     .cloned()
