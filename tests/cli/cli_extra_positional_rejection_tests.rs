@@ -124,7 +124,7 @@ fn silt_fmt_help_runtime_emits_directory_expansion_blurb() {
         "fmt --help stdout must mention recursive expansion; got: {stdout}"
     );
     assert!(
-        stdout.contains("[files-or-dirs...]"),
+        stdout.contains("[<path>...]"),
         "fmt --help stdout must advertise dirs in addition to files; got: {stdout}"
     );
     assert!(

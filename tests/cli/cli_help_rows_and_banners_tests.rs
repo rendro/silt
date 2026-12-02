@@ -6,8 +6,8 @@
 //!
 //! - G1: `silt disasm` usage banner single-source-of-truth
 //!       (three drifting banners canonicalized to `Usage: silt disasm [--watch] [<file.silt>]`
-//!       via a `disasm_usage_banner()` helper, mirroring the round-23 pattern for
-//!       `silt run`).
+//!       read from its row of the `help::USAGE` table by `help::usage`, as
+//!       every command's usage line is).
 //! - G2: top-level `silt --help` rows advertise key subcommand flags
 //!       (`check [--format json]`, `test [--filter <pattern>]`, `disasm [--watch]`).
 //! - G3: `silt disasm --help` advertises `--watch` in an Options section
@@ -361,6 +361,100 @@ fn test_silt_help_all_rows_desc_column_aligned() {
             "desc column mismatch — row 0 column {first_col} vs this row's column {col}\n\
              row 0: {first_row}\n\
              mismatch row: {row}"
+        );
+    }
+}
+
+/// `--h` and `-help` stand for `--help` in every command that says a
+/// flag is unknown: each asks whether help was meant, on the same two
+/// lines.
+#[test]
+fn every_command_asks_whether_help_was_meant() {
+    let mut commands = vec![
+        "run",
+        "check",
+        "test",
+        "fmt",
+        "init",
+        "disasm",
+        "self-update",
+        "update",
+        "add",
+    ];
+    if cfg!(feature = "repl") {
+        commands.push("repl");
+    }
+    if cfg!(feature = "lsp") {
+        commands.push("lsp");
+    }
+    for command in commands {
+        for typo in ["--h", "-help"] {
+            let out = silt_cmd()
+                .args([command, typo])
+                .output()
+                .expect("spawn silt");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "silt {command} {typo}: {stderr}"
+            );
+            assert_eq!(
+                stderr,
+                format!(
+                    "error: silt {command}: unknown flag '{typo}' (did you mean --help?)\n\
+                     Run 'silt {command} --help' for usage.\n"
+                ),
+                "silt {command} {typo}"
+            );
+        }
+    }
+}
+
+/// Each command's own help starts with its usage line, and that line is
+/// the command's row of `silt --help`: one text each (`run` writes its
+/// program arguments in both, `fmt` its paths as `[<path>...]`).
+#[test]
+fn each_command_s_usage_line_is_its_row_of_the_help() {
+    let top = silt_cmd().arg("--help").output().expect("spawn silt");
+    let top = String::from_utf8_lossy(&top.stdout).into_owned();
+    let rows: Vec<&str> = (top.lines())
+        .filter(|line| line.starts_with("  silt "))
+        .filter_map(|line| line.trim_start().split("  ").next())
+        .collect();
+    assert!(
+        rows.contains(&"silt run [--watch] [<file.silt>] [-- <args>...]"),
+        "{top}"
+    );
+    assert!(rows.contains(&"silt fmt [--check] [<path>...]"), "{top}");
+    let commands = [
+        "run",
+        "check",
+        "test",
+        "fmt",
+        "repl",
+        "init",
+        "lsp",
+        "disasm",
+        "self-update",
+        "update",
+        "add",
+        "remove",
+    ];
+    for command in commands {
+        let out = silt_cmd()
+            .args([command, "--help"])
+            .output()
+            .expect("spawn silt");
+        let own = String::from_utf8_lossy(&out.stdout);
+        let usage = own
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("Usage: "))
+            .unwrap_or_else(|| panic!("silt {command} --help: {own}"));
+        assert!(
+            rows.contains(&usage),
+            "silt {command}: {usage:?} is no row of:\n{top}"
         );
     }
 }

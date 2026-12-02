@@ -4,17 +4,17 @@
 //! `silt.toml` and regenerate `silt.lock`.
 
 use std::fmt::{self, Write as _};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
 use crate::git::{EscapedDisplay, EscapingWriter};
 use crate::intern;
 use crate::lockfile::normalize_path;
-use crate::package_graph::{LockPolicy, resolve_packages};
 use crate::source::SourceMap;
 
-use crate::cli::package::{PackageFailure, die_on_manifest_error, find_project_root};
+use crate::cli::package::{
+    PackageFailure, die_on_manifest_error, edit_manifest, find_project_root,
+};
 
 /// Why `silt add` failed.
 ///
@@ -103,7 +103,7 @@ impl From<PackageFailure> for AddError {
 /// Dispatch `silt add <name> <source-flag> [<ref-flag>]`.
 pub(crate) fn dispatch(args: &[String]) {
     if args[2..].iter().any(|a| a == "--help" || a == "-h") {
-        println!("Usage: silt add <name> --path <path>");
+        println!("Usage: {}", crate::cli::help::usage("add"));
         println!("       silt add <name> --git <url> --rev <sha>");
         println!("       silt add <name> --git <url> --branch <name>");
         println!("       silt add <name> --git <url> --tag <name>");
@@ -198,74 +198,25 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
     let mut branch_arg: Option<String> = None;
     let mut tag_arg: Option<String> = None;
     let mut i = 0;
-    // Helper: capture a flag's value, supporting both `--flag VALUE`
-    // and `--flag=VALUE` forms, and complaining on duplicates.
-    fn take_flag_value(
-        args: &[String],
-        i: &mut usize,
-        slot: &mut Option<String>,
-        flag: &str,
-    ) -> Result<(), String> {
-        if slot.is_some() {
-            return Err(format!("{flag} was specified more than once"));
-        }
-        if *i + 1 >= args.len() {
-            return Err(format!("{flag} requires a value"));
-        }
-        *slot = Some(args[*i + 1].clone());
-        *i += 2;
-        Ok(())
-    }
     while i < args.len() {
+        let value_flags = [
+            ("--path", &mut path_arg),
+            ("--git", &mut git_arg),
+            ("--rev", &mut rev_arg),
+            ("--branch", &mut branch_arg),
+            ("--tag", &mut tag_arg),
+        ];
+        if (value_flags.into_iter()).any(|(flag, slot)| {
+            crate::cli::value_flag("add", args, &mut i, (flag, "a value"), slot)
+        }) {
+            continue;
+        }
         let arg = &args[i];
-        if arg == "--path" {
-            take_flag_value(args, &mut i, &mut path_arg, "--path")?;
-        } else if let Some(rest) = arg.strip_prefix("--path=") {
-            if path_arg.is_some() {
-                return Err("--path was specified more than once".into());
-            }
-            path_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg == "--git" {
-            take_flag_value(args, &mut i, &mut git_arg, "--git")?;
-        } else if let Some(rest) = arg.strip_prefix("--git=") {
-            if git_arg.is_some() {
-                return Err("--git was specified more than once".into());
-            }
-            git_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg == "--rev" {
-            take_flag_value(args, &mut i, &mut rev_arg, "--rev")?;
-        } else if let Some(rest) = arg.strip_prefix("--rev=") {
-            if rev_arg.is_some() {
-                return Err("--rev was specified more than once".into());
-            }
-            rev_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg == "--branch" {
-            take_flag_value(args, &mut i, &mut branch_arg, "--branch")?;
-        } else if let Some(rest) = arg.strip_prefix("--branch=") {
-            if branch_arg.is_some() {
-                return Err("--branch was specified more than once".into());
-            }
-            branch_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg == "--tag" {
-            take_flag_value(args, &mut i, &mut tag_arg, "--tag")?;
-        } else if let Some(rest) = arg.strip_prefix("--tag=") {
-            if tag_arg.is_some() {
-                return Err("--tag was specified more than once".into());
-            }
-            tag_arg = Some(rest.to_string());
-            i += 1;
-        } else if arg.starts_with('-') {
+        if arg.starts_with('-') {
             // Every other subcommand emits a `Run 'silt <sub> --help'
             // for usage.` nudge on a second stderr line; `Usage` adds
             // that line here.
-            return Err(AddError::Usage(format!(
-                "unknown flag '{}'",
-                crate::git::escape_for_display(arg)
-            )));
+            return Err(AddError::Usage(crate::cli::unknown_flag(arg, &[])));
         } else if name.is_none() {
             name = Some(arg.clone());
             i += 1;
@@ -508,73 +459,26 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
         }
     };
 
-    // ── Manifest mutation via toml_edit ────────────────────────────────
+    // ── silt.toml with the new entry, and silt.lock ───────────────────
     //
-    // toml_edit preserves formatting, comments, and key ordering
-    // verbatim — required so a user who's hand-formatted their
-    // silt.toml doesn't lose that work the first time they run `silt
-    // add`. We only insert the new entry; everything else stays as-is.
-    let manifest_path = root.join("silt.toml");
-    let manifest_text = fs::read_to_string(&manifest_path).map_err(|e| {
-        format!(
-            "failed to read {}: {}",
-            crate::source::shown_path(&manifest_path),
-            crate::diagnostic::io_error_text(&e)
-        )
-    })?;
-    // Reported the way loading the manifest reports it. The parser's
-    // own rendering of the error is not used: it quotes a line of the
-    // file.
-    let mut doc = manifest_text
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|e| format!("silt.toml is not TOML: {}", e.message()))?;
-
-    // Ensure a `[dependencies]` table exists. If it's missing entirely
-    // we create one as an explicit table (so it renders as the
-    // header-style `[dependencies]` users expect, not as an inline
-    // `dependencies = {}` blob).
-    if doc.get("dependencies").is_none() {
-        doc["dependencies"] = toml_edit::Item::Table(toml_edit::Table::new());
-    }
-    let deps = doc["dependencies"]
-        .as_table_mut()
-        .ok_or("silt.toml has a [dependencies] entry that isn't a table")?;
-
-    deps.insert(
-        &name,
-        toml_edit::Item::Value(toml_edit::Value::InlineTable(inline)),
-    );
-
-    fs::write(&manifest_path, doc.to_string()).map_err(|e| {
-        format!(
-            "failed to write {}: {e}",
-            crate::source::shown_path(&manifest_path)
-        )
-    })?;
-
-    // ── Lockfile regeneration ──────────────────────────────────────────
-    //
-    // Resolve the package graph from the just-written manifest, which
-    // validates it again and rewrites silt.lock. The pins of the other
-    // dependencies are kept. If it fails, silt.toml gets its old text
-    // back: a dependency that does not resolve is never left in it.
-    let mut sources = SourceMap::new();
-    if let Err(mut diagnostics) = resolve_packages(&root, LockPolicy::Update, &mut sources) {
-        fs::write(&manifest_path, &manifest_text).map_err(|e| {
-            format!(
-                "failed to restore {}: {e}",
-                crate::source::shown_path(&manifest_path)
-            )
-        })?;
-        for d in &mut diagnostics {
-            d.notes
-                .push("silt add left silt.toml as it was".to_string());
+    // The pins of the other dependencies are kept. A failure to resolve
+    // is reported in the text `silt add` would write: its diagnostics
+    // point at the new entry.
+    let change = |doc: &mut toml_edit::DocumentMut| {
+        // A `[dependencies]` table missing entirely is created as an
+        // explicit table (the header-style `[dependencies]`, not an
+        // inline `dependencies = {}`).
+        if doc.get("dependencies").is_none() {
+            doc["dependencies"] = toml_edit::Item::Table(toml_edit::Table::new());
         }
-        return Err(AddError::Resolve(PackageFailure {
-            sources,
-            diagnostics,
-        }));
-    }
+        let deps = doc["dependencies"]
+            .as_table_mut()
+            .ok_or("silt.toml has a [dependencies] entry that isn't a table")?;
+        let inline = toml_edit::Value::InlineTable(inline);
+        deps.insert(&name, toml_edit::Item::Value(inline));
+        Ok(())
+    };
+    edit_manifest(&root, ("add", false), change, AddError::Resolve)?;
 
     // The summary quotes the path or the URL and the ref as they were
     // given on the command line, but a user and password in the URL

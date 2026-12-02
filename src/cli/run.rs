@@ -9,7 +9,7 @@ use crate::session::{Entry, LockPolicy};
 use crate::source::SourceMap;
 use crate::vm::{Exit, Vm, VmError};
 
-use crate::cli::help::{asks_for_help, run_help_text, run_usage_banner};
+use crate::cli::help::{asks_for_help, run_help_text, usage};
 use crate::cli::package::{
     EntryPointKind, find_project_root, resolve_package_entry_point, resolve_package_entry_point_in,
 };
@@ -77,7 +77,7 @@ pub(crate) fn dispatch(args: &[String]) {
             Ok(Some(p)) => p.to_string_lossy().into_owned(),
             Ok(None) => {
                 crate::cli::no_file("run");
-                eprintln!("Usage: {}", run_usage_banner());
+                eprintln!("Usage: {}", usage("run"));
                 process::exit(1);
             }
             Err(()) => process::exit(1),
@@ -108,16 +108,7 @@ pub(crate) fn arguments(args: &[String]) -> (Option<String>, Vec<String>) {
             }
             break;
         } else if arg.starts_with('-') {
-            let suggestion = match arg.as_str() {
-                "--h" | "-help" => " (did you mean --help?)",
-                _ => "",
-            };
-            eprintln!(
-                "error: silt run: unknown flag '{}'{suggestion}",
-                crate::git::escape_for_display(arg)
-            );
-            eprintln!("Run 'silt run --help' for usage.");
-            process::exit(1);
+            crate::cli::usage_error("run", &crate::cli::unknown_flag(arg, &[]));
         } else if file.is_none() {
             file = Some(arg.clone());
         } else {

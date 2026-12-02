@@ -9,7 +9,7 @@ use std::process;
 use crate::diagnostic::{Diagnostic, SourceView, render_human};
 use crate::session::{Entry, LockPolicy, Session};
 
-use crate::cli::help::check_usage_banner;
+use crate::cli::help::usage;
 use crate::cli::package::{EntryPointKind, resolve_package_entry_point_in};
 use crate::cli::paths::{
     CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProgramFiles, STDIN_NAME, door_diagnostics,
@@ -37,7 +37,7 @@ pub(crate) fn dispatch(args: &[String]) {
             Ok(Some(files)) => vec![files],
             Ok(None) => {
                 crate::cli::no_file("check");
-                eprintln!("Usage: {}", check_usage_banner());
+                eprintln!("Usage: {}", usage("check"));
                 process::exit(1);
             }
             Err(()) => process::exit(1),
@@ -53,35 +53,18 @@ pub(crate) fn dispatch(args: &[String]) {
 /// watches.
 pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
     let mut files: Vec<String> = Vec::new();
-    let mut format = OutputFormat::Human;
+    let mut format: Option<String> = None;
     let mut deny_warnings = false;
     let mut i = 2;
     while i < args.len() {
         if args[i] == "--" {
             // `silt check` runs no program, so it takes no program
             // arguments: `--` is an argument too many.
-            eprintln!("error: silt check: unexpected extra argument '--'");
-            eprintln!("Run 'silt check --help' for usage.");
-            process::exit(1);
-        } else if args[i] == "--format" || args[i].starts_with("--format=") {
-            if format == OutputFormat::Json {
-                crate::cli::once_only("check", "--format");
-            }
-            if let Some(value) = args[i].strip_prefix("--format=") {
-                // GNU-style `--format=json` form, to match `silt add
-                // --path=...` and every other subcommand that accepts an
-                // `=`-joined value.
-                if value == "json" {
-                    format = OutputFormat::Json;
-                    i += 1;
-                } else {
-                    eprintln!("error: silt check: --format requires 'json'");
-                    process::exit(1);
-                }
-            } else if i + 1 < args.len() && args[i + 1] == "json" {
-                format = OutputFormat::Json;
-                i += 2;
-            } else {
+            crate::cli::usage_error("check", "unexpected extra argument '--'");
+        } else if crate::cli::value_flag("check", args, &mut i, ("--format", "'json'"), &mut format)
+        {
+            // JSON is the one format besides the default.
+            if format.as_deref() != Some("json") {
                 eprintln!("error: silt check: --format requires 'json'");
                 process::exit(1);
             }
@@ -92,7 +75,7 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
             deny_warnings = true;
             i += 1;
         } else if args[i] == "--help" || args[i] == "-h" {
-            println!("Usage: {}", check_usage_banner());
+            println!("Usage: {}", usage("check"));
             println!();
             println!("Options:");
             println!("  --format json       Emit diagnostics as JSON");
@@ -111,18 +94,8 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
             i += 1;
         } else if args[i].starts_with('-') {
             // Unknown flag — don't silently treat as a filename.
-            let suggestion = match args[i].as_str() {
-                "--formats" | "-format" | "-f" => " (did you mean --format?)",
-                "--h" | "-help" => " (did you mean --help?)",
-                _ => "",
-            };
-            eprintln!(
-                "error: silt check: unknown flag '{}'{}",
-                crate::git::escape_for_display(&args[i]),
-                suggestion
-            );
-            eprintln!("Run 'silt check --help' for usage.");
-            process::exit(1);
+            let near: (&[&str], &str) = (&["--formats", "-format", "-f"], "--format");
+            crate::cli::usage_error("check", &crate::cli::unknown_flag(&args[i], &[near]));
         } else {
             files.push(args[i].clone());
             i += 1;
@@ -130,10 +103,13 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool) {
     }
     // Stdin is read once, and is the program: no file goes with it.
     if files.len() > 1 && files.iter().any(|f| f == "-") {
-        eprintln!("error: silt check: '-' reads the program from stdin, and takes no other file");
-        eprintln!("Run 'silt check --help' for usage.");
-        process::exit(1);
+        let message = "'-' reads the program from stdin, and takes no other file";
+        crate::cli::usage_error("check", message);
     }
+    let format = match format {
+        Some(_) => OutputFormat::Json,
+        None => OutputFormat::Human,
+    };
     (files, format, deny_warnings)
 }
 

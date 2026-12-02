@@ -13,8 +13,8 @@
 //   `silt run --watch`              -> "Usage: silt run [--watch] <file.silt>"
 //   `silt run --help`               -> "Usage: silt run [--watch] <file.silt> [-- <args>...]"
 //
-// Fix: factor a `run_usage_banner()` helper (mirroring the round-16
-// `check_usage_banner()` fix) and have every call site render from it.
+// Fix: every call site renders `help::usage("run")`, the run row of the
+// `help::USAGE` table in src/cli/help.rs.
 // These tests lock the single-source-of-truth design so the banner
 // can't drift again.
 // ════════════════════════════════════════════════════════════════════

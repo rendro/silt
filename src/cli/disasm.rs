@@ -10,7 +10,7 @@ use crate::intern::intern;
 use crate::program::ENTRY_POINT;
 use crate::session::{Entry, LockPolicy};
 
-use crate::cli::help::{asks_for_help, disasm_usage_banner};
+use crate::cli::help::{asks_for_help, usage};
 use crate::cli::package::{
     EntryPointKind, resolve_package_entry_point, resolve_package_entry_point_in,
 };
@@ -22,7 +22,7 @@ use crate::cli::paths::{
 /// Dispatch `silt disasm [<file>]`.
 pub(crate) fn dispatch(args: &[String]) {
     if asks_for_help(&args[2..]) {
-        println!("Usage: {}", disasm_usage_banner());
+        println!("Usage: {}", usage("disasm"));
         println!();
         println!("Prints the compiled bytecode disassembly for <file.silt>.");
         println!("A package's directory, or no file inside a package, disassembles");
@@ -52,7 +52,7 @@ pub(crate) fn dispatch(args: &[String]) {
             Ok(Some(p)) => p.to_string_lossy().into_owned(),
             Ok(None) => {
                 crate::cli::no_file("disasm");
-                eprintln!("Usage: {}", disasm_usage_banner());
+                eprintln!("Usage: {}", usage("disasm"));
                 process::exit(1);
             }
             Err(()) => process::exit(1),
@@ -73,24 +73,15 @@ pub(crate) fn arguments(args: &[String]) -> Option<String> {
         if arg == "--" {
             // `silt disasm` runs no program, so it takes no program
             // arguments: `--` is an argument too many.
-            eprintln!("error: silt disasm: unexpected extra argument '--'");
-            eprintln!("Run 'silt disasm --help' for usage.");
-            process::exit(1);
+            crate::cli::usage_error("disasm", "unexpected extra argument '--'");
         } else if arg.starts_with('-') && arg != "--help" && arg != "-h" {
-            eprintln!(
-                "error: silt disasm: unknown flag '{}'",
-                crate::git::escape_for_display(arg)
-            );
-            eprintln!("Run 'silt disasm --help' for usage.");
-            process::exit(1);
+            crate::cli::usage_error("disasm", &crate::cli::unknown_flag(arg, &[]));
         } else if !arg.starts_with('-') {
-            if positional.is_none() {
-                positional = Some(arg.clone());
-            } else {
-                eprintln!("error: silt disasm: unexpected extra argument '{arg}'");
-                eprintln!("Run 'silt disasm --help' for usage.");
-                process::exit(1);
+            if positional.is_some() {
+                let message = format!("unexpected extra argument '{arg}'");
+                crate::cli::usage_error("disasm", &message);
             }
+            positional = Some(arg.clone());
         }
     }
     positional
