@@ -182,21 +182,7 @@ pub enum BinOp {
 
 impl std::fmt::Display for BinOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            BinOp::Add => write!(f, "+"),
-            BinOp::Sub => write!(f, "-"),
-            BinOp::Mul => write!(f, "*"),
-            BinOp::Div => write!(f, "/"),
-            BinOp::Mod => write!(f, "%"),
-            BinOp::Eq => write!(f, "=="),
-            BinOp::Neq => write!(f, "!="),
-            BinOp::Lt => write!(f, "<"),
-            BinOp::Gt => write!(f, ">"),
-            BinOp::Leq => write!(f, "<="),
-            BinOp::Geq => write!(f, ">="),
-            BinOp::And => write!(f, "&&"),
-            BinOp::Or => write!(f, "||"),
-        }
+        write!(f, "{}", self.token())
     }
 }
 
@@ -229,24 +215,45 @@ pub mod prec {
     pub const FIELD: u8 = 130;
 
     impl BinOp {
+        /// Every binary operator.
+        const ALL: [BinOp; 13] = [
+            BinOp::Add,
+            BinOp::Sub,
+            BinOp::Mul,
+            BinOp::Div,
+            BinOp::Mod,
+            BinOp::Eq,
+            BinOp::Neq,
+            BinOp::Lt,
+            BinOp::Gt,
+            BinOp::Leq,
+            BinOp::Geq,
+            BinOp::And,
+            BinOp::Or,
+        ];
+
         /// The binary operator a token spells, if it is one.
         pub fn from_token(token: &Token) -> Option<BinOp> {
-            Some(match token {
-                Token::OrOr => BinOp::Or,
-                Token::AndAnd => BinOp::And,
-                Token::EqEq => BinOp::Eq,
-                Token::NotEq => BinOp::Neq,
-                Token::Lt => BinOp::Lt,
-                Token::Gt => BinOp::Gt,
-                Token::LtEq => BinOp::Leq,
-                Token::GtEq => BinOp::Geq,
-                Token::Plus => BinOp::Add,
-                Token::Minus => BinOp::Sub,
-                Token::Star => BinOp::Mul,
-                Token::Slash => BinOp::Div,
-                Token::Percent => BinOp::Mod,
-                _ => return None,
-            })
+            BinOp::ALL.into_iter().find(|op| op.token() == *token)
+        }
+
+        /// The token that spells the operator.
+        pub(crate) fn token(self) -> Token {
+            match self {
+                BinOp::Add => Token::Plus,
+                BinOp::Sub => Token::Minus,
+                BinOp::Mul => Token::Star,
+                BinOp::Div => Token::Slash,
+                BinOp::Mod => Token::Percent,
+                BinOp::Eq => Token::EqEq,
+                BinOp::Neq => Token::NotEq,
+                BinOp::Lt => Token::Lt,
+                BinOp::Gt => Token::Gt,
+                BinOp::Leq => Token::LtEq,
+                BinOp::Geq => Token::GtEq,
+                BinOp::And => Token::AndAnd,
+                BinOp::Or => Token::OrOr,
+            }
         }
 
         /// The `(left, right)` binding powers of the operator.
@@ -897,6 +904,19 @@ pub enum Decl {
     },
 }
 
+impl Decl {
+    /// The span of the declaration.
+    pub(crate) fn span(&self) -> Span {
+        match self {
+            Decl::Fn(f) => f.span,
+            Decl::Type(t) => t.span,
+            Decl::Trait(t) => t.span,
+            Decl::TraitImpl(i) => i.span,
+            Decl::Import(_, span) | Decl::Let { span, .. } => *span,
+        }
+    }
+}
+
 // ── Program ──────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Default)]
@@ -956,9 +976,128 @@ pub struct StatementMarks {
 
 /// A node directly inside an expression: an expression or a pattern.
 #[derive(Clone, Copy)]
-pub(crate) enum Child<'a> {
-    Expr(&'a Expr),
-    Pattern(&'a Pattern),
+pub(crate) enum Node<E, P> {
+    Expr(E),
+    Pattern(P),
+}
+
+pub(crate) type Child<'a> = Node<&'a Expr, &'a Pattern>;
+
+/// A node directly inside an expression, to change it.
+type ChildMut<'a> = Node<&'a mut Expr, &'a mut Pattern>;
+
+/// The one listing of the nodes directly inside the expression `$expr`,
+/// in source order: each is given to `$f` as a `$child`, until `$f`
+/// breaks. `$($mut)?` makes it the listing that changes them.
+macro_rules! each_node {
+    ($expr:expr, $child:ident, $f:ident $(, $mut:tt)?) => {{
+        match & $($mut)? $expr.kind {
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::StringLit(_)
+            | ExprKind::Ident(_)
+            | ExprKind::Unit
+            | ExprKind::Return(None) => {}
+            ExprKind::StringInterp(parts) => {
+                for part in parts {
+                    if let StringPart::Expr(e) = part {
+                        $f($child::Expr(e))?;
+                    }
+                }
+            }
+            ExprKind::List(elems) => {
+                for elem in elems {
+                    match elem {
+                        ListElem::Single(e) | ListElem::Spread(e) => $f($child::Expr(e))?,
+                    }
+                }
+            }
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    $f($child::Expr(k))?;
+                    $f($child::Expr(v))?;
+                }
+            }
+            ExprKind::SetLit(elems) | ExprKind::Tuple(elems) => {
+                for e in elems {
+                    $f($child::Expr(e))?;
+                }
+            }
+            ExprKind::FieldAccess(e, ..)
+            | ExprKind::Unary(_, e)
+            | ExprKind::QuestionMark(e)
+            | ExprKind::Ascription(e, _)
+            | ExprKind::Return(Some(e)) => $f($child::Expr(e))?,
+            ExprKind::Binary(l, _, r) | ExprKind::Pipe(l, r) | ExprKind::Range(l, r) => {
+                $f($child::Expr(l))?;
+                $f($child::Expr(r))?;
+            }
+            ExprKind::Call(callee, args) => {
+                $f($child::Expr(callee))?;
+                for e in args {
+                    $f($child::Expr(e))?;
+                }
+            }
+            ExprKind::Lambda { params, body } => {
+                for param in params {
+                    $f($child::Pattern(& $($mut)? param.pattern))?;
+                }
+                $f($child::Expr(body))?;
+            }
+            ExprKind::RecordCreate { fields, .. } => {
+                for (_, e) in fields {
+                    $f($child::Expr(e))?;
+                }
+            }
+            ExprKind::RecordUpdate { expr, fields, .. } => {
+                $f($child::Expr(expr))?;
+                for (_, e) in fields {
+                    $f($child::Expr(e))?;
+                }
+            }
+            ExprKind::Match { expr, arms } => {
+                if let Some(e) = expr {
+                    $f($child::Expr(e))?;
+                }
+                for arm in arms {
+                    $f($child::Pattern(& $($mut)? arm.pattern))?;
+                    if let Some(guard) = & $($mut)? arm.guard {
+                        $f($child::Expr(guard))?;
+                    }
+                    $f($child::Expr(& $($mut)? arm.body))?;
+                }
+            }
+            ExprKind::Block(stmts) => {
+                for stmt in stmts {
+                    match stmt {
+                        Stmt::Let { pattern, value, .. } => {
+                            $f($child::Pattern(pattern))?;
+                            $f($child::Expr(value))?;
+                        }
+                        Stmt::When {
+                            pattern,
+                            expr,
+                            else_body,
+                        } => {
+                            $f($child::Pattern(pattern))?;
+                            $f($child::Expr(expr))?;
+                            $f($child::Expr(else_body))?;
+                        }
+                        Stmt::WhenBool {
+                            condition,
+                            else_body,
+                        } => {
+                            $f($child::Expr(condition))?;
+                            $f($child::Expr(else_body))?;
+                        }
+                        Stmt::Expr(e) => $f($child::Expr(e))?,
+                    }
+                }
+            }
+        }
+        ControlFlow::Continue(())
+    }};
 }
 
 impl Expr {
@@ -1034,90 +1173,7 @@ impl Expr {
         &'a self,
         f: &mut impl FnMut(Child<'a>) -> ControlFlow<B>,
     ) -> ControlFlow<B> {
-        match &self.kind {
-            ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Bool(_)
-            | ExprKind::StringLit(_)
-            | ExprKind::Ident(_)
-            | ExprKind::Unit
-            | ExprKind::Return(None) => ControlFlow::Continue(()),
-            ExprKind::StringInterp(parts) => parts.iter().try_for_each(|part| match part {
-                StringPart::Expr(e) => f(Child::Expr(e)),
-                StringPart::Literal(_) => ControlFlow::Continue(()),
-            }),
-            ExprKind::List(elems) => elems.iter().try_for_each(|elem| match elem {
-                ListElem::Single(e) | ListElem::Spread(e) => f(Child::Expr(e)),
-            }),
-            ExprKind::Map(entries) => entries.iter().try_for_each(|(k, v)| {
-                f(Child::Expr(k))?;
-                f(Child::Expr(v))
-            }),
-            ExprKind::SetLit(elems) | ExprKind::Tuple(elems) => {
-                elems.iter().try_for_each(|e| f(Child::Expr(e)))
-            }
-            ExprKind::FieldAccess(e, ..)
-            | ExprKind::Unary(_, e)
-            | ExprKind::QuestionMark(e)
-            | ExprKind::Ascription(e, _)
-            | ExprKind::Return(Some(e)) => f(Child::Expr(e)),
-            ExprKind::Binary(l, _, r) | ExprKind::Pipe(l, r) | ExprKind::Range(l, r) => {
-                f(Child::Expr(l))?;
-                f(Child::Expr(r))
-            }
-            ExprKind::Call(callee, args) => {
-                f(Child::Expr(callee))?;
-                args.iter().try_for_each(|e| f(Child::Expr(e)))
-            }
-            ExprKind::Lambda { params, body } => {
-                for param in params {
-                    f(Child::Pattern(&param.pattern))?;
-                }
-                f(Child::Expr(body))
-            }
-            ExprKind::RecordCreate { fields, .. } => {
-                fields.iter().try_for_each(|(_, e)| f(Child::Expr(e)))
-            }
-            ExprKind::RecordUpdate { expr, fields, .. } => {
-                f(Child::Expr(expr))?;
-                fields.iter().try_for_each(|(_, e)| f(Child::Expr(e)))
-            }
-            ExprKind::Match { expr, arms } => {
-                if let Some(e) = expr {
-                    f(Child::Expr(e))?;
-                }
-                arms.iter().try_for_each(|arm| {
-                    f(Child::Pattern(&arm.pattern))?;
-                    if let Some(guard) = &arm.guard {
-                        f(Child::Expr(guard))?;
-                    }
-                    f(Child::Expr(&arm.body))
-                })
-            }
-            ExprKind::Block(stmts) => stmts.iter().try_for_each(|stmt| match stmt {
-                Stmt::Let { pattern, value, .. } => {
-                    f(Child::Pattern(pattern))?;
-                    f(Child::Expr(value))
-                }
-                Stmt::When {
-                    pattern,
-                    expr,
-                    else_body,
-                } => {
-                    f(Child::Pattern(pattern))?;
-                    f(Child::Expr(expr))?;
-                    f(Child::Expr(else_body))
-                }
-                Stmt::WhenBool {
-                    condition,
-                    else_body,
-                } => {
-                    f(Child::Expr(condition))?;
-                    f(Child::Expr(else_body))
-                }
-                Stmt::Expr(e) => f(Child::Expr(e)),
-            }),
-        }
+        each_node!(self, Child, f)
     }
 
     /// Call `f` with each expression directly inside `self`, in source
@@ -1157,95 +1213,19 @@ impl Expr {
     /// order, to change it: the expressions [`Expr::for_each_child`]
     /// visits.
     pub(crate) fn for_each_child_mut(&mut self, mut f: impl FnMut(&mut Expr)) {
-        match &mut self.kind {
-            ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Bool(_)
-            | ExprKind::StringLit(_)
-            | ExprKind::Ident(_)
-            | ExprKind::Unit
-            | ExprKind::Return(None) => {}
-            ExprKind::StringInterp(parts) => {
-                for part in parts {
-                    if let StringPart::Expr(e) = part {
-                        f(e);
-                    }
-                }
+        let _ = self.try_for_each_node_mut(&mut |child| {
+            if let ChildMut::Expr(e) = child {
+                f(e);
             }
-            ExprKind::List(elems) => {
-                for elem in elems {
-                    match elem {
-                        ListElem::Single(e) | ListElem::Spread(e) => f(e),
-                    }
-                }
-            }
-            ExprKind::Map(entries) => {
-                for (k, v) in entries {
-                    f(k);
-                    f(v);
-                }
-            }
-            ExprKind::SetLit(elems) | ExprKind::Tuple(elems) => {
-                elems.iter_mut().for_each(f);
-            }
-            ExprKind::FieldAccess(e, ..)
-            | ExprKind::Unary(_, e)
-            | ExprKind::QuestionMark(e)
-            | ExprKind::Ascription(e, _)
-            | ExprKind::Return(Some(e)) => f(e),
-            ExprKind::Binary(l, _, r) | ExprKind::Pipe(l, r) | ExprKind::Range(l, r) => {
-                f(l);
-                f(r);
-            }
-            ExprKind::Call(callee, args) => {
-                f(callee);
-                args.iter_mut().for_each(f);
-            }
-            ExprKind::Lambda { body, .. } => f(body),
-            ExprKind::RecordCreate { fields, .. } => {
-                for (_, e) in fields {
-                    f(e);
-                }
-            }
-            ExprKind::RecordUpdate { expr, fields, .. } => {
-                f(expr);
-                for (_, e) in fields {
-                    f(e);
-                }
-            }
-            ExprKind::Match { expr, arms } => {
-                if let Some(e) = expr {
-                    f(e);
-                }
-                for arm in arms {
-                    if let Some(guard) = &mut arm.guard {
-                        f(guard);
-                    }
-                    f(&mut arm.body);
-                }
-            }
-            ExprKind::Block(stmts) => {
-                for stmt in stmts {
-                    match stmt {
-                        Stmt::Let { value, .. } => f(value),
-                        Stmt::When {
-                            expr, else_body, ..
-                        } => {
-                            f(expr);
-                            f(else_body);
-                        }
-                        Stmt::WhenBool {
-                            condition,
-                            else_body,
-                        } => {
-                            f(condition);
-                            f(else_body);
-                        }
-                        Stmt::Expr(e) => f(e),
-                    }
-                }
-            }
-        }
+            ControlFlow::<()>::Continue(())
+        });
+    }
+
+    fn try_for_each_node_mut<'a, B>(
+        &'a mut self,
+        f: &mut impl FnMut(ChildMut<'a>) -> ControlFlow<B>,
+    ) -> ControlFlow<B> {
+        each_node!(self, ChildMut, f, mut)
     }
 
     /// Call `f` with `self` and with every expression inside it, each

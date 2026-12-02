@@ -822,11 +822,8 @@ impl Repl {
         let first = (program.decls.iter())
             .filter_map(|decl| {
                 let span = match decl {
-                    Decl::Fn(f) => f.span,
-                    Decl::Type(t) => t.span,
-                    Decl::Trait(t) => t.span,
                     Decl::TraitImpl(t) => t.header_span,
-                    Decl::Import(_, span) | Decl::Let { span, .. } => *span,
+                    _ => decl.span(),
                 };
                 (span.file == file && span.is_in_source()).then_some((span.start, decl))
             })

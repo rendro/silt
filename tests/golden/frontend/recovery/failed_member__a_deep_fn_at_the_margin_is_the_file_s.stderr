@@ -1,0 +1,5 @@
+error[parse]: expected expression, found }
+ --> failed_member__a_deep_fn_at_the_margin_is_the_file_s.silt:9:3
+   |
+ 9 |   }
+   |   ^ expected expression, found }

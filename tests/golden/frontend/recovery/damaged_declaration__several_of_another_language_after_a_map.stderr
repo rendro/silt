@@ -1,0 +1,5 @@
+error[parse]: silt has no `const`: a constant is `let x = 1`
+ --> damaged_declaration__several_of_another_language_after_a_map.silt:6:1
+   |
+ 6 | const M = #{ "k": 1 }
+   | ^^^^^ silt has no `const`: a constant is `let x = 1`
