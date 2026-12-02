@@ -1,0 +1,8 @@
+-- A key the parser quotes in its reason, holding a line break, is
+-- shown with the line break written `\n`: the reason stays one line,
+-- as silt.toml and silt.lock show it.
+import toml
+
+fn main() {
+  println(toml.parse_map("\"a\\nb\" = 1\n\"a\\nb\" = 2", Int))
+}
