@@ -1,6 +1,7 @@
 //! What the language server reads at the cursor is the checker's: the
 //! local bindings in scope there (completion offers them, as hover and
-//! definition find them).
+//! definition find them), and the expressions there, in every body (a
+//! trait's default methods too), each at the type the checker gave it.
 //!
 //! Uses the shared LSP client in `support.rs`.
 
@@ -87,4 +88,56 @@ fn dot_completion_takes_the_receivers_type_from_the_binding_in_scope() {
         completion_at("receiver", text, "fn b(p: Q) -> Int {\n  p."),
         ["m"]
     );
+}
+
+/// A generic record read in `main` and in a trait's default method.
+const BOX: &str = "type Box(a) { v: a }\n\ntrait Get {\n  fn get(self) -> Int\n  fn twice(self) -> Int {\n    \
+                   let b = Box { v: 2 }\n    b.v + self.get()\n  }\n}\n\nfn main() {\n  let b = Box { v: 1 }\n  println(b.v)\n}\n";
+
+/// The text of the hover at (`line`, `character`) of `BOX`.
+fn box_hover(client: &mut LspClient, uri: &str, line: u32, character: u32) -> String {
+    let resp = client.hover(uri, line, character);
+    (resp
+        .pointer("/result/contents/value")
+        .and_then(Value::as_str))
+    .unwrap_or_default()
+    .to_string()
+}
+
+#[test]
+fn hover_on_a_field_shows_the_type_the_checker_gave_the_access() {
+    let mut client = LspClient::spawn();
+    let uri = "file:///tmp/silt_walk_field_hover.silt";
+    client.did_open_and_wait(uri, BOX);
+    // `v` of `b.v` in main, and in the default method.
+    let in_main = box_hover(&mut client, uri, 12, 12);
+    assert!(in_main.contains("v: Int"), "{in_main}");
+    let in_default = box_hover(&mut client, uri, 6, 6);
+    assert!(in_default.contains("v: Int"), "{in_default}");
+    client.shutdown();
+}
+
+#[test]
+fn selection_range_in_a_default_method_holds_its_expressions() {
+    let mut client = LspClient::spawn();
+    let uri = "file:///tmp/silt_walk_selection.silt";
+    client.did_open_and_wait(uri, BOX);
+    let resp = client.request_result(
+        "textDocument/selectionRange",
+        serde_json::json!({
+            "textDocument": { "uri": uri },
+            "positions": [{ "line": 6, "character": 6 }],
+        }),
+    );
+    let mut lines = Vec::new();
+    let mut range = resp.get(0);
+    while let Some(r) = range {
+        lines.push(r.pointer("/range/start/line").and_then(Value::as_u64));
+        range = r.get("parent");
+    }
+    // The innermost range is on the line of `b.v`; the outermost is the
+    // trait.
+    assert_eq!(lines.first(), Some(&Some(6)), "{resp}");
+    assert_eq!(lines.last(), Some(&Some(2)), "{resp}");
+    client.shutdown();
 }

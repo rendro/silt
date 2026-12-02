@@ -7,6 +7,7 @@
 
 use crate::ast::*;
 use crate::intern::{Symbol, intern};
+use crate::source::Span;
 use crate::types::{RigidId, TyVar, Type, free_vars_in, substitute_vars};
 
 // ── Type display helpers ───────────────────────────────────────────
@@ -40,49 +41,45 @@ pub(super) fn written_with_letters(ty: &Type) -> Type {
 
 // ── AST walkers (offset-based) ─────────────────────────────────────
 
-/// Find the inferred type of the deepest expression at the cursor byte offset.
-pub(super) fn find_type_at_offset(program: &Program, cursor: usize) -> Option<Type> {
-    let mut best: Option<Type> = None;
+/// Every expression of the bodies of `program` whose span holds byte
+/// `cursor` (its end included), in the order a walk meets them: each
+/// before the expressions inside it. The bodies are those of the
+/// functions, of the top-level `let`s, of the impls' methods and of the
+/// traits' default methods (a default method's body is typed where it
+/// is written, in the trait; the copy an impl that omits the method gets
+/// carries no types).
+pub(super) fn exprs_at(program: &Program, cursor: usize) -> Vec<&Expr> {
+    fn walk<'a>(expr: &'a Expr, cursor: usize, out: &mut Vec<&'a Expr>) {
+        if (expr.span.start as usize..=expr.span.end as usize).contains(&cursor) {
+            out.push(expr);
+        }
+        expr.for_each_child(|child| walk(child, cursor, out));
+    }
+    let mut out = Vec::new();
     for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => {
-                find_type_in_expr(&f.body, cursor, &mut best);
-            }
+        let methods = match decl {
+            Decl::Fn(f) => std::slice::from_ref(f),
             Decl::Let { value, .. } => {
-                find_type_in_expr(value, cursor, &mut best);
+                walk(value, cursor, &mut out);
+                continue;
             }
-            Decl::TraitImpl(ti) => {
-                for method in &ti.methods {
-                    find_type_in_expr(&method.body, cursor, &mut best);
-                }
-            }
-            // A default method's body is typed where it is written: in
-            // the trait. (The copy an impl that omits the method gets
-            // carries no types.)
-            Decl::Trait(t) => {
-                for method in &t.methods {
-                    find_type_in_expr(&method.body, cursor, &mut best);
-                }
-            }
-            _ => {}
+            Decl::TraitImpl(ti) => &ti.methods[..],
+            Decl::Trait(t) => &t.methods[..],
+            _ => continue,
+        };
+        for f in methods {
+            walk(&f.body, cursor, &mut out);
         }
     }
-    best
+    out
 }
 
-/// Recurse depth-first into `expr`, updating `best` with the deepest
-/// `expr.ty` whose span holds the cursor. The children are the ones
-/// [`Expr::for_each_child`] lists. The pre-check on the outer expression
-/// runs first so a deeper match overwrites it.
-fn find_type_in_expr(expr: &Expr, cursor: usize, best: &mut Option<Type>) {
-    // The cursor must be inside this expression's span. We rely on
-    // depth-first traversal: the deepest (most specific) match wins.
-    if (expr.span.start as usize..expr.span.end as usize).contains(&cursor)
-        && let Some(ref ty) = expr.ty
-    {
-        *best = Some(ty.clone());
-    }
-    expr.for_each_child(|child| find_type_in_expr(child, cursor, best));
+/// The type of the deepest expression at byte `cursor` (its end not
+/// included) that the checker gave one.
+pub(super) fn find_type_at_offset(program: &Program, cursor: usize) -> Option<Type> {
+    (exprs_at(program, cursor).into_iter().rev())
+        .find(|expr| cursor < expr.span.end as usize && expr.ty.is_some())
+        .and_then(|expr| expr.ty.clone())
 }
 
 /// Whether the name at byte `cursor` is an expression (a name used as a
@@ -90,68 +87,37 @@ fn find_type_in_expr(expr: &Expr, cursor: usize, best: &mut Option<Type>) {
 /// rejected (`Option` in `(Option, 1)`), not one it took as a type value
 /// (`Int` in `json.parse(s, Int)`).
 pub(super) fn rejected_type_value_at(program: &Program, cursor: usize) -> bool {
-    fn walk(expr: &Expr, cursor: usize, found: &mut Option<bool>) {
-        if (expr.span.start as usize..expr.span.end as usize).contains(&cursor) {
-            *found = Some(match (&expr.kind, &expr.ty) {
-                (ExprKind::Ident(_), Some(Type::Generic(name, _))) => {
-                    !name.is_builtin(crate::defs::TYPE_OF)
-                }
-                (ExprKind::Ident(_), _) => true,
-                _ => false,
-            });
+    let deepest =
+        (exprs_at(program, cursor).into_iter().rev()).find(|expr| cursor < expr.span.end as usize);
+    match deepest.map(|expr| (&expr.kind, &expr.ty)) {
+        Some((ExprKind::Ident(_), Some(Type::Generic(name, _)))) => {
+            !name.is_builtin(crate::defs::TYPE_OF)
         }
-        expr.for_each_child(|child| walk(child, cursor, found));
+        Some((ExprKind::Ident(_), _)) => true,
+        _ => false,
     }
-    let mut found = None;
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => walk(&f.body, cursor, &mut found),
-            Decl::Let { value, .. } => walk(value, cursor, &mut found),
-            Decl::TraitImpl(ti) => ti
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, cursor, &mut found)),
-            Decl::Trait(t) => t
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, cursor, &mut found)),
-            _ => {}
-        }
-    }
-    found.unwrap_or(false)
 }
 
 /// The field access whose field name holds byte `cursor` (`p.age` with
-/// the cursor on `age`), as the receiver's type and the field: one the
-/// checker selected as a field, not a method.
-pub(super) fn find_field_access_at(program: &Program, cursor: usize) -> Option<(Type, Symbol)> {
-    fn walk(expr: &Expr, cursor: usize, found: &mut Option<(Type, Symbol)>) {
-        if let ExprKind::FieldAccess(receiver, field, field_span) = &expr.kind
-            && (field_span.start as usize..=field_span.end as usize).contains(&cursor)
-            && matches!(expr.sel, Some(Selection::Field | Selection::FieldCall))
-            && let Some(ty) = &receiver.ty
-        {
-            *found = Some((ty.clone(), *field));
-        }
-        expr.for_each_child(|child| walk(child, cursor, found));
-    }
-    let mut found = None;
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => walk(&f.body, cursor, &mut found),
-            Decl::Let { value, .. } => walk(value, cursor, &mut found),
-            Decl::TraitImpl(ti) => ti
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, cursor, &mut found)),
-            Decl::Trait(t) => t
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, cursor, &mut found)),
-            _ => {}
-        }
-    }
-    found
+/// the cursor on `age`, its end included), when the checker selected a
+/// field there, not a method: the access, the receiver's type, the field
+/// and the span of its name.
+pub(super) fn find_field_access_at(
+    program: &Program,
+    cursor: usize,
+) -> Option<(&Expr, &Type, Symbol, Span)> {
+    exprs_at(program, cursor)
+        .into_iter()
+        .rev()
+        .find_map(|expr| match (&expr.kind, expr.sel) {
+            (
+                ExprKind::FieldAccess(receiver, field, span),
+                Some(Selection::Field | Selection::FieldCall),
+            ) if (span.start as usize..=span.end as usize).contains(&cursor) => {
+                Some((expr, receiver.ty.as_ref()?, *field, *span))
+            }
+            _ => None,
+        })
 }
 
 /// The method named through its trait whose name holds byte `cursor`
@@ -160,37 +126,24 @@ pub(super) fn find_trait_method_at(
     program: &Program,
     cursor: usize,
 ) -> Option<(crate::defs::TraitId, Symbol)> {
-    fn walk(expr: &Expr, cursor: usize, found: &mut Option<(crate::defs::TraitId, Symbol)>) {
-        if let ExprKind::FieldAccess(receiver, field, field_span) = &expr.kind
-            && (field_span.start as usize..=field_span.end as usize).contains(&cursor)
-            && receiver.ty.is_none()
-            && let Some(
-                Selection::Impl { tr, .. }
-                | Selection::Native { tr }
-                | Selection::Dynamic { tr, .. },
-            ) = expr.sel
-        {
-            *found = Some((tr, *field));
-        }
-        expr.for_each_child(|child| walk(child, cursor, found));
-    }
-    let mut found = None;
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => walk(&f.body, cursor, &mut found),
-            Decl::Let { value, .. } => walk(value, cursor, &mut found),
-            Decl::TraitImpl(ti) => ti
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, cursor, &mut found)),
-            Decl::Trait(t) => t
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, cursor, &mut found)),
-            _ => {}
-        }
-    }
-    found
+    exprs_at(program, cursor)
+        .into_iter()
+        .rev()
+        .find_map(|expr| match (&expr.kind, expr.sel) {
+            (
+                ExprKind::FieldAccess(receiver, field, span),
+                Some(
+                    Selection::Impl { tr, .. }
+                    | Selection::Native { tr }
+                    | Selection::Dynamic { tr, .. },
+                ),
+            ) if (span.start as usize..=span.end as usize).contains(&cursor)
+                && receiver.ty.is_none() =>
+            {
+                Some((tr, *field))
+            }
+            _ => None,
+        })
 }
 
 // ── Tests ─────────────────────────────────────────────────────────

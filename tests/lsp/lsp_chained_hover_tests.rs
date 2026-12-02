@@ -5,8 +5,8 @@
 //! The typechecker annotates intermediate field-access nodes with
 //! `Type::Generic(<record_name>, [])` (see
 //! `typechecker::inference::type_from_name`) rather than the fully
-//! expanded `Type::Record(...)`. Prior to the fix, `get_field_type` (now in
-//! `src/lsp/fields.rs`) only handled `Type::Record` / `Type::Tuple`, so hovering
+//! expanded `Type::Record(...)`. Prior to the fix, the field lookup only
+//! handled `Type::Record` / `Type::Tuple`, so hovering
 //! any field past the leftmost dot (e.g. `o.inner.val`) silently fell
 //! back to the receiver's own type.
 //!
@@ -88,7 +88,7 @@ println(o.inner.val)\n\
 fn test_hover_on_rightmost_field_of_chain_returns_field_type() {
     // GAP (round-23 fix agent E): hover on the deepest field of a chained
     // access must return `Int` (the field's type), not the outer record's
-    // type.  Prior to the fix, `get_field_type` handled only `Type::Record`
+    // type.  Prior to the fix, the field lookup handled only `Type::Record`
     // and `Type::Tuple`, so the intermediate `Type::Generic("Inner", [])`
     // fell through and the hover reported `Outer {...}` instead.
     let mut client = LspClient::spawn();
@@ -121,9 +121,8 @@ fn test_hover_on_rightmost_field_of_chain_returns_field_type() {
 fn test_hover_on_middle_field_of_chain_returns_record_type() {
     // Hover on the *middle* field (`inner`) of the same chain should
     // resolve to the `Inner` record — not to `Outer`, and not to
-    // `Int` (which is only the leaf's type).  This pins the
-    // `get_field_type_resolved` path that looks up a named record via
-    // the program's type declarations.
+    // `Int` (which is only the leaf's type).  This pins the hover of a
+    // field whose type is a named record.
     let mut client = LspClient::spawn();
 
     let uri = unique_uri();
