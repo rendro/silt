@@ -1,0 +1,4 @@
+Silt REPL (type :quit to exit, :help for commands)
+mx(a: n, b: n) -> n where n: Compare
+mx(a: n, b: n) -> n where n: Compare
+pair(first: x, second: y) -> (x, y)

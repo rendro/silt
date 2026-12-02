@@ -174,9 +174,13 @@ impl Server {
         doc: &Document,
         s: &crate::typechecker::Signature,
     ) -> String {
-        s.written(&|t| format!("{}", self.written_here(doc, t)), &|t| {
-            self.written_trait_here(doc, t)
-        })
+        let name = format!("fn {}", s.parts.name);
+        s.written(
+            &name,
+            false,
+            &|t| format!("{}", self.written_here(doc, t)),
+            &|t| self.written_trait_here(doc, t),
+        )
     }
 
     /// The definition `def` with its types as [`Server::written_here`]
@@ -187,6 +191,7 @@ impl Server {
             ty: def.ty.as_ref().map(|ty| self.written_here(doc, ty)),
             signature: (def.signature.as_ref()).map(|s| crate::typechecker::Signature {
                 text: self.written_signature(doc, s),
+                generic: s.generic,
                 ty: self.written_here(doc, &s.ty),
                 parts: s.parts.clone(),
             }),
@@ -315,7 +320,8 @@ impl Server {
                         Some(&checked.top_level),
                         &session.tables().record_fields(),
                     ),
-                    &checked.signatures,
+                    session,
+                    target,
                 ),
                 members(&checked.ast),
             ),

@@ -590,7 +590,7 @@ impl Session {
 
     /// What the checks of the session's modules found: every type,
     /// trait, impl and method, and the scheme of each definition.
-    #[cfg(any(feature = "lsp", all(test, feature = "repl")))]
+    #[cfg(any(feature = "lsp", feature = "repl"))]
     pub(crate) fn tables(&self) -> &Tables {
         &self.tables
     }
@@ -998,7 +998,6 @@ impl Session {
             ast: Arc::new(ast),
             scope: resolution.scope,
             top_level: check.top_level,
-            signatures: check.signatures,
             let_order: check.let_order,
             diagnostics,
             entry_display: check.entry_display,

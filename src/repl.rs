@@ -411,47 +411,13 @@ pub(crate) fn written_scheme(
     scheme: &Scheme,
     named: impl Fn(crate::defs::DefId, intern::Symbol) -> Option<String>,
 ) -> String {
-    written(scheme, None, named)
-}
-
-/// The signature of the function `name` of type `scheme`, its
-/// parameters named `params`, as `:doc` writes a builtin's
-/// (`stats.top(xs: List(a), n: Int) -> List(a) where a: Compare`), its
-/// types and bounds as [`written_scheme`] writes them.
-fn written_signature(
-    scheme: &Scheme,
-    name: &str,
-    params: &[String],
-    named: impl Fn(crate::defs::DefId, intern::Symbol) -> Option<String>,
-) -> String {
-    written(scheme, Some((name, params)), named)
-}
-
-/// [`written_scheme`], or with `call` [`written_signature`].
-fn written(
-    scheme: &Scheme,
-    call: Option<(&str, &[String])>,
-    named: impl Fn(crate::defs::DefId, intern::Symbol) -> Option<String>,
-) -> String {
     let letters = scheme.lettering();
     let show = |ty: &Type| -> String {
         Type::show_all(&[ty], |r, _| named(r.id.0, r.name))
             .pop()
             .unwrap_or_default()
     };
-    let ty = substitute_vars(&scheme.ty, &letters);
-    let mut text = match (call, &ty) {
-        (Some((name, params)), Type::Fun(args, ret)) if args.len() == params.len() => {
-            let types: Vec<&Type> = args.iter().chain([ret.as_ref()]).collect();
-            let mut shown = Type::show_all(&types, |r, _| named(r.id.0, r.name));
-            let ret = shown.pop().unwrap_or_default();
-            let params: Vec<String> = (params.iter().zip(&shown))
-                .map(|(param, ty)| format!("{param}: {ty}"))
-                .collect();
-            format!("{name}({}) -> {ret}", params.join(", "))
-        }
-        _ => show(&ty),
-    };
+    let mut text = show(&substitute_vars(&scheme.ty, &letters));
     // Each lettered variable's bounds, in the order of the letters.
     let mut bounds: Vec<(String, Vec<String>)> = Vec::new();
     for pred in &scheme.preds {
@@ -972,23 +938,23 @@ impl Repl {
         };
         let with_doc = |text: String, doc: Option<String>| (text, doc);
         match entry.kind {
+            // A function: its signature as the checker wrote it, as `:doc`
+            // writes a builtin's (`stats.top(xs: List(a), n: Int) ->
+            // List(a) where a: Compare`).
             DefKind::Fn => {
                 let program = declared_in(entry)?;
                 let decl = (program.decls.iter()).find_map(|decl| match decl {
                     Decl::Fn(f) if f.name_span == entry.span => Some(f),
                     _ => None,
                 })?;
-                let params: Vec<String> = (decl.params.iter())
-                    .map(|param| match &param.pattern.kind {
-                        crate::ast::PatternKind::Ident(name) => intern::resolve(*name),
-                        _ => "_".to_string(),
-                    })
-                    .collect();
-                let scheme = session.def_scheme(def)?;
                 let file = session.cell_file(committed)?;
-                let text = written_signature(&scheme, name, &params, |def, name| {
-                    session.shadowed_cell_name(file, def, name)
-                });
+                let named = |def, name| session.shadowed_cell_name(file, def, name);
+                let text = session.tables().signature_of(def)?.written(
+                    name,
+                    true,
+                    &|ty| Type::show_all(&[ty], |r, _| named(r.id.0, r.name)).remove(0),
+                    &|tr| named(tr.id.0, tr.name).unwrap_or_else(|| tr.to_string()),
+                );
                 Some(with_doc(text, doc_text(decl.doc.as_ref(), decl.name_span)))
             }
             DefKind::Type(_) | DefKind::TypeAlias | DefKind::Variant { .. } => {

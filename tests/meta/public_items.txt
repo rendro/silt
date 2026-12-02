@@ -931,7 +931,6 @@ src/session/analysis.rs: pub diagnostics
 src/session/analysis.rs: pub entry_display
 src/session/analysis.rs: pub let_order
 src/session/analysis.rs: pub scope
-src/session/analysis.rs: pub signatures
 src/session/analysis.rs: pub struct ModuleAnalysis
 src/session/analysis.rs: pub top_level
 src/session/cells.rs: pub count
@@ -1101,11 +1100,11 @@ src/typechecker/mod.rs: pub bounds
 src/typechecker/mod.rs: pub diagnostics
 src/typechecker/mod.rs: pub entry_display
 src/typechecker/mod.rs: pub errors
+src/typechecker/mod.rs: pub generic
 src/typechecker/mod.rs: pub let_order
 src/typechecker/mod.rs: pub name
 src/typechecker/mod.rs: pub params
 src/typechecker/mod.rs: pub parts
-src/typechecker/mod.rs: pub signatures
 src/typechecker/mod.rs: pub struct Signature
 src/typechecker/mod.rs: pub struct SignatureParts
 src/typechecker/mod.rs: pub text
