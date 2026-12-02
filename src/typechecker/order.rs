@@ -88,66 +88,75 @@ impl TypeChecker {
             }
             edges[i] = targets;
         }
-        strongly_connected(&nodes, &edges)
+        (strong_parts(&nodes, &edges).into_iter())
+            .map(|mut members| {
+                let cyclic = is_ring(&members, &edges);
+                members.sort_unstable();
+                Component { members, cyclic }
+            })
+            .collect()
     }
 }
 
-/// The strongly connected components of the graph over `nodes`, each
-/// after every component it has an edge to (Tarjan's algorithm, without
-/// recursion: a module may be one long chain of calls).
-fn strongly_connected(nodes: &[usize], edges: &[Vec<usize>]) -> Vec<Component> {
+/// The strongly connected parts of the graph `next` (each node's
+/// successors, by node) that the nodes `nodes` reach, each part after the
+/// parts it reaches. Tarjan's search, without recursion: a module may be
+/// one long chain of calls.
+pub(super) fn strong_parts(nodes: &[usize], next: &[Vec<usize>]) -> Vec<Vec<usize>> {
     const UNSEEN: usize = usize::MAX;
-    let mut index = vec![UNSEEN; edges.len()];
-    let mut low = vec![0usize; edges.len()];
-    let mut on_stack = vec![false; edges.len()];
+    let mut index: Vec<usize> = vec![UNSEEN; next.len()];
+    let mut low: Vec<usize> = vec![0; next.len()];
+    let mut on_stack: Vec<bool> = vec![false; next.len()];
     let mut stack: Vec<usize> = Vec::new();
-    let mut next_index = 0;
-    let mut components: Vec<Component> = Vec::new();
+    let mut seen = 0;
+    let mut parts = Vec::new();
     for &root in nodes {
         if index[root] != UNSEEN {
             continue;
         }
-        // Each entry: a node and how many of its edges are followed.
+        // (The node, and how many of its successors are looked at.)
         let mut work: Vec<(usize, usize)> = vec![(root, 0)];
-        while let Some(top) = work.len().checked_sub(1) {
-            let (v, followed) = work[top];
-            if followed == 0 {
-                index[v] = next_index;
-                low[v] = next_index;
-                next_index += 1;
-                stack.push(v);
-                on_stack[v] = true;
+        while let Some(&mut (node, ref mut at)) = work.last_mut() {
+            if *at == 0 && index[node] == UNSEEN {
+                index[node] = seen;
+                low[node] = seen;
+                seen += 1;
+                stack.push(node);
+                on_stack[node] = true;
             }
-            if let Some(&w) = edges[v].get(followed) {
-                work[top].1 += 1;
-                if index[w] == UNSEEN {
-                    work.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(index[w]);
+            if let Some(&succ) = next[node].get(*at) {
+                *at += 1;
+                if index[succ] == UNSEEN {
+                    work.push((succ, 0));
+                } else if on_stack[succ] {
+                    low[node] = low[node].min(index[succ]);
                 }
                 continue;
             }
             work.pop();
             if let Some(&(parent, _)) = work.last() {
-                low[parent] = low[parent].min(low[v]);
+                low[parent] = low[parent].min(low[node]);
             }
-            if low[v] == index[v] {
-                let mut members = Vec::new();
-                loop {
-                    let w = stack.pop().expect("the component's root is on the stack");
-                    on_stack[w] = false;
-                    members.push(w);
-                    if w == v {
+            if low[node] == index[node] {
+                let mut part = Vec::new();
+                while let Some(member) = stack.pop() {
+                    on_stack[member] = false;
+                    part.push(member);
+                    if member == node {
                         break;
                     }
                 }
-                members.sort_unstable();
-                let cyclic = members.len() > 1 || edges[v].contains(&v);
-                components.push(Component { members, cyclic });
+                parts.push(part);
             }
         }
     }
-    components
+    parts
+}
+
+/// Whether the strongly connected part `part` of `next` is a ring: more
+/// than one node, or one that is its own successor.
+pub(super) fn is_ring(part: &[usize], next: &[Vec<usize>]) -> bool {
+    part.len() > 1 || next[part[0]].contains(&part[0])
 }
 
 /// What a definition's body mentions: what a name resolves to, and,
