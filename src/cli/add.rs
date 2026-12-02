@@ -360,23 +360,7 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
     // Identifier rules first (cheap, deterministic), then collisions:
     // a name that's both invalid AND a builtin should report invalid
     // (the user's bigger problem).
-    if !crate::manifest::is_silt_identifier(&name) {
-        return Err(crate::manifest::invalid_name(&name).into());
-    }
-    if crate::module::is_builtin_module(&name) {
-        return Err(format!(
-            "dependency name `{name}` collides with builtin module `{name}`; \
-             pick a different name"
-        )
-        .into());
-    }
-    if crate::manifest::is_reserved_keyword(&name) {
-        return Err(format!(
-            "dependency name `{name}` is a reserved silt keyword; \
-             pick a different name"
-        )
-        .into());
-    }
+    crate::manifest::check_name("dependency name", &name)?;
     let already_present = manifest
         .dependencies
         .keys()
@@ -498,11 +482,11 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
             // Render the inline table. Key order is fixed (`git` first,
             // then the ref form) so manifests stay diffable across
             // different runs and machines.
-            let stored_url = if local_relative {
-                manifest_relative_url(&root, Path::new(&url))
-            } else {
-                url.clone()
-            };
+            let stored_url = match local_relative {
+                true => crate::lockfile::local_url(&root, Path::new(&url)),
+                false => None,
+            }
+            .unwrap_or_else(|| url.clone());
             let mut inline = toml_edit::InlineTable::new();
             inline.insert(
                 "git",
@@ -658,17 +642,5 @@ fn invalid_git_url(cwd: &Path, url: &str, error: &crate::git::InvalidGitUrl) -> 
         )
     } else {
         error.sentence(&subject)
-    }
-}
-
-/// The local git URL `url` (absolute) as silt.toml stores it: relative
-/// to the manifest's directory `root`, with `/` between its parts on
-/// every system and starting with `./` or `../`, so that it is read as
-/// a local path; or absolute when there is no relative form.
-fn manifest_relative_url(root: &Path, url: &Path) -> String {
-    match crate::lockfile::relative_path(root, url) {
-        Some(relative) if relative == ".." || relative.starts_with("../") => relative,
-        Some(relative) => format!("./{relative}"),
-        None => url.display().to_string(),
     }
 }

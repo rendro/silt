@@ -659,7 +659,6 @@ src/lockfile.rs: pub source
 src/lockfile.rs: pub struct LockedPackage
 src/lockfile.rs: pub struct Lockfile
 src/lockfile.rs: pub version
-src/lockfile.rs: pub version
 src/lsp/mod.rs: pub fn file_uri_to_path
 src/lsp/mod.rs: pub use preload::path_to_file_uri
 src/lsp/mod.rs: pub use rename::is_valid_silt_ident

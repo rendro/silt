@@ -296,13 +296,17 @@ pub(crate) fn validate_git_url(url: &str) -> Result<(), InvalidGitUrl> {
         Some(problem) => {
             // A URL with its `//` left out has one fix, written out
             // whole (its user and password hidden, as everywhere).
-            let fixed = (problem == SCHEME_WITHOUT_SLASHES)
+            let fixed = [SCHEME_WITHOUT_SLASHES, SCHEME_IN_CAPITALS]
+                .contains(&problem.as_str())
                 .then(|| with_scheme_slashes(url))
                 .flatten()
                 .filter(|fixed| git_url_problem(fixed).is_none());
             let reason = match fixed {
                 Some(fixed) => format!(
-                    "is a URL with its `//` left out: write it `{}`",
+                    "{}: write it `{}`",
+                    problem
+                        .split_once(": ")
+                        .map_or(problem.as_str(), |(what, _)| what),
                     shown_like(url, &fixed)
                 ),
                 None => format!("{problem}; expected {ACCEPTED_GIT_URL_FORMS}"),
@@ -336,21 +340,40 @@ fn shown_like(url: &str, fixed: &str) -> String {
 const SCHEME_WITHOUT_SLASHES: &str =
     "is a URL with its `//` left out: write `://` after the scheme";
 
-/// `url`, a URL of a known scheme with its `//` left out, as it is
-/// written with them: `file:/srv/r.git` is `file:///srv/r.git`,
-/// `https:host/r.git` and `https:/host/r.git` are `https://host/r.git`;
-/// the scheme in lower case. `None` when there is no one way to write
-/// it: nothing after the scheme, or a `file:` URL of a relative path.
-/// (Whether the result is a URL [`validate_git_url`] takes is the
-/// caller's question.)
+/// The rule of [`validate_git_url`] that a URL's scheme is written in
+/// lower case ([`is_scheme_in_capitals`]).
+const SCHEME_IN_CAPITALS: &str =
+    "is a URL with its scheme in capitals: write the scheme in lower case";
+
+/// Whether `url` is written `<scheme>://` with one of the schemes of
+/// [`GIT_URL_SCHEMES`] in capitals (`HTTPS://`, `File://`): silt reads
+/// a scheme in one way.
+fn is_scheme_in_capitals(url: &str) -> bool {
+    url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.bytes().any(|b| b.is_ascii_uppercase())
+            && GIT_URL_SCHEMES
+                .iter()
+                .filter_map(|known| known.strip_suffix("://"))
+                .any(|known| scheme.eq_ignore_ascii_case(known))
+    })
+}
+
+/// `url`, a URL of a known scheme with its `//` left out or its scheme
+/// in capitals, as it is written: `file:/srv/r.git` is
+/// `file:///srv/r.git`, `https:host/r.git`, `https:/host/r.git` and
+/// `HTTPS://host/r.git` are `https://host/r.git`. `None` when there is
+/// no one way to write it: nothing after the scheme, or a `file:` URL of
+/// a relative path. (Whether the result is a URL [`validate_git_url`]
+/// takes is the caller's question.)
 fn with_scheme_slashes(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once(':')?;
     let scheme = scheme.to_ascii_lowercase();
     if scheme == "file" {
         // A file URL names an absolute path: `file://` and the path.
+        let rest = rest.strip_prefix("//").unwrap_or(rest);
         return rest.starts_with('/').then(|| format!("file://{rest}"));
     }
-    let rest = rest.strip_prefix('/').unwrap_or(rest);
+    let rest = (rest.strip_prefix("//").or_else(|| rest.strip_prefix('/'))).unwrap_or(rest);
     (!rest.is_empty() && !rest.starts_with('/')).then(|| format!("{scheme}://{rest}"))
 }
 
@@ -372,8 +395,10 @@ impl InvalidGitUrl {
 /// rule, [`userinfo_place`], asks it whether a value is refused.)
 fn git_url_problem(url: &str) -> Option<String> {
     let local = is_local_git_url(url);
+    // A local form may hold what a directory's name holds, but for what a
+    // message escapes (the space it keeps).
     let is_forbidden: fn(char) -> bool = if local {
-        is_forbidden_in_local_form
+        needs_escape
     } else {
         is_forbidden_in_network_form
     };
@@ -425,6 +450,8 @@ fn git_url_problem(url: &str) -> Option<String> {
         }
     } else if is_scheme_without_slashes(url) {
         SCHEME_WITHOUT_SLASHES.to_string()
+    } else if is_scheme_in_capitals(url) {
+        SCHEME_IN_CAPITALS.to_string()
     } else if has_accepted_url_form(url) && is_scp_form_with_password(url) {
         "the form `user@host:path` holds no password (git would take what stands \
          before the first `:` for the host): leave the password out, and ssh asks \
@@ -432,7 +459,11 @@ fn git_url_problem(url: &str) -> Option<String> {
          in front (`git@host:dir/a@b`) or as an `ssh://` URL"
             .to_string()
     } else if has_accepted_url_form(url) {
-        format!("is not a valid URL: {}", not_a_url(url)?)
+        match not_a_url(url) {
+            Some(why) => format!("is not a valid URL: {why}"),
+            None if host_part_ends_early(url) => HOST_PART_ENDS_EARLY.to_string(),
+            None => return None,
+        }
     } else {
         match unaccepted_scheme(url) {
             Some(scheme) => format!(
@@ -472,16 +503,6 @@ fn is_local_git_url_on(url: &str, windows: bool) -> bool {
         || url.starts_with("./")
         || url.starts_with("../")
         || (windows && (drive || url.starts_with(r"\\")))
-}
-
-/// A local path: a value starting with `/`, `./` or `../`, and on
-/// Windows also a drive-absolute path (`C:\repo`, `C:/repo`) or a UNC
-/// path (`\\server\share`), as git itself takes them there.
-fn is_local_path(url: &str) -> bool {
-    url.starts_with('/')
-        || url.starts_with("./")
-        || url.starts_with("../")
-        || (cfg!(windows) && is_windows_absolute_path(url))
 }
 
 /// Whether `url` is a Windows drive-absolute path (`C:\repo`, `C:/repo`)
@@ -575,15 +596,6 @@ fn is_forbidden_in_network_form(c: char) -> bool {
         || (!c.is_ascii() && !c.is_alphanumeric())
 }
 
-/// The character rule of the local forms: is `c` a character that a git
-/// URL of a local form must not hold? That is every control character,
-/// every whitespace character but the ordinary space (U+0020), and
-/// every invisible or direction-control character. Everything else is
-/// allowed, because directory names hold it.
-fn is_forbidden_in_local_form(c: char) -> bool {
-    c.is_control() || (c.is_whitespace() && c != ' ') || is_invisible_format_char(c)
-}
-
 /// Invisible and direction-control characters: characters that show
 /// nothing, or that change how the text around them is shown. The
 /// standard library has no test for this, so the list is explicit. It
@@ -640,7 +652,7 @@ pub(crate) fn is_invisible_format_char(c: char) -> bool {
 /// rejected empty strings, a leading `-`, and every forbidden
 /// character.
 fn has_accepted_url_form(url: &str) -> bool {
-    if is_local_path(url) {
+    if is_local_git_url(url) && !url.starts_with("file://") {
         return true;
     }
     for scheme in GIT_URL_SCHEMES {
@@ -784,16 +796,10 @@ pub(crate) fn needs_escape(c: char) -> bool {
 /// more is hidden then, never less.
 fn userinfo_place(url: &str) -> Option<std::ops::Range<usize>> {
     let last = url.rfind('@')?;
-    if let Some(rest) = url.strip_prefix("file://") {
-        let authority = rest.split('/').next().unwrap_or(rest);
-        let at = authority.rfind('@')?;
-        return (at > 0).then_some(7..7 + at);
+    if url.starts_with("file://") {
+        return authority_userinfo(url);
     }
-    // (A "scheme" of one letter is a drive on Windows, `c://x@h`, and no
-    // accepted scheme anywhere: read as every other value.)
-    let scheme_url = url
-        .find(':')
-        .is_some_and(|colon| colon > 1 && url[colon + 1..].starts_with("//"));
+    let scheme_url = is_scheme_url(url);
     if !scheme_url && !is_scheme_without_slashes(url) {
         if git_url_problem(url).is_some() {
             return (last > 0).then_some(0..last);
@@ -811,6 +817,51 @@ fn userinfo_place(url: &str) -> Option<std::ops::Range<usize>> {
         _ => url[..last].find("//")? + 2,
     };
     (last > start).then_some(start..last)
+}
+
+/// Whether `url` is written `scheme://`. (A "scheme" of one letter is a
+/// drive on Windows, `c://x@h`, and no accepted scheme anywhere.)
+fn is_scheme_url(url: &str) -> bool {
+    url.find(':')
+        .is_some_and(|colon| colon > 1 && url[colon + 1..].starts_with("//"))
+}
+
+/// Of a `scheme://` URL, the bytes of the user and password of its
+/// authority ([`authority_of`]).
+fn authority_userinfo(url: &str) -> Option<std::ops::Range<usize>> {
+    let (start, authority) = authority_of(url)?;
+    let at = authority.rfind('@')?;
+    (at > 0).then_some(start..start + at)
+}
+
+/// Of a `scheme://` URL, where its authority starts and the authority:
+/// what stands between the `//` and the first `/`, `?` or `#`, as
+/// [`crate::url`] and git read it.
+fn authority_of(url: &str) -> Option<(usize, &str)> {
+    let start = url.find("//")? + 2;
+    let authority = url[start..]
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    Some((start, authority))
+}
+
+/// The rule of [`validate_git_url`] that the authority of a `scheme://`
+/// URL ends at a `/` ([`host_part_ends_early`]).
+pub(crate) const HOST_PART_ENDS_EARLY: &str = "must not hold `?` or `#` between its `//` and \
+     the next `/`: git ends the host at them (write one of a password as `%3F` or `%23`)";
+
+/// Whether the authority of the `scheme://` URL `url` ends at a `?` or
+/// a `#` (`https://first.example?x@second.example/r.git`): git then reads
+/// a host that the rest of the text does not show.
+pub(crate) fn host_part_ends_early(url: &str) -> bool {
+    is_scheme_url(url)
+        && authority_of(url).is_some_and(|(start, authority)| {
+            matches!(
+                url.as_bytes().get(start + authority.len()),
+                Some(b'?' | b'#')
+            )
+        })
 }
 
 /// Whether `url`, a value that [`validate_git_url`] accepts (a refused one
@@ -852,10 +903,19 @@ pub(crate) fn hide_userinfo(url: &str) -> String {
     }
 }
 
-/// `url` without its user and password ([`userinfo_place`]) and the `@`
+/// `url` without the user and password of its authority and the `@`
 /// after them: `https://host/repo.git` for `https://ann:pw@host/repo.git`.
+/// Of a `scheme://` URL the authority ends at the first `/`, `?` or `#`
+/// ([`authority_of`]), as [`crate::url`] and git read it: an `@` after
+/// it is not the user's (`https://h/team@lib/r.git`), where a message
+/// hides more ([`userinfo_place`]). Any other value is read as a message
+/// reads it.
 pub(crate) fn without_userinfo(url: &str) -> String {
-    match userinfo_place(url) {
+    let place = match is_scheme_url(url) {
+        true => authority_userinfo(url),
+        false => userinfo_place(url),
+    };
+    match place {
         Some(place) => format!("{}{}", &url[..place.start], &url[place.end + 1..]),
         None => url.to_string(),
     }
@@ -1288,7 +1348,7 @@ pub fn cache_for(url: &str, commit: &str) -> Result<PathBuf, GitError> {
         )));
     }
     let root = cache_dir()?;
-    Ok(root.join(repository_hash(url)).join(commit.to_lowercase()))
+    Ok(root.join(repository_hash(url)).join(commit))
 }
 
 /// The checkout of `url` at the full commit id `commit` in the cache,
@@ -1308,14 +1368,13 @@ pub(crate) fn cached_checkout(url: &str, commit: &str, checksum: Option<&str>) -
         return None;
     }
     let root = compute_cache_root().ok()?;
-    let commit = commit.to_lowercase();
-    let dir = root.join(repository_hash(url)).join(&commit);
+    let dir = root.join(repository_hash(url)).join(commit);
     if dir.is_dir() {
         return Some(dir);
     }
     let checksum = checksum?;
     let mut others: Vec<PathBuf> = (fs::read_dir(&root).ok()?.flatten())
-        .map(|repository| repository.path().join(&commit))
+        .map(|repository| repository.path().join(commit))
         .filter(|dir| dir.is_dir())
         .collect();
     others.sort();
@@ -1374,7 +1433,7 @@ fn repository_hash(url: &str) -> String {
 pub fn resolve_ref(url: &str, ref_spec: &GitRef) -> Result<String, GitError> {
     check_url(url)?;
     match ref_spec {
-        GitRef::Rev(rev) if is_full_commit_id(rev) => Ok(rev.to_lowercase()),
+        GitRef::Rev(rev) if is_full_commit_id(rev) => Ok(rev.clone()),
         GitRef::Rev(rev) => fetch_rev(url, rev).map(|(commit, _)| commit),
         GitRef::Branch(name) => {
             let refspec = format!("refs/heads/{name}");
@@ -1408,7 +1467,7 @@ fn ls_remote_resolve(url: &str, refspec: &str) -> Result<Option<String>, GitErro
         if let (Some(sha), Some(name)) = (parts.next(), parts.next())
             && name == refspec
         {
-            return Ok(Some(sha.to_lowercase()));
+            return Ok(Some(sha.to_string()));
         }
     }
     Ok(None)
@@ -1564,7 +1623,7 @@ pub(crate) fn fetch_rev(url: &str, rev: &str) -> Result<(String, PathBuf), GitEr
             ref_spec: GitRef::Rev(rev.to_string()),
         });
     }
-    let rev = rev.to_lowercase();
+    let rev = rev.to_string();
     if is_full_commit_id(&rev) {
         let dest = cache_for(url, &rev)?;
         if dest.is_dir() {
@@ -1726,7 +1785,7 @@ fn commit_with_prefix(url: &str, prefix: &str, repo: &str) -> Result<String, Git
         }
         let kind = run_git(&["-C", repo, "cat-file", "-t", object])?;
         if kind.trim() == "commit" {
-            commits.push(object.to_lowercase());
+            commits.push(object.to_string());
         }
     }
     match commits.len() {
@@ -1893,7 +1952,7 @@ mod tests {
     #[test]
     fn resolve_ref_accepts_a_full_sha256_rev_offline() {
         // No network and no git: a `Rev` is only shape-checked.
-        let rev = "AB".repeat(32);
+        let rev = "ab".repeat(32);
         let resolved = resolve_ref("https://example.invalid/repo", &GitRef::Rev(rev))
             .expect("a 64-character rev must be accepted");
         assert_eq!(resolved, "ab".repeat(32));
@@ -1907,6 +1966,66 @@ mod tests {
         }
     }
 
+    /// The host part of a `scheme://` URL ends at `?` or `#` as git reads
+    /// it, so a URL whose text shows another host after them is refused;
+    /// a user and password, an `@` of the path and the form
+    /// `user@host:path` read as before. FAILS on the base: both were
+    /// accepted, and silt took `second.example` for the host git reached
+    /// at `first.example`.
+    #[test]
+    fn a_host_part_that_ends_at_a_query_or_a_fragment_is_refused() {
+        for url in [
+            "https://first.example?x@second.example/lib/r.git",
+            "https://first.example#x@second.example/lib/r.git",
+            "ssh://first.example?x@second.example/r.git",
+            "file://host#x@other/srv/r.git",
+        ] {
+            let reason = rejection_reason(url);
+            assert!(reason.starts_with(HOST_PART_ENDS_EARLY), "{url}: {reason}");
+        }
+        for url in [
+            "https://ann:pw@example.com/r.git",
+            "https://ann:p%3Fw@example.com/r.git",
+            "https://example.com/team@lib/r.git",
+            "https://example.com/r.git?x@y",
+            "git@example.com:team/r.git",
+        ] {
+            assert_eq!(validate_git_url(url), Ok(()), "{url}");
+        }
+        assert!(
+            rejection_reason("https://ann:p?w@example.com/r.git")
+                .starts_with("is not a valid URL: its user or password")
+        );
+        assert_ne!(
+            without_userinfo("https://first.example?x@second.example/lib/r.git"),
+            "https://second.example/lib/r.git"
+        );
+    }
+
+    /// A scheme in capitals is refused as one with its `//` left out is,
+    /// with the URL to write, which is accepted. FAILS on the base:
+    /// "the scheme `HTTPS://` is not accepted, use `ssh://` or
+    /// `https://` instead".
+    #[test]
+    fn a_scheme_in_capitals_is_told_how_to_write_it() {
+        for (url, fixed) in [
+            ("HTTPS://example.com/r.git", "https://example.com/r.git"),
+            ("Ssh://example.com/r.git", "ssh://example.com/r.git"),
+            ("FILE:///srv/r.git", "file:///srv/r.git"),
+        ] {
+            assert_eq!(
+                rejection_reason(url),
+                format!("is a URL with its scheme in capitals: write it `{fixed}`"),
+                "{url}"
+            );
+            assert_eq!(validate_git_url(fixed), Ok(()), "{fixed}");
+        }
+        assert_eq!(
+            rejection_reason("HTTPS:/example.com/r.git"),
+            "is a URL with its `//` left out: write it `https://example.com/r.git`"
+        );
+    }
+
     #[test]
     fn windows_absolute_paths_are_told_apart_from_scp_forms() {
         assert!(is_windows_absolute_path(r"C:\repo"));
@@ -1916,7 +2035,7 @@ mod tests {
         assert!(!is_windows_absolute_path("c:repo"));
         assert!(!is_windows_absolute_path("git@host:repo"));
         // A local path on Windows only, as git takes it.
-        assert_eq!(is_local_path("C:/repo"), cfg!(windows));
+        assert_eq!(is_local_git_url("C:/repo"), cfg!(windows));
     }
 
     /// A repository on this machine, as git takes the URL on each
@@ -3184,7 +3303,6 @@ mod tests {
         for (url, scheme) in [
             ("git+ssh://example.com/pkg.git", "`git+ssh://`"),
             ("ftp://example.com/pkg.git", "`ftp://`"),
-            ("HTTPS://example.com/pkg.git", "`HTTPS://`"),
         ] {
             let reason = rejection_reason(url);
             assert!(reason.starts_with(RULE_FORM), "{url:?}: {reason}");
@@ -3230,7 +3348,6 @@ mod tests {
         for url in [
             // Unknown schemes would run `git-remote-<scheme>`.
             "foo://example.com/pkg.git",
-            "HTTPS://example.com/pkg.git",
             "ext://sh",
             "git+ssh://example.com/pkg.git",
             "user@foo://example.com/pkg.git",
@@ -3350,21 +3467,17 @@ mod tests {
     #[test]
     fn a_url_that_passes_holds_nothing_the_display_rule_escapes() {
         for c in '\0'..=char::MAX {
-            let code = c as u32;
-            // The network rule is the local rule and more.
-            if is_forbidden_in_local_form(c) {
-                assert!(is_forbidden_in_network_form(c), "U+{code:04X}");
-            }
-            // What is shown as an escape is accepted in no form.
+            // The network rule is the local rule (what is shown as an
+            // escape) and more.
             if needs_escape(c) {
-                assert!(is_forbidden_in_local_form(c), "U+{code:04X}");
+                assert!(is_forbidden_in_network_form(c), "U+{:04X}", c as u32);
             }
         }
         // The two rules differ in the space and in what is visible but
         // neither ASCII nor a letter or a digit.
-        assert!(is_forbidden_in_network_form(' ') && !is_forbidden_in_local_form(' '));
+        assert!(is_forbidden_in_network_form(' ') && !needs_escape(' '));
         for c in NON_ASCII_PUNCTUATION.into_iter().chain(['\u{301}']) {
-            assert!(is_forbidden_in_network_form(c) && !is_forbidden_in_local_form(c));
+            assert!(is_forbidden_in_network_form(c) && !needs_escape(c));
         }
     }
 
@@ -3582,6 +3695,12 @@ mod tests {
             assert_eq!(at(other), remote, "{other}");
         }
         assert_ne!(at("https://example.com/s.git"), remote);
+        // An `@` of the path is no user: two hosts have two cache
+        // directories. FAILS on the base: they shared one.
+        assert_ne!(
+            at("https://first.example/team@lib/r.git"),
+            at("https://second.example/other@lib/r.git")
+        );
         let dir = std::env::temp_dir().join("silt_no_such_repository_here");
         let path = dir.display().to_string();
         assert_eq!(at(&format!("{path}/")), at(&path));
