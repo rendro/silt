@@ -2091,6 +2091,7 @@ pub struct Signature {
     pub text: String,
     /// Whether the function's type holds a type variable of its own: an
     /// editor shows the signature of a generic function only.
+    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
     pub generic: bool,
     /// The function's type, its variables by those names
     /// (`Fn(m(Int)) -> m(Int)`).
@@ -2106,6 +2107,8 @@ pub struct Signature {
 #[derive(Debug, Clone)]
 #[cfg_attr(not(any(feature = "lsp", feature = "repl")), allow(dead_code))]
 pub struct SignatureParts {
+    /// (The editor writes the function by it; `:doc` by the name asked.)
+    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
     pub name: Symbol,
     pub params: Vec<(String, bool)>,
     pub bounds: Vec<(String, Vec<(TraitKey, Vec<Type>)>)>,

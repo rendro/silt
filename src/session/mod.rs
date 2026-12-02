@@ -306,7 +306,7 @@ impl Session {
     /// file imports it by item or declares it, by the file's name for its
     /// module (`d.Area` under `import da as d`, `j.Encode`), described where
     /// no import here can reach it; a prelude trait bare.
-    #[cfg(any(feature = "lsp", feature = "repl"))]
+    #[cfg(feature = "lsp")]
     pub(crate) fn written_trait_name(&self, here: ModuleId, t: crate::types::TraitKey) -> String {
         let Some(analysis) = self.analyses.get(&here) else {
             return t.name.to_string();
