@@ -1,0 +1,28 @@
+-- A Url has Compare and Hash: Compare.compare gives the order `<`
+-- and list.sort give, also through a Compare bound, and Hash.hash
+-- the hash a set element gets.
+import list
+import set
+import url
+
+fn order(x: t, y: t) -> Int where t: Compare { Compare.compare(x, y) }
+
+fn main() {
+  let a = match url.parse("http://a.example/x") {
+    Ok(u) -> u
+    Err(_) -> panic("no")
+  }
+  let b = match url.parse("http://b.example/y") {
+    Ok(u) -> u
+    Err(_) -> panic("no")
+  }
+  println(a < b)
+  println(Compare.compare(a, b))
+  println(Compare.compare(b, a))
+  println(Compare.compare(a, a))
+  println(order(a, b))
+  println(list.sort([b, a]) == [a, b])
+  println(Hash.hash(a) == Hash.hash(a))
+  println(Hash.hash(a) == Hash.hash(b))
+  println(set.length(set.from_list([a, b, a])))
+}

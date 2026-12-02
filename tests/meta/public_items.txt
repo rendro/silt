@@ -1295,7 +1295,6 @@ src/value/float.rs: pub struct Float
 src/value/list.rs: pub enum IntTotal
 src/value/list.rs: pub fn concat
 src/value/list.rs: pub fn contains
-src/value/list.rs: pub fn contains_fn
 src/value/list.rs: pub fn count
 src/value/list.rs: pub fn first
 src/value/list.rs: pub fn get
@@ -1328,7 +1327,6 @@ src/value/map.rs: pub fn contains_key
 src/value/map.rs: pub fn count
 src/value/map.rs: pub fn difference
 src/value/map.rs: pub fn get
-src/value/map.rs: pub fn holds_fn
 src/value/map.rs: pub fn insert
 src/value/map.rs: pub fn insert
 src/value/map.rs: pub fn intersection
@@ -1350,7 +1348,6 @@ src/value/map.rs: pub fn shares
 src/value/map.rs: pub fn symmetric_difference
 src/value/map.rs: pub fn union
 src/value/map.rs: pub fn values
-src/value/map.rs: pub fn without_fn
 src/value/map.rs: pub mod copies
 src/value/map.rs: pub struct Map
 src/value/map.rs: pub struct MapIntoIter

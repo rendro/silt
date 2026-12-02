@@ -9,59 +9,13 @@ use crate::scheduler::{Blocks, SliceResult};
 use crate::typeinfo::{TypeInfo, bv};
 use crate::value::{Float, List, MAX_TEXT_LEN, Record, Value};
 
-use super::arithmetic::{check_same_type, float_arithmetic, int_arithmetic, ordering};
+use super::arithmetic::{float_arithmetic, int_arithmetic, operands, ordering};
 use super::calls::Entered;
 use super::give;
 use super::runtime::{Again, Frame, Step};
 use super::show::write_plain;
 use super::{Vm, VmError};
 use crate::runtime::sync::Wait;
-
-/// Gate the language-level `==` / `!=` operators against function-shaped
-/// values, returning the canonical surface name (`"Fn"`) to name in the
-/// error if the value cannot participate in equality, or `None` if it can.
-///
-/// The checker rejects `==` on a value that is, or holds, a function
-/// (`Equal` is decided by structure, for a concrete operand and through
-/// a bound alike): this is the backstop at the execution site, where
-/// `PartialEq for Value` would answer by function and captures on closures and
-/// name-equality on builtins (src/value/key.rs). The recursion is
-/// `Value::contains_fn` (src/value/mod.rs). Channel / Handle /
-/// TcpListener / TcpStream are deliberately NOT rejected: they are
-/// equatable by identity at runtime and have `Equal` in the checker,
-/// keeping the runtime and compile-time
-/// layers in parity. Rust-level collection keying / dedup uses `PartialEq
-/// for Value` directly, not this operator path (see
-/// tests/typecheck/hash_eq_ord_contract_tests.rs) — but the silt-visible
-/// collection builtins that consume that ordering/equality (list.sort /
-/// unique / contains / index_of, set.from_list / insert / contains /
-/// remove and the set algebra ops) carry their own mirror of this gate:
-/// `ensure_no_fn` in src/builtins/collections.rs, locked by the goldens
-/// tests/golden/lang/collections/collection_builtin_fn_gate__*. Locked by
-/// the goldens tests/golden/lang/traits/round96_eq_fn_runtime__* and
-/// tests/golden/typecheck/fn_compare/container_fn_compare_runtime_gate__*.
-fn equality_operand_violation(val: &Value) -> Option<&'static str> {
-    if val.contains_fn() { Some("Fn") } else { None }
-}
-
-/// The operands of `==` and `!=`, if the two can be compared so.
-fn equality_operands(a: &Value, b: &Value) -> Result<(), VmError> {
-    check_same_type(a, b)?;
-    // Reject function-shaped operands at the execution site: the
-    // typechecker skips this bound on still-polymorphic operands
-    // and relies on the VM to catch it (see
-    // `equality_operand_violation`). Both operands are checked:
-    // the gate recurses into containers, and a shared
-    // discriminant no longer implies a shared violation (an
-    // empty list and a list of closures both have the List
-    // discriminant).
-    match equality_operand_violation(a).or_else(|| equality_operand_violation(b)) {
-        Some(name) => Err(VmError::type_confusion(format!(
-            "type '{name}' does not implement Equal"
-        ))),
-        None => Ok(()),
-    }
-}
 
 /// Whether `a` and `b` are equal, for `==` and `!=`. Two Ints are
 /// compared in the caller, the instruction loop, as [`ordering`]
@@ -76,7 +30,7 @@ fn equal(a: &Value, b: &Value) -> Result<bool, VmError> {
 
 /// [`equal`] of operands that are not two Ints.
 fn other_equal(a: &Value, b: &Value) -> Result<bool, VmError> {
-    equality_operands(a, b)?;
+    operands(a, b, "Equal")?;
     Ok(a == b)
 }
 
@@ -942,30 +896,10 @@ impl Vm {
                         Value::String(_, _) | Value::Int(_) | Value::Float(_) | Value::Bool(_) => {
                             self.stack.push(val)
                         }
-                        // Mirror the typechecker's string-interpolation Display
-                        // gate (inference.rs ~2654): the typechecker's
-                        // `type_name_for_impl` reduces a *concrete* operand to a
-                        // canonical name and rejects interpolation when that name
-                        // is absent from the Display `trait_impl_set` — which
-                        // excludes every first-class value that has no Display
-                        // impl: function-shaped values (`Fn`), `Channel`,
-                        // `Handle` (task handles), `TcpListener` / `TcpStream`
-                        // (opaque resources left explicitly unprintable, see
-                        // mod.rs ~7878), and the descriptor values
-                        // (`TypeDescriptor` / `PrimitiveDescriptor`). For a
-                        // polymorphic type variable the operand type is still
-                        // `Var` at the interpolation site (type_name_for_impl ->
-                        // None), so the compile-time gate is skipped and the value
-                        // reaches here. Erroring at the execution site closes the
-                        // silent-wrong-behavior hole and matches how a polymorphic
-                        // `x > y` on incomparable values (e.g. two Channels) errors
-                        // at runtime rather than silently producing a result.
-                        //
-                        // The rejected set is sourced from the single predicate
-                        // `value_implements_display` (below) so the runtime gate
-                        // and the surface-name reporting cannot drift from
-                        // `Value::kind`. Parity is locked by
-                        // tests/typecheck/interp_display_runtime_tests.rs.
+                        // A value whose type has no Display: the checker
+                        // refuses to show one, through a type variable too
+                        // (it needs a Display bound), so this is met only
+                        // where the checker is wrong.
                         _ if !Self::value_implements_display(&val) => {
                             // Report the canonical surface name so the runtime
                             // message matches the typechecker's compile-time one
@@ -2452,8 +2386,8 @@ impl Vm {
             let step = self.encode_json("json.encode", &receiver)?;
             return self.enter_step(step);
         }
-        // A builtin trait's method the type has natively (display,
-        // equal, compare, hash).
+        // A structural trait's method the type has natively (compare,
+        // hash).
         match self.dispatch_trait_method(&receiver, method_name, &self.stack[receiver_slot + 1..]) {
             Some(result) => {
                 self.stack.truncate(receiver_slot);

@@ -16,6 +16,7 @@
 //! deep is written like any other.
 
 use std::fmt;
+use std::ops::ControlFlow;
 
 use super::list::Runs;
 use super::{List, MapIter, Record, SetIter, TooLong, Value};
@@ -28,40 +29,14 @@ impl Value {
     /// (`println`, interpolation, `io.inspect`) asks this first, and
     /// the error is the program's.
     pub(crate) fn writable(&self) -> Result<(), TooLong> {
-        // A value without parts is writable, and is answered before
-        // the worklist is made: showing an Int allocates no worklist.
-        match self {
-            Value::List(_)
-            | Value::Tuple(_)
-            | Value::Variant(_)
-            | Value::Set(_)
-            | Value::Map(_)
-            | Value::Record(_) => {}
-            _ => return Ok(()),
-        }
-        let mut pending = vec![self];
-        while let Some(value) = pending.pop() {
-            match value {
-                Value::List(items) => {
-                    items.writable()?;
-                    for run in items.runs() {
-                        pending.extend(run);
-                    }
-                }
-                Value::Tuple(items) => pending.extend(items.iter()),
-                Value::Variant(variant) => pending.extend(variant.fields()),
-                Value::Set(items) => pending.extend(items.iter()),
-                Value::Map(entries) => {
-                    for (k, v) in entries.iter() {
-                        pending.push(k);
-                        pending.push(v);
-                    }
-                }
-                Value::Record(record) => pending.extend(record.fields()),
-                _ => {}
-            }
-        }
-        Ok(())
+        let too_long = self.find_part(|value| match value {
+            Value::List(items) => match items.writable() {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(error) => ControlFlow::Break(error),
+            },
+            _ => ControlFlow::Continue(()),
+        });
+        too_long.map_or(Ok(()), Err)
     }
 
     /// Format a value in silt syntax, suitable for `io.inspect`.

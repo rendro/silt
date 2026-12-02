@@ -803,15 +803,6 @@ impl List {
         }
     }
 
-    /// Whether an element is a function, or has one inside it
-    /// ([`Value::contains_fn`]).
-    pub fn contains_fn(&self) -> bool {
-        match self.elements() {
-            Elements::Held(mut runs) => runs.any(|run| run.iter().any(Value::contains_fn)),
-            Elements::Ints(..) => false,
-        }
-    }
-
     /// The sum of the elements of a list of Ints.
     pub fn sum_ints(&self) -> IntTotal {
         match self.elements() {

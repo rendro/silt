@@ -123,42 +123,6 @@ fn none() -> Value {
     Value::variant(bv::NONE, [])
 }
 
-/// Runtime backstop for the ordering/equality-consuming collection
-/// builtins: error with the canonical operator-gate wording ("type 'Fn'
-/// does not implement Compare/Equal") if any of `vals` transitively
-/// contains a function-shaped value. Mirrors the `Op::Eq` gate in
-/// src/vm/run.rs; deliberately NOT enforced as a static `where`
-/// bound on the builtin signatures because that would reject currently
-/// working programs (e.g. sorting tuples via `Value::cmp`). Locked by the goldens
-/// tests/golden/lang/collections/collection_builtin_fn_gate__*.
-///
-/// The walk is `Value::contains_fn` (src/value/mod.rs), the one answer
-/// of the run time for every such gate (operator, method and builtin).
-fn ensure_no_fn<'a>(
-    fn_name: &str,
-    trait_name: &str,
-    vals: impl IntoIterator<Item = &'a Value>,
-) -> Result<(), VmError> {
-    match vals.into_iter().any(Value::contains_fn) {
-        true => Err(fn_gate(fn_name, trait_name)),
-        false => Ok(()),
-    }
-}
-
-/// [`ensure_no_fn`] for the elements of a list.
-fn ensure_no_fn_in(fn_name: &str, trait_name: &str, xs: List) -> Result<(), VmError> {
-    match xs.contains_fn() {
-        true => Err(fn_gate(fn_name, trait_name)),
-        false => Ok(()),
-    }
-}
-
-fn fn_gate(fn_name: &str, trait_name: &str) -> VmError {
-    VmError::new(format!(
-        "{fn_name}: type 'Fn' does not implement {trait_name}"
-    ))
-}
-
 // ── The functions that call a function ───────────────────────────
 //
 // Each is an iteration (`vm::iterate`): its state, the arguments of a
@@ -378,28 +342,11 @@ fn fold_until_step(acc: &mut Value, _item: Value, result: Value) -> Flow {
     }
 }
 
-/// The key a function gave for an item is compared, or is a map's key:
-/// a key with a function in it would be ordered by the address of the
-/// function, differently from run to run. Same policy as
-/// [`ensure_no_fn`]; the signatures of these builtins have no bound, so
-/// the typechecker does not reject such keys. Locked by the goldens
-/// tests/golden/lang/collections/collection_fn_gate_sibling_surfaces__*.
-fn key_without_fn(name: &str, trait_name: &str, key: &Value) -> Result<(), VmError> {
-    ensure_no_fn(name, trait_name, [key])
-}
-
 type Best = Option<(Value, Value)>;
 
 /// `list.min_by` / `list.max_by`: keep the item whose key is `wanted`
 /// against the best key so far.
-fn best_step(
-    name: &str,
-    wanted: std::cmp::Ordering,
-    best: &mut Best,
-    item: Value,
-    key: Value,
-) -> Flow {
-    key_without_fn(name, "Compare", &key)?;
+fn best_step(wanted: std::cmp::Ordering, best: &mut Best, item: Value, key: Value) -> Flow {
     *best = Some(match best.take() {
         Some((best_key, best_item))
             if key
@@ -780,7 +727,6 @@ pub(crate) mod list {
                 (BTreeSet::<Value>::new(), Vec::new()),
                 item_arg,
                 |(seen, kept), item, key| {
-                    key_without_fn("list.unique_by", "Hash", &key)?;
                     if seen.insert(key) {
                         kept.push(item);
                     }
@@ -831,7 +777,6 @@ pub(crate) mod list {
                 BTreeMap::<Value, Vec<Value>>::new(),
                 item_arg,
                 |groups, item, key| {
-                    key_without_fn("list.group_by", "Hash", &key)?;
                     groups.entry(key).or_default().push(item);
                     next()
                 },
@@ -850,7 +795,7 @@ pub(crate) mod list {
                 None,
                 item_arg,
                 |best, item, key| {
-                    best_step("list.min_by", std::cmp::Ordering::Less, best, item, key)
+                    best_step(std::cmp::Ordering::Less, best, item, key)
                 },
                 best_item,
             )
@@ -864,7 +809,7 @@ pub(crate) mod list {
                 None,
                 item_arg,
                 |best, item, key| {
-                    best_step("list.max_by", std::cmp::Ordering::Greater, best, item, key)
+                    best_step(std::cmp::Ordering::Greater, best, item, key)
                 },
                 best_item,
             )
@@ -934,27 +879,16 @@ pub(crate) mod list {
             Ok(Value::List(xs.iter().rev().collect()))
         }
 
-        fn sort(xs: List) -> Result<Value, VmError> {
-            // Fn elements of two functions would sort by the functions'
-            // addresses (ASLR-nondeterministic) — reject like the
-            // operator gates do.
-            ensure_no_fn_in("list.sort", "Compare", xs)?;
-            Ok(Value::List(xs.sorted()))
+        fn sort(xs: List) -> Value {
+            Value::List(xs.sorted())
         }
 
-        fn unique(xs: List) -> Result<Value, VmError> {
-            // Fn elements would dedup by identity (function and captures
-            // / builtin name) instead of erroring like `f == g` does.
-            ensure_no_fn_in("list.unique", "Equal", xs)?;
-            Ok(Value::List(xs.unique()))
+        fn unique(xs: List) -> Value {
+            Value::List(xs.unique())
         }
 
-        fn contains(xs: List, elem: &Value) -> Result<bool, VmError> {
-            // Fn membership would silently answer by function identity
-            // (`list.contains([f], g)` -> false) instead of erroring.
-            ensure_no_fn_in("list.contains", "Equal", xs)?;
-            ensure_no_fn("list.contains", "Equal", [elem])?;
-            Ok(xs.contains(elem))
+        fn contains(xs: List, elem: &Value) -> bool {
+            xs.contains(elem)
         }
 
         // A list has at most as many elements as an `Int` counts: a
@@ -1057,16 +991,9 @@ pub(crate) mod list {
                 .collect())
         }
 
-        fn index_of(xs: List, target: &Value) -> Result<Option<Value>, VmError> {
-            // Fn search would silently answer by function identity
-            // (`list.index_of([f, g], g)` -> Some(1)) instead of erroring.
-            ensure_no_fn_in("list.index_of", "Equal", xs)?;
-            ensure_no_fn("list.index_of", "Equal", [target])?;
-            let Some(at) = xs.position(target) else {
-                return Ok(None);
-            };
+        fn index_of(xs: List, target: &Value) -> Option<Value> {
             // An index is less than the length, an `Int`.
-            Ok(Some(Value::Int(at as i64)))
+            xs.position(target).map(|at| Value::Int(at as i64))
         }
 
         fn remove_at(xs: List, index: i64) -> Result<Option<Value>, VmError> {
@@ -1191,13 +1118,6 @@ pub(crate) mod map {
         }
 
         fn update(m: Map, key: &Value, default: &Value, f: &Value) -> Result<Step, VmError> {
-            // Runtime Fn gate on the KEY only — same rationale as the
-            // `map.from_entries` gate (its signature has no bound, so a
-            // Fn key typechecks and both the `m.get` probe and the
-            // `insert` below would order it by its function's address).
-            // The default and the callback result are map VALUES and
-            // stay ungated.
-            ensure_no_fn("map.update", "Hash", [key])?;
             let current = match m.get(key) {
                 Some(current) => current.clone(),
                 None => {
@@ -1282,13 +1202,6 @@ pub(crate) mod map {
                 let [key, value] = pair
                     .ok_or_else(|| unsound("map.from_entries", "entries"))?
                     .clone();
-                // Runtime Fn gate on the KEY only (values are never
-                // compared): `map.from_entries` has no `where` bound
-                // that rules a function out as a key, and such keys
-                // would be ordered by their functions' addresses —
-                // ASLR-nondeterministic entry order. The trait name
-                // matches the static map-key contract.
-                ensure_no_fn("map.from_entries", "Hash", [&key])?;
                 result.push((key, value));
             }
             Ok(Value::map(result))
@@ -1299,18 +1212,6 @@ pub(crate) mod map {
 /// `set.*`
 pub(crate) mod set {
     use super::*;
-
-    /// The operations on two sets are gated on both: that catches sets
-    /// with functions in them that an ungated producer built (a
-    /// `set.map` callback that returns closures). A set keeps the
-    /// answer once it is known ([`Set::holds_fn`]), so a fold of
-    /// `set.union` does not walk the set it grows at every step.
-    fn both_without_fn(name: &str, a: Set, b: Set) -> Result<(), VmError> {
-        match a.holds_fn() || b.holds_fn() {
-            true => Err(fn_gate(name, "Compare")),
-            false => Ok(()),
-        }
-    }
 
     builtins! {
         fn map(s: Set, f: &Value) -> Step {
@@ -1377,27 +1278,18 @@ pub(crate) mod set {
 
         fn from_list(xs: List) -> Result<Value, VmError> {
             xs.writable()?;
-            // A set of Fn values is ordered by the functions' addresses —
-            // ASLR-nondeterministic iteration order. Reject at construction.
-            ensure_no_fn_in("set.from_list", "Compare", xs)?;
-            Ok(Value::Set(crate::value::Set::without_fn(xs)))
+            Ok(Value::Set(xs.iter().collect()))
         }
 
         fn to_list(s: Set) -> Value {
             Value::List(s.iter().cloned().collect())
         }
 
-        // Only the probe is gated (the lookup stays O(log n)): the
-        // typechecker unifies the probe's type with the elements', so a
-        // set with functions in it can only be probed with a value
-        // that has one. Likewise for `insert` and `remove`.
-        fn contains(s: Set, elem: &Value) -> Result<bool, VmError> {
-            ensure_no_fn("set.contains", "Compare", [elem])?;
-            Ok(s.contains(elem))
+        fn contains(s: Set, elem: &Value) -> bool {
+            s.contains(elem)
         }
 
         fn insert(s: Set, elem: &Value) -> Result<Step, VmError> {
-            ensure_no_fn("set.insert", "Compare", [elem])?;
             // (A member it has stays: the set is the one given.)
             if s.contains(elem) {
                 return Ok(Step::Done(Value::Set(s.clone())));
@@ -1412,9 +1304,8 @@ pub(crate) mod set {
             Ok(Step::Done(Value::Set(s.insert(elem))))
         }
 
-        fn remove(s: Set, elem: &Value) -> Result<Value, VmError> {
-            ensure_no_fn("set.remove", "Compare", [elem])?;
-            Ok(Value::Set(s.remove(elem)))
+        fn remove(s: Set, elem: &Value) -> Value {
+            Value::Set(s.remove(elem))
         }
 
         fn length(s: Set) -> i64 {
@@ -1426,7 +1317,6 @@ pub(crate) mod set {
         }
 
         fn union(a: Set, b: Set) -> Result<Value, VmError> {
-            both_without_fn("set.union", a, b)?;
             if a.len().saturating_add(b.len()) > cap() {
                 let new = b.iter().filter(|x| !a.contains(x)).count();
                 fits("set.union", Kind::Set, a.len() + new)?;
@@ -1434,23 +1324,19 @@ pub(crate) mod set {
             Ok(Value::Set(a.union(b)))
         }
 
-        fn intersection(a: Set, b: Set) -> Result<Value, VmError> {
-            both_without_fn("set.intersection", a, b)?;
-            Ok(Value::Set(a.intersection(b)))
+        fn intersection(a: Set, b: Set) -> Value {
+            Value::Set(a.intersection(b))
         }
 
-        fn difference(a: Set, b: Set) -> Result<Value, VmError> {
-            both_without_fn("set.difference", a, b)?;
-            Ok(Value::Set(a.difference(b)))
+        fn difference(a: Set, b: Set) -> Value {
+            Value::Set(a.difference(b))
         }
 
-        fn is_subset(a: Set, b: Set) -> Result<bool, VmError> {
-            both_without_fn("set.is_subset", a, b)?;
-            Ok(a.is_subset(b))
+        fn is_subset(a: Set, b: Set) -> bool {
+            a.is_subset(b)
         }
 
         fn symmetric_difference(a: Set, b: Set) -> Result<Value, VmError> {
-            both_without_fn("set.symmetric_difference", a, b)?;
             if a.len().saturating_add(b.len()) > cap() {
                 let both = b.iter().filter(|x| a.contains(x)).count();
                 fits("set.symmetric_difference", Kind::Set, a.len() + b.len() - 2 * both)?;
