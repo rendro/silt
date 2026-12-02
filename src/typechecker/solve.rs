@@ -1518,18 +1518,6 @@ impl TypeChecker {
     ) {
         let before = self.errors.len();
         self.check_trait_obligation(trait_name, bound_trait_args, ty, origin, asker, ev);
-        // (The impl's header was refused: that error is the one.)
-        if self.errors.len() > before
-            && let Some(head) = self.type_name_for_impl(&self.apply(ty))
-            && self.refused_impl_heads.contains(&(trait_name, head))
-        {
-            let mut index = 0;
-            self.errors.retain(|e| {
-                let keep = index < before || e.code != Code::MissingTraitImpl;
-                index += 1;
-                keep
-            });
-        }
         if let Some(header) = origin.header
             && self.errors.len() > before
             && let Some(note) = self.header_note(header)
@@ -2282,27 +2270,49 @@ impl TypeChecker {
     /// declared.
     pub(super) fn refuse_impls(&mut self) {
         let written = std::mem::take(&mut self.refused_written);
-        let reported = self.errors.len();
         for refused in &written {
-            let Some(tr) = self.named_trait(refused.trait_res, refused.trait_name) else {
-                continue;
-            };
-            // (The header's variables are one in its trait arguments and
-            // its type.)
-            let mut vars = HashMap::new();
-            let args: Vec<Type> = (refused.trait_args.iter())
-                .map(|arg| self.resolve_type_expr(arg, &mut vars))
-                .collect();
-            let ty = self.resolve_type_expr(&refused.target, &mut vars);
-            if let Some(head) = self.type_name_for_impl(&ty) {
-                self.refused_impls
-                    .entry((tr, head))
-                    .or_default()
-                    .push((args, ty));
+            if let Some(tr) = self.named_trait(refused.trait_res, refused.trait_name) {
+                self.refuse_header(tr, &refused.trait_args, &refused.target, None);
             }
         }
-        self.errors.truncate(reported);
         self.refused_written = written;
+    }
+
+    /// The header of an impl of `tr` refused (by the parser or the
+    /// checker), its trait arguments and type as the module's names
+    /// resolve, kept by the trait and the type's head (`head` where the
+    /// checker knows it): a use the impl would be for owes no error of
+    /// its own (`refused_covers`). What does not resolve (`_`, an
+    /// argument too many) is any type.
+    pub(super) fn refuse_header(
+        &mut self,
+        tr: TraitKey,
+        trait_args: &[TypeExpr],
+        target: &TypeExpr,
+        head: Option<TypeRef>,
+    ) {
+        let reported = self.errors.len();
+        // (The header's variables are one in its trait arguments and its
+        // type.)
+        let mut vars = HashMap::new();
+        let args: Vec<Type> = (trait_args.iter())
+            .map(|arg| self.resolve_type_expr(arg, &mut vars))
+            .collect();
+        let ty = self.resolve_type_expr(target, &mut vars);
+        self.errors.truncate(reported);
+        let Some(head) = head.or_else(|| self.type_name_for_impl(&ty)) else {
+            return;
+        };
+        // (A use of a trait of type constructors asks it of the
+        // constructor: the header says nothing of it but its head.)
+        let ty = match self.is_constructor_trait(tr) {
+            true => self.fresh_var(),
+            false => ty,
+        };
+        self.refused_impls
+            .entry((tr, head))
+            .or_default()
+            .push((args, ty));
     }
 
     /// Whether an impl of `tr` refused at its header would be for
@@ -2403,11 +2413,14 @@ impl TypeChecker {
             if self.blanket_traits.contains(&trait_name) {
                 return;
             }
-            // (One refused impl that would be the type's only one: what it
-            // says of the use's trait arguments holds, as an impl's would,
-            // so a use at others is an error where they are decided.)
+            // (Refused impls that would be the type's only ones, all at
+            // the same trait arguments: what they say of the use's holds,
+            // as an impl's would, so a use at others is an error where
+            // they are decided.)
             let covering = self.refused_covering(trait_name, bound_trait_args, &resolved);
-            if let [(args, ty)] = covering.as_slice() {
+            if let Some((args, ty)) = covering.first()
+                && covering.iter().all(|(other, _)| other == args)
+            {
                 let own: Vec<TyVar> = args.iter().chain([ty]).flat_map(free_vars_in).collect();
                 let fresh: HashMap<TyVar, Type> =
                     own.into_iter().map(|v| (v, self.fresh_var())).collect();
