@@ -818,14 +818,22 @@ impl TypeChecker {
                         self.wanted[i].solved = true;
                         // One error for one type at one place: a use that
                         // owes two traits its type has neither of
-                        // (`test.assert_eq(f, f)`) says the first.
+                        // (`test.assert_eq(f, f)`) says the first. (Said
+                        // first by a goal before this one, not by one asked
+                        // inside it through an impl's header: `[r]` of `Rec
+                        // { f: Slot(List(Rec)), g: Slot(Bad) }` asks
+                        // `List(Rec)` again, and its error is this one's.)
                         let reported = self.errors.len();
+                        let before = (origin.span, self.show_type(&subject));
+                        let said = self.lacking.contains(&before);
                         let ev = Some(self.wanted[i].ev);
                         self.verify_trait_obligation(tr, &args, &subject, origin, asker, ev);
                         if self.errors.len() > reported {
                             let key = (origin.span, self.show_type(&subject));
-                            if !self.lacking.insert(key) {
+                            if said || (key != before && self.lacking.contains(&key)) {
                                 self.errors.truncate(reported);
+                            } else {
+                                self.lacking.insert(key);
                             }
                         }
                         self.note_trait_outcome(tr, &subject, reported);
@@ -2743,25 +2751,37 @@ impl TypeChecker {
         // What the impl's header asks of its variables, which are the
         // subject's parts now, is owed by the same use. (The impl for
         // every tuple or function says nothing of the parts.)
-        // (Of a trait found by the value, asked once of a use at one known
-        // type, as the walks of a type meet each type once: a type that
-        // holds itself through the impl's variables, `Rec { f:
-        // Slot(List(Rec)) }` of `Slot(a) where a: Display`, comes back to
-        // the same impl at the same type.)
-        let linked = linked && {
-            let at = crate::types::canonical::canonicalize(
-                &self.tables.resolver,
-                &self.apply(&resolved),
-            );
-            let asked = self.headers_asked.entry((lookup, span)).or_default();
-            let again = super::evidence::has_dictionary(trait_name)
-                || !free_vars_in(&at).is_empty()
-                || !asked.contains(&at);
-            if again {
-                asked.push(at);
-            }
-            again
-        };
+        // (Of a trait found by the value, an ask of the header going on at
+        // this place at this type is not made again inside it, as the walks
+        // of a type meet each type once: a type that holds itself through
+        // the impl's variables, `Rec { f: Slot(List(Rec)) }` of `Slot(a)
+        // where a: Display`, comes back to the same impl at the same type.
+        // Nor at ever larger types, as the walks follow no type that grows:
+        // `Rec(b) { f: Slot(Rec(List(b))) }`.)
+        let at =
+            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(&resolved));
+        let guarded =
+            linked && !super::evidence::has_dictionary(trait_name) && free_vars_in(&at).is_empty();
+        let asking: Vec<Type> = (self.headers_asking.iter())
+            .filter(|(key, place, _)| guarded && *key == lookup && *place == span)
+            .map(|(_, _, ty)| ty.clone())
+            .collect();
+        let size = |ty: &Type| crate::builtins::registry::decoding::size_of(&self.type_args_of(ty));
+        let way: super::decodable::Way = asking.iter().map(|ty| (type_name.id, size(ty))).collect();
+        let grows = super::decodable::grows_at(&way, type_name.id, size(&at), true);
+        if grows {
+            let gap = Gap {
+                path: Vec::new(),
+                full: String::new(),
+                why: Some(TOO_DEEP),
+            };
+            let message = self.gap_message(trait_name, &asking[0], &gap);
+            self.error(Code::MissingTraitImpl, message, span);
+        }
+        let linked = linked && !grows && !asking.contains(&at);
+        if guarded && linked {
+            self.headers_asking.push((lookup, span, at));
+        }
         let mut subs = Vec::with_capacity(header.len());
         for (index, pred) in header.into_iter().enumerate() {
             let dictionary = super::evidence::passes_dictionary(&pred);
@@ -2776,6 +2796,9 @@ impl TypeChecker {
             if dictionary {
                 subs.push(ev);
             }
+        }
+        if guarded && linked {
+            self.headers_asking.pop();
         }
         let subs = (subs.into_iter())
             .map(|sub| sub.unwrap_or_else(|| self.ev_new(super::evidence::EvNode::Pending)))
