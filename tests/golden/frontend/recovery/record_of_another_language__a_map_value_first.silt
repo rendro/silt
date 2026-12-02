@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- Braces of `name = value` items after a `let`: a map as the first
+-- value is one value, as a list is, so the `, 5` behind it is seen and
+-- the error is the one of a block with an assignment.
+fn main() {
+  let p = { x = #{ "a": 1 }, 5 }
+  println(p)
+}

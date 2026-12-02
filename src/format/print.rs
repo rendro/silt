@@ -55,24 +55,6 @@ fn binop_bp(op: BinOp) -> u8 {
     op.binding_power().0
 }
 
-fn binop_token(op: BinOp) -> Token {
-    match op {
-        BinOp::Add => Token::Plus,
-        BinOp::Sub => Token::Minus,
-        BinOp::Mul => Token::Star,
-        BinOp::Div => Token::Slash,
-        BinOp::Mod => Token::Percent,
-        BinOp::Eq => Token::EqEq,
-        BinOp::Neq => Token::NotEq,
-        BinOp::Lt => Token::Lt,
-        BinOp::Gt => Token::Gt,
-        BinOp::Leq => Token::LtEq,
-        BinOp::Geq => Token::GtEq,
-        BinOp::And => Token::AndAnd,
-        BinOp::Or => Token::OrOr,
-    }
-}
-
 /// Where an expression stands, as far as parentheses go.
 #[derive(Clone, Copy)]
 struct Ctx {
@@ -850,7 +832,7 @@ impl Printer<'_> {
         let mut imports: Vec<(&ImportTarget, usize, Doc)> = Vec::new();
         let mut others: Vec<(usize, Doc)> = Vec::new();
         for (index, decl) in program.decls.iter().enumerate() {
-            if self.cur.offset() != decl_start(decl) {
+            if self.cur.offset() != decl.span().start {
                 self.cur
                     .fail("a declaration does not start where the previous one ends");
                 break;
@@ -1841,7 +1823,7 @@ impl Printer<'_> {
         let first = self.expr(first, ctx.left(bp));
         let mut rest = Vec::new();
         for (op, right, closes) in chain.into_iter().rev() {
-            let op_doc = self.tok(binop_token(op));
+            let op_doc = self.tok(op.token());
             let right = self.expr(right, ctx.right(bp + 1));
             if matches!(op, BinOp::Add | BinOp::Sub) {
                 rest.extend([space(), op_doc, Doc::Line, right]);
@@ -2812,15 +2794,5 @@ impl Printer<'_> {
                 ])
             }
         }
-    }
-}
-
-fn decl_start(decl: &Decl) -> u32 {
-    match decl {
-        Decl::Fn(f) => f.span.start,
-        Decl::Type(t) => t.span.start,
-        Decl::Trait(t) => t.span.start,
-        Decl::TraitImpl(t) => t.span.start,
-        Decl::Import(_, span) | Decl::Let { span, .. } => span.start,
     }
 }

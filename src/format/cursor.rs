@@ -103,15 +103,6 @@ fn is_closer_or_comma(kind: &Token) -> bool {
     )
 }
 
-/// The spellings of the keywords and marks: the text of such a token is
-/// one of these, written without a copy.
-const SPELLINGS: [&str; 51] = [
-    "let", "fn", "type", "trait", "match", "when", "return", "pub", "opaque", "import", "as",
-    "else", "where", "true", "false", "+", "-", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=",
-    "&&", "||", "!", "|>", "|", "?", "^", "..", "->", "(", ")", "{", "}", "[", "]", "#{", "#[",
-    ",", ":", "::", ".", "=", "_", "self", "Self",
-];
-
 impl<'a> Cursor<'a> {
     pub(crate) fn new(source: &'a str, lexed: &'a Lexed) -> Self {
         let tokens: Vec<&Tok> = lexed.tokens.iter().collect();
@@ -486,8 +477,9 @@ impl<'a> Cursor<'a> {
                 Doc::text(format!("}}{}", super::line_ends_as_lf(text)))
             }
             Token::StringLit(_) | Token::StringStart(_) => Doc::text(super::line_ends_as_lf(text)),
-            _ => match SPELLINGS.iter().find(|spelling| **spelling == text) {
-                Some(spelling) => Doc::text(*spelling),
+            // A keyword or a mark is written without a copy.
+            _ => match tok.kind.spelling() {
+                Some(spelling) => Doc::text(spelling),
                 None => Doc::text(text.to_string()),
             },
         }

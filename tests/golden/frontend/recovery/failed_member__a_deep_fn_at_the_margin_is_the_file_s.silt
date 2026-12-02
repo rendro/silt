@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- A method whose body fails and whose `}` is missing ends where a
+-- declaration starts at the margin: a `deep fn` is one as `fn` is, so
+-- `g` is declared and the one mistake is one error.
+trait Shape {
+  fn area(self) -> Int {
+    1 +
+  }
+
+deep fn g() -> Int { 2 }
+
+fn main() {
+  println(g())
+}

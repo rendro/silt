@@ -16,7 +16,7 @@
 //! call from `no_main` fuzz drivers. Its checks use the lexer, the
 //! parser and the formatter, and, for `json.parse`, the decoder.
 
-use crate::ast::{Decl, Program};
+use crate::ast::Program;
 use crate::diagnostic::{Code, Diagnostic};
 use crate::lexer::{Lexed, Tok, Token};
 use crate::source::Span;
@@ -188,20 +188,6 @@ fn significant_token_count(tokens: &[Tok]) -> usize {
         .count()
 }
 
-/// Extract the declaration's top-level span. Used by
-/// [`check_parser_invariants`] to validate that every `Decl` points into
-/// the source buffer the parser was given (not past the end).
-fn decl_span(decl: &Decl) -> Span {
-    match decl {
-        Decl::Fn(f) => f.span,
-        Decl::Type(t) => t.span,
-        Decl::Trait(t) => t.span,
-        Decl::TraitImpl(i) => i.span,
-        Decl::Import(_, span) => *span,
-        Decl::Let { span, .. } => *span,
-    }
-}
-
 /// Verify structural invariants on a successful `Parser::parse_program`
 /// result. The caller must have already lexed `source` into `tokens`
 /// and produced `program` by calling `Parser::new(tokens, source).parse_program()`.
@@ -227,7 +213,7 @@ pub fn check_parser_invariants(
 ) -> Result<(), String> {
     let src_len = source.len();
     for (idx, decl) in program.decls.iter().enumerate() {
-        let span = decl_span(decl);
+        let span = decl.span();
         if span.end as usize > src_len {
             return Err(format!(
                 "decl at index {idx} has span end {} beyond source length {}",
