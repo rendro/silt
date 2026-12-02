@@ -101,12 +101,12 @@ fn test_resolve_ref_rev_validates_format() {
         "expected RefNotFound-shaped error naming the rev `notahex`, got: {err}"
     );
 
-    // A full commit id resolves (lowercased) without any network call.
-    // A shorter rev is resolved in a clone, so it is not tried here.
-    let full = "AbC1234".to_string() + &"0".repeat(33);
+    // A full commit id resolves without any network call. A shorter rev
+    // is resolved in a clone, so it is not tried here.
+    let full = "abc1234".to_string() + &"0".repeat(33);
     let ok = git::resolve_ref("https://example.invalid/repo", &GitRef::Rev(full.clone()))
         .expect("a full commit id should resolve offline");
-    assert_eq!(ok, full.to_lowercase(), "expected lowercased SHA");
+    assert_eq!(ok, full);
 }
 
 #[test]

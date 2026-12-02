@@ -515,7 +515,10 @@ fn a_symlink_in_a_path_dependency_is_rejected() {
 }
 
 /// A repository that holds a symbolic link is not checked out into the
-/// cache. FAILS on the base: the clone was cached and the link followed.
+/// cache, and is refused in one way whatever ref names it. FAILS on the
+/// base: the clone was cached and the link followed; and a short rev was
+/// refused in git's words, "the repository holds a symbolic link", with
+/// no help.
 #[cfg(unix)]
 #[test]
 fn a_symlink_in_a_git_dependency_is_rejected() {
@@ -531,40 +534,47 @@ fn a_symlink_in_a_git_dependency_is_rejected() {
     )
     .unwrap();
     std::os::unix::fs::symlink("/etc/hostname", repo.join("src/lib.silt")).unwrap();
-    commit_all(&ws, &repo, "a link");
+    let head = commit_all(&ws, &repo, "a link");
 
     let app = ws.join("app");
-    write_package(
-        &app,
-        "app",
-        &["remote = { git = \"../lib\", branch = \"main\" }"],
-        "main.silt",
-        "import remote\nfn main() {}\n",
-    );
+    for git_ref in [
+        "branch = \"main\"".to_string(),
+        format!("rev = \"{}\"", &head[..8]),
+    ] {
+        let dep = format!("remote = {{ git = \"../lib\", {git_ref} }}");
+        write_package(
+            &app,
+            "app",
+            &[&dep],
+            "main.silt",
+            "import remote\nfn main() {}\n",
+        );
 
-    let out = silt(&ws, &app, &["check"]);
+        let out = silt(&ws, &app, &["check"]);
 
-    let err = stderr(&out);
-    assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(
-        err.starts_with(
-            "error[package]: dependency `remote` contains a symbolic link: `src/lib.silt`"
-        ) && err.contains(" --> silt.toml:6:10"),
-        "{err}"
-    );
-    // Nothing was left in the cache for it.
-    let cached: Vec<PathBuf> = fs::read_dir(git_cache(&ws))
-        .map(|dirs| {
-            dirs.flatten()
-                .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten())
-                .map(|e| e.path())
-                .collect()
-        })
-        .unwrap_or_default();
-    assert!(
-        cached.is_empty(),
-        "the checkout must not be cached: {cached:?}"
-    );
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(
+            err.starts_with(
+                "error[package]: dependency `remote` contains a symbolic link: `src/lib.silt`"
+            ) && err.contains(" --> silt.toml:6:10")
+                && err.contains("= help: a dependency's files must be its own"),
+            "{git_ref}: {err}"
+        );
+        // Nothing was left in the cache for it.
+        let cached: Vec<PathBuf> = fs::read_dir(git_cache(&ws))
+            .map(|dirs| {
+                dirs.flatten()
+                    .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten())
+                    .map(|e| e.path())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(
+            cached.is_empty(),
+            "the checkout must not be cached: {cached:?}"
+        );
+    }
     let _ = fs::remove_dir_all(&ws);
 }
 
@@ -1129,6 +1139,95 @@ fn an_error_in_a_dependency_of_a_dependency_names_the_one_it_comes_with() {
         ),
         "{err}"
     );
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// An `@` in the path of a URL is no user: a dependency moved to a
+/// repository of another host whose path holds one is fetched from that
+/// host, not taken from the lock's pin of the first. The two hosts are
+/// directories here (git's configuration rewrites the URLs): no network.
+/// FAILS on the base: the identity of both was `https://lib/r.git`, and
+/// the program ran the first host's code.
+#[test]
+fn an_at_in_the_path_of_a_url_names_no_user() {
+    let ws = fresh_workspace("at_in_path");
+    if !git_installed() {
+        return;
+    }
+    let mut config = String::new();
+    for (host, path, n) in [("first", "team@lib", 1), ("second", "other@lib", 2)] {
+        let repo = ws.join(host).join(path).join("r.git");
+        write_package(
+            &repo,
+            "dep",
+            &[],
+            "lib.silt",
+            &format!("pub fn which() -> Int {{ {n} }}\n"),
+        );
+        commit_all(&ws, &repo, host);
+        let dir = ws.join(host).display().to_string().replace('\\', "/");
+        config.push_str(&format!(
+            "[url \"{dir}/\"]\n\tinsteadOf = https://{host}.example/\n"
+        ));
+    }
+    fs::write(ws.join("gitconfig"), config).unwrap();
+    let app = ws.join("app");
+    for (url, shown) in [
+        ("https://first.example/team@lib/r.git", "1\n"),
+        ("https://second.example/other@lib/r.git", "2\n"),
+    ] {
+        let dep = format!("dep = {{ git = \"{url}\", branch = \"main\" }}");
+        write_package(
+            &app,
+            "app",
+            &[&dep],
+            "main.silt",
+            "import dep\nfn main() { println(dep.which()) }\n",
+        );
+        let out = silt(&ws, &app, &["run", "src/main.silt"]);
+        assert_eq!(stdout(&out), shown, "{url}: {}", stderr(&out));
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// A local repository whose directory's name starts with `..`, and the
+/// project's parent directory, are locked as local URLs, so a command
+/// that only reads the lock finds their pins. FAILS on the base: the lock
+/// wrote `..repo` and `..`, which read as no local path, and `silt
+/// disasm` found "no pin for this source".
+#[test]
+fn a_local_repository_is_locked_as_a_local_url() {
+    let ws = fresh_workspace("local_url_lock");
+    if !git_installed() {
+        return;
+    }
+    let main = "import dep\nfn main() { println(dep.one()) }\n";
+    let named = ws.join("named");
+    let repo = named.join("..repo");
+    write_package(&repo, "dep", &[], "lib.silt", "pub fn one() -> Int { 1 }\n");
+    commit_all(&ws, &repo, "one");
+    let parent = ws.join("parent");
+    write_package(
+        &parent,
+        "dep",
+        &[],
+        "lib.silt",
+        "pub fn one() -> Int { 1 }\n",
+    );
+    commit_all(&ws, &parent, "one");
+    for (app, url, locked) in [
+        (named, "./..repo", "./..repo"),
+        (parent.join("app"), "../", "../"),
+    ] {
+        let dep = format!("dep = {{ git = \"{url}\", branch = \"main\" }}");
+        write_package(&app, "app", &[&dep], "main.silt", main);
+        let out = silt(&ws, &app, &["check"]);
+        assert_eq!(out.status.code(), Some(0), "{url}: {}", stderr(&out));
+        let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+        assert!(lock.contains(&format!("git = \"{locked}\"")), "{lock}");
+        let out = silt(&ws, &app, &["disasm"]);
+        assert_eq!(out.status.code(), Some(0), "{url}: {}", stderr(&out));
+    }
     let _ = fs::remove_dir_all(&ws);
 }
 

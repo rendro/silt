@@ -70,7 +70,6 @@ fn a_pinned_git_dependency_resolves_without_git() {
     fs::write(cache_dir.join("src").join("lib.silt"), "pub fn f() { 1 }\n").unwrap();
 
     let lock = Lockfile {
-        version: 1,
         packages: vec![
             LockedPackage {
                 name: "the_app".into(),
@@ -122,7 +121,6 @@ fn an_unpinned_git_dependency_is_stale_when_the_lock_is_read_only() {
          remote = { git = \"ssh://git@silt-audit-invalid.example/new.git\", branch = \"main\" }\n",
     );
     Lockfile {
-        version: 1,
         packages: vec![LockedPackage {
             name: "the_app".into(),
             version: "0.1.0".into(),

@@ -177,7 +177,7 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
             let change = match at {
                 Some(i) => {
                     paired[i] = true;
-                    match change(old, &new[i], root) {
+                    match change(old, &new[i]) {
                         Some(change) => change,
                         None => continue,
                     }
@@ -212,7 +212,7 @@ fn same_origin(old: &LockedSource, new: &LockedSource, root: &Path) -> bool {
         (LockedSource::Git { url: a, .. }, LockedSource::Git { url: b, .. }) => {
             repository(a) == repository(b)
         }
-        (a, b) => a.same_place(b, root),
+        (a, b) => a == b,
     }
 }
 
@@ -227,7 +227,7 @@ fn place(source: &LockedSource) -> String {
 
 /// How the pin of one dependency changed from `old` to `new`, or `None`
 /// when it did not.
-fn change(old: &LockedPackage, new: &LockedPackage, root: &Path) -> Option<String> {
+fn change(old: &LockedPackage, new: &LockedPackage) -> Option<String> {
     let version = (old.version != new.version).then(|| {
         format!(
             "version {} -> {}",
@@ -235,7 +235,7 @@ fn change(old: &LockedPackage, new: &LockedPackage, root: &Path) -> Option<Strin
             escape_for_display(&new.version)
         )
     });
-    let source = if old.source.same_place(&new.source, root) {
+    let source = if old.source == new.source {
         match &new.source {
             // The lock held another checksum for the commit (edited by
             // hand): it has the commit's again.
