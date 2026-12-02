@@ -71,6 +71,13 @@ impl Server {
             return Some(CompletionResponse::Array(items));
         }
         let doc = self.documents.get(uri);
+        // A dot right before the cursor that is no receiver's (in a
+        // comment, a string's text, a number, `..`): nothing to offer.
+        if let Some(doc) = doc
+            && doc.source.text[..position_to_offset(&doc.source, &pos)].ends_with('.')
+        {
+            return Some(CompletionResponse::Array(Vec::new()));
+        }
 
         // After `import `: the modules there are to import.
         if let Some(doc) = doc

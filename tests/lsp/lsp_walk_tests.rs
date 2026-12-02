@@ -147,8 +147,7 @@ fn selection_range_in_a_default_method_holds_its_expressions() {
 #[test]
 fn no_dot_completion_in_a_comment_or_a_strings_text() {
     let text = "type P { n: Int }\n\nfn main() {\n  let p = P { n: 1 }\n  let s = \"see p.\"\n  -- p.\n  println(p.n)\n  println(s)\n}\n";
-    let fields = |found: &[String]| found.iter().any(|label| label == "n");
-    assert!(!fields(&completion_at("string", text, "\"see p.")));
-    assert!(!fields(&completion_at("comment", text, "-- p.")));
+    assert!(completion_at("string", text, "\"see p.").is_empty());
+    assert!(completion_at("comment", text, "-- p.").is_empty());
     assert_eq!(completion_at("code", text, "println(p."), ["n"]);
 }
