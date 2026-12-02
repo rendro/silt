@@ -15,7 +15,6 @@ use std::process;
 #[cfg(feature = "watch")]
 use crate::cli::package::find_project_root;
 #[cfg(feature = "watch")]
-#[cfg(feature = "watch")]
 use crate::session::LockPolicy;
 #[cfg(feature = "watch")]
 use crate::watch::Target;
@@ -178,66 +177,40 @@ fn handle_watch(args: &[String]) {
         process::exit(1);
     }
 
-    // Detect subcommands that require a positional file argument and
-    // bail out up front if it's missing. We only gate on the common
-    // case (first positional after the subcommand name is missing or
-    // is another flag); the subcommand's own validator handles the
-    // harder cases after the watcher reruns.
-    //
-    // Exception: `run`, `check`, and `disasm` no longer require an
-    // explicit file when the cwd is inside a silt package (manifest
-    // discoverable). In that case the subcommand resolves the entry
-    // point to `<root>/src/main.silt`, so we let the watcher start.
     let sub = sub.expect("runnable check above guarantees Some");
-    // `check` and `disasm` run no program and take no program arguments,
-    // as they say without `--watch`.
-    if matches!(sub, "check" | "disasm") && filtered.iter().any(|a| a == "--") {
-        eprintln!("error: silt {sub}: unexpected extra argument '--'");
-        eprintln!("Run 'silt {sub} --help' for usage.");
-        process::exit(1);
-    }
     // Stdin is read once: there is no file to watch.
     if sub == "check" && filtered.iter().any(|a| a == "-") {
         eprintln!("error: silt check: --watch cannot watch stdin ('-'): name the files");
         process::exit(1);
     }
     // What the subcommand refuses without `--watch` (an unknown flag, a
-    // second file) it refuses here, by its own reading of its arguments,
-    // before anything is watched: the first run would print the refusal,
-    // and the loop would wait for a change for ever.
+    // second file, a `--` for `check` and `disasm`) it refuses here, by
+    // its own reading of its arguments, before anything is watched: the
+    // first run would print the refusal, and the loop would wait for a
+    // change for ever. Its paths are what it read.
     let argv: Vec<String> = std::iter::once(args[0].clone())
         .chain(filtered.iter().cloned())
         .collect();
-    match sub {
-        "run" => drop(crate::cli::run::arguments(&argv)),
-        "check" => drop(crate::cli::check::arguments(&argv)),
-        "test" => drop(crate::cli::test::arguments(&argv)),
-        _ => drop(crate::cli::disasm::arguments(&argv)),
-    }
-    let requires_file = matches!(sub, "run" | "check" | "disasm");
-    // `silt test` takes an optional file / path, so it's NOT in
-    // the list above — `silt test --watch` alone is legitimate
-    // and means "watch the cwd and rerun auto-discovered tests".
-    if requires_file {
-        let has_positional = first_positional(&filtered).is_some();
-        if !has_positional {
-            // No positional path — only allowed if we're inside a
-            // silt package (manifest reachable from cwd).
-            let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
-            let in_package = matches!(find_project_root(&cwd), Ok(Some(_)));
-            if !in_package {
-                crate::cli::no_file(sub);
-                eprintln!("Usage: {}", crate::cli::help::usage(sub));
-                process::exit(1);
-            }
-        }
+    let all: Vec<String> = match sub {
+        "run" => crate::cli::run::arguments(&argv).0.into_iter().collect(),
+        "check" => crate::cli::check::arguments(&argv).0,
+        "test" => crate::cli::test::arguments(&argv).0,
+        _ => crate::cli::disasm::arguments(&argv).into_iter().collect(),
+    };
+    // `run`, `check` and `disasm` with no path take the package of the
+    // working directory; outside one they need a file. (`silt test` alone
+    // runs the tests found in the working directory.)
+    let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
+    if sub != "test" && all.is_empty() && !matches!(find_project_root(&cwd), Ok(Some(_))) {
+        crate::cli::no_file(sub);
+        eprintln!("Usage: {}", crate::cli::help::usage(sub));
+        process::exit(1);
     }
 
-    let all = positionals(&filtered);
     // `silt test` finds its test files in each directory given, or in
     // the working directory when no path is given.
     let discovery: Vec<PathBuf> = match (sub, all.is_empty()) {
-        ("test", true) => vec![env::current_dir().unwrap_or_else(|_| ".".into())],
+        ("test", true) => vec![cwd],
         ("test", false) => (all.iter())
             .filter(|path| Path::new(path).is_dir())
             .map(PathBuf::from)
@@ -259,59 +232,41 @@ fn handle_watch(args: &[String]) {
     crate::watch::watch_and_rerun(target, &filtered);
 }
 
-/// The first positional argument of the subcommand in `args` (`args[0]`
-/// is the subcommand): its file or path.
+/// The entry files of the programs `silt <sub> <paths>` runs, each path
+/// read as the command reads it (`paths::path_arg`): a file given; for a
+/// package's directory, the package's `src/main.silt`, and for `check`
+/// and `test` the files `silt check` checks of the package
+/// (`check::files_of_package`: with its `src/lib.silt` when it has no
+/// main, its modules and its test files); for `check`, the `.silt` files
+/// under another directory; for `test`, the test files of each directory
+/// given or of the working directory, and each file given, with the files
+/// of each package that is checked first; with no path, the working
+/// directory's package. A path the command refuses has no file.
 #[cfg(feature = "watch")]
-fn first_positional(args: &[String]) -> Option<String> {
-    positionals(args).into_iter().next()
-}
-
-/// The positional arguments of the subcommand in `args` (`args[0]` is
-/// the subcommand): its files or paths. `--format` takes a value;
-/// everything from a `--` on is the program's.
-#[cfg(feature = "watch")]
-fn positionals(args: &[String]) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut i = 1;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if a == "--" {
-            break;
-        }
-        if a == "--format" || a == "--filter" {
-            i += 2;
-            continue;
-        }
-        if !a.starts_with('-') {
-            found.push(a.to_string());
-        }
-        i += 1;
-    }
-    found
-}
-
-/// The entry files of the programs `silt <sub> <positionals>` runs, each
-/// path read as the command reads it (`paths::path_arg`): a file given;
-/// for a package's directory, the package's `src/main.silt` (for
-/// `check`, its `src/lib.silt` when it has no main); for `check`, the
-/// `.silt` files under another directory; for `test`, the test files of
-/// each directory given or of the working directory, and each file
-/// given, with the entry of each package that is checked first; with no path, the
-/// working directory's package. A path the command refuses has no file.
-#[cfg(feature = "watch")]
-fn entries(sub: &str, positionals: &[String]) -> Vec<PathBuf> {
+fn entries(sub: &str, paths: &[String]) -> Vec<PathBuf> {
+    use crate::cli::package::{EntryPointKind, package_entry};
     use crate::cli::paths::{PathArg, path_arg};
     let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
-    let allow_lib = sub != "run" && sub != "disasm";
-    let package_of = |dir: &Path| match find_project_root(dir) {
-        Ok(Some((root, _))) => package_entry(&root, allow_lib),
-        _ => Vec::new(),
+    let package_of = |dir: &Path| -> Vec<PathBuf> {
+        let Ok(Some((root, _))) = find_project_root(dir) else {
+            return Vec::new();
+        };
+        if sub == "run" || sub == "disasm" {
+            return vec![package_entry(&root, EntryPointKind::RequireMain)];
+        }
+        let files =
+            crate::cli::check::files_of_package(&package_entry(&root, EntryPointKind::AllowLib));
+        let rest = files.modules.into_iter().chain(files.tests);
+        std::iter::once(files.entry)
+            .chain(rest)
+            .map(PathBuf::from)
+            .collect()
     };
     if sub == "test" {
         // Each path given, or the working directory.
-        let given: Vec<Option<&str>> = match positionals.is_empty() {
+        let given: Vec<Option<&str>> = match paths.is_empty() {
             true => vec![None],
-            false => positionals.iter().map(|p| Some(p.as_str())).collect(),
+            false => paths.iter().map(|p| Some(p.as_str())).collect(),
         };
         let mut files = Vec::new();
         for positional in given {
@@ -345,11 +300,11 @@ fn entries(sub: &str, positionals: &[String]) -> Vec<PathBuf> {
         }
         return files;
     }
-    if positionals.is_empty() {
+    if paths.is_empty() {
         return package_of(&cwd);
     }
     let mut files = Vec::new();
-    for positional in positionals {
+    for positional in paths {
         match path_arg(positional) {
             PathArg::File(file) => files.push(PathBuf::from(file)),
             PathArg::Package(dir) => files.extend(package_of(Path::new(&dir))),
@@ -362,17 +317,4 @@ fn entries(sub: &str, positionals: &[String]) -> Vec<PathBuf> {
         }
     }
     files
-}
-
-/// The entry file of the package at `root`: its `src/main.silt`, or with
-/// `allow_lib` its `src/lib.silt` when it has no main.
-#[cfg(feature = "watch")]
-fn package_entry(root: &Path, allow_lib: bool) -> Vec<PathBuf> {
-    let main = root.join("src").join("main.silt");
-    let lib = root.join("src").join("lib.silt");
-    if allow_lib && !main.is_file() && lib.is_file() {
-        vec![lib]
-    } else {
-        vec![main]
-    }
 }

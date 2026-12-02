@@ -525,7 +525,93 @@ fn watch_one_manifest_edit_reruns_once() {
     );
 }
 
-// ── 9. count_occurrences sanity check ──────────────────────────────
+// ── 9. `silt check --watch` of a package reruns on every file it checks ─
+
+/// A package with `src/main.silt`, a module `src/tool.silt` that main
+/// does not import, and a test file `tests/a_test.silt`, each written by
+/// `files`.
+fn package_with(dir: &Path, files: &[(&str, &str)]) {
+    fs::write(
+        dir.join("silt.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    for (path, text) in files {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+/// `silt check` of a package checks its test files and the modules main
+/// does not import, so `silt check --watch` reruns when one changes.
+/// FAILS on the base: only the files of `src/main.silt`'s analysis were
+/// watched.
+#[test]
+fn watch_check_of_a_package_reruns_on_its_test_files_and_other_modules() {
+    let dir = TempDir::new("checkpkg");
+    package_with(
+        dir.path(),
+        &[
+            ("src/main.silt", "fn main() {\n  println(\"ok\")\n}\n"),
+            ("src/tool.silt", "fn main() {\n  tool_v1\n}\n"),
+            ("tests/a_test.silt", "fn test_a() {\n  test_v1\n}\n"),
+        ],
+    );
+    let proc = WatchProc::spawn_with(&["check", "-w", "--format", "json"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("test_v1") && snap.contains("tool_v1")
+    });
+
+    let test = dir.path().join("tests").join("a_test.silt");
+    fs::write(&test, "fn test_a() {\n  test_v2\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after the test file changed",
+        Duration::from_secs(10),
+        |snap| snap.contains("test_v2"),
+    );
+    let tool = dir.path().join("src").join("tool.silt");
+    fs::write(&tool, "fn main() {\n  tool_v2\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after the module changed",
+        Duration::from_secs(10),
+        |snap| snap.contains("tool_v2"),
+    );
+}
+
+/// `silt test` checks its package first, the modules main does not
+/// import too, so `silt test --watch` reruns when one changes. FAILS on
+/// the base: only the analysis of `src/main.silt` and of the test files
+/// was watched.
+#[test]
+fn watch_test_reruns_on_a_module_of_its_package() {
+    let dir = TempDir::new("testpkg");
+    package_with(
+        dir.path(),
+        &[
+            ("src/main.silt", "fn main() {\n  println(\"ok\")\n}\n"),
+            ("src/tool.silt", "pub fn one() {\n  1\n}\n"),
+            (
+                "tests/a_test.silt",
+                "fn test_a() {\n  println(\"package-test-ran\")\n}\n",
+            ),
+        ],
+    );
+    let proc = WatchProc::spawn_with(&["test", "-w"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("package-test-ran")
+    });
+
+    let tool = dir.path().join("src").join("tool.silt");
+    fs::write(&tool, "pub fn one() {\n  2\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after the module changed",
+        Duration::from_secs(10),
+        |snap| count_occurrences(snap, "package-test-ran") >= 2,
+    );
+}
+
+// ── 10. count_occurrences sanity check ──────────────────────────────
 
 #[test]
 fn count_occurrences_helper_is_correct() {
