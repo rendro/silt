@@ -1,7 +1,9 @@
 //! What the language server reads at the cursor is the checker's: the
 //! local bindings in scope there (completion offers them, as hover and
 //! definition find them), and the expressions there, in every body (a
-//! trait's default methods too), each at the type the checker gave it.
+//! trait's default methods too), each at the type the checker gave it;
+//! and what is written before the cursor is read from the lexer's tokens,
+//! so a comment or a string's text holds no receiver.
 //!
 //! Uses the shared LSP client in `support.rs`.
 
@@ -140,4 +142,13 @@ fn selection_range_in_a_default_method_holds_its_expressions() {
     assert_eq!(lines.first(), Some(&Some(6)), "{resp}");
     assert_eq!(lines.last(), Some(&Some(2)), "{resp}");
     client.shutdown();
+}
+
+#[test]
+fn no_dot_completion_in_a_comment_or_a_strings_text() {
+    let text = "type P { n: Int }\n\nfn main() {\n  let p = P { n: 1 }\n  let s = \"see p.\"\n  -- p.\n  println(p.n)\n  println(s)\n}\n";
+    let fields = |found: &[String]| found.iter().any(|label| label == "n");
+    assert!(!fields(&completion_at("string", text, "\"see p.")));
+    assert!(!fields(&completion_at("comment", text, "-- p.")));
+    assert_eq!(completion_at("code", text, "println(p."), ["n"]);
 }
