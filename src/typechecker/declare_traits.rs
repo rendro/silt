@@ -1482,11 +1482,9 @@ impl TypeChecker {
             let mut bounds: Vec<Pred> = Vec::new();
             for wc in &m.where_clauses {
                 // (A trait method's bound on a variable its signature
-                // does not write is an error, as a function's is, with a
-                // body or without.)
-                if !param_map.contains_key(&wc.type_param)
-                    && resolve(wc.type_param).starts_with(char::is_lowercase)
-                {
+                // does not write, or on a type, is an error, as a
+                // function's is, with a body or without.)
+                if !param_map.contains_key(&wc.type_param) {
                     self.where_not_introduced(m, wc.type_param, wc.trait_name, None);
                     continue;
                 }
@@ -2927,6 +2925,7 @@ impl TypeChecker {
                     ));
                 }
             }
+            None if self.where_subject_is_type(*type_param, ti.span) => {}
             None => {
                 // (The example keeps the trait's arguments as written.)
                 let head = self.impl_trait_written(ti);
