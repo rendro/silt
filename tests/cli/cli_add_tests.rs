@@ -423,8 +423,9 @@ fn test_add_git_with_rev_unreachable_blocks_manifest_write() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("cannot reach"),
-        "expected reachability error; got: {stderr}"
+        stderr.contains("error[package]: git dependency `foo`")
+            && stderr.contains("silt add left silt.toml as it was"),
+        "expected the graph's git error at the new entry; got: {stderr}"
     );
     let post = fs::read_to_string(app.join("silt.toml")).unwrap();
     assert_eq!(
@@ -667,9 +668,9 @@ fn test_add_git_url_refusals_read_as_sentences() {
     assert_eq!(fs::read_to_string(app.join("silt.toml")).unwrap(), before);
 }
 
-/// `--rev` value must look like a SHA. This must run *before* any
-/// network call so the test stays hermetic — point at a known-bad URL
-/// to prove it.
+/// `--rev` value must look like a SHA: the manifest's rule for a `rev`
+/// refuses it, before any git command runs (the URL names no repository
+/// that could be reached).
 #[test]
 fn test_add_git_invalid_rev_format_errors() {
     let ws = fresh_workspace("git_badrev");
@@ -693,7 +694,7 @@ fn test_add_git_invalid_rev_format_errors() {
     assert!(!out.status.success(), "should reject malformed SHA");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("--rev") && stderr.contains("hexadecimal"),
+        stderr.contains("dependency `foo`: `rev` must be a commit id (7 to 64 hexadecimal"),
         "expected rev-shape diagnostic; got: {stderr}"
     );
     // And must not have written the manifest.
@@ -702,6 +703,60 @@ fn test_add_git_invalid_rev_format_errors() {
         !post.contains("foo"),
         "manifest should not have been touched: {post}"
     );
+}
+
+/// `silt add` judges the new entry as silt.toml's entries are judged:
+/// a path that is not there or holds no package, a `rev` that is no
+/// commit id and a repository that cannot be reached are each the
+/// package graph's diagnostic at the entry it would write, and silt.toml
+/// is left as it was. FAILS on the base: `silt add` checked these
+/// itself first, each with a text of its own ("path does not exist",
+/// "is not a valid commit SHA shape", "cannot reach").
+#[test]
+fn test_add_refusals_are_those_of_the_entry_in_silt_toml() {
+    let ws = fresh_workspace("refusals");
+    let app = ws.join("app");
+    write_app_package(&app, "refusals_app", "fn main() {}\n");
+    fs::create_dir_all(ws.join("empty_dir")).unwrap();
+    let before = fs::read_to_string(app.join("silt.toml")).unwrap();
+    let cases: [(&[&str], &str); 4] = [
+        (
+            &["add", "nope", "--path", "./nope"],
+            "error[package]: dependency `nope`: path `nope` does not exist",
+        ),
+        (
+            &["add", "empty", "--path", "../empty_dir"],
+            "error[package]: dependency `empty`: `../empty_dir` is not a silt package (no silt.toml found)",
+        ),
+        (
+            &[
+                "add",
+                "foo",
+                "--git",
+                "https://example.com/foo.git",
+                "--rev",
+                "xyz",
+            ],
+            "error[package]: invalid manifest: dependency `foo`: `rev` must be a commit id (7 to 64 hexadecimal characters), got `xyz`",
+        ),
+        (
+            &["add", "foo", "--git", "../norepo", "--tag", "v1"],
+            "error[package]: git dependency `foo`",
+        ),
+    ];
+    for (args, expected) in cases {
+        let out = silt_cmd().args(args).current_dir(&app).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("(as silt add would write it)")
+                && stderr.contains("silt add left silt.toml as it was"),
+            "{args:?}: {stderr}"
+        );
+        assert_eq!(fs::read_to_string(app.join("silt.toml")).unwrap(), before);
+        assert!(!app.join("silt.lock").exists(), "{args:?}");
+    }
 }
 
 // ── Network-gated tests (require SILT_GIT_INTEGRATION_TESTS=1) ────────

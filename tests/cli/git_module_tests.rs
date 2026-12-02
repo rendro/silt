@@ -145,23 +145,6 @@ fn test_resolve_ref_branch_against_real_repo() {
 }
 
 #[test]
-fn test_verify_reachable_succeeds_for_real_repo() {
-    if skip_unless_network() {
-        return;
-    }
-    git::verify_reachable(SILT_REPO).expect("silt repo is reachable");
-}
-
-#[test]
-fn test_verify_reachable_fails_for_bogus_url() {
-    if skip_unless_network() {
-        return;
-    }
-    let result = git::verify_reachable("https://example.invalid/definitely-not-a-repo.git");
-    assert!(result.is_err(), "expected bogus URL to fail reachability");
-}
-
-#[test]
 fn test_fetch_to_cache_actually_clones() {
     if skip_unless_network() {
         return;

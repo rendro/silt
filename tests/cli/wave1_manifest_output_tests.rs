@@ -982,7 +982,7 @@ fn silt_add_escapes_its_arguments() {
         (
             "add_path",
             vec!["add", "dep", "--path", hostile_path.as_str()],
-            "silt add: path does not exist: ".to_string(),
+            format!("dependency `dep`: path `../{HOSTILE_ESCAPED}` does not exist"),
         ),
         (
             "add_extra_argument",
@@ -1018,7 +1018,9 @@ fn silt_add_escapes_its_arguments() {
                 "{tag}: expected the error and the usage line; {out:?}"
             );
             assert_eq!(lines[1], "Run 'silt add --help' for usage.", "{out:?}");
-        } else {
+        } else if tag != "add_path" {
+            // (The path is judged as silt.toml's entries are: a
+            // diagnostic at the entry silt add would write.)
             assert_eq!(lines.len(), 1, "{tag}: the error must be one line; {out:?}");
         }
         assert_eq!(
@@ -1320,7 +1322,8 @@ const GIT_NOTE: &str = "git: ";
 /// Assert that `stderr` is one line of silt's, starting with `first`
 /// and showing the git command as it was run, followed by at least two
 /// lines of git's, each one marked. A diagnostic's place (the `-->` line
-/// and the snippet) may come between, and git's lines may be its notes.
+/// and the snippet) may come between, git's lines may be its notes, and
+/// the last note may say that `silt add` left silt.toml as it was.
 fn assert_git_output_is_marked(out: &Outcome, first: &str, command: &str, context: &str) {
     assert_printable_outcome(out, 1, context);
     let lines: Vec<&str> = out.stderr.lines().collect();
@@ -1345,7 +1348,8 @@ fn assert_git_output_is_marked(out: &Outcome, first: &str, command: &str, contex
                 .starts_with('|')
     };
     let mut marked = 0;
-    for line in lines[1..].iter().filter(|l| !is_place(l)) {
+    let restored = |line: &str| line == "  = note: silt add left silt.toml as it was";
+    for line in lines[1..].iter().filter(|l| !is_place(l) && !restored(l)) {
         // An empty line of git's is the mark alone, without its
         // trailing space.
         let mark = match line.strip_prefix("  = note: ") {
@@ -1414,8 +1418,11 @@ fn every_line_of_git_output_is_marked_by_silt_add() {
 
     assert_git_output_is_marked(
         &out,
-        &format!("error: silt add: cannot reach `{url}`: git command failed"),
-        &format!("`git -c protocol.ext.allow=never ls-remote -- {url} HEAD`"),
+        &format!(
+            "error[package]: git dependency `remote` (`{url}`, branch = `main`): \
+             git command failed"
+        ),
+        &format!("`git -c protocol.ext.allow=never ls-remote -- {url} refs/heads/main`"),
         "silt add",
     );
     assert_eq!(
