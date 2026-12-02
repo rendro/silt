@@ -1050,7 +1050,7 @@ pub fn check_package_files(text: &str) -> Result<(), String> {
     let by_name = |lock: &crate::lockfile::Lockfile| {
         let mut packages = lock.packages.clone();
         packages.sort_by(|a, b| a.name.cmp(&b.name));
-        (lock.version, packages)
+        packages
     };
     if by_name(&again) != by_name(&lock) {
         return Err(format!(

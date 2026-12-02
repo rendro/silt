@@ -226,7 +226,6 @@ src/builtins/registry/decoding.rs: pub fn decodes_enums
 src/builtins/registry/decoding.rs: pub fn help
 src/builtins/registry/decoding.rs: pub fn honours_impls
 src/builtins/registry/decoding.rs: pub fn json_value
-src/builtins/registry/decoding.rs: pub fn lacks
 src/builtins/registry/decoding.rs: pub fn leaves
 src/builtins/registry/decoding.rs: pub fn name
 src/builtins/registry/decoding.rs: pub fn nested
@@ -659,7 +658,6 @@ src/lockfile.rs: pub packages
 src/lockfile.rs: pub source
 src/lockfile.rs: pub struct LockedPackage
 src/lockfile.rs: pub struct Lockfile
-src/lockfile.rs: pub version
 src/lockfile.rs: pub version
 src/lsp/mod.rs: pub fn file_uri_to_path
 src/lsp/mod.rs: pub use preload::path_to_file_uri

@@ -1,10 +1,5 @@
-//! Round-60 G4 regression: LSP hover on a `fn` declaration name (the
-//! binder, not a call site) must return the function's signature, not
-//! `null`.
-//!
-//! Before the fix, `find_ident_at_offset` walked only `ExprKind::Ident`
-//! nodes and never matched the `fn foo` declaration name, so hover at
-//! the binder fell through to a no-type response.
+//! LSP hover on a `fn` declaration name (the binder, not a call
+//! site) returns the function's signature, not `null`.
 //!
 //! Uses the shared LSP client in `support.rs`.
 
@@ -61,9 +56,7 @@ fn hover_on_fn_decl_name() {
 fn hover_on_fn_decl_name_renders_signature_substring() {
     // `fn add(x: Int, y: Int): Int { x + y }` — fully-annotated so the
     // typechecker resolves all type variables, and hover on `add`
-    // produces a non-empty type with no `Var(_)` placeholders. Without
-    // the round-60 fix, `find_ident_at_offset` would not match the
-    // `add` binder and hover would return null.
+    // produces a non-empty type with no `Var(_)` placeholders.
     let mut client = LspClient::spawn();
     let uri = "file:///tmp/silt_hover_fn_decl_sig.silt";
     client.did_open_and_wait(

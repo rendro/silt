@@ -1,0 +1,13 @@
+-- An address.
+pub opaque type Email { text: String }
+
+pub fn email(text: String) -> Email {
+  Email { text }
+}
+
+-- Says it loud.
+pub trait Shout {
+  fn shout(self) -> String {
+    "HEY"
+  }
+}

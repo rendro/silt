@@ -11,7 +11,6 @@ use std::path::Path;
 
 use crate::file_discovery::files_under;
 
-use crate::package_graph::LockChange;
 use crate::session::{Config, LockPolicy, ProjectSetup, Session};
 use crate::source::FileId;
 
@@ -213,13 +212,7 @@ pub(crate) fn open_stdin(lock: LockPolicy) -> std::io::Result<(Session, FileId)>
 fn with_packages(mut session: Session, file: FileId) -> (Session, FileId) {
     let failure = match session.packages() {
         Ok(packages) => {
-            match packages.lock {
-                LockChange::Updated => {
-                    eprintln!("Updating silt.lock for the dependencies in silt.toml")
-                }
-                LockChange::Rewritten => eprintln!("Updating silt.lock"),
-                LockChange::Created | LockChange::Unchanged => {}
-            }
+            packages.lock.announce();
             None
         }
         Err(diagnostics) => Some(diagnostics.to_vec()),

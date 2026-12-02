@@ -561,6 +561,9 @@ jobs:
       - name: Replay fuzz_run corpus
         run: ./fuzz/replay.sh fuzz_run
 
+      - name: Replay fuzz_typed corpus
+        run: ./fuzz/replay.sh fuzz_typed
+
       - name: Replay fuzz_decode corpus
         run: ./fuzz/replay.sh fuzz_decode
 

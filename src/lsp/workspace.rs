@@ -31,7 +31,6 @@ use crate::source::{SourceFile, Span};
 use crate::types::Type;
 
 use super::Server;
-use super::ast_walk::written_general;
 use super::conversions::span_to_range;
 use super::local_bindings::nearest_local_binding_for;
 use super::names::{DefUse, FieldUse, Names};
@@ -77,6 +76,15 @@ pub(super) enum Target {
 /// Whether byte `cursor` is in `span` or directly behind it.
 fn holds(span: Span, cursor: usize) -> bool {
     span.start as usize <= cursor && cursor <= span.end as usize
+}
+
+/// Whether `program` imports a module of its project or of a
+/// dependency.
+fn imports_a_file(program: &Program) -> bool {
+    program.decls.iter().any(|decl| match decl {
+        Decl::Import(target, _) => !crate::module::is_builtin_module(&resolve_sym(target.module())),
+        _ => false,
+    })
 }
 
 /// The session-independent name of the definition `id` of `session`.
@@ -407,7 +415,7 @@ impl Server {
         let session = &self.projects.get(&module.project)?.session;
         keys.iter().find_map(|key| {
             let scheme = session.tables().scheme_of(def_of_key(session, key)?)?;
-            Some(written_general(&scheme))
+            Some(scheme.lettered())
         })
     }
 
@@ -505,7 +513,7 @@ impl Server {
         let mut places = match target {
             Target::Local(binding) => self.local_places(uri, *binding, include_definition),
             Target::Method { tr, name } => {
-                self.check_importers();
+                self.check_unopened(imports_a_file);
                 (self
                     .method_places(tr, *name, include_definition)
                     .into_iter())
@@ -544,7 +552,7 @@ impl Server {
     /// that was done since the last analysis.
     fn walk_if_needed(&mut self) {
         if self.def_uses.is_none() {
-            self.check_importers();
+            self.check_unopened(imports_a_file);
             self.def_uses = Some(self.walk_def_uses());
         }
     }
@@ -986,29 +994,6 @@ impl Server {
         self.field_declaration(doc, crate::defs::TypeId(used.record), used.field)
     }
 
-    /// The declaration of the type `id` as it is written, for hover.
-    pub(super) fn type_declaration_text(
-        &self,
-        doc: &Document,
-        id: crate::defs::TypeId,
-    ) -> Option<String> {
-        let (session, module, td) = self.type_decl_of(doc, id)?;
-        let source = session
-            .sources()
-            .get(session.graph().module(module).file?)?;
-        let text = source
-            .text
-            .get(td.span.start as usize..td.span.end as usize)?;
-        // Another module sees an opaque type without what is in it: its
-        // header, `pub opaque type Email`.
-        let outside = doc.module.as_ref().is_some_and(|m| m.id != module);
-        if td.is_opaque && outside {
-            let header = text.split_once('{').map_or(text, |(header, _)| header);
-            return Some(header.trim_end().to_string());
-        }
-        Some(text.to_string())
-    }
-
     /// The definition of the type `id` of the session of the open
     /// document `doc`, as a target.
     pub(super) fn type_target(&self, doc: &Document, id: crate::defs::TypeId) -> Option<Target> {
@@ -1017,31 +1002,22 @@ impl Server {
         Some(Target::Defs(vec![def_key(session, id.0)]))
     }
 
-    /// Check the workspace files that no session has checked and that
-    /// import a module of their project or of a dependency: a file that is not open and that no open
-    /// document imports is only parsed until a query needs what its
+    /// Check the workspace files that are not open and that `wanted`
+    /// takes: such a file is only parsed until a query needs what its
     /// names mean. Which module an `import` names is the session's to
     /// say (a file of the package, a dependency's library), so every
-    /// such file is checked; the reference walk then finds the importers
-    /// by what their names resolve to.
-    fn check_importers(&mut self) {
-        let imports_a_file = |program: &Program| {
-            program.decls.iter().any(|decl| match decl {
-                Decl::Import(target, _) => {
-                    !crate::module::is_builtin_module(&resolve_sym(target.module()))
-                }
-                _ => false,
-            })
-        };
-        let importers: Vec<PathBuf> = self
+    /// such file is checked; the query then finds what it looks for by
+    /// what the names resolve to.
+    fn check_unopened(&mut self, wanted: fn(&Program) -> bool) {
+        let paths: Vec<PathBuf> = self
             .documents
             .values()
-            .filter(|doc| !doc.open && doc.program.as_deref().is_some_and(imports_a_file))
+            .filter(|doc| !doc.open && doc.program.as_deref().is_some_and(wanted))
             .map(|doc| doc.path.clone())
             .collect();
         // A project of the workspace that has no open document gets a
         // session for the query; the next analysis drops it again.
-        for path in importers {
+        for path in paths {
             let dir = project_dir(&path);
             self.projects
                 .entry(dir.clone())
@@ -1050,10 +1026,72 @@ impl Server {
         }
     }
 
-    /// The uses of definitions in every checked module of every session.
-    fn walk_def_uses(&self) -> DefUses {
-        // The URI of each file, an open document's first: looked up once
-        // per module, not once per place.
+    /// The impls of the trait among `keys` in the checked modules of
+    /// every session, in the order of their files. The first such query
+    /// after an analysis checks the workspace files with an impl and
+    /// keeps every impl it finds.
+    pub(super) fn impls_of(&mut self, keys: &[DefKey]) -> Vec<Location> {
+        if self.impls.is_none() {
+            self.check_unopened(|program| {
+                (program.decls.iter()).any(|decl| matches!(decl, Decl::TraitImpl(_)))
+            });
+            self.impls = Some(self.walk_impls());
+        }
+        let traits: HashMap<&PathBuf, HashSet<DefId>> = (self.projects.iter())
+            .map(|(dir, project)| {
+                let session = &project.session;
+                (
+                    dir,
+                    keys.iter()
+                        .filter_map(|key| def_of_key(session, key))
+                        .collect(),
+                )
+            })
+            .collect();
+        let mut locations: Vec<Location> = (self.impls.iter().flatten())
+            .filter(|(dir, tr, _)| traits.get(dir).is_some_and(|ids| ids.contains(tr)))
+            .map(|(_, _, location)| location.clone())
+            .collect();
+        locations.sort_by_key(|l| {
+            let start = l.range.start;
+            (l.uri.as_str().to_string(), start.line, start.character)
+        });
+        locations.dedup();
+        locations
+    }
+
+    /// Every impl of a trait in the checked modules of every session: the
+    /// project's directory, the trait, where the impl is.
+    fn walk_impls(&self) -> Vec<(PathBuf, DefId, Location)> {
+        let uris = self.file_uris();
+        let mut impls = Vec::new();
+        for (dir, project) in &self.projects {
+            let session = &project.session;
+            for module in session.graph().modules() {
+                let Some(analysis) = session.module_analysis(module.id) else {
+                    continue;
+                };
+                let source = module.file.and_then(|file| session.sources().get(file));
+                let uri = (uris.get(&path_key(&module.path)).map(|uri| (*uri).clone()))
+                    .or_else(|| super::path_to_file_uri(&module.path));
+                let (Some(uri), Some(source)) = (uri, source) else {
+                    continue;
+                };
+                for decl in &analysis.ast.decls {
+                    if let Decl::TraitImpl(ti) = decl
+                        && let Some(Res::Def(tr)) = ti.trait_res
+                    {
+                        let location = Location::new(uri.clone(), span_to_range(&ti.span, source));
+                        impls.push((dir.clone(), tr, location));
+                    }
+                }
+            }
+        }
+        impls
+    }
+
+    /// The URI of each file the server has, an open document's first.
+    fn file_uris(&self) -> HashMap<&PathBuf, &Uri> {
         let mut uris: HashMap<&PathBuf, &Uri> = HashMap::new();
         for (uri, doc) in self.documents.iter().filter(|(_, doc)| !doc.open) {
             uris.insert(&doc.key, uri);
@@ -1061,6 +1099,13 @@ impl Server {
         for (uri, doc) in self.documents.iter().filter(|(_, doc)| doc.open) {
             uris.insert(&doc.key, uri);
         }
+        uris
+    }
+
+    /// The uses of definitions in every checked module of every session.
+    fn walk_def_uses(&self) -> DefUses {
+        // Looked up once per module, not once per place.
+        let uris = self.file_uris();
         let mut projects = Vec::new();
         for (dir, project) in &self.projects {
             let session = &project.session;

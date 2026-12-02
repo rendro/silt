@@ -23,18 +23,13 @@ pub(crate) fn dispatch(args: &[String]) {
         match arg.as_str() {
             "--help" | "-h" => wants_help = true,
             other if other.starts_with('-') => {
-                eprintln!(
-                    "error: silt update: unknown flag '{}'",
-                    escape_for_display(other)
-                );
-                eprintln!("Run 'silt update --help' for usage.");
-                process::exit(1);
+                crate::cli::usage_error("update", &crate::cli::unknown_flag(other, &[]));
             }
             name => names.push(name.to_string()),
         }
     }
     if wants_help {
-        println!("Usage: silt update [<name>...]");
+        println!("Usage: {}", crate::cli::help::usage("update"));
         println!();
         println!("Regenerate `silt.lock` from the current package's `silt.toml`.");
         println!("Resolves the full dependency tree, computes the checksums of git");
@@ -177,7 +172,7 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
             let change = match at {
                 Some(i) => {
                     paired[i] = true;
-                    match change(old, &new[i], root) {
+                    match change(old, &new[i]) {
                         Some(change) => change,
                         None => continue,
                     }
@@ -212,7 +207,7 @@ fn same_origin(old: &LockedSource, new: &LockedSource, root: &Path) -> bool {
         (LockedSource::Git { url: a, .. }, LockedSource::Git { url: b, .. }) => {
             repository(a) == repository(b)
         }
-        (a, b) => a.same_place(b, root),
+        (a, b) => a == b,
     }
 }
 
@@ -227,7 +222,7 @@ fn place(source: &LockedSource) -> String {
 
 /// How the pin of one dependency changed from `old` to `new`, or `None`
 /// when it did not.
-fn change(old: &LockedPackage, new: &LockedPackage, root: &Path) -> Option<String> {
+fn change(old: &LockedPackage, new: &LockedPackage) -> Option<String> {
     let version = (old.version != new.version).then(|| {
         format!(
             "version {} -> {}",
@@ -235,7 +230,7 @@ fn change(old: &LockedPackage, new: &LockedPackage, root: &Path) -> Option<Strin
             escape_for_display(&new.version)
         )
     });
-    let source = if old.source.same_place(&new.source, root) {
+    let source = if old.source == new.source {
         match &new.source {
             // The lock held another checksum for the commit (edited by
             // hand): it has the commit's again.

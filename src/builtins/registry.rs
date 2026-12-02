@@ -353,8 +353,8 @@ pub struct TypeDecl {
 }
 
 /// The builtin traits a declared type derives when its module says
-/// nothing else.
-pub(crate) const DERIVED: &[&str] = &["Equal", "Compare", "Hash", "Display"];
+/// nothing else: the structural traits of the prelude.
+pub(crate) const DERIVED: &[&str] = crate::defs::STRUCTURAL_TRAITS.split_at(4).0;
 
 pub enum TypeShape {
     /// The variants in declaration order, each with its number of
@@ -706,7 +706,7 @@ fn rows(name: &'static str, enabled: bool, specs: Vec<RowSpec>) -> Vec<Row> {
         };
         row.name = leak(resolve(f.name));
         row.dicts = (f.where_clauses.iter())
-            .filter(|wc| !crate::defs::VALUE_DRIVEN_TRAITS.contains(&&*resolve(wc.trait_name)))
+            .filter(|wc| !crate::defs::STRUCTURAL_TRAITS.contains(&&*resolve(wc.trait_name)))
             .count();
         row.program_dicts = (f.where_clauses.iter())
             .any(|wc| crate::defs::CONSTRUCTOR_TRAITS.contains(&&*resolve(wc.trait_name)));

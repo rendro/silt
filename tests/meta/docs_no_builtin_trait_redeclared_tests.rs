@@ -24,7 +24,7 @@
 // Round-72 generalisation of the original DOC-2 lock (which only
 // guarded `trait Display`): the typechecker rejects redeclaration of
 // any of the five built-ins
-// (`src/typechecker/mod.rs::BUILTIN_TRAIT_NAMES`). A `silt`-fenced
+// (`src/defs.rs::PRELUDE_TRAITS`). A `silt`-fenced
 // block that opens `trait <Name> {` (no `for` — that's an impl) for
 // any of those names cannot compile and is a doc bug. Round-71's fix
 // renamed `Display` -> `Show`; round 72's audit caught the same
@@ -44,7 +44,7 @@ fn no_doc_fence_redeclares_a_builtin_trait() {
     use std::path::{Path, PathBuf};
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
 
-    // The structural traits of `src/typechecker/mod.rs::BUILTIN_TRAIT_NAMES`
+    // The structural traits of `src/defs.rs::PRELUDE_TRAITS`
     // (`Error` is no builtin trait: a program may declare one).
     const BUILTINS: &[&str] = &["Equal", "Compare", "Hash", "Display"];
 
@@ -107,7 +107,7 @@ fn no_doc_fence_redeclares_a_builtin_trait() {
                              built-in trait `{}` — built-in traits \
                              (`Equal`, `Compare`, `Hash`, `Display`, \
                              ...) cannot be redefined per \
-                             `src/typechecker/mod.rs::BUILTIN_TRAIT_NAMES`. \
+                             `src/defs.rs::PRELUDE_TRAITS`. \
                              Rename the local trait or use a \
                              distinct name.",
                             path.display(),

@@ -609,7 +609,8 @@ fn test_fmt_empty_file() {
 //
 // F17 — `silt check` no-args banner used to drop `[--watch]`, so the
 // usage line drifted between the `--help` path and the "no args" path.
-// Fix: single source of truth via `check_usage_banner()`.
+// Fix: single source of truth: `help::usage("check")`, its row of the
+// `help::USAGE` table.
 //
 // F18 — `silt -v` used to error as "unknown command". UNIX convention
 // lets lowercase `-v` print version info. Fix: add `-v` as a synonym

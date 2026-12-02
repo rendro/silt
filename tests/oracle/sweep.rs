@@ -3,12 +3,12 @@
 //!
 //! | Variable | Meaning |
 //! |---|---|
-//! | `SILT_ORACLE_FULL=1` | the full sweep: the large step budget, 10,000 generated programs, the cut inputs held against `cut.txt` |
+//! | `SILT_ORACLE_FULL=1` | the full sweep: the large step budget, 10,000 generated programs and 3,000 typed ones, the cut inputs held against `cut.txt` |
 //! | `SILT_ORACLE_STEPS=<n>` | the step budget of each run |
 //! | `SILT_ORACLE_ONLY=<text>` | only the inputs whose name holds the text |
 //! | `SILT_ORACLE_WORKERS=<n>` | the number of threads (default: 2) |
 //! | `SILT_ORACLE_REPORT=<file>` | append the counts, every finding and the verdict of each input to the file |
-//! | `SILT_ORACLE_SEED=<n>` | the seed of the generated programs (default 1) |
+//! | `SILT_ORACLE_SEED=<n>` | the seed of the generated and the typed programs (default 1) |
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

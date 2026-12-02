@@ -10,12 +10,8 @@
 //!   span instead.
 //!
 //! - **B2** — The four handlers `references`, `definition`,
-//!   `documentHighlight`, and `implementation` called the
-//!   non-source-aware `find_ident_at_offset`, so a cursor on a `fn`
-//!   declaration name silently no-op'd (`null` response) — even though
-//!   `rename` and `hover` already used the source-aware variant. The
-//!   fix wires the four handlers to `find_ident_at_offset_with_source`
-//!   so the binding-site walk on `fn` decl names is reachable.
+//!   `documentHighlight`, and `implementation` answer with the cursor
+//!   on a `fn` declaration name, as `rename` and `hover` do.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -243,8 +239,7 @@ fn rename_type_decl_produces_parseable_result() {
 
 #[test]
 fn references_on_fn_decl_returns_array() {
-    // Cursor on `helper` declaration name. Pre-fix the handler returned
-    // null because `find_ident_at_offset` did not walk fn-decl names.
+    // Cursor on `helper` declaration name.
     let source = "fn helper() { 0 }\nfn main() { helper() }\n";
     let mut client = LspClient::spawn();
     let uri = unique_uri("refs_fn_decl");

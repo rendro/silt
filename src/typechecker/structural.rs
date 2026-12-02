@@ -22,9 +22,7 @@ impl TypeChecker {
         for decl in decls {
             if let Decl::TraitImpl(ti) = decl
                 && let Some(tr) = self.named_trait(ti.trait_res, ti.trait_name)
-                && WRITABLE_STRUCTURAL_TRAITS
-                    .iter()
-                    .any(|name| tr.is_builtin(name))
+                && crate::defs::writable_structural().any(|name| tr.is_builtin(name))
                 && let Some(target) = self.impl_target(ti)
                 && self.impl_is_here(ti, target)
                 && !self.impl_for_instance(ti)
@@ -45,15 +43,9 @@ impl TypeChecker {
         if !declared || !self.by_structure(tr, head) {
             return self.tables.trait_impl_set.contains(&(tr, head));
         }
-        let params: Vec<Type> = match self.tables.enums.get(&head) {
-            Some(info) => info.param_var_ids.iter().map(|v| Type::Var(*v)).collect(),
-            None => self
-                .tables
-                .record_param_var_ids
-                .get(&head)
-                .map(|ids| ids.iter().map(|v| Type::Var(*v)).collect())
-                .unwrap_or_default(),
-        };
+        let params: Vec<Type> = (self.tables.type_params(head).into_iter())
+            .map(Type::Var)
+            .collect();
         let mut walk = super::solve::Walk::default();
         self.structure_gap(tr, &Type::Generic(head, params), &mut walk, 0)
             .is_none()

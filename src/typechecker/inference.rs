@@ -5199,7 +5199,8 @@ impl TypeChecker {
                 // (A value elsewhere is checked a level deeper: a name
                 // defined outside the `as` that its type variables
                 // reach is told apart from the value's own parts.)
-                let instance = !all_of_let && self.is_syntactic_value(inner);
+                let instance =
+                    !all_of_let && inner.is_syntactic_value(self.defs.as_deref(), &mut |_| {});
                 if instance {
                     self.enter_level();
                 }
@@ -5319,7 +5320,7 @@ impl TypeChecker {
                 // A `let` generalises only a syntactic value: its value is
                 // then checked one level deeper, and the variables left
                 // at that level are the ones to quantify.
-                let is_value = self.is_syntactic_value(value);
+                let is_value = value.is_syntactic_value(self.defs.as_deref(), &mut |_| {});
                 if is_value {
                     self.enter_level();
                 }
@@ -5653,59 +5654,6 @@ pub(super) fn arith_operand_message(op_str: &str, ty: &Type, shown: &str) -> Str
         format!("{msg}; build strings with interpolation, e.g. \"{{a}}{{b}}\"")
     } else {
         msg
-    }
-}
-
-impl TypeChecker {
-    /// Whether an expression is a syntactic value, for the value
-    /// restriction on let-generalization: a literal, a name, a closure,
-    /// or a tuple, list, map, set, record or constructor application of syntactic
-    /// values. Those are safe to generalize; any other call is not,
-    /// because it may produce a type with shared mutable state (a
-    /// channel) that must remain monomorphic.
-    pub(super) fn is_syntactic_value(&self, expr: &Expr) -> bool {
-        match &expr.kind {
-            ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Bool(_)
-            | ExprKind::StringLit(..)
-            | ExprKind::Unit
-            | ExprKind::Ident(_)
-            | ExprKind::Lambda { .. } => true,
-            // (`as` runs nothing: `({ x -> x } as Fn(a) -> a)` is the
-            // closure.)
-            ExprKind::Ascription(inner, _) => self.is_syntactic_value(inner),
-            // A name through its module or its enum: `m.f`, `Color.Red`;
-            // a method through its trait or its type: `Greet.greet`,
-            // `Box.default`.
-            ExprKind::FieldAccess(obj, ..) => {
-                matches!(expr.res, Some(crate::defs::Res::Def(_)))
-                    || self.trait_named(obj).is_some()
-                    || self.res_type(obj.res).is_some()
-            }
-            ExprKind::Tuple(elems) => elems.iter().all(|e| self.is_syntactic_value(e)),
-            ExprKind::List(elems) => elems.iter().all(|e| match e {
-                ListElem::Single(expr) => self.is_syntactic_value(expr),
-                ListElem::Spread(_) => false,
-            }),
-            ExprKind::RecordCreate { fields, .. } => {
-                fields.iter().all(|(_, e)| self.is_syntactic_value(e))
-            }
-            // A map or set literal of values, as a list one: `#{}`, `#[]`.
-            ExprKind::Map(entries) => entries
-                .iter()
-                .all(|(k, v)| self.is_syntactic_value(k) && self.is_syntactic_value(v)),
-            ExprKind::SetLit(elems) => elems.iter().all(|e| self.is_syntactic_value(e)),
-            // A variant applied to values: `Some(1)`, `Err("x")`. (The
-            // builtin environment, which the builtin definitions are
-            // made from, cannot ask what a name resolves to.)
-            ExprKind::Call(callee, args) => {
-                self.defs.is_some()
-                    && self.res_variant_enum(callee.res).is_some()
-                    && args.iter().all(|e| self.is_syntactic_value(e))
-            }
-            _ => false,
-        }
     }
 }
 

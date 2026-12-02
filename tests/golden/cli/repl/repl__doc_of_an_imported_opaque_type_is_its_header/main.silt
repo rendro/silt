@@ -1,0 +1,6 @@
+-- cmd: repl
+-- stdin: import mail\n:doc mail.Email\n:doc mail.Shout\npub opaque type Own { n: Int }\n:doc Own\n:quit\n
+-- `:doc` shows a type or a trait as the session sees it, as hover does:
+-- an opaque type of an imported module by its header, one an input
+-- declared as it was written; a trait by its signature, without the
+-- default bodies of its methods.

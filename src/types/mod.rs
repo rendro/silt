@@ -1135,6 +1135,21 @@ impl Scheme {
             })
             .collect()
     }
+
+    /// The scheme's type with its variables written as [`Scheme::letters`]
+    /// names them (`Fn(List(a), Fn(a) -> m(b)) -> m(List(b))`).
+    #[cfg(feature = "lsp")]
+    pub(crate) fn lettered(&self) -> Type {
+        substitute_vars(&self.ty, &self.lettering())
+    }
+
+    /// Each variable [`Scheme::letters`] names, as the rigid of its name.
+    #[cfg(any(feature = "lsp", feature = "repl"))]
+    pub(crate) fn lettering(&self) -> HashMap<TyVar, Type> {
+        (self.letters().into_iter())
+            .map(|(var, name)| (var, Type::Rigid(RigidId { var, name })))
+            .collect()
+    }
 }
 
 // ── Type errors ─────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 use super::inference::*;
 use super::*;
+use crate::builtins::registry::decoding::grows_at;
 
 /// A predicate a use owes (`TypeChecker::want`), until it is solved:
 /// checked against the impls once its subject is known, or against the
@@ -106,18 +107,6 @@ fn replace_part(ty: &Type, part: &Type) -> Type {
         Type::Container(c) => Type::Container(c.map_parts(|t| replace_part(t, part))),
         Type::Generic(name, args) => Type::Generic(*name, each(args)),
         _ => ty.clone(),
-    }
-}
-
-/// Whether `ty` holds a type constructor variable applied, or a type
-/// constructor, at any depth.
-fn holds_application(ty: &Type) -> bool {
-    match ty {
-        Type::App(..) | Type::Con(..) => true,
-        Type::Fun(params, ret) => params.iter().any(holds_application) || holds_application(ret),
-        Type::Generic(_, args) => args.iter().any(holds_application),
-        Type::Container(c) => c.parts().any(holds_application),
-        _ => false,
     }
 }
 
@@ -1904,10 +1893,12 @@ impl TypeChecker {
     /// always; `Display` and `json.Encode` unless an impl of it is
     /// written for the head.
     pub(super) fn by_structure(&self, trait_name: TraitKey, head: TypeRef) -> bool {
-        if ["Equal", "Compare", "Hash"]
-            .iter()
-            .any(|name| trait_name.is_builtin(name))
-        {
+        let Some(name) =
+            (crate::defs::STRUCTURAL_TRAITS.iter()).find(|name| trait_name.is_builtin(name))
+        else {
+            return false;
+        };
+        if crate::defs::SEALED_TRAITS.contains(name) {
             return true;
         }
         // An impl is written for the head: in this module (`written`,
@@ -1915,19 +1906,15 @@ impl TypeChecker {
         // earlier REPL cell, or by silt itself (a builtin error enum's
         // `Display`): its method is a row of the impls' methods. A
         // method `display` of another trait is no `Display` impl.
-        let Some((_, method)) = STRUCTURAL_METHODS.iter().find(|(name, _)| {
-            WRITABLE_STRUCTURAL_TRAITS.contains(name) && trait_name.is_builtin(name)
-        }) else {
-            return false;
-        };
+        let method = intern(&name.to_ascii_lowercase());
         // (Of impls for some instantiations, `json.Decode for Box(Int)`,
         // each has a row of its own.)
         !self.written.contains(&(trait_name, head))
             && (self.tables.impl_methods)
-                .get(head, intern(method), trait_name)
+                .get(head, method, trait_name)
                 .is_none()
             && (self.tables.impl_methods)
-                .args_of(head, intern(method), trait_name)
+                .args_of(head, method, trait_name)
                 .is_empty()
     }
 
@@ -2189,60 +2176,40 @@ impl TypeChecker {
         // past the depth.)
         let size = walk.arena.size_of(args);
         if walk.arena.too_large(args)
-            || (!walk.constant
-                && super::decodable::grows_at(&walk.way, head.id, size, self.type_grows(head)))
+            || (!walk.constant && self.type_grows(head) && grows_at(&walk.way, head.id, size))
         {
             return leaf(self, walk, Some(TOO_DEEP));
         }
-        // (Which parts are constant: of a type of the program, those
-        // whose declared type names none of its parameters; of a
-        // builtin one, `Option(T(W(Int)))`'s, as the field is.)
+        // The type's parts at its arguments (none given to its parameters
+        // of a type given other than as many arguments as it has), each
+        // with its label; which are constant: of a type of the program,
+        // those whose declared type names none of its parameters, of a
+        // builtin one, `Option(T(W(Int)))`'s, as the field is.
+        let declared = self.declared_fields(&mut walk.arena, name);
+        let args = match declared.params.len() == args.len() {
+            true => args,
+            false => &[][..],
+        };
+        let parts = self.fields_at(&mut walk.arena, &declared, args);
         let builtin = crate::defs::builtin_types()
             .get(head.id.0.0 as usize)
             .is_some();
-        let constant_of = |declared: &Type, params: &[TyVar]| {
-            let names_none = || !free_vars_in(declared).iter().any(|v| params.contains(v));
-            match builtin {
-                true => walk.constant,
-                false => names_none(),
-            }
-        };
-        // The type's parts as declared, each with its label, and the
-        // parameters their arguments are given to (none of a type given
-        // other than as many arguments as it has).
-        let (declared, params): (Vec<(String, &Type)>, &[TyVar]) =
-            if let Some(info) = self.tables.records.get(&name) {
-                let ids = (self.tables.record_param_var_ids.get(&name)).map_or(&[][..], |ids| ids);
-                let fields = (info.fields.iter())
-                    .map(|(n, t)| (format!("field '{n}'"), t))
-                    .collect();
-                (fields, ids)
-            } else if let Some(info) = self.tables.enums.get(&name) {
-                let payloads = (info.variants.iter())
-                    .flat_map(|v| {
-                        (v.field_types.iter().enumerate())
-                            .map(|(i, t)| (format!("variant '{}' payload #{}", v.name, i + 1), t))
-                    })
-                    .collect();
-                (payloads, &info.param_var_ids[..])
-            } else {
-                (Vec::new(), &[][..])
-            };
-        let constants: Vec<bool> = (declared.iter())
-            .map(|(_, t)| constant_of(t, params))
-            .collect();
-        let params = match params.len() == args.len() {
-            true => params,
-            false => &[][..],
-        };
-        // The type's parts, at its arguments.
-        let parts: Vec<(String, super::arena::Id)> = (declared.into_iter())
-            .map(|(what, t)| (what, self.part_at(&mut walk.arena, t, params, args)))
-            .collect();
         walk.way.push((head.id, size));
         let around = walk.constant;
-        let gap = (parts.into_iter().enumerate()).find_map(|(at, (what, part))| {
-            walk.constant = constants.get(at).copied().unwrap_or(false);
+        let mut payload: Option<(Symbol, usize)> = None;
+        let gap = (declared.fields.iter().zip(parts)).find_map(|(&(field, _, constant), part)| {
+            let what = match declared.in_variant {
+                true => {
+                    let n = match payload {
+                        Some((variant, n)) if variant == field => n + 1,
+                        _ => 1,
+                    };
+                    payload = Some((field, n));
+                    format!("variant '{field}' payload #{n}")
+                }
+                false => format!("field '{field}'"),
+            };
+            walk.constant = if builtin { around } else { constant };
             self.structure_gap_at(tr, part, walk, depth + 1)
                 .map(|mut gap| {
                     if gap.why != Some(TOO_DEEP) && gap.why != Some(TOO_MANY) {
@@ -2254,38 +2221,6 @@ impl TypeChecker {
         walk.constant = around;
         walk.way.pop();
         gap
-    }
-
-    /// The id of `declared`, the declared type of a part of a named type,
-    /// with each of `params` the argument at its place in `args`, as far
-    /// as it is known, its aliases the types they stand for.
-    fn part_at(
-        &self,
-        arena: &mut super::arena::Arena,
-        declared: &Type,
-        params: &[TyVar],
-        args: &[super::arena::Id],
-    ) -> super::arena::Id {
-        let mapping: Vec<(TyVar, super::arena::Id)> =
-            params.iter().copied().zip(args.iter().copied()).collect();
-        let canonical = crate::types::canonical::canonicalize(&self.tables.resolver, declared);
-        // (A type constructor variable applied, given a constructor, is
-        // the type: as `substitute_vars` makes it, then known and
-        // canonical.)
-        if mapping.is_empty()
-            || holds_application(&canonical)
-            || !free_vars_in(&canonical).iter().all(|v| params.contains(v))
-        {
-            let mapping: HashMap<TyVar, Type> = (mapping.iter())
-                .map(|(v, id)| (*v, arena.to_type(*id)))
-                .collect();
-            let part = crate::types::canonical::canonicalize(
-                &self.tables.resolver,
-                &self.apply(&substitute_vars(declared, &mapping)),
-            );
-            return arena.intern(&part);
-        }
-        arena.substituted(&canonical, &mapping)
     }
 
     /// Check that `ty` implements `trait_name` by an impl: the one the
@@ -3075,7 +3010,8 @@ impl TypeChecker {
     /// (`Tables::has_structural_name`) and no written impl of the trait.
     fn structural_provider(&self, ty: TypeRef, method: Symbol) -> Option<TraitKey> {
         let name = resolve(method);
-        let (tr_name, _) = STRUCTURAL_METHODS.iter().find(|(_, m)| *m == name)?;
+        let tr_name =
+            (crate::defs::STRUCTURAL_TRAITS.iter()).find(|t| t.to_ascii_lowercase() == name)?;
         let tr = TraitKey::builtin(tr_name);
         (self.tables.has_structural_name(tr, ty)
             && self.by_structure(tr, ty)
