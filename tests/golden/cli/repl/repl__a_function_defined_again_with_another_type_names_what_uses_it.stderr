@@ -1,0 +1,8 @@
+error[type]: function 'f' is defined again with another type, and 'g', 'k', 'p', 'w' and 'Int.t' use it
+ --> <repl:10>:1:4
+   |
+ 1 | fn f(n: String) -> String { n }
+   |    ^ function 'f' is defined again with another type, and 'g', 'k', 'p', 'w' and 'Int.t' use it
+  = note: it was Fn(Int) -> Int, and is Fn(String) -> String here
+  = note: a function defined again replaces the old one for every caller, so it keeps its type
+  = help: give the new function another name
