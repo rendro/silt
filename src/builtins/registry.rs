@@ -951,7 +951,7 @@ mod tests {
     /// purpose are listed, each with what decides its variable.
     #[test]
     fn a_type_variable_of_a_result_is_one_of_a_parameter() {
-        use crate::ast::{TypeExpr, TypeExprKind};
+        use crate::ast::TypeExpr;
         const DECIDED_BY_USE: &[(&str, &str)] = &[
             ("channel.new", "the channel is empty: what is sent on it"),
             (
@@ -961,22 +961,7 @@ mod tests {
             ("Result.pure", "it is no Err: the error type of the use"),
         ];
         fn variables(ty: &TypeExpr, out: &mut Vec<String>) {
-            match &ty.kind {
-                TypeExprKind::Named { name, .. } => {
-                    let name = resolve(*name);
-                    if name.starts_with(|c: char| c.is_lowercase()) {
-                        out.push(name);
-                    }
-                }
-                TypeExprKind::Generic { args, .. } | TypeExprKind::Tuple(args) => {
-                    args.iter().for_each(|arg| variables(arg, out));
-                }
-                TypeExprKind::Function(params, result) => {
-                    params.iter().for_each(|param| variables(param, out));
-                    variables(result, out);
-                }
-                TypeExprKind::SelfType => {}
-            }
+            ty.each_type_var(&mut |name, _| out.push(resolve(name)));
         }
         let registry = registry();
         let rows = registry

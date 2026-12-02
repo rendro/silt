@@ -2253,7 +2253,10 @@ impl TypeChecker {
         for &param_name in &ti.target_param_names {
             impl_param_map.insert(param_name, self.fresh_var());
         }
+        let header = (written.name, ti.target_param_names.clone(), true);
+        let outer = self.declaring_type.replace(header);
         let self_type = self.impl_self_type(ti, written, target_type, &mut impl_param_map);
+        self.declaring_type = outer;
         // A decoder numbers the header's type variables (each one a name
         // the header writes) with a `u16`: an impl of more is refused,
         // and not entered.

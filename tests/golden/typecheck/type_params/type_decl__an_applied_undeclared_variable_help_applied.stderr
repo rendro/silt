@@ -1,0 +1,5 @@
+error[type]: type parameter 'm' of 'Wrap' is written with a type argument: the parameters of a type are types
+ --> type_decl__an_applied_undeclared_variable_help_applied.silt:5:19
+   |
+ 5 | type Wrap(m) { v: m(Int) }
+   |                   ^^^^^^ type parameter 'm' of 'Wrap' is written with a type argument: the parameters of a type are types

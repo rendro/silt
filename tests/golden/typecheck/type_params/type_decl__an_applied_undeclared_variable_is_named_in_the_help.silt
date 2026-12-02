@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+-- A variable the declaration does not declare, written applied
+-- (`m(Int)`), is named in the help like any other, and is reported once.
+type Wrap { v: m(Int) }
+
+type Wrap2 { v: m }
+
+type Wrap3(a) { v: List(b) }
+
+fn main() {
+  println("x")
+}

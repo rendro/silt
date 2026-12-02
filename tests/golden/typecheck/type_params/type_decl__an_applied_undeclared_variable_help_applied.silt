@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- The help of `type Wrap { v: m(Int) }` applied: `m` is declared, and
+-- is then a parameter written with a type argument.
+type Wrap(m) { v: m(Int) }
+
+fn main() {
+  println("x")
+}

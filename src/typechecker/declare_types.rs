@@ -12,37 +12,18 @@ pub(super) struct DeclVars {
 
 impl DeclVars {
     fn of(td: &TypeDecl) -> Self {
-        fn write(written: &mut Vec<(Symbol, Span)>, name: Symbol, span: Span) {
+        let mut written: Vec<(Symbol, Span)> = Vec::new();
+        let mut write = |name: Symbol, span: Span| {
             if !written.iter().any(|(seen, _)| *seen == name) {
                 written.push((name, span));
             }
-        }
-        fn walk(te: &TypeExpr, written: &mut Vec<(Symbol, Span)>) {
-            match &te.kind {
-                TypeExprKind::Named {
-                    module: None,
-                    name,
-                    name_span,
-                } if resolve(*name).starts_with(char::is_lowercase) => {
-                    write(written, *name, *name_span)
-                }
-                TypeExprKind::Named { .. } | TypeExprKind::SelfType => {}
-                TypeExprKind::Generic { args, .. } | TypeExprKind::Tuple(args) => {
-                    args.iter().for_each(|arg| walk(arg, written));
-                }
-                TypeExprKind::Function(params, ret) => {
-                    params.iter().for_each(|param| walk(param, written));
-                    walk(ret, written);
-                }
-            }
-        }
-        let mut written = Vec::new();
+        };
         match &td.body {
             TypeBody::Enum(variants) => (variants.iter())
                 .flat_map(|variant| &variant.fields)
-                .for_each(|te| walk(te, &mut written)),
-            TypeBody::Record(fields) => fields.iter().for_each(|f| walk(&f.ty, &mut written)),
-            TypeBody::Alias(target) => walk(target, &mut written),
+                .for_each(|te| te.each_type_var(&mut write)),
+            TypeBody::Record(fields) => fields.iter().for_each(|f| f.ty.each_type_var(&mut write)),
+            TypeBody::Alias(target) => target.each_type_var(&mut write),
         }
         DeclVars {
             known: td.params.iter().copied().collect(),
@@ -370,7 +351,9 @@ impl TypeChecker {
                 true => checker.resolve_type_expr(te, param_vars),
                 false => checker.resolve_type_expr_inner(te, param_vars),
             };
-        let outer = self.declaring_type.replace((td.name, td.params.clone()));
+        let outer = self
+            .declaring_type
+            .replace((td.name, td.params.clone(), false));
         let ty = resolve_in(self, param_vars);
         self.declaring_type = outer;
         let mut undeclared: Vec<Symbol> = (param_vars.keys())

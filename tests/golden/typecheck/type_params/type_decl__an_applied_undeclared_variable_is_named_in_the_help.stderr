@@ -1,0 +1,20 @@
+error[type]: type variable 'm' is not a parameter of 'Wrap'
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:5:16
+   |
+ 5 | type Wrap { v: m(Int) }
+   |                ^ type variable 'm' is not a parameter of 'Wrap'
+  = help: declare it after the type's name: `type Wrap(m)`
+
+error[type]: type variable 'm' is not a parameter of 'Wrap2'
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:7:17
+   |
+ 7 | type Wrap2 { v: m }
+   |                 ^ type variable 'm' is not a parameter of 'Wrap2'
+  = help: declare it after the type's name: `type Wrap2(m)`
+
+error[type]: type variable 'b' is not a parameter of 'Wrap3'
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:9:25
+   |
+ 9 | type Wrap3(a) { v: List(b) }
+   |                         ^ type variable 'b' is not a parameter of 'Wrap3'
+  = help: declare it after the type's name: `type Wrap3(a, b)`

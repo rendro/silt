@@ -340,13 +340,19 @@ impl TypeChecker {
             .iter()
             .map(|a| self.resolve_type_expr(a, param_vars))
             .collect();
-        if let Some((declared, params)) = &self.declaring_type
+        if let Some((declared, params, in_impl)) = &self.declaring_type
             && params.contains(&name)
         {
-            let message = format!(
-                "type parameter '{name}' of '{declared}' is written with a type argument: the \
-                 parameters of a type are types"
-            );
+            let message = match in_impl {
+                false => format!(
+                    "type parameter '{name}' of '{declared}' is written with a type argument: \
+                     the parameters of a type are types"
+                ),
+                true => format!(
+                    "type variable '{name}' of the impl for '{declared}' is written with a type \
+                     argument: the type variables of an impl's target are types"
+                ),
+            };
             self.error(Code::KindMismatch, message, te.span);
             return Type::Error;
         }
@@ -368,6 +374,9 @@ impl TypeChecker {
                 self.tables.constructor_names.insert(var, name);
                 Type::Var(var)
             }
+            // (Reported already: a type declaration's variable that is
+            // not one of its parameters.)
+            Some(Type::Error) => return Type::Error,
             // Written without a type argument elsewhere: a signature's
             // own check says so (`check_signature_kinds`), an annotation
             // in its body here.
