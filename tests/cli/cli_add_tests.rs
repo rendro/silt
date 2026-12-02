@@ -927,3 +927,66 @@ fn test_add_then_run_works() {
         "expected output '42'; got: {stdout:?}"
     );
 }
+
+/// A value flag given an empty value (`--path=`, `--git ""`) is refused at
+/// once, as every command refuses it: no empty path is read as the
+/// package's own directory, and silt.toml is left as it was.
+#[test]
+fn test_add_refuses_an_empty_value() {
+    let ws = fresh_workspace("empty_value");
+    let app = ws.join("app");
+    write_app_package(&app, "the_app", "fn main() {}\n");
+    let before = fs::read_to_string(app.join("silt.toml")).unwrap();
+    let cases: [(&[&str], &str); 5] = [
+        (&["dep", "--path="], "--path"),
+        (&["dep", "--path", ""], "--path"),
+        (&["dep", "--git=", "--branch", "main"], "--git"),
+        (&["dep", "--git", "./x", "--rev="], "--rev"),
+        (&["dep", "--git", "./x", "--tag", ""], "--tag"),
+    ];
+    for (case, flag) in cases {
+        let out = silt_cmd()
+            .arg("add")
+            .args(case)
+            .current_dir(&app)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "silt add {case:?}: {stderr}");
+        assert_eq!(
+            stderr,
+            format!("error: silt add: {flag} requires a value\n"),
+            "silt add {case:?}"
+        );
+        assert_eq!(fs::read_to_string(app.join("silt.toml")).unwrap(), before);
+    }
+}
+
+/// A dependency already in silt.toml that does not resolve fails `silt
+/// add` of another: the failure is shown in the text `silt add` would
+/// write, said so at its place, and silt.toml keeps its text.
+#[test]
+fn test_add_reports_a_broken_entry_in_the_text_it_would_write() {
+    let ws = fresh_workspace("broken_entry");
+    let app = ws.join("app");
+    write_app_package(&app, "the_app", "fn main() {}\n");
+    write_lib_package(&ws.join("dep"), "dep", "pub fn one() -> Int { 1 }\n");
+    let manifest = "[package]\nname = \"the_app\"\nversion = \"0.1.0\"\n\n[dependencies]\nghost = { path = \"../nope\" }\n";
+    fs::write(app.join("silt.toml"), manifest).unwrap();
+    let out = silt_cmd()
+        .args(["add", "dep", "--path", "../dep"])
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("dependency `ghost`")
+            && stderr.contains(" --> silt.toml:6:")
+            && stderr.contains(" (as silt add would write it)\n")
+            && stderr.contains("= note: silt add left silt.toml as it was"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(app.join("silt.toml")).unwrap(), manifest);
+    assert!(!app.join("silt.lock").exists());
+}

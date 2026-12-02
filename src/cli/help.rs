@@ -5,89 +5,98 @@
 
 use crate::cli::features::enabled_features;
 
+/// The rows of `silt --help`, in its order: what each command takes,
+/// and what it does. A command's own help and its usage errors write
+/// its first row ([`usage`]). A command that takes `--watch` says so
+/// in its row; where the watch feature is not compiled in, its
+/// description says that `--watch` needs it.
+const USAGE: &[(&str, &str)] = &[
+    (
+        "silt run [--watch] [<file.silt>] [-- <args>...]",
+        "Run a program",
+    ),
+    (
+        "silt check [--format json] [--deny-warnings] [--watch] [<path>...]",
+        "Type-check without running",
+    ),
+    (
+        "silt test [--filter <pattern>] [--watch] [<path>...]",
+        "Run test functions",
+    ),
+    ("silt fmt [--check] [<path>...]", "Format source code"),
+    ("silt repl", "Interactive REPL  [feature: repl]"),
+    (
+        "silt init [--lib]",
+        "Create a new silt package (a library with --lib) in this directory",
+    ),
+    ("silt lsp", "Start the language server  [feature: lsp]"),
+    (
+        "silt disasm [--watch] [<file.silt>]",
+        "Show bytecode disassembly",
+    ),
+    (
+        "silt self-update [--dry-run] [--force]",
+        "Update the silt binary to the latest release",
+    ),
+    (
+        "silt update [<name>...]",
+        "Regenerate silt.lock for the current package's dependencies (only those named)",
+    ),
+    (
+        "silt add <name> --path <path>",
+        "Add a path-based dependency to silt.toml",
+    ),
+    (
+        "silt add <name> --git <url> (--rev|--branch|--tag) <ref>",
+        "Add a git-based dependency to silt.toml",
+    ),
+    (
+        "silt remove <name>",
+        "Remove a dependency from silt.toml and silt.lock",
+    ),
+];
+
+/// The usage line of `silt <command>`: its first row of `silt --help`.
+pub(crate) fn usage(command: &str) -> &'static str {
+    (USAGE.iter())
+        .map(|(usage, _)| *usage)
+        .find(|usage| {
+            usage
+                .strip_prefix("silt ")
+                .and_then(|rest| rest.split(' ').next())
+                == Some(command)
+        })
+        .expect("every command has a row")
+}
+
 /// Render the usage text shown by `silt --help` and the no-args screen.
 ///
 /// Subcommands gated by Cargo features are annotated inline with the
 /// feature they require, and the bottom line lists which features were
 /// compiled in. This lets users discover missing features BEFORE running
 /// a subcommand that would otherwise fail with "The 'X' feature is not
-/// enabled" only after invocation.
+/// enabled" only after invocation. The marker is present regardless of
+/// whether the feature is compiled in, so `silt --help` is the same in
+/// every build but for the `--watch` caveat.
 pub(crate) fn usage_text() -> String {
-    // Mark feature-gated subcommands with a `[feature: X]` suffix. The
-    // marker is present regardless of whether the feature is compiled in —
-    // that way `silt --help` is identical across builds and the user can
-    // see what a richer build would offer.
-    //
-    // Alignment is structural: each row is `  <signature (padded to SIG_WIDTH)>  <desc>`.
-    // Widen SIG_WIDTH if a new signature exceeds it — the help-row
-    // alignment tests in tests/cli/cli_test_rendering_tests.rs and
-    // tests/cli/cli_help_rows_and_banners_tests.rs will fail otherwise.
-    //
-    // SIG_WIDTH is wide enough for the longest signature, `silt check`'s
-    // (69 chars), so that every description column aligns.
+    // Each row is `  <signature (padded to SIG_WIDTH)>  <desc>`; SIG_WIDTH
+    // is wide enough for the longest signature, `silt check`'s (69
+    // chars), so that every description column aligns (the help-row
+    // alignment tests in tests/cli/cli_help_rows_and_banners_tests.rs
+    // fail otherwise).
     const SIG_WIDTH: usize = 69;
     let line = |sig: &str, desc: &str| format!("  {sig:<SIG_WIDTH$}  {desc}\n");
-    // Rows whose signatures advertise `[--watch]` get the same up-front
-    // "requires feature: watch" caveat as `run` when the watch feature is
-    // not compiled in. Appending to the *description* (rather than the
-    // signature) keeps the description column aligned and leaves the
-    // shared `*_usage_banner()` helpers — which other code paths render —
-    // byte-identical across builds.
-    let watch_caveat = |base: &str| -> String {
-        let mut d = String::from(base);
-        if !cfg!(feature = "watch") {
-            d.push_str("  [--watch requires feature: watch]");
-        }
-        d
-    };
-    let run_desc = watch_caveat("Run a program");
-    let check_desc = watch_caveat("Type-check without running");
-    let test_desc = watch_caveat("Run test functions");
-    let disasm_desc = watch_caveat("Show bytecode disassembly");
     let mut out = String::new();
     out.push_str("silt — a statically-typed, expression-based language\n");
     out.push('\n');
     out.push_str("Usage:\n");
-    out.push_str(&line("silt run [--watch] [<file.silt>]", &run_desc));
-    out.push_str(&line(
-        "silt check [--format json] [--deny-warnings] [--watch] [<path>...]",
-        &check_desc,
-    ));
-    out.push_str(&line(test_usage_banner(), &test_desc));
-    out.push_str(&line(
-        "silt fmt [--check] [<path>...]",
-        "Format source code",
-    ));
-    out.push_str(&line("silt repl", "Interactive REPL  [feature: repl]"));
-    out.push_str(&line(
-        "silt init [--lib]",
-        "Create a new silt package (a library with --lib) in this directory",
-    ));
-    out.push_str(&line(
-        "silt lsp",
-        "Start the language server  [feature: lsp]",
-    ));
-    out.push_str(&line("silt disasm [--watch] [<file.silt>]", &disasm_desc));
-    out.push_str(&line(
-        "silt self-update [--dry-run] [--force]",
-        "Update the silt binary to the latest release",
-    ));
-    out.push_str(&line(
-        "silt update [<name>...]",
-        "Regenerate silt.lock for the current package's dependencies (only those named)",
-    ));
-    out.push_str(&line(
-        "silt add <name> --path <path>",
-        "Add a path-based dependency to silt.toml",
-    ));
-    out.push_str(&line(
-        "silt add <name> --git <url> (--rev|--branch|--tag) <ref>",
-        "Add a git-based dependency to silt.toml",
-    ));
-    out.push_str(&line(
-        "silt remove <name>",
-        "Remove a dependency from silt.toml and silt.lock",
-    ));
+    for (sig, desc) in USAGE {
+        let caveat = match sig.contains("[--watch]") && !cfg!(feature = "watch") {
+            true => "  [--watch requires feature: watch]",
+            false => "",
+        };
+        out.push_str(&line(sig, &format!("{desc}{caveat}")));
+    }
     out.push('\n');
     out.push_str("Global flags:\n");
     out.push_str(&line(
@@ -141,58 +150,10 @@ pub(crate) fn asks_for_help(args: &[String]) -> bool {
         .any(|a| a == "--help" || a == "-h")
 }
 
-/// Single source of truth for the `silt check` usage banner line.
-/// Both the `--help` path and the "no arguments given" path render
-/// from this so they can't drift apart. A regression test in
-/// tests/cli/cli.rs asserts the two banners are byte-identical.
-pub(crate) fn check_usage_banner() -> &'static str {
-    "silt check [--format json] [--deny-warnings] [--watch] [<path>...]"
-}
-
-/// Single source of truth for the `silt run` usage banner line.
-///
-/// Four code paths print this — `--help`, no-args, the watch
-/// dry-validation gate, and the missing-file-after-flags fallback.
-/// Keeping them all rendering from this helper is locked by
-/// `tests/cli/run_banner_consistency_tests.rs::test_silt_run_banner_consistency_all_paths`.
-///
-/// The file is in brackets: inside a package `silt run` with no file
-/// runs the package's src/main.silt (the examples of the help say so).
-pub(crate) fn run_usage_banner() -> &'static str {
-    "silt run [--watch] [<file.silt>] [-- <args>...]"
-}
-
-/// Single source of truth for the `silt test` usage banner line.
-///
-/// Two code paths print this — the top-level `silt --help` row and the
-/// subcommand's own `silt test --help` line. Previously the two literals
-/// had drifted apart (positional token was `[path]` vs `[file]`), so
-/// this helper pins one canonical form: `[<path>...]`, as `silt check`
-/// and `silt fmt` write it, since `silt test` takes files and
-/// directories, any number of them.
-///
-/// `tests/cli/cli_test_banner_and_unknown_flag_tests.rs` locks the two banners so
-/// they can't drift apart again.
-pub(crate) fn test_usage_banner() -> &'static str {
-    "silt test [--filter <pattern>] [--watch] [<path>...]"
-}
-
-/// Single source of truth for the `silt disasm` usage banner line.
-///
-/// Three code paths print this — `--help`, the watch dry-validation
-/// gate when outside a package, and the bare-invocation fallback
-/// outside a package. The bracketed form reflects that `<file.silt>`
-/// is optional when invoked inside a silt package (the entry point is
-/// resolved from the manifest). `tests/cli/cli_help_rows_and_banners_tests.rs`
-/// locks this helper so the three banners can't drift apart.
-pub(crate) fn disasm_usage_banner() -> &'static str {
-    "silt disasm [--watch] [<file.silt>]"
-}
-
 /// Full body of `silt run --help`, rendered to stdout.
 pub(crate) fn run_help_text() -> String {
     let mut s = String::new();
-    s.push_str(&format!("Usage: {}\n", run_usage_banner()));
+    s.push_str(&format!("Usage: {}\n", usage("run")));
     s.push('\n');
     s.push_str("Options:\n");
     s.push_str("  --watch, -w         Re-run on file changes\n");

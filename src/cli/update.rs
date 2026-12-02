@@ -23,18 +23,13 @@ pub(crate) fn dispatch(args: &[String]) {
         match arg.as_str() {
             "--help" | "-h" => wants_help = true,
             other if other.starts_with('-') => {
-                eprintln!(
-                    "error: silt update: unknown flag '{}'",
-                    escape_for_display(other)
-                );
-                eprintln!("Run 'silt update --help' for usage.");
-                process::exit(1);
+                crate::cli::usage_error("update", &crate::cli::unknown_flag(other, &[]));
             }
             name => names.push(name.to_string()),
         }
     }
     if wants_help {
-        println!("Usage: silt update [<name>...]");
+        println!("Usage: {}", crate::cli::help::usage("update"));
         println!();
         println!("Regenerate `silt.lock` from the current package's `silt.toml`.");
         println!("Resolves the full dependency tree, computes the checksums of git");

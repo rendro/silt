@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::diagnostic::Diagnostic;
 use crate::manifest::Manifest;
+use crate::package_graph::{LockPolicy, resolve_packages};
 use crate::source::SourceMap;
 
 /// Package diagnostics and the source map holding the manifests and
@@ -17,6 +18,58 @@ use crate::source::SourceMap;
 pub(crate) struct PackageFailure {
     pub(crate) sources: SourceMap,
     pub(crate) diagnostics: Vec<Diagnostic>,
+}
+
+/// Change the silt.toml of the package at `root` for `silt <command>`:
+/// `change` edits its document (`toml_edit` keeps the file's formatting
+/// and comments), then the package graph is resolved, which rewrites
+/// silt.lock. If that fails, silt.toml gets its old text back and each
+/// diagnostic says so: a change that does not resolve is never left in
+/// it. With `in_restored` the failure is reported in the text silt.toml
+/// holds again (its lines are those of the file), else in the text that
+/// was written; `failed` makes the command's error of it.
+pub(crate) fn edit_manifest<E: From<String>>(
+    root: &Path,
+    (command, in_restored): (&str, bool),
+    change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(), String>,
+    failed: impl FnOnce(PackageFailure) -> E,
+) -> Result<(), E> {
+    let path = root.join("silt.toml");
+    let shown = crate::source::shown_path(&path);
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        let error = crate::diagnostic::io_error_text(&e);
+        format!("failed to read {shown}: {error}")
+    })?;
+    // Reported the way loading the manifest reports it. The parser's
+    // own rendering of the error is not used: it quotes a line of the
+    // file.
+    let mut doc = (text.parse::<toml_edit::DocumentMut>())
+        .map_err(|e| format!("silt.toml is not TOML: {}", e.message()))?;
+    change(&mut doc)?;
+    std::fs::write(&path, doc.to_string()).map_err(|e| format!("failed to write {shown}: {e}"))?;
+    let mut sources = SourceMap::new();
+    let Err(failure) = resolve_packages(root, LockPolicy::Update, &mut sources) else {
+        return Ok(());
+    };
+    std::fs::write(&path, &text).map_err(|e| format!("failed to restore {shown}: {e}"))?;
+    // (The graph failed with the change; without it, it fails too, or
+    // the first report is all there is.)
+    let mut restored = SourceMap::new();
+    let (mut diagnostics, sources) = match in_restored {
+        true => match resolve_packages(root, LockPolicy::Update, &mut restored) {
+            Err(diagnostics) => (diagnostics, restored),
+            Ok(_) => (failure, sources),
+        },
+        false => (failure, sources),
+    };
+    for d in &mut diagnostics {
+        d.notes
+            .push(format!("silt {command} left silt.toml as it was"));
+    }
+    Err(failed(PackageFailure {
+        sources,
+        diagnostics,
+    }))
 }
 
 /// Walk up from `start` looking for the nearest `silt.toml`. Returns the
