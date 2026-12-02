@@ -1,0 +1,58 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: its impl writes '_' for the first type argument
+-- stderr-contains: type 'List(_)' does not implement trait 'Mapping'
+-- stderr-not-contains: type 'Option(_)'
+-- stderr-not-contains: type 'Result(_, String)'
+-- stderr-not-contains: type 'Pair(_, Int)'
+-- stderr-not-contains: type 'Trio(_, Int, Int)'
+-- stderr-not-contains: type 'Box(_)'
+-- An impl of a trait of type constructors refused at its header (a type
+-- written in full, not with '_' first) is for the uses of the trait for
+-- that type constructor: they owe no error of their own. A use for a
+-- constructor no impl is for is still reported.
+import list
+
+trait Mapping {
+  fn map(xs: Self(a), f: Fn(a) -> b) -> Self(b)
+}
+
+type Box(a) { w: a }
+type Pair(a, b) { P(a, b) }
+type Trio(a, b, c) { T(a, b, c) }
+
+trait Mapping for Option(Int) {
+  fn map(xs, f) { xs }
+}
+
+trait Mapping for Result(a, e) {
+  fn map(xs, f) { xs }
+}
+
+trait Mapping for Pair(_, _) {
+  fn map(xs, f) { xs }
+}
+
+trait Mapping for Trio(Int, b, c) {
+  fn map(xs, f) { xs }
+}
+
+trait Mapping for Box(Int) {
+  fn map(xs, f) { xs }
+}
+
+fn twice(xs: f(Int)) -> f(Int) where f: Mapping { Mapping.map(xs, { x -> x * 2 }) }
+
+fn main() {
+  let a = Mapping.map(Some(1), { x -> x + 1 })
+  let r: Result(Int, String) = Ok(1)
+  let b = Mapping.map(r, { x -> x + 1 })
+  let c = Mapping.map(P(1, 2), { x -> x + 1 })
+  let d = Mapping.map(T(1, 2, 3), { x -> x + 1 })
+  let e = Mapping.map(Box { w: 1 }, { x -> x + 1 })
+  let f = Mapping.map(Box { w: "s" }, { x -> x })
+  println("{a} {b} {c} {d} {e} {f}")
+  println(twice(Box { w: 2 }))
+  let l = Mapping.map([1, 2], { x -> x + 1 })
+  println("{l}")
+}

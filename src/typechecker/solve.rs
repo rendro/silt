@@ -2365,10 +2365,19 @@ impl TypeChecker {
             .collect();
         let ty = self.resolve_type_expr(target, &mut vars);
         self.errors.truncate(reported);
-        if let Some(head) = head.or_else(|| self.type_name_for_impl(&ty)) {
-            let refused = self.refused_impls.entry((tr, head)).or_default();
-            refused.push((args, ty));
-        }
+        let Some(head) = head.or_else(|| self.type_name_for_impl(&ty)) else {
+            return;
+        };
+        // (A use of a trait of type constructors asks it of the
+        // constructor: the header says nothing of it but its head.)
+        let ty = match self.is_constructor_trait(tr) {
+            true => self.fresh_var(),
+            false => ty,
+        };
+        self.refused_impls
+            .entry((tr, head))
+            .or_default()
+            .push((args, ty));
     }
 
     /// Whether an impl of `tr` refused at its header would be for
@@ -2469,11 +2478,14 @@ impl TypeChecker {
             if self.blanket_traits.contains(&trait_name) {
                 return;
             }
-            // (One refused impl that would be the type's only one: what it
-            // says of the use's trait arguments holds, as an impl's would,
-            // so a use at others is an error where they are decided.)
+            // (Refused impls that would be the type's only ones, all at
+            // the same trait arguments: what they say of the use's holds,
+            // as an impl's would, so a use at others is an error where
+            // they are decided.)
             let covering = self.refused_covering(trait_name, bound_trait_args, &resolved);
-            if let [(args, ty)] = covering.as_slice() {
+            if let Some((args, ty)) = covering.first()
+                && covering.iter().all(|(other, _)| other == args)
+            {
                 let own: Vec<TyVar> = args.iter().chain([ty]).flat_map(free_vars_in).collect();
                 let fresh: HashMap<TyVar, Type> =
                     own.into_iter().map(|v| (v, self.fresh_var())).collect();
