@@ -21,8 +21,8 @@ use std::sync::Arc;
 
 use crate::runtime::handle::{TcpListenerHandle, TcpStreamHandle};
 use crate::runtime::sync::Channel;
-use crate::typeinfo::{FieldType, TypeInfo, bv};
-use crate::value::Value;
+use crate::typeinfo::{FieldType, TypeInfo};
+use crate::value::{IntoValue, Value};
 use crate::vm::{Step, Vm, VmError};
 
 /// What a typed call gives: what the body did, or `None` if the
@@ -187,12 +187,6 @@ pub(crate) trait Ret {
     fn ret(self) -> Result<Step, Box<VmError>>;
 }
 
-impl Ret for Value {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(self))
-    }
-}
-
 /// A body that goes on as a frame, or waits ([`Step`]).
 impl Ret for Step {
     fn ret(self) -> Result<Step, Box<VmError>> {
@@ -200,50 +194,20 @@ impl Ret for Step {
     }
 }
 
-impl Ret for () {
+/// What a host function may give as well ([`IntoValue`]): a value,
+/// `()`, a number, a string, a list, an `Option` of one. A float that
+/// is no `Float` (NaN, infinite) is a defect of silt here, not a value:
+/// every float a body computes from floats with an operation that cannot
+/// leave them is finite; one that can goes through
+/// `numeric::checked_float` and says what overflowed.
+impl<T: IntoValue> Ret for T {
     fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::Unit))
-    }
-}
-
-impl Ret for i64 {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::Int(self)))
-    }
-}
-
-impl Ret for bool {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::Bool(self)))
-    }
-}
-
-/// A `Float`: finite, as every float a body computes from floats with
-/// an operation that cannot leave them is; one that can goes through
-/// `numeric::checked_float` and says what overflowed. (A body that
-/// gave a number that is no `Float` all the same is a defect of silt,
-/// and an error here, not a value.)
-impl Ret for f64 {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        match crate::value::Float::new(self) {
-            Some(float) => Ok(Step::Done(Value::Float(float))),
-            None => Err(Box::new(VmError::type_confusion(format!(
-                "a builtin's result is no Float: {self}"
+        match self.into_value() {
+            Ok(value) => Ok(Step::Done(value)),
+            Err(why) => Err(Box::new(VmError::type_confusion(format!(
+                "a builtin's result is no value: {why}"
             )))),
         }
-    }
-}
-
-impl Ret for String {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::string(self)))
-    }
-}
-
-/// A `List`.
-impl Ret for Vec<Value> {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::list(self)))
     }
 }
 
@@ -251,16 +215,6 @@ impl Ret for Vec<Value> {
 impl Ret for Vec<u8> {
     fn ret(self) -> Result<Step, Box<VmError>> {
         Ok(Step::Done(Value::Bytes(Arc::new(self))))
-    }
-}
-
-/// An `Option`: `Some(value)` or `None`.
-impl Ret for Option<Value> {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(match self {
-            Some(value) => Value::variant(bv::SOME, [value]),
-            None => Value::variant(bv::NONE, []),
-        }))
     }
 }
 
