@@ -486,19 +486,33 @@ pub(super) fn find_local_binding_at_offset(
 }
 
 /// The local bindings visible at byte `cursor`: of each name bound
-/// there, the binding a use of it at `cursor` means
-/// ([`nearest_local_binding_for`]), in the order they are bound.
+/// there, the binding a use of it at `cursor` means (the one
+/// [`nearest_local_binding_for`] picks), in the order they are bound.
+/// One pass over `locals`.
 pub(super) fn visible_at(locals: &[LocalBinding], cursor: usize) -> Vec<&LocalBinding> {
-    let mut visible: Vec<&LocalBinding> = Vec::new();
-    for b in locals {
-        if !visible.iter().any(|v| v.name == b.name)
-            && let Some(nearest) = nearest_local_binding_for(locals, b.name, cursor)
-        {
-            visible.push(nearest);
+    let mut nearest: HashMap<Symbol, &LocalBinding> = HashMap::new();
+    for b in locals.iter().filter(|b| holds(b, cursor)) {
+        let entry = nearest.entry(b.name).or_insert(b);
+        if nearer(b, entry).is_lt() {
+            *entry = b;
         }
     }
+    let mut visible: Vec<&LocalBinding> = nearest.into_values().collect();
     visible.sort_by_key(|b| b.binding_offset);
     visible
+}
+
+/// Whether the scope of `b` holds byte `cursor` (its end included).
+fn holds(b: &LocalBinding, cursor: usize) -> bool {
+    cursor >= b.scope_start && cursor <= b.scope_end
+}
+
+/// Which of two bindings of a name a use in both their scopes means
+/// first: the one of the innermost scope (the smallest), of two such
+/// the later one, so a shadowed binding gives way to the most recent.
+fn nearer(a: &LocalBinding, b: &LocalBinding) -> std::cmp::Ordering {
+    let width = |b: &LocalBinding| b.scope_end.saturating_sub(b.scope_start);
+    (width(a).cmp(&width(b))).then_with(|| b.binding_offset.cmp(&a.binding_offset))
 }
 
 /// Find the nearest (by scope) local binding with the given name visible at the cursor.
@@ -507,19 +521,9 @@ pub(super) fn nearest_local_binding_for(
     name: Symbol,
     cursor: usize,
 ) -> Option<&LocalBinding> {
-    // Prefer the innermost scope that contains the cursor (smallest scope
-    // width), breaking ties by picking the later binding offset so shadowed
-    // bindings resolve to the most recent one.
-    locals
-        .iter()
-        .filter(|b| b.name == name)
-        .filter(|b| cursor >= b.scope_start && cursor <= b.scope_end)
-        .min_by(|a, b| {
-            let wa = a.scope_end.saturating_sub(a.scope_start);
-            let wb = b.scope_end.saturating_sub(b.scope_start);
-            wa.cmp(&wb)
-                .then_with(|| b.binding_offset.cmp(&a.binding_offset))
-        })
+    (locals.iter())
+        .filter(|b| b.name == name && holds(b, cursor))
+        .min_by(|a, b| nearer(a, b))
 }
 
 // ── Tests ─────────────────────────────────────────────────────────
@@ -560,5 +564,37 @@ mod tests {
             visible_names(source, source.len() - 2),
             ["m", "x", "a", "b"]
         );
+    }
+
+    /// A binding of the name `name` at byte `at`, visible in `scope`.
+    fn binding(name: &str, at: usize, scope: std::ops::Range<usize>) -> LocalBinding {
+        LocalBinding {
+            name: crate::intern::intern(name),
+            binding_offset: at,
+            binding_len: name.len(),
+            scope_start: scope.start,
+            scope_end: scope.end,
+            ty: None,
+            same_as: None,
+        }
+    }
+
+    #[test]
+    fn visible_at_takes_one_pass_over_many_bindings() {
+        // 50,000 bindings in scope: one pass answers in milliseconds, a
+        // pass for each binding (as a lookup of each name would be)
+        // takes minutes.
+        let mut locals: Vec<LocalBinding> = (0..50_000)
+            .map(|i| binding(&format!("v{i}"), i, i..100_000))
+            .collect();
+        // `v7` again, in an inner scope: the inner one is meant.
+        locals.push(binding("v7", 60_000, 60_000..70_000));
+        let started = std::time::Instant::now();
+        let visible = visible_at(&locals, 65_000);
+        let took = started.elapsed();
+        assert_eq!(visible.len(), 50_000);
+        let v7 = visible.iter().find(|b| resolve(b.name) == "v7").unwrap();
+        assert_eq!(v7.binding_offset, 60_000);
+        assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
     }
 }
