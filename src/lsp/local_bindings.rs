@@ -485,6 +485,22 @@ pub(super) fn find_local_binding_at_offset(
         .find(|b| cursor >= b.binding_offset && cursor < b.binding_offset + b.binding_len)
 }
 
+/// The local bindings visible at byte `cursor`: of each name bound
+/// there, the binding a use of it at `cursor` means
+/// ([`nearest_local_binding_for`]), in the order they are bound.
+pub(super) fn visible_at(locals: &[LocalBinding], cursor: usize) -> Vec<&LocalBinding> {
+    let mut visible: Vec<&LocalBinding> = Vec::new();
+    for b in locals {
+        if !visible.iter().any(|v| v.name == b.name)
+            && let Some(nearest) = nearest_local_binding_for(locals, b.name, cursor)
+        {
+            visible.push(nearest);
+        }
+    }
+    visible.sort_by_key(|b| b.binding_offset);
+    visible
+}
+
 /// Find the nearest (by scope) local binding with the given name visible at the cursor.
 pub(super) fn nearest_local_binding_for(
     locals: &[LocalBinding],
@@ -504,4 +520,45 @@ pub(super) fn nearest_local_binding_for(
             wa.cmp(&wb)
                 .then_with(|| b.binding_offset.cmp(&a.binding_offset))
         })
+}
+
+// ── Tests ─────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lsp::testing::checked_program;
+
+    /// The names visible at byte `cursor` of `source`.
+    fn visible_names(source: &str, cursor: usize) -> Vec<String> {
+        let program = checked_program(source);
+        let (locals, _) =
+            collect_local_bindings(&program, source, None, &RecordFields::new(), None);
+        (visible_at(&locals, cursor).iter())
+            .map(|b| resolve(b.name))
+            .collect()
+    }
+
+    #[test]
+    fn a_function_sees_its_own_parameters_and_lets_and_no_other_functions() {
+        let source = "fn first(alpha) { alpha }\nfn second(beta) {\n  let x = 10\n  x + beta\n}";
+        let names = visible_names(source, source.len() - 4);
+        assert_eq!(names, ["beta", "x"]);
+        assert!(
+            visible_names(source, 0).is_empty(),
+            "nothing outside a body"
+        );
+    }
+
+    #[test]
+    fn match_map_and_or_binders_are_visible_in_their_arms() {
+        let source = "type T { A(Int), B(Int) }\nfn g(m, x) {\n  let a = match m {\n    #{\"k\": v} -> v\n    _ -> 0\n  }\n  let b = match x { A(v2) | B(v2) -> v2 }\n  a + b\n}";
+        let at = |text: &str| source.rfind(text).unwrap();
+        assert!(visible_names(source, at("-> v\n") + 3).contains(&"v".to_string()));
+        assert!(visible_names(source, at("-> v2") + 3).contains(&"v2".to_string()));
+        assert_eq!(
+            visible_names(source, source.len() - 2),
+            ["m", "x", "a", "b"]
+        );
+    }
 }

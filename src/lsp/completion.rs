@@ -17,12 +17,11 @@ use crate::typechecker::names::Binding;
 use crate::types::Type;
 
 use super::Server;
-use super::ast_walk::find_ident_type_by_name;
 use super::conversions::position_to_offset;
 use super::fields::{RecordFields, record_fields_from_type};
-use super::locals::locals_at_offset;
+use super::local_bindings::{nearest_local_binding_for, visible_at};
 use super::modules::{MemberKind, ModuleView};
-use super::state::Document;
+use super::state::{Document, LocalBinding};
 
 impl Server {
     // ── Completion ─────────────────────────────────────────────────
@@ -60,9 +59,9 @@ impl Server {
             // exact source. A partial expression at the cursor (`xs.|`)
             // is a parse error that the parser's recovery currently turns
             // into an empty function-body stub — every earlier `let`
-            // inside that fn vanishes from `program.decls`, so
-            // `locals_at_offset` returns nothing and the type-narrowing
-            // path can't find the receiver's inferred type. Analyse a
+            // inside that fn vanishes from `program.decls`, so the
+            // receiver's binding is not there and the type-narrowing
+            // path can't find its type. Analyse a
             // fix-up source where the partial dot is completed with a
             // placeholder identifier so the surrounding statements (and
             // the receiver's `let` binding) survive. Falls back to the
@@ -219,19 +218,17 @@ impl Server {
                 }
             }
 
-            // Local variables in scope at the cursor position
-            if let Some(program) = &doc.program {
-                let cursor = position_to_offset(&doc.source, &pos);
-                for local in locals_at_offset(program, cursor) {
-                    let detail =
-                        (local.ty.as_ref()).map(|t| format!("{}", self.written_here(doc, t)));
-                    items.push(CompletionItem {
-                        label: local.name,
-                        kind: Some(CompletionItemKind::VARIABLE),
-                        detail,
-                        ..CompletionItem::default()
-                    });
-                }
+            // The local bindings visible at the cursor, each with its
+            // type.
+            let cursor = position_to_offset(&doc.source, &pos);
+            for local in visible_at(&doc.locals, cursor) {
+                let detail = (local.ty.as_ref()).map(|t| format!("{}", self.written_here(doc, t)));
+                items.push(CompletionItem {
+                    label: resolve(local.name),
+                    kind: Some(CompletionItemKind::VARIABLE),
+                    detail,
+                    ..CompletionItem::default()
+                });
             }
         }
 
@@ -239,10 +236,10 @@ impl Server {
     }
 
     /// Produce completions after a `.`: a builtin module's members, or
-    /// the fields of the receiver's type when the LSP can infer it (a
-    /// let-bound local, or an identifier whose type was recovered from
-    /// the typed AST). A dot after a value is a field: no trait's method
-    /// is offered there (they are offered after the trait's name).
+    /// the fields of the receiver's type: the type of the binding the
+    /// name before the dot means there (a local, else a top-level
+    /// value). A dot after a value is a field: no trait's method is
+    /// offered there (they are offered after the trait's name).
     fn dot_completions(
         &self,
         doc: &Document,
@@ -323,27 +320,12 @@ impl Server {
         let Some(checked) = checked else {
             return items;
         };
-        let program = &*checked.program;
-
-        // The receiver's inferred type, for its fields. Two sources are
-        // tried:
-        //
-        //   (a) a let-bound local in scope at the cursor whose type was
-        //       recovered from the value expression (annotation included);
-        //   (b) any typed-AST occurrence of `prefix` as an identifier
-        //       whose `expr.ty` survived inference without unresolved
-        //       variables.
-        //
-        // Anything else (complex expressions, generics with unresolved
-        // tyvars, non-identifier prefixes) leaves `receiver_ty = None`:
-        // no fields are offered.
-        let locals = locals_at_offset(program, cursor);
-        let receiver_ty: Option<Type> = locals
-            .iter()
-            .rev()
-            .find(|l| l.name == prefix)
-            .and_then(|l| l.ty.clone())
-            .or_else(|| find_ident_type_by_name(program, prefix));
+        // (A longer expression before the dot has no binding: no fields.)
+        let name = intern(prefix);
+        let receiver_ty = match nearest_local_binding_for(&checked.locals, name, cursor) {
+            Some(local) => local.ty.clone(),
+            None => checked.top_level.get(&name).cloned(),
+        };
 
         // 2. Record fields, if the receiver is a record-shaped type.
         if let Some(ref ty) = receiver_ty
@@ -373,11 +355,7 @@ impl Server {
         prefix: &str,
         cursor: usize,
     ) -> Option<Vec<CompletionItem>> {
-        if doc.program.as_ref().is_some_and(|program| {
-            locals_at_offset(program, cursor)
-                .iter()
-                .any(|local| local.name == prefix)
-        }) {
+        if local_named(doc, prefix, cursor) {
             return None;
         }
         let id = self.trait_written(doc, prefix)?;
@@ -406,11 +384,7 @@ impl Server {
         prefix: &str,
         cursor: usize,
     ) -> Option<Vec<CompletionItem>> {
-        if doc.program.as_ref().is_some_and(|program| {
-            locals_at_offset(program, cursor)
-                .iter()
-                .any(|local| local.name == prefix)
-        }) {
+        if local_named(doc, prefix, cursor) {
             return None;
         }
         let scope = &self.checked_module(doc)?.scope;
@@ -473,11 +447,7 @@ impl Server {
         prefix: &str,
         cursor: usize,
     ) -> Option<&'static str> {
-        if doc.program.as_ref().is_some_and(|program| {
-            locals_at_offset(program, cursor)
-                .iter()
-                .any(|local| local.name == prefix)
-        }) {
+        if local_named(doc, prefix, cursor) {
             return None;
         }
         match self.checked_module(doc) {
@@ -524,8 +494,9 @@ impl Server {
         let tables = self.checked_tables(doc)?;
         let record_fields = self.visible_record_fields(doc, tables);
         Some(Checked {
-            program: checked.ast.clone(),
             record_fields,
+            locals: doc.locals.clone(),
+            top_level: checked.top_level.clone(),
         })
     }
 
@@ -539,11 +510,7 @@ impl Server {
         cursor: usize,
     ) -> Option<Vec<CompletionItem>> {
         let name = intern(prefix);
-        if doc.program.as_ref().is_some_and(|program| {
-            locals_at_offset(program, cursor)
-                .iter()
-                .any(|local| local.name == prefix)
-        }) {
+        if local_named(doc, prefix, cursor) {
             return None;
         }
         let view = self.imported_module(doc, name)?;
@@ -575,8 +542,7 @@ impl Server {
     /// `parse_fn_decl`, which leaves a *recovery stub* for
     /// the enclosing function — an `FnDecl` with an empty body. Every
     /// prior `let` in that function disappears from the AST, which means
-    /// `locals_at_offset` returns nothing for the receiver `xs` and its
-    /// fields cannot be offered.
+    /// the receiver `xs` has no binding and its fields cannot be offered.
     ///
     /// The fix-up gives the project's session, for a moment, a copy of
     /// the text where the partial dot is followed by a placeholder
@@ -630,15 +596,23 @@ impl Server {
             .map(|m| m.id)
             .collect();
 
-        let id = project.set_text(&path, &Arc::from(fixed))?;
+        let id = project.set_text(&path, &Arc::from(fixed.as_str()))?;
         let file = project.file(id);
         project.session.analyze(file);
         let tables = project.session.tables();
         let defs = project.session.defs();
         let record_fields = super::modules::visible_fields(tables, defs, id);
         let checked = project.session.module_analysis(id).map(|checked| Checked {
-            program: checked.ast.clone(),
             record_fields,
+            locals: super::local_bindings::collect_local_bindings(
+                &checked.ast,
+                &fixed,
+                Some(&checked.top_level),
+                &tables.record_fields(),
+                Some(tables),
+            )
+            .0,
+            top_level: checked.top_level.clone(),
         });
         project.set_text(&path, &original);
         for id in open {
@@ -681,8 +655,17 @@ fn member_item(
 /// What dot completion reads about a module: the session's analysis of
 /// it.
 struct Checked {
-    program: Arc<Program>,
     record_fields: RecordFields,
+    /// The local bindings of its text.
+    locals: Vec<LocalBinding>,
+    /// The type of each top-level value it binds.
+    top_level: std::collections::HashMap<Symbol, Type>,
+}
+
+/// Whether a local binding named `prefix` is visible at byte `cursor`
+/// of `doc` (and hides a module, a trait or a type of that name).
+fn local_named(doc: &Document, prefix: &str, cursor: usize) -> bool {
+    nearest_local_binding_for(&doc.locals, intern(prefix), cursor).is_some()
 }
 
 // ── Dot-completion helpers ─────────────────────────────────────────

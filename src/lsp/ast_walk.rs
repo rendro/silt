@@ -193,37 +193,6 @@ pub(super) fn find_trait_method_at(
     found
 }
 
-/// Walk the entire AST to find the type of a variable by name.
-/// Returns the most deeply nested (most specific) type found for the identifier.
-pub(super) fn find_ident_type_by_name(program: &Program, name: &str) -> Option<Type> {
-    let sym = intern(name);
-    let mut result: Option<Type> = None;
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => find_ident_type_in_expr(&f.body, sym, &mut result),
-            Decl::Let { value, .. } => find_ident_type_in_expr(value, sym, &mut result),
-            Decl::TraitImpl(ti) => {
-                for method in &ti.methods {
-                    find_ident_type_in_expr(&method.body, sym, &mut result);
-                }
-            }
-            _ => {}
-        }
-    }
-    result
-}
-
-fn find_ident_type_in_expr(expr: &Expr, name: Symbol, result: &mut Option<Type>) {
-    if let ExprKind::Ident(ident_name) = &expr.kind
-        && *ident_name == name
-        && let Some(ty) = &expr.ty
-        && !has_unresolved_vars(ty)
-    {
-        *result = Some(ty.clone());
-    }
-    expr.for_each_child(|child| find_ident_type_in_expr(child, name, result));
-}
-
 // ── Tests ─────────────────────────────────────────────────────────
 
 #[cfg(test)]
