@@ -33,8 +33,8 @@ fn lexer_keywords_const_matches_lexer_behaviour() {
         assert!(
             !matches!(tok, Token::Ident(_)),
             "lexer::KEYWORDS contains `{kw}` but the lexer reads it as an \
-             identifier. Either remove `{kw}` from `KEYWORDS` or add the \
-             match arm in `scan_ident_or_keyword`."
+             identifier. Either remove `{kw}` from `KEYWORDS` or add its \
+             token to `KEYWORD_TOKENS`."
         );
     }
     for kw in lexer::KEYWORD_LITERALS {

@@ -161,9 +161,15 @@ pub enum LockChange {
     Created,
     /// Rewritten: it pins other packages or sources.
     Updated,
-    /// Rewritten with the same pins, written anew (a path that an old
-    /// lockfile wrote absolute).
-    Rewritten,
+}
+
+impl LockChange {
+    /// Say on stderr that silt.lock was rewritten, if it was.
+    pub(crate) fn announce(self) {
+        if self == LockChange::Updated {
+            eprintln!("Updating silt.lock for the dependencies in silt.toml");
+        }
+    }
 }
 
 /// The checkout of each git package resolved in this process, with what
@@ -323,12 +329,9 @@ fn resolve(
                     ),
                 )]);
             }
-            match existing {
-                _ if created => LockChange::Created,
-                Some(old) if old.same_places(&fresh, &resolver.nodes[root.0 as usize].root) => {
-                    LockChange::Rewritten
-                }
-                _ => LockChange::Updated,
+            match created {
+                true => LockChange::Created,
+                false => LockChange::Updated,
             }
         }
     };
@@ -539,7 +542,7 @@ impl Resolver<'_> {
                     // A branch, a tag or a short rev is resolved over
                     // the network.
                     None if self.policy == LockPolicy::Offline => match ref_spec {
-                        GitRef::Rev(rev) if git::is_full_commit_id(rev) => rev.to_lowercase(),
+                        GitRef::Rev(rev) if git::is_full_commit_id(rev) => rev.clone(),
                         _ => {
                             self.diagnostics.push(not_fetched_diagnostic(
                                 entry.value,
@@ -609,13 +612,13 @@ impl Resolver<'_> {
                 let root = match fetched {
                     Ok(root) => crate::source::canonical_path(&root),
                     Err(e) => {
-                        let d = match &e {
-                            GitError::Symlink { path } => {
-                                symlink_diagnostic(entry.value, &key_name, path)
-                            }
-                            _ => git_diagnostic(entry.value, &key_name, &url, ref_spec, &e),
-                        };
-                        self.diagnostics.push(d);
+                        self.diagnostics.push(git_diagnostic(
+                            entry.value,
+                            &key_name,
+                            &url,
+                            ref_spec,
+                            &e,
+                        ));
                         return None;
                     }
                 };
@@ -706,40 +709,28 @@ impl Resolver<'_> {
             let name = intern::resolve(manifest.package.name);
             let entries: Vec<&LockedPackage> =
                 lock.packages.iter().filter(|p| p.name == name).collect();
-            // (A path is compared by the directory it names: an old lock
-            // wrote it absolute.)
             let project = &self.nodes[0].root;
-            if !entries
-                .iter()
-                .any(|p| p.source.same_place(&locked, project))
-            {
+            if !entries.iter().any(|p| p.source == locked) {
                 // An entry that pins this repository at this ref and
                 // commit, its URL written another way, keeps its pin
                 // under `silt check`, which writes the manifest's
                 // spelling; `silt update` would move every pin.
-                let respelled = entries.iter().find_map(|p| match (&p.source, &locked) {
-                    (
-                        LockedSource::Git {
-                            url: locked_url,
-                            ref_spec: locked_ref,
-                            resolved_sha: locked_sha,
+                let respelled = match &locked {
+                    LockedSource::Git {
+                        url,
+                        ref_spec,
+                        resolved_sha,
+                    } => self.in_lock(
+                        &crate::lockfile::repository_from(url, project),
+                        |p, locked_url, locked_ref, locked_sha| {
+                            (p.name == name
+                                && locked_sha == resolved_sha.as_str()
+                                && same_ref(ref_spec, locked_ref))
+                            .then(|| locked_url.to_string())
                         },
-                        LockedSource::Git {
-                            url,
-                            ref_spec,
-                            resolved_sha,
-                        },
-                    ) if locked_sha == resolved_sha
-                        && same_ref(ref_spec, locked_ref)
-                        && self.locks_repository(
-                            locked_url,
-                            &crate::lockfile::repository_from(url, project),
-                        ) =>
-                    {
-                        Some(locked_url.clone())
-                    }
+                    ),
                     _ => None,
-                });
+                };
                 let d = match respelled {
                     Some(locked_url) => respelled_diagnostic(entry.value, key_name, &locked_url),
                     None if entries.is_empty() => {
@@ -784,39 +775,40 @@ impl Resolver<'_> {
         crate::lockfile::repository_from(locked, &self.nodes[0].root) == repository
     }
 
-    /// The checksum the existing lock pins the checkout of `repository`
-    /// (a [`repository_form`]) at `commit` to.
-    fn locked_checksum(&self, repository: &str, commit: &str) -> Option<String> {
+    /// What `pick` takes of the first git entry of the existing lock
+    /// (given with its URL, ref and commit) that pins `repository` (a
+    /// [`repository_form`]), by any spelling of its URL.
+    fn in_lock<T>(
+        &self,
+        repository: &str,
+        pick: impl Fn(&LockedPackage, &str, &GitRef, &str) -> Option<T>,
+    ) -> Option<T> {
         let lock = self.existing.as_ref()?;
         lock.packages.iter().find_map(|p| match &p.source {
             LockedSource::Git {
-                url: locked_url,
+                url,
+                ref_spec,
                 resolved_sha,
-                ..
-            } if resolved_sha == commit && self.locks_repository(locked_url, repository) => {
-                Some(p.checksum.clone())
-            }
+            } => pick(p, url, ref_spec, resolved_sha)
+                .filter(|_| self.locks_repository(url, repository)),
             _ => None,
         })
     }
 
+    /// The checksum the existing lock pins the checkout of `repository`
+    /// (a [`repository_form`]) at `commit` to.
+    fn locked_checksum(&self, repository: &str, commit: &str) -> Option<String> {
+        self.in_lock(repository, |p, _, _, sha| {
+            (sha == commit).then(|| p.checksum.clone())
+        })
+    }
+
     /// The commit the existing lock pins `repository` (a
-    /// [`repository_form`]) at `ref_spec` to, when the lock has an entry
-    /// for that repository, by any spelling of its URL, with a matching
-    /// ref.
+    /// [`repository_form`]) at `ref_spec` to, when it has an entry of
+    /// it with a matching ref.
     fn pinned_commit(&self, repository: &str, ref_spec: &GitRef) -> Option<String> {
-        let lock = self.existing.as_ref()?;
-        lock.packages.iter().find_map(|p| match &p.source {
-            LockedSource::Git {
-                url: locked_url,
-                ref_spec: locked_ref,
-                resolved_sha,
-            } if same_ref(ref_spec, locked_ref)
-                && self.locks_repository(locked_url, repository) =>
-            {
-                Some(resolved_sha.clone())
-            }
-            _ => None,
+        self.in_lock(repository, |_, _, locked_ref, sha| {
+            same_ref(ref_spec, locked_ref).then(|| sha.to_string())
         })
     }
 
@@ -1184,7 +1176,7 @@ impl Resolver<'_> {
 
     /// The lockfile that pins this graph.
     fn lockfile(&self) -> Lockfile {
-        let mut packages: Vec<LockedPackage> = self
+        let packages: Vec<LockedPackage> = self
             .nodes
             .iter()
             .zip(&self.manifests)
@@ -1196,11 +1188,7 @@ impl Resolver<'_> {
                 checksum: checksum.clone(),
             })
             .collect();
-        packages.sort_by(crate::lockfile::LockedPackage::order);
-        Lockfile {
-            version: 1,
-            packages,
-        }
+        Lockfile::new(packages)
     }
 }
 
@@ -1351,7 +1339,7 @@ fn count_word(n: usize) -> String {
 fn same_ref(wanted: &GitRef, locked: &GitRef) -> bool {
     match (wanted, locked) {
         (GitRef::Rev(rev), GitRef::Rev(commit)) => {
-            git::is_valid_sha_shape(rev) && commit.starts_with(&rev.to_lowercase())
+            git::is_valid_sha_shape(rev) && commit.starts_with(rev.as_str())
         }
         (GitRef::Branch(a), GitRef::Branch(b)) | (GitRef::Tag(a), GitRef::Tag(b)) => a == b,
         _ => false,
@@ -1376,17 +1364,16 @@ fn locked_git_url(written: &str, resolved: &str, project: &Path) -> String {
     if !(written.starts_with("./") || written.starts_with("../")) {
         return written.to_string();
     }
-    match crate::lockfile::relative_path(project, Path::new(resolved)) {
-        Some(rel) if rel.starts_with("..") => rel,
-        Some(rel) if rel == "." => "./".to_string(),
-        Some(rel) => format!("./{rel}"),
-        None => resolved.to_string(),
-    }
+    crate::lockfile::local_url(project, Path::new(resolved)).unwrap_or_else(|| resolved.to_string())
 }
 
 /// A git failure at the dependency `key` on `url` at `ref_spec`: git's
-/// message, then its own output as notes, each line marked as git's.
+/// message, then its own output as notes, each line marked as git's; a
+/// symbolic link in the checkout as at every other dependency.
 fn git_diagnostic(at: Span, key: &str, url: &str, ref_spec: &GitRef, err: &GitError) -> Diagnostic {
+    if let GitError::Symlink { path } = err {
+        return symlink_diagnostic(at, key, path);
+    }
     // `GitError`'s rendering escapes every value and puts git's output
     // on lines of its own.
     let rendered = err.to_string();
@@ -1571,7 +1558,7 @@ mod tests {
     fn a_rev_prefix_is_pinned_by_the_commit_it_starts() {
         let commit = "abcdef1".to_string() + &"0".repeat(33);
         assert!(same_ref(
-            &GitRef::Rev("ABCDEF1".into()),
+            &GitRef::Rev("abcdef1".into()),
             &GitRef::Rev(commit.clone())
         ));
         assert!(same_ref(
@@ -1647,6 +1634,16 @@ mod tests {
             repository_form("/srv/none/a"),
             repository_form("/srv/none/b")
         );
+        // An `@` of the path is no user: two hosts are two repositories.
+        // FAILS on the base: both were `https://lib/r.git`.
+        assert_eq!(
+            repository_form("https://ann@first.example/team@lib/r.git"),
+            "https://first.example/team@lib/r.git"
+        );
+        assert_ne!(
+            repository_form("https://first.example/team@lib/r.git"),
+            repository_form("https://second.example/other@lib/r.git")
+        );
         assert_eq!(
             and_list(&["a".into(), "b".into(), "c".into()]),
             "a, b and c"
@@ -1706,6 +1703,15 @@ mod tests {
             "./vendor/r"
         );
         assert_eq!(locked_git_url("/abs/r", "/abs/r", project), "/abs/r");
+        // Each reads as a local path again. FAILS on the base: `..repo`
+        // and `..`, which read as no local path, so their pins were never
+        // found.
+        assert_eq!(
+            locked_git_url("./..repo", &resolved("./..repo"), project),
+            "./..repo"
+        );
+        assert_eq!(locked_git_url("../", &resolved("../"), project), "../");
+        assert_eq!(locked_git_url("./", &resolved("./"), project), "./");
         assert_eq!(
             locked_git_url(
                 "https://example.com/r.git",

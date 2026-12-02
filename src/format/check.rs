@@ -5,8 +5,8 @@
 //! looks at the finished text instead: it lexes and parses it and
 //! compares it with the input on
 //!
-//!   1. the syntax tree, written out in a form (`ShapeWriter`) that
-//!      leaves out source positions;
+//!   1. the syntax tree, as its `Debug` text without source positions
+//!      (`shape`);
 //!   2. the comments of each declaration, in order, by their text with
 //!      runs of white space treated as one space.
 //!
@@ -34,10 +34,8 @@
 //!     is the body of an arm is compared as that expression (an arm has
 //!     no other spelling for a block of statements or an empty one).
 
-use std::fmt::Write as _;
-
 use crate::ast::*;
-use crate::intern::{Symbol, resolve};
+use crate::intern::resolve;
 use crate::lexer::{CommentKind, Lexed, Lexer, Token};
 use crate::parser::Parser;
 use crate::source::{FileId, SourceFile, SourceName, Span};
@@ -54,11 +52,11 @@ pub(crate) fn verify(
 ) -> Result<(), Refusal> {
     // (The source's tokens and tree are done with once its shapes are
     // taken: a large file's two of each are not held at once.)
-    let before = decl_shapes(source, &lexed, &program);
+    let before = decl_shapes(source, &lexed, program);
     // (The result has about the text's tokens, a few commas and
     // parentheses more or less.)
     let expected = lexed.tokens.len() + lexed.tokens.len() / 16;
-    drop((lexed, program));
+    drop(lexed);
     let mut output_lexed = Lexer::new(FileId::default(), output)
         .expecting(expected)
         .tokenize()
@@ -66,7 +64,7 @@ pub(crate) fn verify(
         .map_err(|e| unparseable(&e.message, e.span, output))?;
     let output_program = Parser::parse_lent(&mut output_lexed, output)
         .map_err(|e| unparseable(&e.message, e.span, output))?;
-    let after = decl_shapes(output, &output_lexed, &output_program);
+    let after = decl_shapes(output, &output_lexed, output_program);
     compare_programs(&before.decls, &after.decls)?;
     compare_comments(&before, &after, output)?;
     compare_tokens(&before.decls, &after.decls)
@@ -157,19 +155,17 @@ struct Shapes {
     tail: Vec<Note>,
 }
 
-fn decl_shapes(source: &str, lexed: &Lexed, program: &Program) -> Shapes {
+fn decl_shapes(source: &str, lexed: &Lexed, program: Program) -> Shapes {
     let mut decls: Vec<DeclShape> = program
         .decls
-        .iter()
+        .into_iter()
         .map(|decl| {
-            let mut writer = ShapeWriter::default();
-            writer.decl(decl);
-            let (label, span) = describe(decl);
+            let (label, span) = describe(&decl);
             DeclShape {
                 is_import: matches!(decl, Decl::Import(..)),
                 label,
                 span,
-                shape: writer.out,
+                shape: shape(decl),
                 comments: Vec::new(),
                 literals: Vec::new(),
                 docs: Vec::new(),
@@ -288,26 +284,21 @@ fn decl_shapes(source: &str, lexed: &Lexed, program: &Program) -> Shapes {
 }
 
 fn describe(decl: &Decl) -> (String, Span) {
-    match decl {
-        Decl::Fn(f) => (format!("function `{}`", f.name), f.span),
-        Decl::Type(t) => (format!("type `{}`", t.name), t.span),
-        Decl::Trait(t) => (format!("trait `{}`", t.name), t.span),
-        Decl::TraitImpl(t) => (
-            format!(
-                "the implementation of trait `{}` for `{}`",
-                t.trait_name, t.target_type
-            ),
-            t.span,
+    let label = match decl {
+        Decl::Fn(f) => format!("function `{}`", f.name),
+        Decl::Type(t) => format!("type `{}`", t.name),
+        Decl::Trait(t) => format!("trait `{}`", t.name),
+        Decl::TraitImpl(t) => format!(
+            "the implementation of trait `{}` for `{}`",
+            t.trait_name, t.target_type
         ),
-        Decl::Import(target, span) => (format!("the import of `{}`", target.module()), *span),
-        Decl::Let { pattern, span, .. } => {
-            let label = match &pattern.kind {
-                PatternKind::Ident(name) => format!("the top-level binding `{name}`"),
-                _ => "a top-level binding".to_string(),
-            };
-            (label, *span)
-        }
-    }
+        Decl::Import(target, _) => format!("the import of `{}`", target.module()),
+        Decl::Let { pattern, .. } => match &pattern.kind {
+            PatternKind::Ident(name) => format!("the top-level binding `{name}`"),
+            _ => "a top-level binding".to_string(),
+        },
+    };
+    (label, decl.span())
 }
 
 fn compare_programs(before: &[DeclShape], after: &[DeclShape]) -> Result<(), Refusal> {
@@ -583,675 +574,196 @@ fn same_comments(
 
 // ── Syntax tree ─────────────────────────────────────────────────────
 
-/// Writes a tree as text: one parenthesised group per node, the node
-/// kind first, then its parts in a fixed order. Every part is either
-/// a group, a single word without white space or parentheses, or text
-/// in quotes with escapes, so two different trees never give the same
-/// text. Source positions, doc comments and everything a later pass
-/// fills in are left out.
-#[derive(Default)]
-struct ShapeWriter {
-    out: String,
+/// The tree of a declaration as text: its `Debug` form, which writes
+/// every part of every node, with every source position left out
+/// (`without_spans`), after the changes the printer makes on purpose
+/// (`normalise`). Two trees that differ in anything else give two
+/// texts.
+fn shape(mut decl: Decl) -> String {
+    normalise(&mut decl);
+    without_spans(&format!("{decl:?}"))
 }
 
-impl ShapeWriter {
-    fn open(&mut self, kind: &str) {
-        self.out.push_str(" (");
-        self.out.push_str(kind);
-    }
-
-    fn close(&mut self) {
-        self.out.push(')');
-    }
-
-    fn word(&mut self, word: &str) {
-        self.out.push(' ');
-        self.out.push_str(word);
-    }
-
-    fn none(&mut self) {
-        self.word("#none");
-    }
-
-    fn flag(&mut self, on: bool) {
-        self.word(if on { "#yes" } else { "#no" });
-    }
-
-    fn sym(&mut self, sym: Symbol) {
-        self.word(&resolve(sym));
-    }
-
-    fn opt_sym(&mut self, sym: Option<Symbol>) {
-        match sym {
-            Some(sym) => self.sym(sym),
-            None => self.none(),
+/// `text` with each source position, `Span { file: FileId(0), start: 4,
+/// end: 9 }`, written `Span`.
+fn without_spans(text: &str) -> String {
+    const SPAN: &str = "Span { file: FileId(";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(SPAN) {
+        out.push_str(&rest[..at + "Span".len()]);
+        rest = &rest[at + "Span".len()..];
+        let mut end = SPAN.len() - "Span".len();
+        let whole = ["), start: ", ", end: ", " }"].iter().all(|then| {
+            let digits = rest[end..].trim_start_matches(|c: char| c.is_ascii_digit());
+            end = rest.len() - digits.len() + then.len();
+            digits.starts_with(then)
+        });
+        if whole {
+            rest = &rest[end..];
         }
     }
+    out.push_str(rest);
+    out
+}
 
-    fn qualifier(&mut self, module: Option<Qualifier>) {
-        self.opt_sym(module.map(|m| m.name));
-    }
-
-    fn text(&mut self, text: &str) {
-        let _ = write!(self.out, " {text:?}");
-    }
-
-    fn int(&mut self, n: i64) {
-        let _ = write!(self.out, " {n}");
-    }
-
-    /// A float by its bits, so that no two values share a spelling.
-    fn float(&mut self, x: f64) {
-        let _ = write!(self.out, " #x{:016x}", x.to_bits());
-    }
-
-    fn decl(&mut self, decl: &Decl) {
-        match decl {
-            Decl::Fn(f) => self.fn_decl(f, true),
-            Decl::Type(t) => {
-                self.open("type");
-                self.flag(t.is_pub);
-                self.sym(t.name);
-                self.open("params");
-                for param in &t.params {
-                    self.sym(*param);
-                }
-                self.close();
-                match &t.body {
-                    TypeBody::Enum(variants) => {
-                        self.open("enum");
-                        for variant in variants {
-                            self.open("variant");
-                            self.sym(variant.name);
-                            for field in &variant.fields {
-                                self.type_expr(field);
-                            }
-                            self.close();
-                        }
-                        self.close();
-                    }
-                    TypeBody::Record(fields) => {
-                        self.open("record");
-                        for field in fields {
-                            self.open("field");
-                            self.sym(field.name);
-                            self.type_expr(&field.ty);
-                            self.close();
-                        }
-                        self.close();
-                    }
-                    TypeBody::Alias(target) => {
-                        self.open("alias");
-                        self.type_expr(target);
-                        self.close();
-                    }
-                }
-                self.close();
-            }
-            Decl::Trait(t) => {
-                self.open("trait");
-                self.flag(t.is_pub);
-                self.sym(t.name);
-                self.open("params");
-                for param in &t.params {
-                    self.sym(*param);
-                }
-                self.close();
-                self.open("supertraits");
-                for r in &t.supertraits {
-                    self.bound(r.module, r.name, &r.args);
-                }
-                self.close();
-                self.where_clauses(&t.param_where_clauses);
-                self.open("methods");
-                for method in &t.methods {
-                    self.fn_decl(method, false);
-                }
-                self.close();
-                self.close();
-            }
-            Decl::TraitImpl(t) => {
-                self.open("impl");
-                self.bound(t.trait_module, t.trait_name, &t.trait_args);
-                self.open("for");
-                self.qualifier(t.target_module);
-                self.sym(t.target_type);
-                for arg in &t.target_type_args {
-                    self.type_expr(arg);
-                }
-                self.close();
-                self.where_clauses(&t.where_clauses);
-                self.open("methods");
-                for method in &t.methods {
-                    self.fn_decl(method, false);
-                }
-                self.close();
-                self.close();
-            }
-            Decl::Import(target, _) => {
-                match target {
-                    ImportTarget::Module(module) => {
-                        self.open("import");
-                        self.sym(*module);
-                    }
-                    ImportTarget::Items(module, items) => {
-                        self.open("import-items");
-                        self.sym(*module);
-                        for (item, _) in items {
-                            self.sym(*item);
-                        }
-                    }
-                    ImportTarget::Alias(module, alias, _) => {
-                        self.open("import-as");
-                        self.sym(*module);
-                        self.sym(*alias);
-                    }
-                }
-                self.close();
-            }
-            Decl::Let {
-                pattern,
-                ty,
-                value,
-                is_pub,
-                ..
-            } => {
-                self.open("let");
-                self.flag(*is_pub);
-                self.pattern(pattern);
-                self.opt_type_expr(ty.as_ref());
-                self.expr(value);
-                self.close();
-            }
+/// What the printer changes on purpose, made to `decl`, and what the
+/// tree holds beside the program, taken out: the doc comments (their
+/// placement is compared on the tokens) and which record fields were
+/// written without a value (`Pt { x }` is `Pt { x: x }`).
+fn normalise(decl: &mut Decl) {
+    match decl {
+        Decl::Fn(f) => normalise_fn(f, true),
+        Decl::Type(t) => t.doc = None,
+        Decl::Trait(t) => {
+            t.doc = None;
+            t.methods.iter_mut().for_each(|m| normalise_fn(m, false));
+        }
+        Decl::TraitImpl(t) => t.methods.iter_mut().for_each(|m| normalise_fn(m, false)),
+        Decl::Import(..) => {}
+        Decl::Let {
+            pattern,
+            value,
+            doc,
+            ..
+        } => {
+            *doc = None;
+            flat_alternatives(pattern);
+            normalise_expr(value);
         }
     }
+}
 
-    /// A function; `top_level`: not a method of a trait or an impl,
-    /// whose `-> ()` the printer may leave out (`unit_return_dropped`).
-    fn fn_decl(&mut self, f: &FnDecl, top_level: bool) {
-        self.open("fn");
-        self.flag(f.is_pub);
-        self.flag(f.deep.is_some());
-        self.sym(f.name);
-        self.params(&f.params);
-        let dropped = top_level && unit_return_dropped(f);
-        self.opt_type_expr(f.return_type.as_ref().filter(|_| !dropped));
-        self.where_clauses(&f.where_clauses);
-        if f.is_signature_only {
-            self.word("#signature");
-        } else {
-            self.fn_body(&f.body);
-        }
-        self.close();
+/// A function; `top_level`: not a method of a trait or an impl, whose
+/// `-> ()` the printer may leave out (`unit_return_dropped`). A
+/// `return` on the last line of its body is compared as its value, and
+/// a last line `()` behind a `let` as nothing: the printer writes
+/// neither, except in a function that may reach itself
+/// (`print::calls_back`), where they say that a loop ends; with them or
+/// without, the trees compare the same.
+fn normalise_fn(f: &mut FnDecl, top_level: bool) {
+    if top_level && unit_return_dropped(f) {
+        f.return_type = None;
     }
-
-    /// A function's body, with a `return` on its last line compared as
-    /// its value, and a last line `()` behind a `let` as nothing: the
-    /// printer writes neither, except in a function that may reach
-    /// itself (`print::calls_back`), where they say that a loop ends;
-    /// with them or without, the trees compare the same.
-    fn fn_body(&mut self, body: &Expr) {
-        let ExprKind::Block(stmts) = &body.kind else {
-            return self.expr(body);
-        };
-        let Some((Stmt::Expr(last), front)) = stmts.split_last() else {
-            return self.expr(body);
-        };
+    f.doc = None;
+    f.params
+        .iter_mut()
+        .for_each(|p| flat_alternatives(&mut p.pattern));
+    if let ExprKind::Block(stmts) = &mut f.body.kind
+        && let Some((Stmt::Expr(last), front)) = stmts.split_last_mut()
+    {
         // (`return return x` stays as it is: one `return` left out
         // would leave the other on the last line.)
-        let value = match &last.kind {
-            ExprKind::Return(Some(value)) if !matches!(value.kind, ExprKind::Return(_)) => &**value,
-            _ => last,
-        };
-        if value_is_unit_after_let(value, front) {
-            self.open("block");
-            for stmt in front {
-                self.stmt(stmt);
+        if let ExprKind::Return(Some(value)) = &mut last.kind
+            && !matches!(value.kind, ExprKind::Return(_))
+        {
+            *last = take(value);
+        }
+        if value_is_unit_after_let(last, front) {
+            stmts.pop();
+        }
+    }
+    normalise_expr(&mut f.body);
+}
+
+/// The changes the printer makes inside an expression: a stage of a
+/// pipeline `f()`, a call of a name with no arguments, is `f`; the
+/// body of a closure or of a `match` arm that is a block of one
+/// expression is that expression in braces of its own; the text between
+/// two holes of an interpolation is one piece, however the parser
+/// happened to cut it; alternatives are flat.
+fn normalise_expr(expr: &mut Expr) {
+    expr.for_each_expr_mut(&mut |e| match &mut e.kind {
+        ExprKind::Pipe(_, stage) => {
+            if let ExprKind::Call(callee, args) = &mut stage.kind
+                && args.is_empty()
+                && matches!(callee.kind, ExprKind::Ident(_) | ExprKind::FieldAccess(..))
+            {
+                **stage = take(callee);
             }
-            self.close();
-            return;
         }
-        if std::ptr::eq(value, last) {
-            return self.expr(body);
+        ExprKind::Lambda { params, body } => {
+            params
+                .iter_mut()
+                .for_each(|p| flat_alternatives(&mut p.pattern));
+            without_own_braces(body);
         }
-        self.open("block");
-        for stmt in front {
-            self.stmt(stmt);
-        }
-        self.expr(value);
-        self.close();
-    }
-
-    fn params(&mut self, params: &[Param]) {
-        self.open("params");
-        for param in params {
-            self.open(match param.kind {
-                ParamKind::Data => "param",
-                ParamKind::Type => "type-param",
-            });
-            self.pattern(&param.pattern);
-            self.opt_type_expr(param.ty.as_ref());
-            self.close();
-        }
-        self.close();
-    }
-
-    /// A trait with its arguments: `Display`, `TryInto(Int)`.
-    fn bound(&mut self, module: Option<Qualifier>, name: Symbol, args: &[TypeExpr]) {
-        self.open("bound");
-        self.qualifier(module);
-        self.sym(name);
-        for arg in args {
-            self.type_expr(arg);
-        }
-        self.close();
-    }
-
-    /// `where` bounds, one per clause of the tree, in order.
-    fn where_clauses(&mut self, clauses: &[WhereClause]) {
-        self.open("where");
-        for clause in clauses {
-            self.open("var");
-            self.sym(clause.type_param);
-            self.bound(clause.trait_module, clause.trait_name, &clause.trait_args);
-            self.close();
-        }
-        self.close();
-    }
-
-    fn opt_type_expr(&mut self, ty: Option<&TypeExpr>) {
-        match ty {
-            Some(ty) => self.type_expr(ty),
-            None => self.none(),
-        }
-    }
-
-    fn type_expr(&mut self, ty: &TypeExpr) {
-        match &ty.kind {
-            TypeExprKind::Named { module, name, .. } => {
-                self.open("named");
-                self.qualifier(*module);
-                self.sym(*name);
+        ExprKind::Match { arms, .. } => {
+            for arm in arms {
+                flat_alternatives(&mut arm.pattern);
+                without_own_braces(&mut arm.body);
             }
-            TypeExprKind::Generic {
-                module, name, args, ..
-            } => {
-                self.open("generic");
-                self.qualifier(*module);
-                self.sym(*name);
-                for arg in args {
-                    self.type_expr(arg);
+        }
+        ExprKind::Block(stmts) => {
+            for stmt in stmts {
+                if let Stmt::Let { pattern, .. } | Stmt::When { pattern, .. } = stmt {
+                    flat_alternatives(pattern);
                 }
             }
-            TypeExprKind::Tuple(elems) => {
-                self.open("tuple");
-                for elem in elems {
-                    self.type_expr(elem);
-                }
-            }
-            TypeExprKind::Function(params, ret) => {
-                self.open("fn");
-                self.open("params");
-                for param in params {
-                    self.type_expr(param);
-                }
-                self.close();
-                self.type_expr(ret);
-            }
-            TypeExprKind::SelfType => self.open("self"),
         }
-        self.close();
-    }
-
-    fn opt_pattern(&mut self, pattern: Option<&Pattern>) {
-        match pattern {
-            Some(pattern) => self.pattern(pattern),
-            None => self.none(),
-        }
-    }
-
-    fn field_patterns(&mut self, fields: &[(Symbol, Span, Option<Pattern>)]) {
-        for (name, _, sub) in fields {
-            self.open("field");
-            self.sym(*name);
-            self.opt_pattern(sub.as_ref());
-            self.close();
-        }
-    }
-
-    /// The alternatives of an or-pattern, flat.
-    fn alternatives(&mut self, alts: &[Pattern]) {
-        for alt in alts {
-            match &alt.kind {
-                PatternKind::Or(inner) => self.alternatives(inner),
-                _ => self.pattern(alt),
-            }
-        }
-    }
-
-    fn pattern(&mut self, pattern: &Pattern) {
-        match &pattern.kind {
-            PatternKind::Wildcard => self.open("wildcard"),
-            PatternKind::Ident(name) => {
-                self.open("bind");
-                self.sym(*name);
-            }
-            PatternKind::Int(n) => {
-                self.open("int");
-                self.int(*n);
-            }
-            PatternKind::Float(x) => {
-                self.open("float");
-                self.float(*x);
-            }
-            PatternKind::Bool(b) => {
-                self.open("bool");
-                self.flag(*b);
-            }
-            PatternKind::StringLit(s) => {
-                self.open("string");
-                self.text(s);
-            }
-            PatternKind::Tuple(elems) => {
-                self.open("tuple");
-                for elem in elems {
-                    self.pattern(elem);
-                }
-            }
-            PatternKind::Constructor {
-                qualifier,
-                name,
-                args,
-                ..
-            } => {
-                self.open("constructor");
-                self.open("qualifier");
-                for segment in qualifier {
-                    self.sym(segment.name);
-                }
-                self.close();
-                self.sym(*name);
-                for arg in args {
-                    self.pattern(arg);
-                }
-            }
-            PatternKind::Record {
-                module,
-                name,
-                fields,
-                has_rest,
-                ..
-            } => {
-                self.open("record");
-                self.qualifier(*module);
-                self.sym(*name);
-                self.flag(*has_rest);
-                self.field_patterns(fields);
-            }
-            PatternKind::List(elems, rest) => {
-                self.open("list");
-                self.open("rest");
-                if let Some(rest) = rest {
-                    self.pattern(rest);
-                }
-                self.close();
-                for elem in elems {
-                    self.pattern(elem);
-                }
-            }
-            PatternKind::Or(alts) => {
-                self.open("or");
-                self.alternatives(alts);
-            }
-            PatternKind::Range(start, end) => {
-                self.open("range");
-                self.int(*start);
-                self.int(*end);
-            }
-            PatternKind::FloatRange(start, end) => {
-                self.open("float-range");
-                self.float(*start);
-                self.float(*end);
-            }
-            PatternKind::Map(entries) => {
-                self.open("map");
-                for (key, _, value) in entries {
-                    self.open("entry");
-                    self.text(key);
-                    self.pattern(value);
-                    self.close();
-                }
-            }
-            PatternKind::Pin(name) => {
-                self.open("pin");
-                self.sym(*name);
-            }
-            PatternKind::As { pattern, name, .. } => {
-                self.open("as");
-                self.pattern(pattern);
-                self.sym(*name);
-            }
-        }
-        self.close();
-    }
-
-    fn stmt(&mut self, stmt: &Stmt) {
-        match stmt {
-            Stmt::Let { pattern, ty, value } => {
-                self.open("let");
-                self.pattern(pattern);
-                self.opt_type_expr(ty.as_ref());
-                self.expr(value);
-                self.close();
-            }
-            Stmt::When {
-                pattern,
-                expr,
-                else_body,
-            } => {
-                self.open("when-let");
-                self.pattern(pattern);
-                self.expr(expr);
-                self.expr(else_body);
-                self.close();
-            }
-            Stmt::WhenBool {
-                condition,
-                else_body,
-            } => {
-                self.open("when");
-                self.expr(condition);
-                self.expr(else_body);
-                self.close();
-            }
-            Stmt::Expr(expr) => self.expr(expr),
-        }
-    }
-
-    fn opt_expr(&mut self, expr: Option<&Expr>) {
-        match expr {
-            Some(expr) => self.expr(expr),
-            None => self.none(),
-        }
-    }
-
-    fn field_values(&mut self, fields: &[(Symbol, Expr)]) {
-        for (name, value) in fields {
-            self.open("field");
-            self.sym(*name);
-            self.expr(value);
-            self.close();
-        }
-    }
-
-    fn expr(&mut self, expr: &Expr) {
-        match &expr.kind {
-            ExprKind::Int(n) => {
-                self.open("int");
-                self.int(*n);
-            }
-            ExprKind::Float(x) => {
-                self.open("float");
-                self.float(*x);
-            }
-            ExprKind::Bool(b) => {
-                self.open("bool");
-                self.flag(*b);
-            }
-            ExprKind::StringLit(s) => {
-                self.open("string");
-                self.text(s);
-            }
-            ExprKind::StringInterp(parts) => {
-                self.open("interpolation");
-                // Text between two holes is one piece, however the
-                // parser happened to cut it.
-                let mut literal = String::new();
-                for part in parts {
-                    match part {
-                        StringPart::Literal(s) => literal.push_str(s),
-                        StringPart::Expr(hole) => {
-                            if !literal.is_empty() {
-                                self.text(&literal);
-                                literal.clear();
-                            }
-                            self.open("hole");
-                            self.expr(hole);
-                            self.close();
-                        }
+        ExprKind::StringInterp(parts) => {
+            for part in std::mem::take(parts) {
+                if let StringPart::Literal(text) = &part {
+                    if let Some(StringPart::Literal(joined)) = parts.last_mut() {
+                        joined.push_str(text);
+                        continue;
+                    }
+                    if text.is_empty() {
+                        continue;
                     }
                 }
-                if !literal.is_empty() {
-                    self.text(&literal);
-                }
+                parts.push(part);
             }
-            ExprKind::List(elems) => {
-                self.open("list");
-                for elem in elems {
-                    match elem {
-                        ListElem::Single(e) => self.expr(e),
-                        ListElem::Spread(e) => {
-                            self.open("spread");
-                            self.expr(e);
-                            self.close();
-                        }
-                    }
-                }
-            }
-            ExprKind::Map(pairs) => {
-                self.open("map");
-                for (key, value) in pairs {
-                    self.open("entry");
-                    self.expr(key);
-                    self.expr(value);
-                    self.close();
-                }
-            }
-            ExprKind::SetLit(elems) => {
-                self.open("set");
-                for elem in elems {
-                    self.expr(elem);
-                }
-            }
-            ExprKind::Tuple(elems) => {
-                self.open("tuple");
-                for elem in elems {
-                    self.expr(elem);
-                }
-            }
-            ExprKind::Ident(name) => {
-                self.open("name");
-                self.sym(*name);
-            }
-            ExprKind::FieldAccess(target, field, _) => {
-                self.open("field-access");
-                self.expr(target);
-                self.sym(*field);
-            }
-            ExprKind::Binary(left, op, right) => {
-                self.open("binary");
-                self.word(&op.to_string());
-                self.expr(left);
-                self.expr(right);
-            }
-            ExprKind::Unary(op, operand) => {
-                self.open(match op {
-                    UnaryOp::Neg => "negate",
-                    UnaryOp::Not => "not",
-                });
-                self.expr(operand);
-            }
-            ExprKind::Pipe(left, right) => {
-                self.open("pipe");
-                self.expr(left);
-                self.expr(without_empty_call(right));
-            }
-            ExprKind::Range(start, end) => {
-                self.open("range");
-                self.expr(start);
-                self.expr(end);
-            }
-            ExprKind::QuestionMark(operand) => {
-                self.open("question");
-                self.expr(operand);
-            }
-            ExprKind::Ascription(value, ty) => {
-                self.open("as");
-                self.expr(value);
-                self.type_expr(ty);
-            }
-            ExprKind::Call(callee, args) => {
-                self.open("call");
-                self.expr(callee);
-                for arg in args {
-                    self.expr(arg);
-                }
-            }
-            ExprKind::Lambda { params, body } => {
-                self.open("lambda");
-                self.params(params);
-                self.expr(without_own_braces(body));
-            }
-            ExprKind::RecordCreate {
-                module,
-                name,
-                fields,
-                ..
-            } => {
-                self.open("record");
-                self.qualifier(*module);
-                self.sym(*name);
-                self.field_values(fields);
-            }
-            ExprKind::RecordUpdate { expr, fields, .. } => {
-                self.open("record-update");
-                self.expr(expr);
-                self.field_values(fields);
-            }
-            ExprKind::Match { expr, arms } => {
-                self.open("match");
-                self.opt_expr(expr.as_deref());
-                for arm in arms {
-                    self.open("arm");
-                    self.pattern(&arm.pattern);
-                    self.opt_expr(arm.guard.as_deref());
-                    self.expr(without_own_braces(&arm.body));
-                    self.close();
-                }
-            }
-            ExprKind::Return(value) => {
-                self.open("return");
-                self.opt_expr(value.as_deref());
-            }
-            ExprKind::Block(stmts) => {
-                self.open("block");
-                for stmt in stmts {
-                    self.stmt(stmt);
-                }
-            }
-            ExprKind::Unit => self.open("unit"),
         }
-        self.close();
+        ExprKind::RecordCreate { punned, .. } | ExprKind::RecordUpdate { punned, .. } => {
+            punned.clear()
+        }
+        _ => {}
+    });
+}
+
+/// `expr`, taken out of the tree.
+fn take(expr: &mut Expr) -> Expr {
+    std::mem::replace(expr, Expr::new(ExprKind::Unit, Span::BUILTIN))
+}
+
+/// A body that is a block of one expression made that expression.
+fn without_own_braces(body: &mut Expr) {
+    while let ExprKind::Block(stmts) = &mut body.kind
+        && let [Stmt::Expr(inner)] = stmts.as_mut_slice()
+    {
+        *body = take(inner);
+    }
+}
+
+/// The alternatives of each or-pattern in `pattern` made one flat list:
+/// `(a | b) | c` is `a | b | c`.
+fn flat_alternatives(pattern: &mut Pattern) {
+    match &mut pattern.kind {
+        PatternKind::Tuple(items) | PatternKind::Constructor { args: items, .. } => {
+            items.iter_mut().for_each(flat_alternatives)
+        }
+        PatternKind::List(items, rest) => items
+            .iter_mut()
+            .chain(rest.as_deref_mut())
+            .for_each(flat_alternatives),
+        PatternKind::Record { fields, .. } => {
+            (fields.iter_mut()).for_each(|(_, _, sub)| sub.iter_mut().for_each(flat_alternatives))
+        }
+        PatternKind::Map(entries) => entries
+            .iter_mut()
+            .for_each(|(_, _, sub)| flat_alternatives(sub)),
+        PatternKind::As { pattern, .. } => flat_alternatives(pattern),
+        PatternKind::Or(alts) => {
+            for mut alt in std::mem::take(alts) {
+                flat_alternatives(&mut alt);
+                match alt.kind {
+                    PatternKind::Or(inner) => alts.extend(inner),
+                    _ => alts.push(alt),
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1345,32 +857,6 @@ fn returns_a_value(body: &Expr) -> bool {
         body,
         &mut |e| matches!(&e.kind, ExprKind::Return(Some(value)) if !matches!(value.kind, ExprKind::Unit)),
     )
-}
-
-/// A stage of a pipeline as it is compared: `f()`, a call of a name
-/// with no arguments, is `f`, which the printer writes for it.
-fn without_empty_call(stage: &Expr) -> &Expr {
-    match &stage.kind {
-        ExprKind::Call(callee, args)
-            if args.is_empty()
-                && matches!(callee.kind, ExprKind::Ident(_) | ExprKind::FieldAccess(..)) =>
-        {
-            callee
-        }
-        _ => stage,
-    }
-}
-
-/// The body of a closure or of a `match` arm as it is compared: one
-/// that is a block of one expression is that expression in braces of
-/// its own.
-fn without_own_braces(mut body: &Expr) -> &Expr {
-    while let ExprKind::Block(stmts) = &body.kind
-        && let [Stmt::Expr(inner)] = stmts.as_slice()
-    {
-        body = inner;
-    }
-    body
 }
 
 #[cfg(test)]
@@ -1588,6 +1074,12 @@ mod tests {
         // `pub` dropped.
         let message = refusal("pub fn f() {\n}\n", "fn f() {\n}\n");
         assert!(message.contains("function `f`"), "{message}");
+        // `opaque` dropped.
+        let message = refusal(
+            "pub opaque type E { addr: String }\n",
+            "pub type E { addr: String }\n",
+        );
+        assert!(message.contains("type `E`"), "{message}");
         // Another operator.
         let message = refusal("fn f() {\n  1 + 2\n}\n", "fn f() {\n  1 - 2\n}\n");
         assert!(message.contains("function `f`"), "{message}");

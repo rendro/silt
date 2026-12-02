@@ -1,0 +1,31 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: impl_header__two_refused_impls_at_the_same_arguments_leave_errors_at_others.silt:25:19
+-- stderr-contains: impl_header__two_refused_impls_at_the_same_arguments_leave_errors_at_others.silt:29:20
+-- stderr-contains: type mismatch: expected String, got Int
+-- Two impls of one trait for one type refused at their headers (a trait
+-- name in lower case, and another number of type arguments or a '_' in a
+-- trait of types), both at the trait arguments `(Int)`: a use at those
+-- owes no error, a use at others is still reported, as of one.
+trait Conv(t) { fn conv(self) -> t }
+
+type Box(a) { w: a }
+
+type Crate(a) { w: a }
+
+trait conv(Int) for Box(a) { fn conv(self) -> Int { 1 } }
+trait Conv(Int) for Box(Int, Int) { fn conv(self) -> Int { 1 } }
+
+trait conv(Int) for Crate(a) { fn conv(self) -> Int { 1 } }
+trait Conv(Int) for Crate(_) { fn conv(self) -> Int { 1 } }
+
+fn main() {
+  let b = Box { w: 1 }
+  let i: Int = Conv.conv(b)
+  let s: String = Conv.conv(b)
+  println("{i} {s}")
+  let c = Crate { w: 1 }
+  let i2: Int = Conv.conv(c)
+  let s2: String = Conv.conv(c)
+  println("{i2} {s2}")
+}

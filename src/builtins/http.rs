@@ -1,58 +1,25 @@
 //! The `http.*` builtin functions.
 
-#[cfg(feature = "http")]
 use std::collections::BTreeMap;
-#[cfg(feature = "http")]
 use std::collections::HashMap;
-#[cfg(feature = "http")]
 use std::sync::Arc;
-#[cfg(feature = "http")]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-#[cfg(feature = "http")]
 use std::time::Duration;
 
-#[cfg(feature = "http")]
+use super::http_error::REDIRECTS_MAX;
 use super::typed;
 use super::typed::builtins;
-#[cfg(feature = "http")]
 use super::typed::{Arg, Bytes, Map, TcpListener, unsound};
-#[cfg(feature = "http")]
 use crate::runtime::handle::{Taken, TaskHandle, TcpListenerHandle, TcpStreamHandle};
-#[cfg(feature = "http")]
 use crate::runtime::sync::{Arm, Cell, Fired, Wait, Wake};
-#[cfg(feature = "http")]
 use crate::typeinfo::{BuiltinVariant, bv, ty};
-#[cfg(feature = "http")]
 use crate::url::Url;
 use crate::value::Value;
-#[cfg(feature = "http")]
 use crate::vm::{Leave, Limit, Step, Vm, VmError};
-#[cfg(feature = "http")]
 use parking_lot::Mutex;
-
-/// How `HttpError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("Connect", [Value::String(m, _)]) => format!("http connect failed: {m}"),
-        ("Tls", [Value::String(m, _)]) => format!("http TLS error: {m}"),
-        ("Timeout", []) => "http request timed out".to_string(),
-        ("InvalidUrl", [Value::String(u, _)]) => format!("http invalid url: {u}"),
-        ("InvalidResponse", [Value::String(m, _)]) => {
-            format!("http invalid response: {m}")
-        }
-        ("ClosedEarly", []) => "http connection closed before response completed".to_string(),
-        ("TooManyRedirects", []) => {
-            format!("http too many redirects: more than {REDIRECTS_MAX}")
-        }
-        ("Other", [Value::String(m, _)]) => m.to_string(),
-        _ => return None,
-    })
-}
 
 // ── HTTP dispatch ───────────────────────────────────────────────────
 
-#[cfg(feature = "http")]
 fn make_http_response(status: u16, headers: crate::value::Map, body: Vec<u8>) -> Value {
     Value::builtin_record(
         ty::RESPONSE,
@@ -64,7 +31,6 @@ fn make_http_response(status: u16, headers: crate::value::Map, body: Vec<u8>) ->
     )
 }
 
-#[cfg(feature = "http")]
 fn make_http_request_value(
     method: BuiltinVariant,
     url: Url,
@@ -84,7 +50,6 @@ fn make_http_request_value(
     )
 }
 
-#[cfg(feature = "http")]
 fn extract_http_response(val: &Value) -> Result<(u16, &[u8], &crate::value::Record), VmError> {
     // (What is no `Response` is no value the handler's type has.)
     let fields = match val {
@@ -115,7 +80,6 @@ fn extract_http_response(val: &Value) -> Result<(u16, &[u8], &crate::value::Reco
 /// arrived, unpacked if `packed` (the response says `Content-Encoding:
 /// gzip`). `None` for a body of more than `limit` bytes: no more than
 /// `limit + 1` bytes of it are read (of a packed body, unpacked).
-#[cfg(feature = "http")]
 fn body_within(
     response: &mut ureq::http::Response<ureq::Body>,
     packed: bool,
@@ -140,10 +104,8 @@ fn body_within(
 /// The unpacker of a gzip body over the reader of the transport
 /// library. A failure of the library (the connection, a time) is given
 /// as it is; any other is the unpacker's, an [`Unpacking`].
-#[cfg(feature = "http")]
 struct Unpacked<R>(flate2::read::MultiGzDecoder<R>);
 
-#[cfg(feature = "http")]
 impl<R: std::io::Read> std::io::Read for Unpacked<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.0.read(buf).map_err(|e| {
@@ -157,25 +119,21 @@ impl<R: std::io::Read> std::io::Read for Unpacked<R> {
 
 /// A failure while a packed body is unpacked: of the connection under
 /// it, or of the packed bytes.
-#[cfg(feature = "http")]
 #[derive(Debug)]
 struct Unpacking(std::io::Error);
 
-#[cfg(feature = "http")]
 impl std::fmt::Display for Unpacking {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "gzip decompression failed: {}", self.0)
     }
 }
 
-#[cfg(feature = "http")]
 impl std::error::Error for Unpacking {}
 
 /// The headers `headers`, of a request or a response, as the map a
 /// program gets: the values of a header that came more than once are
 /// joined with ", ", in the order they came, as HTTP lets a list be
 /// written in one header; those of `Set-Cookie` with a line end.
-#[cfg(feature = "http")]
 fn header_map(headers: impl IntoIterator<Item = (String, String)>) -> crate::value::Map {
     use std::collections::btree_map::Entry;
     let mut joined: BTreeMap<String, String> = BTreeMap::new();
@@ -206,7 +164,6 @@ fn header_map(headers: impl IntoIterator<Item = (String, String)>) -> crate::val
 /// The `Response` of a response of the transport library, or `None`
 /// if its body is larger than a body may be ([`wire::BODY_MAX`]).
 /// `head` says that the request was `HEAD`.
-#[cfg(feature = "http")]
 pub(crate) fn ureq_response_to_value(
     mut response: ureq::http::Response<ureq::Body>,
     head: bool,
@@ -265,14 +222,12 @@ pub(crate) fn ureq_response_to_value(
 /// exactly its user and password hidden: its `Display`. The client
 /// sends no user or password in the URL it hands the library, so this
 /// is a guard.)
-#[cfg(feature = "http")]
 pub fn redact_http_url_userinfo(msg: &str) -> String {
     redact_counting(msg, &mut 0)
 }
 
 /// [`redact_http_url_userinfo`], adding to `looked` the bytes it looked
 /// at (what a test asks: no more than a few times the text's length).
-#[cfg(feature = "http")]
 fn redact_counting(msg: &str, looked: &mut usize) -> String {
     crate::text::hide_url_userinfo_counting(msg, looked)
 }
@@ -280,7 +235,6 @@ fn redact_counting(msg: &str, looked: &mut usize) -> String {
 /// The error of an `http` function whose operation has no value of
 /// its own: `Timeout` when its deadline passed, `Other` with
 /// the reason when it could not run or panicked.
-#[cfg(feature = "http")]
 fn http_timeout_err(failure: crate::vm::IoFailure<'_>) -> Value {
     use crate::vm::IoFailure;
     let error = match failure {
@@ -323,7 +277,6 @@ fn http_timeout_err(failure: crate::vm::IoFailure<'_>) -> Value {
 ///   itself, [`do_http_request_on`]).
 /// - Anything else is `Other(why)`: a header name or value of the
 ///   program's that is none, any failure of the socket not named above.
-#[cfg(feature = "http")]
 fn http_error(error: &ureq::Error, url: &str) -> Value {
     use std::io::ErrorKind;
     use ureq::Error;
@@ -417,7 +370,6 @@ fn http_error(error: &ureq::Error, url: &str) -> Value {
 /// ([`http_error`]), and for a body that is larger than a body may be:
 /// `InvalidResponse`, as for a head that is too large. `head` says
 /// that the request was `HEAD`.
-#[cfg(feature = "http")]
 fn finish_http_response(
     result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     url: &str,
@@ -443,7 +395,6 @@ fn finish_http_response(
 /// socket indefinitely (HIGH-3). These apply even if the silt task's
 /// SILT_IO_TIMEOUT unblocks the VM task, so we don't leak real file
 /// descriptors.
-#[cfg(feature = "http")]
 fn client() -> &'static ureq::Agent {
     static CLIENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
         client_with_times(Duration::from_secs(10), Duration::from_secs(60))
@@ -453,7 +404,6 @@ fn client() -> &'static ureq::Agent {
 
 /// The proxies that the environment names for the client, read once, at
 /// the first request ([`Proxies::of`]).
-#[cfg(feature = "http")]
 fn proxies() -> &'static Proxies {
     static PROXIES: std::sync::LazyLock<Proxies> =
         std::sync::LazyLock::new(|| Proxies::of(|name| std::env::var(name).ok()));
@@ -462,7 +412,6 @@ fn proxies() -> &'static Proxies {
 
 /// The proxy of each scheme, and the hosts that are reached without
 /// one, as curl and Go read them from the environment.
-#[cfg(feature = "http")]
 #[derive(Debug, Default)]
 struct Proxies {
     http: Option<Picked>,
@@ -471,7 +420,6 @@ struct Proxies {
 }
 
 /// The proxy of a scheme, as its variable names it.
-#[cfg(feature = "http")]
 #[derive(Debug)]
 enum Picked {
     Proxy(ureq::Proxy),
@@ -482,7 +430,6 @@ enum Picked {
 }
 
 /// An entry of `NO_PROXY`: the hosts it names.
-#[cfg(feature = "http")]
 #[derive(Debug, PartialEq)]
 enum Direct {
     /// `*`: every host.
@@ -495,7 +442,6 @@ enum Direct {
     Beginning(String),
 }
 
-#[cfg(feature = "http")]
 impl Proxies {
     /// The proxies that the variables `var` gives name. A URL of
     /// `http` goes through the first of `http_proxy`, `HTTP_PROXY`,
@@ -585,7 +531,6 @@ impl Proxies {
 
 /// The failure of a request that would go through the SOCKS proxy that
 /// the variable `name` names.
-#[cfg(feature = "http")]
 fn socks_refused(name: &str) -> Value {
     let why = format!("{name}: a socks proxy is not supported");
     Value::variant(
@@ -599,7 +544,6 @@ fn socks_refused(name: &str) -> Value {
 /// call is the one of the thread it runs on ([`in_call`]): the
 /// connector and the connections of the client, which ureq calls on that
 /// thread, find it there.
-#[cfg(feature = "http")]
 #[derive(Default)]
 struct Call {
     stopped: AtomicBool,
@@ -609,7 +553,6 @@ struct Call {
 /// One request of a call on the wire: each redirect it follows is one,
 /// and so is a request sent again after a kept connection the server had
 /// closed ([`send_once`]).
-#[cfg(feature = "http")]
 #[derive(Default)]
 struct Attempt {
     /// Its number, one of its own in the process (0: none begun).
@@ -623,7 +566,6 @@ struct Attempt {
 }
 
 /// The numbers of the attempts ([`Attempt::id`]).
-#[cfg(feature = "http")]
 static ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// The socket of a connection of the client, as a stop shuts it
@@ -632,14 +574,12 @@ static ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 /// that went back to the client and serves another call.
 ///
 /// [`Shutter`]: crate::runtime::handle::Shutter
-#[cfg(feature = "http")]
 #[derive(Default)]
 struct Line {
     shutter: crate::runtime::handle::Shutter,
     user: Mutex<u64>,
 }
 
-#[cfg(feature = "http")]
 thread_local! {
     /// The call that runs on this thread ([`in_call`]).
     static CALL: std::cell::RefCell<Option<Arc<Call>>> = const { std::cell::RefCell::new(None) };
@@ -647,7 +587,6 @@ thread_local! {
 
 /// Runs `run` as the call `call` of this thread, and lets go of the
 /// call's connection after it: a stop that comes later ends nothing.
-#[cfg(feature = "http")]
 fn in_call<T>(call: &Arc<Call>, run: impl FnOnce() -> T) -> T {
     struct Restore(Option<Arc<Call>>);
     impl Drop for Restore {
@@ -664,12 +603,10 @@ fn in_call<T>(call: &Arc<Call>, run: impl FnOnce() -> T) -> T {
 
 /// Does `act` with the call of this thread, if there is one (a test may
 /// use a client of its own without one).
-#[cfg(feature = "http")]
 fn with_call<T>(act: impl FnOnce(&Call) -> T) -> Option<T> {
     CALL.with(|now| now.borrow().as_deref().map(act))
 }
 
-#[cfg(feature = "http")]
 impl Call {
     /// A new attempt begins: it has no connection yet.
     fn begin(&self) {
@@ -741,11 +678,9 @@ impl Call {
 /// does: each resolved address in turn with its share of the connect's
 /// time ([`connect_each`]), `TCP_NODELAY` as configured. The new
 /// connection is the one of the attempt of the thread's call ([`Call`]).
-#[cfg(feature = "http")]
 #[derive(Debug)]
 struct Connecting;
 
-#[cfg(feature = "http")]
 impl<In: ureq::unversioned::transport::Transport> ureq::unversioned::transport::Connector<In>
     for Connecting
 {
@@ -797,7 +732,6 @@ impl<In: ureq::unversioned::transport::Transport> ureq::unversioned::transport::
 /// after a failure that concerns only that address
 /// ([`only_this_address`]); any other failure ends the connect. When
 /// every address failed, the last failure is the connect's.
-#[cfg(feature = "http")]
 fn connect_each<T>(
     addrs: &[std::net::SocketAddr],
     timeout: ureq::unversioned::transport::NextTimeout,
@@ -847,7 +781,6 @@ fn connect_each<T>(
 /// the address refused, or the system has no route to it (a host whose
 /// first addresses are IPv6 where no IPv6 route is). On Windows, a VPN
 /// or firewall that blocks an address family says `WSAEACCES`.
-#[cfg(feature = "http")]
 fn only_this_address(e: &std::io::Error) -> bool {
     #[cfg(windows)]
     if e.raw_os_error() == Some(10013) {
@@ -869,11 +802,9 @@ fn only_this_address(e: &std::io::Error) -> bool {
 /// says such a failure in a kind of error that names nothing (on Linux
 /// "failed to lookup address information"), and ureq hands it on as it
 /// is.
-#[cfg(feature = "http")]
 #[derive(Debug)]
 struct Resolving<R>(R);
 
-#[cfg(feature = "http")]
 impl<R: ureq::unversioned::resolver::Resolver> ureq::unversioned::resolver::Resolver
     for Resolving<R>
 {
@@ -892,18 +823,15 @@ impl<R: ureq::unversioned::resolver::Resolver> ureq::unversioned::resolver::Reso
 
 /// A failure of the name lookup of the http client ([`Resolving`]): its
 /// words are the system's.
-#[cfg(feature = "http")]
 #[derive(Debug)]
 struct NoSuchHost(std::io::Error);
 
-#[cfg(feature = "http")]
 impl std::fmt::Display for NoSuchHost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
     }
 }
 
-#[cfg(feature = "http")]
 impl std::error::Error for NoSuchHost {}
 
 /// A connection the http client made itself ([`Connecting`]), as ureq's
@@ -914,7 +842,6 @@ impl std::error::Error for NoSuchHost {}
 /// from the pool (`is_open`), enlists it in the attempt of the thread's call
 /// ([`Call::enlist`]), which so knows the connection it uses and
 /// whether that was kept.
-#[cfg(feature = "http")]
 struct Connected {
     stream: Arc<std::net::TcpStream>,
     buffers: ureq::unversioned::transport::LazyBuffers,
@@ -924,7 +851,6 @@ struct Connected {
     served: u64,
 }
 
-#[cfg(feature = "http")]
 impl std::fmt::Debug for Connected {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connected")
@@ -934,7 +860,6 @@ impl std::fmt::Debug for Connected {
 }
 
 /// The time of one read or write, or its end: an `Err` when none is left.
-#[cfg(feature = "http")]
 fn time_of(
     timeout: ureq::unversioned::transport::NextTimeout,
 ) -> Result<Option<std::time::Duration>, ureq::Error> {
@@ -948,7 +873,6 @@ fn time_of(
 /// (`had`), as ureq does. macOS may refuse a change of a timeout after
 /// the peer closed with request data unread; the answer may still be
 /// read, so the read or write says what happened, not the refusal.
-#[cfg(feature = "http")]
 fn set_timeout(
     had: &mut Option<Duration>,
     time: Option<Duration>,
@@ -966,7 +890,6 @@ fn set_timeout(
 }
 
 /// An I/O error of the socket, with a timeout as ureq's timeout.
-#[cfg(feature = "http")]
 fn io_of(e: std::io::Error, timeout: &ureq::unversioned::transport::NextTimeout) -> ureq::Error {
     match e.kind() {
         std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
@@ -976,7 +899,6 @@ fn io_of(e: std::io::Error, timeout: &ureq::unversioned::transport::NextTimeout)
     }
 }
 
-#[cfg(feature = "http")]
 impl Connected {
     /// Enlists the connection in the attempt of the thread's call.
     fn enlist(&mut self) -> std::io::Result<()> {
@@ -985,7 +907,6 @@ impl Connected {
     }
 }
 
-#[cfg(feature = "http")]
 impl ureq::unversioned::transport::Transport for Connected {
     fn buffers(&mut self) -> &mut dyn ureq::unversioned::transport::Buffers {
         &mut self.buffers
@@ -1077,7 +998,6 @@ impl ureq::unversioned::transport::Transport for Connected {
 /// request's header then. Its connector is ureq's default (a CONNECT
 /// proxy, TCP, TLS) with its own TCP connector ([`Connecting`]), and its
 /// resolver ureq's, with a failed lookup marked ([`Resolving`]).
-#[cfg(feature = "http")]
 fn client_with_times(connect: Duration, global: Duration) -> ureq::Agent {
     client_resolving(
         connect,
@@ -1088,7 +1008,6 @@ fn client_with_times(connect: Duration, global: Duration) -> ureq::Agent {
 
 /// A client as [`client_with_times`] makes it, whose host names
 /// `resolver` resolves.
-#[cfg(feature = "http")]
 fn client_resolving(
     connect: Duration,
     global: Duration,
@@ -1100,7 +1019,6 @@ fn client_resolving(
 /// A client as [`client_resolving`] makes it, whose TLS is `tls`. On top
 /// of its connections, which may be TLS, it notes when the answer begins
 /// ([`Answering`]).
-#[cfg(feature = "http")]
 fn client_of(
     connect: Duration,
     global: Duration,
@@ -1130,11 +1048,9 @@ fn client_of(
 /// connection made below it (TCP, and TLS on it for `https`), noting in
 /// the attempt of the thread's call when a byte of the answer comes
 /// ([`Answered`]).
-#[cfg(feature = "http")]
 #[derive(Debug)]
 struct Answering;
 
-#[cfg(feature = "http")]
 impl<In: ureq::unversioned::transport::Transport> ureq::unversioned::transport::Connector<In>
     for Answering
 {
@@ -1154,11 +1070,9 @@ impl<In: ureq::unversioned::transport::Transport> ureq::unversioned::transport::
 /// so in the attempt of the thread's call ([`Attempt::answered`]); the
 /// records of TLS below it do not (a server that closes a kept
 /// connection sends one, `close_notify`, and no answer).
-#[cfg(feature = "http")]
 #[derive(Debug)]
 struct Answered<T>(T);
 
-#[cfg(feature = "http")]
 impl<T: ureq::unversioned::transport::Transport> ureq::unversioned::transport::Transport
     for Answered<T>
 {
@@ -1196,24 +1110,20 @@ impl<T: ureq::unversioned::transport::Transport> ureq::unversioned::transport::T
 
 /// Test-only: an HTTP GET as `http.get` makes it, with a client of its
 /// own.
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 fn do_http_get(url: &str) -> Value {
     do_http_request("GET", url, &[], &[])
 }
 
 /// Test-only: the Url of `text`, which is one.
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 fn url_of(text: &str) -> Url {
     crate::url::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"))
 }
 
-/// How many redirects `http.get` and `http.request` follow, as many as
-/// ureq would.
-const REDIRECTS_MAX: usize = 10;
-
 /// Test-only: a request as `http.request` makes it, with a client of
 /// its own.
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 fn do_http_request(
     method_tag: &str,
     url: &str,
@@ -1246,7 +1156,6 @@ fn do_http_request(
 /// request: a read or a write it waits in, a TLS handshake, the next
 /// redirect. A connect under way runs on to its end (at most the connect
 /// time of [`client`]), and the request ends after it.
-#[cfg(feature = "http")]
 fn do_http_request_on(
     agent: &ureq::Agent,
     call: &Arc<Call>,
@@ -1262,7 +1171,6 @@ fn do_http_request_on(
 }
 
 /// [`do_http_request_on`] in its call.
-#[cfg(feature = "http")]
 fn request_hops(
     agent: &ureq::Agent,
     call: &Call,
@@ -1422,7 +1330,6 @@ fn request_hops(
 /// Reads the body of a redirect that is followed, when it says it is
 /// short (its `content-length` at most 64 KiB), so that its connection
 /// is kept for the next request; a body of another length closes it.
-#[cfg(feature = "http")]
 fn drain(response: &mut ureq::http::Response<ureq::Body>) {
     let short = response
         .headers()
@@ -1442,7 +1349,6 @@ fn drain(response: &mut ureq::http::Response<ureq::Body>) {
 /// a new connection: the server had closed the connection while it was
 /// idle, and the client saw it too late. A POST or a PATCH is not: the
 /// server may have acted on it before it closed.
-#[cfg(feature = "http")]
 fn send_once(
     agent: &ureq::Agent,
     call: &Call,
@@ -1467,7 +1373,6 @@ fn send_once(
 
 /// Whether `error` is the end of the connection (it was closed, or
 /// reset).
-#[cfg(feature = "http")]
 fn ended_unanswered(error: &ureq::Error) -> bool {
     use std::io::ErrorKind;
     matches!(
@@ -1484,12 +1389,10 @@ fn ended_unanswered(error: &ureq::Error) -> bool {
 
 /// The longest URL the transport sends: its reader of URLs takes no
 /// longer one.
-#[cfg(feature = "http")]
 const URL_MAX: usize = 65_534;
 
 /// A URL too long to send, as an `InvalidUrl` shows it: its first 200
 /// characters and how long it is, not 65 KB of text.
-#[cfg(feature = "http")]
 fn cut_short(shown: &str) -> String {
     match shown.char_indices().nth(200) {
         Some((at, _)) => format!("{}... ({} bytes)", &shown[..at], shown.len()),
@@ -1498,7 +1401,6 @@ fn cut_short(shown: &str) -> String {
 }
 
 /// `Err(InvalidUrl(text))`.
-#[cfg(feature = "http")]
 fn invalid_url(text: String) -> Value {
     Value::variant(
         bv::ERR,
@@ -1511,7 +1413,6 @@ fn invalid_url(text: String) -> Value {
 /// are). `Ok(None)` for a URL without them. `Err(())` for a user that
 /// has a colon once decoded (`us%3Aer`): RFC 7617 has none in it, and a
 /// server would read the user up to it and the rest as the password.
-#[cfg(feature = "http")]
 fn basic_of_url(url: &Url) -> Result<Option<String>, ()> {
     use base64::Engine;
     let (user, password) = (url.user(), url.password());
@@ -1532,7 +1433,6 @@ fn basic_of_url(url: &Url) -> Result<Option<String>, ()> {
 /// default (GET, DELETE, HEAD, OPTIONS: ureq makes them take one with
 /// `force_send_body`). A `new` request takes no kept connection: it
 /// makes one (and the kept connections to its server are let go of).
-#[cfg(feature = "http")]
 fn send_request(
     agent: &ureq::Agent,
     method: &str,
@@ -1593,7 +1493,6 @@ fn send_request(
 /// not sent on (`url.resolve`), and without a fragment, which is never
 /// sent. A location that does not resolve is `Err` of its text, with what
 /// may be a user and password in it hidden.
-#[cfg(feature = "http")]
 pub(crate) fn redirect(
     response: &ureq::http::Response<ureq::Body>,
     url: &Url,
@@ -1607,7 +1506,6 @@ pub(crate) fn redirect(
 }
 
 /// Where the `location` of a redirect from `url` leads ([`redirect`]).
-#[cfg(feature = "http")]
 fn place_of(location: &[u8], url: &Url) -> Result<Url, String> {
     use std::fmt::Write;
     let location = location.trim_ascii();
@@ -1638,11 +1536,9 @@ fn place_of(location: &[u8], url: &Url) -> Result<Url, String> {
 // costs nothing. The bytes are read and written by `crate::http_wire`,
 // where every limit of the server is.
 
-#[cfg(feature = "http")]
 use crate::http_wire as wire;
 
 /// What an `http.serve` and the tasks of its connections share.
-#[cfg(feature = "http")]
 struct Server {
     handler: Value,
     /// Whose the tasks of the connections are: whoever serves.
@@ -1682,7 +1578,6 @@ struct Server {
 }
 
 /// What a request is given when it asks for a handler.
-#[cfg(feature = "http")]
 enum Admitted {
     /// A handler: it is called now.
     Called(Called),
@@ -1693,7 +1588,6 @@ enum Admitted {
     Full,
 }
 
-#[cfg(feature = "http")]
 impl Server {
     /// Whether the server was stopped: its task was, or it has ended. A
     /// stopped server serves no further request on any of its
@@ -1795,33 +1689,15 @@ impl Server {
 /// The bytes of responses that clients have yet to take, together at
 /// most [`wire::UNSENT_MAX`]: a response the system does not take at
 /// once waits in the server for its client ([`Unsent`]).
-#[cfg(feature = "http")]
 struct Budget {
     max: usize,
     open: Mutex<Open>,
-    /// The connections that wait for their next request, by when they
-    /// began to wait (oldest first).
-    idle: Mutex<std::collections::BTreeMap<u64, Idler>>,
-    /// Where the next of `idle` is put.
-    idle_keys: std::sync::atomic::AtomicU64,
-    unsent: Mutex<Unsents>,
-    /// Where the next of `unsent`'s responses is put.
-    unsent_keys: std::sync::atomic::AtomicU64,
-    /// The requests whose bodies are coming, by when they began to come
-    /// (oldest first).
-    coming: Mutex<std::collections::BTreeMap<u64, Coming>>,
-    /// Where the next of `coming` is put.
-    coming_keys: std::sync::atomic::AtomicU64,
-    /// The connections refused, whose clients may still send, by when
-    /// they were refused (oldest first): what comes is read and dropped
-    /// ([`Conn::drain`]).
-    refused: Mutex<std::collections::BTreeMap<u64, Refused>>,
-    /// Where the next of `refused` is put.
-    refused_keys: std::sync::atomic::AtomicU64,
+    /// The connections that may be closed to make room for another
+    /// ([`Budget::close_one_for_room`], [`Unsent::hold`]).
+    marks: Mutex<Marks>,
 }
 
 /// The connections open ([`Budget`]).
-#[cfg(feature = "http")]
 #[derive(Default)]
 struct Open {
     count: usize,
@@ -1835,31 +1711,71 @@ struct Open {
     )>,
 }
 
-/// The responses that wait for their clients ([`Budget`]): how many
-/// bytes they hold together, and each, by when it began to wait (oldest
-/// first).
-#[cfg(feature = "http")]
+/// The connections that may be closed to make room ([`Budget`]), each
+/// by when it was marked (oldest first), and how many bytes the
+/// responses among them that wait for their clients hold together.
 #[derive(Default)]
-struct Unsents {
-    bytes: usize,
-    responses: std::collections::BTreeMap<u64, Untaken>,
+struct Marks {
+    all: std::collections::BTreeMap<u64, Marked>,
+    /// Where the next is put.
+    next: u64,
+    unsent: usize,
 }
 
-/// A response that waits for its client ([`Unsents`]).
-#[cfg(feature = "http")]
-struct Untaken {
+/// A connection that may be closed to make room ([`Marks`]).
+struct Marked {
     stream: Arc<TcpStreamHandle>,
-    bytes: usize,
-    progress: Arc<Progress>,
     /// The connection's place among those open ([`Opened::handed`]).
     place: Arc<AtomicBool>,
+    doing: Doing,
+}
+
+/// What a connection that may be closed to make room is doing.
+enum Doing {
+    /// It waits for its next request, since `since`. `begun`: bytes
+    /// of the request were there when the wait began
+    /// ([`wire::Reader::begun`]); `heard`: bytes have come since
+    /// ([`Reads`]).
+    Idle {
+        begun: Arc<AtomicBool>,
+        heard: Arc<AtomicBool>,
+        since: std::time::Instant,
+    },
+    /// The body of its request comes ([`Coming`]).
+    Body(Arc<Progress>),
+    /// Its response waits for its client, with as many bytes
+    /// ([`Unsent`]).
+    Sending(usize, Arc<Progress>),
+    /// It was refused, and its client may still send: what comes is
+    /// read and dropped ([`Conn::drain`]).
+    Refused,
+}
+
+impl Marks {
+    /// Mark `marked`: where it is put.
+    fn insert(&mut self, marked: Marked) -> u64 {
+        let key = self.next;
+        self.next += 1;
+        if let Doing::Sending(bytes, _) = marked.doing {
+            self.unsent += bytes;
+        }
+        self.all.insert(key, marked);
+        key
+    }
+
+    fn remove(&mut self, key: u64) -> Option<Marked> {
+        let marked = self.all.remove(&key)?;
+        if let Doing::Sending(bytes, _) = marked.doing {
+            self.unsent -= bytes;
+        }
+        Some(marked)
+    }
 }
 
 /// How a response that waits for its client goes, or the body of a
 /// request that comes from it: when it began to wait, and when the
 /// client last took a piece of the response, or sent one of the body
 /// ([`SEND_PIECE`]).
-#[cfg(feature = "http")]
 struct Progress {
     began: std::time::Instant,
     /// When the client last took or sent a piece, as nanoseconds after
@@ -1880,7 +1796,6 @@ struct Progress {
     coming: AtomicUsize,
 }
 
-#[cfg(feature = "http")]
 impl Progress {
     /// Of a response on `stream` that began to wait at `began`, of
     /// which the system took `taken` bytes at once: its first piece may
@@ -2011,7 +1926,6 @@ impl Progress {
 /// a piece for long enough at `now` to be closed for a place: more than
 /// [`wire::FIRST_PIECE_SLOW`] since it began, if it has had none; more
 /// than [`wire::SEND_SLOW`] since its last piece, if it has.
-#[cfg(feature = "http")]
 fn stalled((had, last): (bool, std::time::Instant), now: std::time::Instant) -> bool {
     let grace = match had {
         false => wire::FIRST_PIECE_SLOW,
@@ -2021,37 +1935,28 @@ fn stalled((had, last): (bool, std::time::Instant), now: std::time::Instant) -> 
 }
 
 /// The servers of the program share one [`Budget`].
-#[cfg(feature = "http")]
 fn program_budget() -> Arc<Budget> {
     static BUDGET: std::sync::LazyLock<Arc<Budget>> =
         std::sync::LazyLock::new(|| Arc::new(Budget::new(wire::CONNS_MAX)));
     BUDGET.clone()
 }
 
-#[cfg(feature = "http")]
 impl Budget {
     fn new(max: usize) -> Budget {
         Budget {
             max,
             open: Mutex::default(),
-            idle: Mutex::default(),
-            idle_keys: Default::default(),
-            unsent: Mutex::default(),
-            unsent_keys: Default::default(),
-            coming: Mutex::default(),
-            coming_keys: Default::default(),
-            refused: Mutex::default(),
-            refused_keys: Default::default(),
+            marks: Mutex::default(),
         }
     }
 
     /// Close a connection to make room for a new one: the one that has
     /// waited longest for its next request and has had none of it,
     /// without a word; else the one that has waited longest for a
-    /// request whose head has been coming for more than
-    /// [`wire::HEAD_SLOW`] at `now`, with a 408; else the one refused
-    /// longest ago, whose client may still send, without a word (it has
-    /// had its answer); else, of the
+    /// request, of those that have had part of one, once it has waited
+    /// for more than [`wire::FIRST_PIECE_SLOW`] at `now`, with a 408;
+    /// else the one refused longest ago, whose client may still send,
+    /// without a word (it has had its answer); else, of the
     /// responses whose clients take nothing of them and the bodies whose
     /// clients send nothing of them, the one that goes first by
     /// [`Progress::rank`], if it has gone without a piece long enough
@@ -2059,79 +1964,53 @@ impl Budget {
     /// task ends as one whose client went away. `None` if no connection is
     /// any of these; `Some(true)` if its place is handed to the new
     /// connection, and `Some(false)` if it had given its place back
-    /// already (it ended).
+    /// already (it ended). (A client that reads its answer takes a piece
+    /// of it now and then; one that reads none has taken nothing since
+    /// the system's buffers filled. So with a client that sends its
+    /// body.)
     fn close_one_for_room(&self, now: std::time::Instant) -> Option<bool> {
-        self.close_idle_for_room(now)
-            .or_else(|| self.close_refused_for_room())
-            .or_else(|| self.close_stalled_for_room(now))
-    }
-
-    /// Of [`Budget::close_one_for_room`]: a connection refused.
-    fn close_refused_for_room(&self) -> Option<bool> {
-        let (_, refused) = self.refused.lock().pop_first()?;
-        let handed = !refused.place.swap(true, Ordering::SeqCst);
-        refused.stream.shut_down();
-        Some(handed)
-    }
-
-    /// Of [`Budget::close_one_for_room`]: a connection that waits for a
-    /// request.
-    fn close_idle_for_room(&self, now: std::time::Instant) -> Option<bool> {
-        let mut idle = self.idle.lock();
-        let waits = idle.iter().find(|(_, idler)| idler.waits());
-        let slow = || {
-            (idle.iter())
-                .find(|(_, idler)| now.saturating_duration_since(idler.since) > wire::HEAD_SLOW)
+        let mut marks = self.marks.lock();
+        let first = |pick: &dyn Fn(&Doing) -> bool| {
+            (marks.all.iter())
+                .find(|(_, marked)| pick(&marked.doing))
+                .map(|(key, _)| *key)
         };
-        let (key, slow) = (waits.map(|(key, _)| (*key, false)))
-            .or_else(|| slow().map(|(key, _)| (*key, true)))?;
-        let idler = idle.remove(&key)?;
-        drop(idle);
-        let handed = !idler.place.swap(true, Ordering::SeqCst);
-        if slow {
-            let _ = idler.stream.write_last_in_turn(&timed_out());
-        }
-        idler.stream.shut_down();
-        Some(handed)
-    }
-
-    /// Of [`Budget::close_one_for_room`]: a connection whose client
-    /// takes nothing of its response, or sends nothing of its body. (A
-    /// client that reads its answer takes a piece of it now and then; one
-    /// that reads none has taken nothing since the system's buffers
-    /// filled. So with a client that sends its body.)
-    fn close_stalled_for_room(&self, now: std::time::Instant) -> Option<bool> {
-        #[derive(PartialEq, Eq, PartialOrd, Ord)]
-        enum Stalled {
-            Response(u64),
-            Body(u64),
-        }
-        let mut unsent = self.unsent.lock();
-        let mut coming = self.coming.lock();
-        let responses = (unsent.responses.iter())
-            .map(|(key, waiting)| (waiting.progress.rank(), Stalled::Response(*key)));
-        let bodies = (coming.iter()).map(|(key, body)| (body.progress.rank(), Stalled::Body(*key)));
-        let (_, first) = (responses.chain(bodies))
-            .filter(|(rank, _)| stalled(*rank, now))
-            .min()?;
-        let (stream, place, refused) = match first {
-            Stalled::Response(key) => {
-                let waiting = unsent.responses.remove(&key)?;
-                unsent.bytes -= waiting.bytes;
-                (waiting.stream, waiting.place, false)
-            }
-            Stalled::Body(key) => {
-                let body = coming.remove(&key)?;
-                (body.stream, body.place, true)
-            }
+        let waits = |doing: &Doing| {
+            matches!(doing, Doing::Idle { begun, heard, .. }
+                if !begun.load(Ordering::SeqCst) && !heard.load(Ordering::SeqCst))
         };
-        drop((unsent, coming));
-        let handed = !place.swap(true, Ordering::SeqCst);
+        let slow = |doing: &Doing| {
+            matches!(doing, Doing::Idle { since, .. }
+                if now.saturating_duration_since(*since) > wire::FIRST_PIECE_SLOW)
+        };
+        let refused = |doing: &Doing| matches!(doing, Doing::Refused);
+        let quiet = || {
+            (marks.all.iter())
+                .filter_map(|(key, marked)| {
+                    let (body, progress) = match &marked.doing {
+                        Doing::Sending(_, progress) => (false, progress),
+                        Doing::Body(progress) => (true, progress),
+                        _ => return None,
+                    };
+                    let rank = progress.rank();
+                    stalled(rank, now).then_some((rank, body, *key))
+                })
+                .min()
+                .map(|(_, body, key)| (key, body))
+        };
+        // (With a 408, or without a word.)
+        let (key, answered) = (first(&waits).map(|key| (key, false)))
+            .or_else(|| first(&slow).map(|key| (key, true)))
+            .or_else(|| first(&refused).map(|key| (key, false)))
+            .or_else(quiet)?;
+        let closed = marks.remove(key)?;
+        drop(marks);
+        let handed = !closed.place.swap(true, Ordering::SeqCst);
         // (A send fails, as a read does, and the task ends.)
-        if refused {
-            let _ = stream.write_last_in_turn(&timed_out());
+        if answered {
+            let _ = closed.stream.write_last_in_turn(&timed_out());
         }
-        stream.shut_down();
+        closed.stream.shut_down();
         Some(handed)
     }
 }
@@ -2140,13 +2019,11 @@ impl Budget {
 /// counts it, until this is dropped: when the connection ends. Its place
 /// is given back then, unless it was handed to a connection that it was
 /// closed to make room for (`handed`, set once by whichever is first).
-#[cfg(feature = "http")]
 struct Opened {
     budget: Arc<Budget>,
     handed: Arc<AtomicBool>,
 }
 
-#[cfg(feature = "http")]
 impl Opened {
     /// A place, if one is free within the limit.
     fn within(budget: &Arc<Budget>) -> Option<Opened> {
@@ -2179,7 +2056,6 @@ impl Opened {
     }
 }
 
-#[cfg(feature = "http")]
 impl Drop for Opened {
     fn drop(&mut self) {
         if self.handed.swap(true, Ordering::SeqCst) {
@@ -2206,17 +2082,17 @@ impl Drop for Opened {
 /// ([`TcpStreamHandle::hold_unsent_at_most`]): each write returns as the
 /// client takes what came before it, and so shows its pace
 /// ([`Progress`]).
-#[cfg(feature = "http")]
 const SEND_PIECE: usize = 16 * 1024;
 
 /// The bytes of a response that its client has yet to take, as the
 /// program's [`Budget`] counts them, until this is dropped: when they
 /// have been taken, or the connection given up. Its [`Progress`] says
 /// when the client last took a piece of them.
-#[cfg(feature = "http")]
-struct Unsent(Arc<Budget>, u64, Arc<Progress>);
+struct Unsent {
+    _mark: Mark,
+    progress: Arc<Progress>,
+}
 
-#[cfg(feature = "http")]
 impl Unsent {
     /// Count `bytes` of the response on `stream`, whose connection has
     /// `place` among those open, of which the system took `taken` at
@@ -2256,123 +2132,83 @@ impl Unsent {
         taken: usize,
         now: std::time::Instant,
     ) -> Unsent {
-        let key = budget.unsent_keys.fetch_add(1, Ordering::Relaxed);
         let progress = Arc::new(Progress::new(now, stream, taken));
         let mut closed = Vec::new();
-        {
-            let mut unsent = budget.unsent.lock();
-            while unsent.bytes.saturating_add(bytes) > wire::UNSENT_MAX {
-                let stalled = (unsent.responses.iter())
-                    .map(|(key, waiting)| (waiting.progress.room_rank(now), *key))
-                    .min()
-                    .map(|(_, key)| key);
-                let Some(waiting) = stalled.and_then(|key| unsent.responses.remove(&key)) else {
+        let key = {
+            let mut marks = budget.marks.lock();
+            while marks.unsent.saturating_add(bytes) > wire::UNSENT_MAX {
+                let stalled = (marks.all.iter())
+                    .filter_map(|(key, marked)| match &marked.doing {
+                        Doing::Sending(_, progress) => Some((progress.room_rank(now), *key)),
+                        _ => None,
+                    })
+                    .min();
+                let Some(marked) = stalled.and_then(|(_, key)| marks.remove(key)) else {
                     break;
                 };
-                unsent.bytes -= waiting.bytes;
-                closed.push(waiting.stream);
+                closed.push(marked.stream);
             }
-            unsent.bytes += bytes;
-            let waiting = Untaken {
+            let doing = Doing::Sending(bytes, progress.clone());
+            marks.insert(Marked {
                 stream: stream.clone(),
-                bytes,
-                progress: progress.clone(),
                 place,
-            };
-            unsent.responses.insert(key, waiting);
-        }
+                doing,
+            })
+        };
         // (Their sends fail, and their tasks end.)
         for stream in closed {
             stream.shut_down();
         }
-        Unsent(budget.clone(), key, progress)
+        Unsent {
+            _mark: Mark(budget.clone(), key),
+            progress,
+        }
     }
 
     /// Where the pieces the client takes are counted.
     fn progress(&self) -> Arc<Progress> {
-        self.2.clone()
+        self.progress.clone()
     }
 }
 
-#[cfg(feature = "http")]
-impl Drop for Unsent {
+/// A connection's entry among those that may be closed to make room
+/// ([`Marks`]), until this is dropped: when what it does is over.
+struct Mark(Arc<Budget>, u64);
+
+impl Mark {
+    /// Mark the connection on `stream`, which has `place` among those
+    /// open, as `doing`.
+    fn new(
+        budget: &Arc<Budget>,
+        stream: &Arc<TcpStreamHandle>,
+        place: Arc<AtomicBool>,
+        doing: Doing,
+    ) -> Mark {
+        let marked = Marked {
+            stream: stream.clone(),
+            place,
+            doing,
+        };
+        Mark(budget.clone(), budget.marks.lock().insert(marked))
+    }
+}
+
+impl Drop for Mark {
     fn drop(&mut self) {
-        let mut unsent = self.0.unsent.lock();
-        if let Some(waiting) = unsent.responses.remove(&self.1) {
-            unsent.bytes -= waiting.bytes;
-        }
+        self.0.marks.lock().remove(self.1);
     }
 }
 
-/// A connection that waits for its next request, as the servers see it
-/// ([`Budget::idle`]).
-#[cfg(feature = "http")]
-struct Idler {
-    stream: Arc<TcpStreamHandle>,
-    /// Bytes of the request were there when the wait began
-    /// ([`wire::Reader::begun`]).
-    begun: Arc<AtomicBool>,
-    /// Bytes have come since the wait began ([`Reads`]).
-    heard: Arc<AtomicBool>,
-    /// When the wait began.
-    since: std::time::Instant,
-    /// The connection's place among those open ([`Opened::handed`]).
-    place: Arc<AtomicBool>,
-}
-
-#[cfg(feature = "http")]
-impl Idler {
-    /// Whether the connection has had nothing of its next request: its
-    /// client sends nothing.
-    fn waits(&self) -> bool {
-        !self.begun.load(Ordering::SeqCst) && !self.heard.load(Ordering::SeqCst)
-    }
-}
-
-/// A connection's place among those that wait for a request
-/// ([`Budget::idle`]), until this is dropped: when its wait is over.
-#[cfg(feature = "http")]
-struct IdleMark(Arc<Budget>, u64);
-
-#[cfg(feature = "http")]
-impl IdleMark {
-    fn new(budget: &Arc<Budget>, idler: Idler) -> IdleMark {
-        let key = budget.idle_keys.fetch_add(1, Ordering::Relaxed);
-        budget.idle.lock().insert(key, idler);
-        IdleMark(budget.clone(), key)
-    }
-}
-
-#[cfg(feature = "http")]
-impl Drop for IdleMark {
-    fn drop(&mut self) {
-        self.0.idle.lock().remove(&self.1);
-    }
-}
-
-/// A request whose body is coming, as the servers see it
-/// ([`Budget::coming`]).
-#[cfg(feature = "http")]
+/// A request whose body is coming ([`Doing::Body`]), until this is
+/// dropped: when its body has come, or it is given up. Meanwhile the
+/// pieces of the body that the connection reads are counted in
+/// `arriving` ([`Reads`]).
 struct Coming {
-    stream: Arc<TcpStreamHandle>,
-    progress: Arc<Progress>,
-    /// The connection's place among those open ([`Opened::handed`]).
-    place: Arc<AtomicBool>,
-}
-
-/// A request's place among those whose bodies are coming
-/// ([`Budget::coming`]), until this is dropped: when its body has come,
-/// or it is given up. Meanwhile the pieces of the body that the
-/// connection reads are counted in `arriving` ([`Reads`]).
-#[cfg(feature = "http")]
-struct ComingMark {
-    budget: Arc<Budget>,
-    key: u64,
+    _mark: Mark,
     arriving: Arc<Mutex<Option<Arc<Progress>>>>,
 }
 
-#[cfg(feature = "http")]
-impl ComingMark {
+impl Coming {
     /// The body of the request on `stream` begins to come now; its
     /// pieces are counted in `arriving`.
     fn new(
@@ -2380,67 +2216,25 @@ impl ComingMark {
         stream: &Arc<TcpStreamHandle>,
         place: Arc<AtomicBool>,
         arriving: &Arc<Mutex<Option<Arc<Progress>>>>,
-    ) -> ComingMark {
+    ) -> Coming {
         let progress = Arc::new(Progress::of_body(std::time::Instant::now()));
         *arriving.lock() = Some(progress.clone());
-        let key = budget.coming_keys.fetch_add(1, Ordering::Relaxed);
-        let body = Coming {
-            stream: stream.clone(),
-            progress,
-            place,
-        };
-        budget.coming.lock().insert(key, body);
-        ComingMark {
-            budget: budget.clone(),
-            key,
+        Coming {
+            _mark: Mark::new(budget, stream, place, Doing::Body(progress)),
             arriving: arriving.clone(),
         }
     }
 }
 
-#[cfg(feature = "http")]
-impl Drop for ComingMark {
+impl Drop for Coming {
     fn drop(&mut self) {
         *self.arriving.lock() = None;
-        self.budget.coming.lock().remove(&self.key);
-    }
-}
-
-/// A connection refused, as the servers see it ([`Budget::refused`]).
-#[cfg(feature = "http")]
-struct Refused {
-    stream: Arc<TcpStreamHandle>,
-    /// The connection's place among those open ([`Opened::handed`]).
-    place: Arc<AtomicBool>,
-}
-
-/// A connection's place among those refused ([`Budget::refused`]),
-/// until this is dropped: when the client has stopped sending, or its
-/// time is over.
-#[cfg(feature = "http")]
-struct RefusedMark(Arc<Budget>, u64);
-
-#[cfg(feature = "http")]
-impl RefusedMark {
-    fn new(budget: &Arc<Budget>, refused: Refused) -> RefusedMark {
-        let key = budget.refused_keys.fetch_add(1, Ordering::Relaxed);
-        budget.refused.lock().insert(key, refused);
-        RefusedMark(budget.clone(), key)
-    }
-}
-
-#[cfg(feature = "http")]
-impl Drop for RefusedMark {
-    fn drop(&mut self) {
-        self.0.refused.lock().remove(&self.1);
     }
 }
 
 /// Who wakes nobody: the program has ended.
-#[cfg(feature = "http")]
 struct Nobody;
 
-#[cfg(feature = "http")]
 impl Wake for Nobody {
     fn wake(&self, _task: crate::runtime::sync::TaskId) {}
 }
@@ -2448,13 +2242,11 @@ impl Wake for Nobody {
 /// A request that waits for a handler, until it is told whether it has
 /// one ([`Waiting::settle`]) or is dropped: then a handler that was
 /// handed to it is handed on.
-#[cfg(feature = "http")]
 struct Waiting {
     server: Arc<Server>,
     cell: Option<Arc<Cell<()>>>,
 }
 
-#[cfg(feature = "http")]
 impl Waiting {
     /// The handler that was handed to the request, if one was: else
     /// the request stops waiting, and none is handed to it after.
@@ -2473,7 +2265,6 @@ impl Waiting {
     }
 }
 
-#[cfg(feature = "http")]
 impl Drop for Waiting {
     fn drop(&mut self) {
         // (A handler handed to it is handed on as it is dropped.)
@@ -2484,10 +2275,8 @@ impl Drop for Waiting {
 /// Bytes of bodies that the server holds for a request that no
 /// handler has yet, until this is dropped: when the request is handed
 /// to its handler, or given up.
-#[cfg(feature = "http")]
 struct Held(Arc<Server>, usize);
 
-#[cfg(feature = "http")]
 impl Held {
     /// Count `bytes` more as held, if the server has room for them.
     /// What is counted is noted in `pending`, for who makes the
@@ -2528,7 +2317,6 @@ impl Held {
     }
 }
 
-#[cfg(feature = "http")]
 impl Drop for Held {
     fn drop(&mut self) {
         self.0.bodies.fetch_sub(self.1, Ordering::AcqRel);
@@ -2537,10 +2325,8 @@ impl Drop for Held {
 
 /// A handler that is being called, until this is dropped: when it has
 /// returned or failed, or its task was stopped.
-#[cfg(feature = "http")]
 struct Called(Arc<Server>);
 
-#[cfg(feature = "http")]
 impl Drop for Called {
     fn drop(&mut self) {
         // The place goes to the request that waits longest, if one
@@ -2556,7 +2342,6 @@ impl Drop for Called {
 }
 
 /// How the response to a request is sent.
-#[cfg(feature = "http")]
 #[derive(Clone, Copy)]
 struct Reply {
     /// The connection is closed after it.
@@ -2567,7 +2352,6 @@ struct Reply {
     head_only: bool,
 }
 
-#[cfg(feature = "http")]
 impl Reply {
     /// The last word on a connection that the server ends.
     const LAST: Reply = Reply {
@@ -2585,7 +2369,6 @@ impl Reply {
 }
 
 /// What a connection does when a response has been sent.
-#[cfg(feature = "http")]
 #[derive(Clone, Copy)]
 enum Then {
     /// Read the next request.
@@ -2597,7 +2380,6 @@ enum Then {
 }
 
 /// What a connection gave when the server read it for a request.
-#[cfg(feature = "http")]
 enum Got {
     /// A request for the handler: the `Request` value, and the count
     /// of its body among those the server holds.
@@ -2612,7 +2394,6 @@ enum Got {
     End,
 }
 
-#[cfg(feature = "http")]
 impl Got {
     /// Made on the thread that read the request: the value of a
     /// request with a body of megabytes is not built on a worker of
@@ -2682,7 +2463,6 @@ impl Got {
 /// `url.parse` refuses (an escape that is none, or no UTF-8 text), one of
 /// another scheme, one whose host and port are not the `Host`'s. The
 /// server answers such a request 400.
-#[cfg(feature = "http")]
 pub(crate) fn request_url(target: &str, headers: &[(String, String)], local: &str) -> Option<Url> {
     if target.contains('#') {
         return None;
@@ -2721,16 +2501,14 @@ pub(crate) fn request_url(target: &str, headers: &[(String, String)], local: &st
 
 /// The read half of a connection, for the reader of its requests.
 /// The second is set when bytes come: the connection was heard from
-/// ([`Idler::heard`]). The third counts them, while a body comes
-/// ([`ComingMark`]).
-#[cfg(feature = "http")]
+/// ([`Doing::Idle`]). The third counts them, while a body comes
+/// ([`Coming`]).
 struct Reads(
     Arc<TcpStreamHandle>,
     Arc<AtomicBool>,
     Arc<Mutex<Option<Arc<Progress>>>>,
 );
 
-#[cfg(feature = "http")]
 impl std::io::Read for Reads {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = self.0.read(buf)?;
@@ -2746,14 +2524,12 @@ impl std::io::Read for Reads {
 
 /// What a step of a connection's task completes with when the I/O
 /// pool cannot run it: the connection is closed then.
-#[cfg(feature = "http")]
 fn not_served(_why: crate::vm::IoFailure<'_>) -> Value {
     Value::Unit
 }
 
 /// The bytes of a response, sent as `reply` says, with the date of
 /// the host's clock.
-#[cfg(feature = "http")]
 fn response_bytes(
     vm: &Vm,
     status: u16,
@@ -2772,7 +2548,6 @@ fn response_bytes(
 }
 
 /// The time `now` of the runtime's clock as the `Date` header writes it.
-#[cfg(feature = "http")]
 fn http_date(now: Duration) -> String {
     i64::try_from(now.as_secs())
         .ok()
@@ -2784,7 +2559,6 @@ fn http_date(now: Duration) -> String {
 /// The 408 of a connection whose head has come too slowly, closed to
 /// make room for another ([`Budget::close_one_for_room`]). (Its date is
 /// the system's: the runtime's clock is not asked here.)
-#[cfg(feature = "http")]
 fn timed_out() -> Vec<u8> {
     let headers = [("Content-Type".to_string(), TEXT.to_string())];
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
@@ -2798,7 +2572,6 @@ fn timed_out() -> Vec<u8> {
 }
 
 /// What the body of a response of the server's own is: a word.
-#[cfg(feature = "http")]
 const TEXT: &str = "text/plain; charset=UTF-8";
 
 /// The message of a handler's failure as the one log line of
@@ -2808,14 +2581,12 @@ const TEXT: &str = "text/plain; charset=UTF-8";
 /// start a line of its own. (The other control characters of a panic's
 /// text are escapes already, `VmError::panic`; the report of a failed
 /// program keeps a panic's line ends.)
-#[cfg(feature = "http")]
 fn log_text(message: &str) -> String {
     message.replace('\r', "\\r").replace('\n', "\\n")
 }
 
 /// A response of the server's own: a status, and a word as its body (a
 /// `204` has none).
-#[cfg(feature = "http")]
 fn plain_response(vm: &Vm, status: u16, why: &str, reply: Reply) -> Vec<u8> {
     let mut headers = Vec::new();
     if wire::has_body(status) {
@@ -2833,7 +2604,6 @@ fn plain_response(vm: &Vm, status: u16, why: &str, reply: Reply) -> Vec<u8> {
 /// The response that the handler returned, or 500 if what it returned
 /// is no response. The body is the handler's bytes, and what they are
 /// is the handler's to say: no `Content-Type` is added.
-#[cfg(feature = "http")]
 fn handler_response(vm: &Vm, returned: &Value, reply: Reply) -> Vec<u8> {
     let given = extract_http_response(returned).and_then(|(status, body, fields)| {
         let mut headers: Vec<(String, String)> = Vec::new();
@@ -2878,14 +2648,12 @@ fn handler_response(vm: &Vm, returned: &Value, reply: Reply) -> Vec<u8> {
 /// `addr` as a client's address is written: an IPv4 client of a
 /// dual-stack listener (`[::]`) by its IPv4 address (`127.0.0.1:5000`),
 /// not the IPv6 form the system gives it (`[::ffff:127.0.0.1]:5000`).
-#[cfg(feature = "http")]
 fn canonical(addr: std::net::SocketAddr) -> std::net::SocketAddr {
     std::net::SocketAddr::new(addr.ip().to_canonical(), addr.port())
 }
 
 /// What a connection that reads a request does when the server begins
 /// to drain.
-#[cfg(feature = "http")]
 #[derive(Debug, PartialEq, Eq)]
 enum OnDrain {
     /// Nothing of a request has come: the connection ends.
@@ -2897,7 +2665,6 @@ enum OnDrain {
 
 /// [`OnDrain`] for a connection that is reading a body (`in_body`), or
 /// whose request's head has `begun`.
-#[cfg(feature = "http")]
 fn on_drain(in_body: bool, begun: bool) -> OnDrain {
     match in_body || begun {
         true => OnDrain::ReadOn,
@@ -2919,7 +2686,6 @@ fn on_drain(in_body: bool, begun: bool) -> OnDrain {
 /// server's time limit as the deadline of the wait. The handler itself
 /// may wait as long as it likes (a long poll) without holding a
 /// thread.
-#[cfg(feature = "http")]
 struct Conn {
     server: Arc<Server>,
     /// The task's own handle: where its failure is read when the
@@ -2948,7 +2714,7 @@ struct Conn {
     arriving: Arc<Mutex<Option<Arc<Progress>>>>,
     /// The connection's place among those that wait for their next
     /// request, while it waits for one.
-    idle: Option<IdleMark>,
+    idle: Option<Mark>,
     /// The connection as the program's [`Budget`] counts it: `None`
     /// once another task goes on with it.
     opened: Option<Opened>,
@@ -2961,7 +2727,6 @@ struct Conn {
     handed_on: bool,
 }
 
-#[cfg(feature = "http")]
 enum ConnState {
     /// The next request is to be read.
     Next,
@@ -2973,7 +2738,7 @@ enum ConnState {
         in_body: bool,
         /// The request's place among those whose bodies are coming,
         /// while its body is being read.
-        body: Option<ComingMark>,
+        body: Option<Coming>,
         /// Completed when the head is there and a body follows.
         body_follows: Arc<Cell<()>>,
         /// When the wait for the head, or for the body, is over.
@@ -3007,13 +2772,12 @@ enum ConnState {
     /// The server has said its last word, a refusal: what the client
     /// still sends is read and dropped. At the limit of connections, it
     /// is closed to make room.
-    Draining(crate::vm::IoOp, RefusedMark),
+    Draining(crate::vm::IoOp, Mark),
     /// The frame has returned.
     Ended,
 }
 
 /// What a step of a connection's task comes to.
-#[cfg(feature = "http")]
 enum Go {
     /// A step of the task's frame: it waits, calls or ends.
     Step(Step),
@@ -3021,7 +2785,6 @@ enum Go {
     Again,
 }
 
-#[cfg(feature = "http")]
 impl Conn {
     /// The end of the task: the connection is closed when the frame
     /// is dropped.
@@ -3138,14 +2901,12 @@ impl Conn {
         // limit of connections, one that has waited longest and had
         // nothing of it is closed.
         self.heard.store(false, Ordering::SeqCst);
-        let idler = Idler {
-            stream: self.stream.clone(),
+        let idle = Doing::Idle {
             begun: self.begun.clone(),
             heard: self.heard.clone(),
             since: std::time::Instant::now(),
-            place: (self.opened.as_ref()).map_or_else(Default::default, Opened::handed),
         };
-        self.idle = Some(IdleMark::new(&self.server.budget, idler));
+        self.idle = Some(self.mark(idle));
         let got: Arc<Mutex<Option<Got>>> = Arc::default();
         let body_follows: Arc<Cell<()>> = Cell::new();
         let (reader, stream, stopped) = (
@@ -3234,11 +2995,10 @@ impl Conn {
         // The rest waits in the server until the client takes it, and
         // the response with it (the operation holds all of its bytes):
         // with every response that waits so, within the room.
-        let place = (self.opened.as_ref()).map_or_else(Default::default, Opened::handed);
         let unsent = Unsent::hold(
             &self.server.budget,
             &self.stream,
-            place,
+            self.place(),
             bytes.len(),
             written,
         );
@@ -3294,19 +3054,19 @@ impl Conn {
             },
         );
         let wait = op.wait(vm, Limit::Own(wire::REFUSAL_TIME));
-        self.state = ConnState::Draining(op, self.refused());
+        self.state = ConnState::Draining(op, self.mark(Doing::Refused));
         Step::park(wait)
     }
 
-    /// The connection's place among those refused, at the limit of
-    /// connections the first to be closed after those that wait for a
-    /// request.
-    fn refused(&self) -> RefusedMark {
-        let refused = Refused {
-            stream: self.stream.clone(),
-            place: (self.opened.as_ref()).map_or_else(Default::default, Opened::handed),
-        };
-        RefusedMark::new(&self.server.budget, refused)
+    /// The connection's entry among those that may be closed to make
+    /// room, as `doing`.
+    fn mark(&self, doing: Doing) -> Mark {
+        Mark::new(&self.server.budget, &self.stream, self.place(), doing)
+    }
+
+    /// The connection's place among those open ([`Opened::handed`]).
+    fn place(&self) -> Arc<AtomicBool> {
+        (self.opened.as_ref()).map_or_else(Default::default, Opened::handed)
     }
 
     /// The handler failed, and its task with it. The request is
@@ -3354,7 +3114,6 @@ impl Conn {
     }
 }
 
-#[cfg(feature = "http")]
 impl Conn {
     /// Go on from the state the task is in. `input` is what the
     /// handler returned, where it was called.
@@ -3417,10 +3176,12 @@ impl Conn {
                 Fired::Arm(1, _) if !in_body => {
                     let deadline = vm.runtime.io.deadline_after(wire::TRANSFER_TIME);
                     let wait = op.wait(vm, Limit::None).deadline(deadline);
-                    let place =
-                        (self.opened.as_ref()).map_or_else(Default::default, Opened::handed);
-                    let body =
-                        ComingMark::new(&self.server.budget, &self.stream, place, &self.arriving);
+                    let body = Coming::new(
+                        &self.server.budget,
+                        &self.stream,
+                        self.place(),
+                        &self.arriving,
+                    );
                     self.state = ConnState::Reading {
                         op,
                         got,
@@ -3458,7 +3219,7 @@ impl Conn {
                         // heard out.
                         let _ = self.stream.write_last_in_turn(&bytes);
                         let wait = op.wait(vm, Limit::Own(wire::REFUSAL_TIME));
-                        self.state = ConnState::Draining(op, self.refused());
+                        self.state = ConnState::Draining(op, self.mark(Doing::Refused));
                         Go::Step(Step::park(wait))
                     }
                 },
@@ -3518,7 +3279,6 @@ impl Conn {
     }
 }
 
-#[cfg(feature = "http")]
 impl crate::vm::Native for Conn {
     fn name(&self) -> &str {
         "http.serve"
@@ -3593,7 +3353,6 @@ impl crate::vm::Native for Conn {
     }
 }
 
-#[cfg(feature = "http")]
 impl Drop for Conn {
     fn drop(&mut self) {
         if self.handed_on {
@@ -3624,7 +3383,6 @@ impl Drop for Conn {
 /// connection, start its task, accept the next. It ends when its listener
 /// is closed (it returns), or when its task does (cancelled, or dropped at
 /// the end of the program), and the connections with it.
-#[cfg(feature = "http")]
 struct Serve {
     server: Arc<Server>,
     listener: Arc<TcpListenerHandle>,
@@ -3636,7 +3394,6 @@ struct Serve {
     failing: bool,
 }
 
-#[cfg(feature = "http")]
 enum ServeState {
     Start,
     /// An accept is in flight: the operation of a `tcp.accept`.
@@ -3649,7 +3406,6 @@ enum ServeState {
     Draining,
 }
 
-#[cfg(feature = "http")]
 impl Serve {
     /// Start the task of a connection, which has its place among those
     /// open (`opened`).
@@ -3702,7 +3458,6 @@ impl Serve {
     }
 }
 
-#[cfg(feature = "http")]
 impl Serve {
     /// The server has as many connections as it keeps, and none waits
     /// for a request: it accepts again when one ends (`room`), and
@@ -3716,7 +3471,6 @@ impl Serve {
     }
 }
 
-#[cfg(feature = "http")]
 impl crate::vm::Native for Serve {
     fn name(&self) -> &str {
         "http.serve"
@@ -3827,7 +3581,6 @@ impl crate::vm::Native for Serve {
 /// ends: its accept is given up as a `tcp.accept` is, the listener is
 /// nobody's again, and the tasks of its connections are cancelled (one
 /// with a request in flight answers 503, see [`Conn`]'s `abandon`).
-#[cfg(feature = "http")]
 impl Drop for Serve {
     fn drop(&mut self) {
         self.state = ServeState::Start;
@@ -3842,7 +3595,6 @@ impl Drop for Serve {
 }
 
 /// The headers of a request as the program gave them.
-#[cfg(feature = "http")]
 fn header_pairs(headers: Map) -> Vec<(String, String)> {
     headers
         .iter()
@@ -3851,10 +3603,8 @@ fn header_pairs(headers: Map) -> Vec<(String, String)> {
 }
 
 /// A `Method` argument: its name (`GET`).
-#[cfg(feature = "http")]
 struct Method<'a>(&'a str);
 
-#[cfg(feature = "http")]
 impl<'a> Arg<'a> for Method<'a> {
     fn take(value: &'a Value) -> Option<Self> {
         match value {
@@ -3867,7 +3617,6 @@ impl<'a> Arg<'a> for Method<'a> {
 }
 
 builtins! {
-    #[cfg(feature = "http")]
     fn get(vm, u: typed::Url) -> Result<Step, VmError> {
         let url = Url::clone(u);
         // A request that nobody waits for any more (cancelled, ended
@@ -3878,7 +3627,6 @@ builtins! {
         })
     }
 
-    #[cfg(feature = "http")]
     fn request(vm, method: Method, u: typed::Url, body: Bytes, headers: Map) -> Result<Step, VmError> {
         let (method, url, body) = (method.0.to_string(), Url::clone(u), body.clone());
         let headers = header_pairs(headers);
@@ -3890,7 +3638,6 @@ builtins! {
 
     // One request, whose answer is the response, a redirect too: the
     // program follows a redirect itself if it likes.
-    #[cfg(feature = "http")]
     fn request_once(vm, method: Method, u: typed::Url, body: Bytes, headers: Map) -> Result<Step, VmError> {
         let (method, url, body) = (method.0.to_string(), Url::clone(u), body.clone());
         let headers = header_pairs(headers);
@@ -3903,7 +3650,6 @@ builtins! {
     // Serves HTTP on a listener that `tcp.listen` bound. Which
     // interfaces the server is reached on, and on which port, is what
     // was written there.
-    #[cfg(feature = "http")]
     fn serve(vm, listener: TcpListener, handler: &Value) -> Result<Step, VmError> {
         // A closed listener has nothing to serve.
         if listener.is_closed() {
@@ -3942,7 +3688,7 @@ builtins! {
 
 }
 
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod http_response_tests {
     use super::*;
 
@@ -4033,7 +3779,7 @@ mod http_response_tests {
     }
 }
 
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod serve_tests {
     use super::*;
     use crate::runtime::sync::Outcome;
@@ -4324,7 +4070,7 @@ mod serve_tests {
     }
 }
 
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod proxy_tests {
     use super::*;
     use std::io::{BufRead, Write};
@@ -4511,7 +4257,7 @@ mod proxy_tests {
     }
 }
 
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod bodies_room_tests {
     use super::serve_tests::connection_of;
     use super::*;
@@ -4598,7 +4344,7 @@ mod bodies_room_tests {
     }
 }
 
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod conns_max_tests {
     use super::serve_tests::{all_of, connection_of};
     use super::*;
@@ -4754,11 +4500,11 @@ mod conns_max_tests {
         assert_eq!(a.budget.open.lock().count, 0);
     }
 
-    /// At the limit, with no connection that waits for a request, the
-    /// one whose head has been coming longest is answered 408 and closed
-    /// to make room, once it has been coming for more than
-    /// `wire::HEAD_SLOW`: a client that trickles its head holds no
-    /// connection for long.
+    /// At the limit, with no connection that waits for a request and
+    /// has had nothing of it, the one that has waited longest of those
+    /// that have had part of one is answered 408 and closed to make room,
+    /// once it has waited for more than `wire::FIRST_PIECE_SLOW`: a
+    /// client that trickles its head holds no connection for long.
     #[test]
     fn at_the_limit_a_head_that_trickles_is_answered_408_and_closed() {
         use std::io::Write;
@@ -4782,7 +4528,7 @@ mod conns_max_tests {
             "a head that has come for half a second is closed"
         );
         assert!(!slow.stream.is_closed());
-        let late = began + wire::HEAD_SLOW + Duration::from_secs(1);
+        let late = began + wire::FIRST_PIECE_SLOW + Duration::from_secs(1);
         assert!(server.room_for_one_more(late).is_ok(), "no room was made");
         let answer = all_of(slow_client);
         assert!(
@@ -4822,7 +4568,7 @@ mod conns_max_tests {
         assert!(matches!(refused.state, ConnState::Draining(..)));
         let made = server.room_for_one_more(Instant::now());
         assert!(made.is_ok(), "no room was made");
-        assert!(server.budget.refused.lock().is_empty());
+        assert!(server.budget.marks.lock().all.is_empty());
         let answer = all_of(client);
         assert!(
             answer.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
@@ -4843,7 +4589,7 @@ mod conns_max_tests {
         let mut vm = Vm::new(crate::HostIo::process());
         let server = keeping(&vm, 8);
         let budget = &server.budget;
-        let held = || budget.unsent.lock().bytes;
+        let held = || budget.marks.lock().unsent;
         let (first, _c1) = connection_of(&mut vm, &server);
         let (second, _c2) = connection_of(&mut vm, &server);
         let (third, _c3) = connection_of(&mut vm, &server);
@@ -4909,7 +4655,7 @@ mod conns_max_tests {
         assert!(!reading.stream.is_closed(), "the one that reads was closed");
         assert!(!late.stream.is_closed());
         drop((a, b, c));
-        assert_eq!(budget.unsent.lock().bytes, 0);
+        assert_eq!(budget.marks.lock().unsent, 0);
         drop((reading, idle, late));
     }
 
@@ -5023,7 +4769,12 @@ mod conns_max_tests {
                 "the answer did not wait"
             );
         }
-        let waiting = || server.budget.unsent.lock().responses.len();
+        let waiting = || {
+            let marks = server.budget.marks.lock();
+            (marks.all.values())
+                .filter(|marked| matches!(marked.doing, Doing::Sending(..)))
+                .count()
+        };
         assert_eq!(waiting(), 2);
         assert!(
             server.room_for_one_more(Instant::now()).is_err(),
@@ -5101,9 +4852,13 @@ mod conns_max_tests {
             .write_all(b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 100000\r\n\r\nab")
             .expect("a head and a part of a body");
         body_comes(&mut vm, &mut slow);
-        let progress = match server.budget.coming.lock().values().next() {
-            Some(body) => body.progress.clone(),
-            None => panic!("the body is not counted among those that come"),
+        let body =
+            (server.budget.marks.lock().all.values()).find_map(|marked| match &marked.doing {
+                Doing::Body(progress) => Some(progress.clone()),
+                _ => None,
+            });
+        let Some(progress) = body else {
+            panic!("the body is not counted among those that come");
         };
         let began = progress.began;
         assert!(
@@ -5133,7 +4888,7 @@ mod conns_max_tests {
         let late = last + wire::SEND_SLOW + Duration::from_secs(1);
         let made = server.room_for_one_more(late);
         assert!(made.is_ok(), "no room was made");
-        assert!(server.budget.coming.lock().is_empty());
+        assert!(server.budget.marks.lock().all.is_empty());
         let answer = all_of(slow_client);
         assert!(
             answer.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
@@ -5163,7 +4918,7 @@ mod conns_max_tests {
         let a = Unsent::hold(budget, &fresh.stream, no_place(), 10, 0);
         let oldest = a.progress().began;
         let arriving = Arc::default();
-        let body = ComingMark::new(budget, &sending.stream, no_place(), &arriving);
+        let body = Coming::new(budget, &sending.stream, no_place(), &arriving);
         let b = Unsent::hold(budget, &taking.stream, no_place(), 10, 0);
         let began = b.progress().began;
         b.progress().took(began + Duration::from_millis(1));
@@ -5191,8 +4946,8 @@ mod conns_max_tests {
         assert_eq!(budget.close_one_for_room(late), Some(true));
         assert_eq!(closed(all()), [true, true, true]);
         drop((a, body, b));
-        assert_eq!(budget.unsent.lock().bytes, 0);
-        assert!(budget.coming.lock().is_empty() && arriving.lock().is_none());
+        assert_eq!(budget.marks.lock().unsent, 0);
+        assert!(budget.marks.lock().all.is_empty() && arriving.lock().is_none());
         drop((fresh, sending, taking));
     }
 
@@ -5222,7 +4977,7 @@ mod conns_max_tests {
         assert!(!reading.stream.is_closed(), "the one that reads was closed");
         assert!(!late.stream.is_closed());
         drop((a, b, c));
-        assert_eq!(budget.unsent.lock().bytes, 0);
+        assert_eq!(budget.marks.lock().unsent, 0);
         drop((reading, fresh, late));
     }
 
@@ -5310,7 +5065,7 @@ mod conns_max_tests {
         hold(8, 8000);
         assert_eq!(closed(), [0, 1, 4, 5, 6], "a reader was closed");
         drop(held);
-        assert_eq!(budget.unsent.lock().bytes, 0);
+        assert_eq!(budget.marks.lock().unsent, 0);
         drop(conns);
     }
 
@@ -5362,7 +5117,7 @@ mod conns_max_tests {
     }
 }
 
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod queue_tests {
     use super::*;
 
@@ -5475,7 +5230,7 @@ mod queue_tests {
 /// on the loopback interface: a port nobody listens on, URLs that are
 /// none, a server that goes away, one that sends no HTTP, one that
 /// never answers, one that speaks no TLS.
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod http_error_tests {
     use super::*;
     use std::io::{Read, Write};
@@ -5796,7 +5551,7 @@ mod http_error_tests {
 /// What the client makes of the body of a response: the bytes that
 /// arrived, unpacked if the response says that they are packed, and
 /// never more of them than a body may have.
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod http_body_tests {
     use super::http_error_tests::{failure, server};
     use super::*;
@@ -6151,7 +5906,7 @@ mod http_body_tests {
 }
 
 /// The `user-agent` a request of silt's client sends.
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod user_agent_tests {
     use super::*;
     use std::io::{Read, Write};
@@ -6205,7 +5960,7 @@ mod user_agent_tests {
 /// The http client's connector tries the resolved addresses of a host as
 /// ureq's own TCP connector does (it made the connection before the
 /// client made it itself, so that a stop ends a connect that waits).
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod connect_each_tests {
     use super::*;
     use std::io::ErrorKind;
@@ -6388,7 +6143,7 @@ mod connect_each_tests {
 /// unanswered is sent once more. Every server here is a thread on the
 /// loopback interface that does with each connection what its script
 /// says.
-#[cfg(all(test, feature = "http"))]
+#[cfg(test)]
 mod keep_alive_tests {
     use super::*;
     use std::io::{Read, Write};

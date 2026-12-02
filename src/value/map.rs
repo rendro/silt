@@ -30,7 +30,6 @@
 
 use std::cmp::Ordering;
 use std::iter::Peekable;
-use std::sync::atomic::{AtomicU8, Ordering as Atomic};
 use std::sync::{Arc, OnceLock};
 
 use imbl::shared_ptr::DefaultSharedPtr;
@@ -64,43 +63,7 @@ pub struct Map(Arc<Kept<Entries>>);
 
 /// A set.
 #[derive(Clone, Default)]
-pub struct Set(Arc<SetOf>);
-
-/// What a set holds: its members, and whether one of them is, or has
-/// in it, a function, once that is known.
-#[derive(Default)]
-struct SetOf {
-    members: Kept<Members>,
-    fns: AtomicU8,
-}
-
-/// Whether a set holds a function ([`Set::holds_fn`]): not known yet,
-/// no, yes. (What [`SetOf::fns`] holds.)
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Fns {
-    Unknown = 0,
-    No = 1,
-    Yes = 2,
-}
-
-impl Fns {
-    /// Of a set that holds the members of two sets of these answers.
-    fn either(self, other: Fns) -> Fns {
-        match (self, other) {
-            (Fns::Yes, _) | (_, Fns::Yes) => Fns::Yes,
-            (Fns::No, Fns::No) => Fns::No,
-            _ => Fns::Unknown,
-        }
-    }
-
-    /// Of a set that holds some of the members of a set of this answer.
-    fn some_of(self) -> Fns {
-        match self {
-            Fns::No => Fns::No,
-            _ => Fns::Unknown,
-        }
-    }
-}
+pub struct Set(Arc<Kept<Members>>);
 
 /// The entries of a map as they are kept.
 pub(crate) enum Entries {
@@ -573,67 +536,7 @@ impl Set {
     }
 
     fn of(members: Members) -> Set {
-        Set(Arc::new(SetOf {
-            members: Kept::from(members),
-            fns: AtomicU8::new(Fns::Unknown as u8),
-        }))
-    }
-
-    /// The set, whose answer to whether it holds a function is `fns`
-    /// if that is known.
-    fn knowing(self, fns: Fns) -> Set {
-        if fns != Fns::Unknown {
-            self.0.fns.store(fns as u8, Atomic::Relaxed);
-        }
-        self
-    }
-
-    /// Whether the set holds a function, if that is known.
-    fn fns(&self) -> Fns {
-        match self.0.fns.load(Atomic::Relaxed) {
-            1 => Fns::No,
-            2 => Fns::Yes,
-            _ => Fns::Unknown,
-        }
-    }
-
-    /// Whether a member of the set is, or has in it, a function
-    /// ([`Value::contains_fn`]): the gate of the operations on two sets.
-    ///
-    /// The answer is kept with the set once it is known, and the sets
-    /// made from it by an update carry it where it follows from theirs
-    /// (an update of a set that holds none, by a member that is no
-    /// function, holds none): a fold of `set.union` walks each set once,
-    /// not the one it grows at each step.
-    pub fn holds_fn(&self) -> bool {
-        match self.fns() {
-            Fns::Yes => true,
-            Fns::No => false,
-            Fns::Unknown => {
-                walked(self.len());
-                let holds = self.iter().any(Value::contains_fn);
-                let _ = self.clone().knowing(match holds {
-                    true => Fns::Yes,
-                    false => Fns::No,
-                });
-                holds
-            }
-        }
-    }
-
-    /// The set of `members`, none of which is, or has in it, a
-    /// function: a gate has walked them ([`Set::holds_fn`]).
-    pub fn without_fn(members: impl IntoIterator<Item = Value>) -> Set {
-        members.into_iter().collect::<Set>().knowing(Fns::No)
-    }
-
-    /// [`Set::holds_fn`] if it is known, without a walk.
-    pub(crate) fn holds_fn_known(&self) -> Option<bool> {
-        match self.fns() {
-            Fns::Yes => Some(true),
-            Fns::No => Some(false),
-            Fns::Unknown => None,
-        }
+        Set(Arc::new(Kept::from(members)))
     }
 
     /// The set of `members`, which are in order, each once, made in
@@ -661,7 +564,7 @@ impl Set {
     }
 
     fn members(&self) -> &Members {
-        &self.0.members
+        &self.0
     }
 
     /// The members, if the set keeps them side by side.
@@ -713,16 +616,6 @@ impl Set {
         })
     }
 
-    /// The set with `value` a member, whether it was or not.
-    pub fn insert(&self, value: Value) -> Set {
-        let fns = match self.fns() {
-            Fns::Yes => Fns::Yes,
-            Fns::No if is_no_fn(&value) => Fns::No,
-            _ => Fns::Unknown,
-        };
-        self.inserted(value).knowing(fns)
-    }
-
     /// Whether this is the one holder of the set's members, and they
     /// are in a tree: given away, the set is changed in place by
     /// [`Set::put`], where a change of a set that is held elsewhere too
@@ -736,21 +629,15 @@ impl Set {
     /// [`Map::put`] changes a map's entries. Else the set is left as it
     /// is and the change is a new set, as with `insert`.
     pub(crate) fn put(mut self, value: Value) -> Set {
-        let fns = match self.fns() {
-            Fns::Yes => Fns::Yes,
-            Fns::No if is_no_fn(&value) => Fns::No,
-            _ => Fns::Unknown,
-        };
-        let Some(of) = Arc::get_mut(&mut self.0) else {
+        let Some(members) = Arc::get_mut(&mut self.0) else {
             return self.insert(value);
         };
-        match &mut *of.members {
+        match &mut **members {
             // (A member it has stays, as `insert` keeps it.)
             Members::Tree(tree) => {
                 if !tree.contains(&value) {
                     copied(1);
                     tree.insert(value);
-                    *of.fns.get_mut() = fns as u8;
                 }
                 self
             }
@@ -758,7 +645,8 @@ impl Set {
         }
     }
 
-    fn inserted(&self, value: Value) -> Set {
+    /// The set with `value` a member, whether it was or not.
+    pub fn insert(&self, value: Value) -> Set {
         match self.members() {
             Members::Flat(members) => match find_member(members, &value) {
                 Ok(_) => self.clone(),
@@ -789,10 +677,6 @@ impl Set {
 
     /// The set without `value`.
     pub fn remove(&self, value: &Value) -> Set {
-        self.removed(value).knowing(self.fns().some_of())
-    }
-
-    fn removed(&self, value: &Value) -> Set {
         match self.members() {
             Members::Flat(members) => match find_member(members, value) {
                 Ok(at) => Set::of(Members::Flat(without_at(members, at).into_boxed_slice())),
@@ -824,10 +708,6 @@ impl Set {
     /// grows with the smaller one's size times the logarithm of the
     /// larger one's.
     pub fn union(&self, other: &Set) -> Set {
-        self.united(other).knowing(self.fns().either(other.fns()))
-    }
-
-    fn united(&self, other: &Set) -> Set {
         let (larger, smaller) = self.by_size(other);
         if smaller.is_empty() {
             return larger.clone();
@@ -866,13 +746,9 @@ impl Set {
     /// The smaller set is walked and each of its members looked up in
     /// the larger one.
     pub fn intersection(&self, other: &Set) -> Set {
-        let fns = match (self.fns(), other.fns()) {
-            (Fns::No, _) | (_, Fns::No) => Fns::No,
-            _ => Fns::Unknown,
-        };
         let (larger, smaller) = self.by_size(other);
         let both = smaller.iter().filter(|member| larger.contains(member));
-        Set::of_sorted(both.cloned().collect()).knowing(fns)
+        Set::of_sorted(both.cloned().collect())
     }
 
     /// The members of the set that `other` does not have.
@@ -880,10 +756,6 @@ impl Set {
     /// The smaller set is walked: the members of the set that `other`
     /// lacks are kept, or those of `other` are taken out of the set.
     pub fn difference(&self, other: &Set) -> Set {
-        self.differed(other).knowing(self.fns().some_of())
-    }
-
-    fn differed(&self, other: &Set) -> Set {
         let tree = match self.tree() {
             Some(tree) if self.len() > other.len() => tree,
             _ => {
@@ -913,11 +785,6 @@ impl Set {
     /// Each member of the smaller set goes into the larger one, or out
     /// of it if it has it.
     pub fn symmetric_difference(&self, other: &Set) -> Set {
-        let fns = self.fns().either(other.fns()).some_of();
-        self.symmetric_differed(other).knowing(fns)
-    }
-
-    fn symmetric_differed(&self, other: &Set) -> Set {
         let (larger, smaller) = self.by_size(other);
         if smaller.is_empty() {
             return larger.clone();
@@ -1035,45 +902,6 @@ impl IntoIterator for Set {
             Members::Tree(tree) => SetIntoIterOf::Tree(tree.clone().into_iter()),
             _ => SetIntoIterOf::Flat { set: self, at: 0 },
         })
-    }
-}
-
-/// Whether `value` is known to be no function and to have none in it,
-/// without a walk: a value that is made of no values and is no
-/// function, or a set that is known to hold none.
-fn is_no_fn(value: &Value) -> bool {
-    match value {
-        Value::Set(set) => set.holds_fn_known() == Some(false),
-        Value::List(_) | Value::Tuple(_) | Value::Map(_) | Value::Record(_) | Value::Variant(_) => {
-            false
-        }
-        other => !other.is_fn(),
-    }
-}
-
-/// Count `n` members walked to learn whether a set holds a function.
-#[inline]
-fn walked(n: usize) {
-    #[cfg(test)]
-    walks::WALKED.set(walks::WALKED.get() + n as u64);
-    #[cfg(not(test))]
-    let _ = n;
-}
-
-/// How many members have been walked to learn whether a set holds a
-/// function ([`Set::holds_fn`]): what the test of the gate of the
-/// operations on two sets counts.
-#[cfg(test)]
-pub(super) mod walks {
-    use std::cell::Cell;
-
-    thread_local! {
-        pub(super) static WALKED: Cell<u64> = const { Cell::new(0) };
-    }
-
-    /// The members walked on this thread so far.
-    pub(crate) fn count() -> u64 {
-        WALKED.get()
     }
 }
 

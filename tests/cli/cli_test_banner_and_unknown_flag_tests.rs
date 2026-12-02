@@ -4,10 +4,9 @@
 //!
 //! - GAP: `silt test` usage banner drift — top-level `silt --help` row
 //!   and `silt test --help` had diverged on the positional token (`[path]`
-//!   vs `[file]`). A new `test_usage_banner()` helper in `src/cli/help.rs`
-//!   mirrors the pattern established by `run_usage_banner()`,
-//!   `check_usage_banner()`, and `disasm_usage_banner()`, and is invoked
-//!   from both sites.
+//!   vs `[file]`). Both sites now write the command's row of the
+//!   `help::USAGE` table in `src/cli/help.rs` (`help::usage("test")`), as
+//!   every command's usage line is written.
 //!
 //! - LATENT: raw "VM error:" prefix leaking to user output on the
 //!   span-less runtime-error fallback in `silt run` and `silt test`.

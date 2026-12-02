@@ -1108,8 +1108,9 @@ impl Vm {
     /// runtime-side oracle for the string-interpolation Display gate
     /// (`Op::DisplayValue`, src/vm/run.rs).
     ///
-    /// This mirrors the typechecker's compile-time gate: the typechecker
-    /// reduces a *concrete* operand to its canonical name
+    /// This mirrors the typechecker's gate, which refuses to show a
+    /// value of a type variable without a Display bound and reduces a
+    /// concrete operand to its canonical name
     /// (`type_name_for_impl` -> `crate::types::canonical::canonicalize`)
     /// and rejects interpolation when that name is absent from the Display
     /// `trait_impl_set`. Every printable built-in and every record and
@@ -1125,13 +1126,6 @@ impl Vm {
     ///     explicitly unprintable (src/typechecker/mod.rs ~7878);
     ///   - `TypeDescriptor` / `PrimitiveDescriptor`: reflective handles
     ///     with no surface Display.
-    ///
-    /// For a *polymorphic* operand the operand type is still a type
-    /// variable at the interpolation site, so the compile-time gate is
-    /// skipped (`type_name_for_impl` returns `None`); `Op::DisplayValue`
-    /// consults this predicate at the execution site to reject the same
-    /// set rather than silently rendering a debug string. Locked by
-    /// tests/typecheck/interp_display_runtime_tests.rs.
     pub(crate) fn value_implements_display(val: &Value) -> bool {
         !matches!(
             val,

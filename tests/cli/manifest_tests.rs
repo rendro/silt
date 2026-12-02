@@ -238,7 +238,7 @@ name = "foo"
 version = "0.1.0"
 
 [dependencies]
-bar = { git = "https://example.com/bar.git", rev = "abc123def456" }
+bar = { git = "https://example.com/bar.git", rev = "ABC123def456" }
 "#,
     );
     let manifest = load(&path).expect("load");
@@ -251,6 +251,7 @@ bar = { git = "https://example.com/bar.git", rev = "abc123def456" }
         Dependency::Git { url, ref_spec } => {
             assert_eq!(url, "https://example.com/bar.git");
             match ref_spec {
+                // A commit id is lower case from where it enters.
                 GitRef::Rev(s) => assert_eq!(s, "abc123def456"),
                 other => panic!("expected GitRef::Rev, got {other:?}"),
             }

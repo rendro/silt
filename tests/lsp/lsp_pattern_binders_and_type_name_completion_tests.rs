@@ -1,8 +1,7 @@
 //! Round-62 audit fix regressions:
 //!
-//! - **B8** — `find_ident_in_pattern` recognises record-shorthand
-//!   binders (`let Point { x, y } = p` → cursor on `x` resolves to a
-//!   symbol; previously returned `None`).
+//! - **B8** — record-shorthand binders (`let Point { x, y } = p` →
+//!   cursor on `x` resolves to a symbol).
 //! - **B11** — `Decl::Trait` walks default-method param patterns and
 //!   bodies (cursor on `x` in
 //!   `trait T { fn foo(x: Int) -> Int { x + 1 } }` returns a symbol).

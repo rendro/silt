@@ -19,7 +19,7 @@ use crate::lexer::Lexer;
 use crate::session::{Config, Entry, LockPolicy, ProjectSetup, Session};
 use crate::source::{FileId, SourceMap, SourceName, Span};
 use crate::typechecker::names::{Binding, Exports, ModuleScope};
-use crate::types::{Pred, RigidId, Scheme, TyVar, Type, substitute_vars};
+use crate::types::{Pred, Scheme, Type, substitute_vars};
 use crate::value::Value;
 use crate::vm::Vm;
 
@@ -433,9 +433,7 @@ fn written(
     call: Option<(&str, &[String])>,
     named: impl Fn(crate::defs::DefId, intern::Symbol) -> Option<String>,
 ) -> String {
-    let letters: HashMap<TyVar, Type> = (scheme.letters().into_iter())
-        .map(|(var, name)| (var, Type::Rigid(RigidId { var, name })))
-        .collect();
+    let letters = scheme.lettering();
     let show = |ty: &Type| -> String {
         Type::show_all(&[ty], |r, _| named(r.id.0, r.name))
             .pop()
@@ -489,36 +487,6 @@ fn written(
         text.push_str(&format!(" where {}", bounds.join(", ")));
     }
     text
-}
-
-/// The text of the declaration of `source` that starts at `at`, as it
-/// was written: up to the end of its last line, where every bracket it
-/// opened is closed again.
-fn declaration_text(source: &str, at: Span) -> Option<String> {
-    use crate::lexer::Token;
-    let lexed = Lexer::new(FileId::default(), source).tokenize();
-    let first = lexed
-        .tokens
-        .iter()
-        .position(|tok| tok.span.start == at.start)?;
-    let mut depth = 0usize;
-    let mut end = at.end;
-    for (i, tok) in lexed.tokens[first..].iter().enumerate() {
-        if tok.kind == Token::Eof || (i > 0 && depth == 0 && tok.newlines_before > 0) {
-            break;
-        }
-        match tok.kind {
-            Token::LParen
-            | Token::LBracket
-            | Token::LBrace
-            | Token::HashBrace
-            | Token::HashBracket => depth += 1,
-            Token::RParen | Token::RBracket | Token::RBrace => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        end = tok.span.end;
-    }
-    Some(source.get(at.start as usize..end as usize)?.to_string())
 }
 
 /// What `:doc name` shows of the builtin `name`, a line that states it
@@ -854,11 +822,8 @@ impl Repl {
         let first = (program.decls.iter())
             .filter_map(|decl| {
                 let span = match decl {
-                    Decl::Fn(f) => f.span,
-                    Decl::Type(t) => t.span,
-                    Decl::Trait(t) => t.span,
                     Decl::TraitImpl(t) => t.header_span,
-                    Decl::Import(_, span) | Decl::Let { span, .. } => *span,
+                    _ => decl.span(),
                 };
                 (span.file == file && span.is_in_source()).then_some((span.start, decl))
             })
@@ -882,8 +847,8 @@ impl Repl {
     /// - a function, `f` or `m.f` (of a module an earlier input
     ///   imported): its signature, as `:doc` writes a builtin's and its
     ///   types as `:type` writes them, and its doc comment;
-    /// - a type, a trait (`T`, `m.T`): its declaration as it was
-    ///   written, and its doc comment;
+    /// - a type, a trait (`T`, `m.T`): its declaration as the session
+    ///   sees it (`Session::declared_text`), and its doc comment;
     /// - a variant (`A`, `T.A`): the declaration of its type and that
     ///   type's doc comment;
     /// - a method of a trait (`Sh.sh`): the declaration of the trait,
@@ -968,9 +933,13 @@ impl Repl {
                 _ => None,
             }
         };
-        // The definition, and for `Trait.method` the method's name.
+        // The definition, and for `Trait.method` the method's name: as
+        // the next entry sees it, the variants of an earlier entry's enum
+        // too.
         let (def, method) = match name.split_once('.') {
-            None => (either(&scope.values, &scope.types, name)?, None),
+            None => (either(&scope.values, &scope.types, name))
+                .or_else(|| def_of(scope.implied().get(&intern::intern(name))))
+                .map(|def| (def, None))?,
             Some((first, member)) => match scope.values.get(&intern::intern(first)) {
                 // (Of a module, also `m.T.A` and `m.Sh.sh`.)
                 Some(Binding::Module(id)) => {
@@ -986,14 +955,15 @@ impl Repl {
             },
         };
         let entry = session.defs().get(def);
+        // An item of a builtin module (`import time.{ Weekday }`): what
+        // `:doc` says of it by its module.
+        if let Some(module) = entry.module.builtin_name() {
+            let method = method.map(|m| format!(".{m}")).unwrap_or_default();
+            return Some((doc_text(&format!("{module}.{}{method}", entry.name))?, None));
+        }
         // (The declaration as parsed: the session gives up the check of a
         // cell that a later cell imports no longer.)
-        let declared_in = |def: &crate::defs::Def| {
-            let module = session.graph().module(def.module);
-            let program = module.ast.as_ref()?;
-            let source = session.sources().get(module.file?)?;
-            Some((program, source))
-        };
+        let declared_in = |def: &crate::defs::Def| session.graph().module(def.module).ast.as_ref();
         let doc_text = |doc: Option<&String>, span: Span| {
             (doc.filter(|doc| !doc.trim().is_empty()))
                 .or_else(|| self.input_docs.get(&span))
@@ -1003,7 +973,7 @@ impl Repl {
         let with_doc = |text: String, doc: Option<String>| (text, doc);
         match entry.kind {
             DefKind::Fn => {
-                let (program, _) = declared_in(entry)?;
+                let program = declared_in(entry)?;
                 let decl = (program.decls.iter()).find_map(|decl| match decl {
                     Decl::Fn(f) if f.name_span == entry.span => Some(f),
                     _ => None,
@@ -1022,25 +992,29 @@ impl Repl {
                 Some(with_doc(text, doc_text(decl.doc.as_ref(), decl.name_span)))
             }
             DefKind::Type(_) | DefKind::TypeAlias | DefKind::Variant { .. } => {
-                let ty = match entry.kind {
-                    DefKind::Variant { ty, .. } => session.defs().get(ty.0),
-                    _ => entry,
+                let ty_def = match entry.kind {
+                    DefKind::Variant { ty, .. } => ty.0,
+                    _ => def,
                 };
-                let (program, source) = declared_in(ty)?;
+                let ty = session.defs().get(ty_def);
+                let program = declared_in(ty)?;
                 let decl = (program.decls.iter()).find_map(|decl| match decl {
                     Decl::Type(t) if t.name_span == ty.span => Some(t),
                     _ => None,
                 })?;
-                let text = declaration_text(&source.text, decl.span)?;
+                // (An opaque type of a module the session imported by its
+                // header; one of an earlier input as it was written.)
+                let outside = session.cell_file(ty.module).is_none();
+                let text = session.declared_text(ty_def, outside)?;
                 Some(with_doc(text, doc_text(decl.doc.as_ref(), decl.name_span)))
             }
             DefKind::Trait(_) => {
-                let (program, source) = declared_in(entry)?;
+                let program = declared_in(entry)?;
                 let decl = (program.decls.iter()).find_map(|decl| match decl {
                     Decl::Trait(t) if t.name_span == entry.span => Some(t),
                     _ => None,
                 })?;
-                let text = declaration_text(&source.text, decl.span)?;
+                let text = session.declared_text(def, true)?;
                 let own = doc_text(decl.doc.as_ref(), decl.name_span);
                 let doc = match method {
                     None => own,
@@ -1058,7 +1032,7 @@ impl Repl {
             }
             // A `let`: its name and type, as `:type` writes it.
             DefKind::Let => {
-                let (program, _) = declared_in(entry)?;
+                let program = declared_in(entry)?;
                 let (doc, span) = (program.decls.iter()).find_map(|decl| match decl {
                     Decl::Let {
                         pattern, doc, span, ..
@@ -2165,10 +2139,14 @@ mod tests {
         assert_eq!(repl.session_doc("T.C"), None);
         value(&mut repl, "-- Shows it short.");
         value(&mut repl, "trait Sh { fn sh(self) -> String }");
-        let sh = "trait Sh { fn sh(self) -> String }\nShows it short.";
+        let sh = "trait Sh {\n  fn sh(self) -> String\n}\nShows it short.";
         assert_eq!(repl.session_doc("Sh").as_deref(), Some(sh));
         assert_eq!(repl.session_doc("Sh.sh").as_deref(), Some(sh));
         assert_eq!(repl.session_doc("Sh.other"), None);
+        // (After a later input too: the variants the next input sees.)
+        for name in ["T", "A", "T.B"] {
+            assert_eq!(repl.session_doc(name).as_deref(), Some(t), ":doc {name}");
+        }
     }
 
     #[test]

@@ -30,6 +30,13 @@ pub struct Span {
     pub end: u32,
 }
 
+/// No place: [`Span::BUILTIN`].
+impl Default for Span {
+    fn default() -> Self {
+        Span::BUILTIN
+    }
+}
+
 impl Span {
     /// The span of what silt declares itself (see [`FileId::BUILTIN`]).
     pub const BUILTIN: Span = Span {

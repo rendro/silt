@@ -112,8 +112,9 @@ pub const REFUSAL_TIME: Duration = Duration::from_secs(5);
 /// The most connections the servers of a program keep open at a time,
 /// together. A client beyond it closes the connection, of any server,
 /// that has waited longest for its next request, one that sent nothing
-/// of it; else the one that has waited longest for a request whose head
-/// has been coming for more than [`HEAD_SLOW`] (with a 408); else the
+/// of it; else the one that has waited longest for a request, of those
+/// that have had part of one, once it has waited for more than
+/// [`FIRST_PIECE_SLOW`] (with a 408); else the
 /// one refused longest ago, whose client may still send
 /// ([`REFUSAL_TIME`]), without a word; else, of
 /// the responses whose clients take nothing of them and the bodies
@@ -126,16 +127,6 @@ pub const REFUSAL_TIME: Duration = Duration::from_secs(5);
 /// 4,096 (`IO_POOL_THREADS_MAX`): the rest of the program keeps 3,072
 /// of them, whoever connects and however many servers it has.
 pub(crate) const CONNS_MAX: usize = 1024;
-
-/// How long the head of a request may have been coming before its
-/// connection may be closed to make room for another, at
-/// [`CONNS_MAX`]: as long as a response or a body may go without its
-/// first piece ([`FIRST_PIECE_SLOW`]). A client sends its head in one
-/// round trip: one that takes longer holds a connection by trickling
-/// its head, for a moment only, so a flood of clients that send a byte
-/// of a head and stop has to bring as many a second as one of clients
-/// that read nothing.
-pub(crate) const HEAD_SLOW: Duration = Duration::from_secs(1);
 
 /// The pace, in bytes a second, at which a client that reads its answer
 /// keeps it, at the limits of the servers: 30 KB/s.
@@ -167,7 +158,10 @@ pub(crate) const SEND_SLOW: Duration = Duration::from_secs(5);
 /// its answer, or sends its body, has its first piece within a round
 /// trip or two: one that has none holds a connection for a moment only,
 /// so a flood of clients that read or send nothing has to bring five
-/// times as many a second to hold every connection.
+/// times as many a second to hold every connection. So for a connection
+/// that waits for a request of which it has had part: a client sends
+/// its head in one round trip, and one that trickles it holds a
+/// connection for a moment only.
 pub(crate) const FIRST_PIECE_SLOW: Duration = Duration::from_secs(1);
 
 /// The most bytes of responses that the servers of a program hold for

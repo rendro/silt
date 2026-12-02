@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: type Shape { Circle(Float), Square(Float) }\nlet one = 1\n:doc Circle\n:doc Square\nimport list.{ map }\n:doc map\nimport time.{ Weekday, Monday }\n:doc Weekday\n:doc Monday\n:doc Weekday.Monday\n:quit\n
+-- :doc finds what the next entry sees: the variants of an earlier
+-- entry's enum after a later entry, and an item imported from a builtin
+-- module, of which it says what it says of it by its module.

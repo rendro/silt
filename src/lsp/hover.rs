@@ -5,9 +5,7 @@ use lsp_types::{Hover, HoverContents};
 use super::Server;
 use crate::intern::resolve;
 
-use super::ast_walk::{
-    find_ident_at_offset, find_type_at_offset, has_unresolved_vars, rejected_type_value_at,
-};
+use super::ast_walk::{find_type_at_offset, has_unresolved_vars, rejected_type_value_at};
 use super::conversions::char_offset_at;
 use super::fields::{RecordFields, find_field_type_at_offset};
 use super::local_bindings::find_local_binding_at_offset;
@@ -108,7 +106,10 @@ impl Server {
         // the type of the expression around the annotation).
         let named_type = self.type_named_at(uri, cursor);
         if let Some(ty) = named_type
-            && let Some(text) = self.type_declaration_text(doc, ty)
+            && let Some(module) = doc.module.as_ref()
+            && let Some(project) = self.projects.get(&module.project)
+            && let Some(text) = (project.session)
+                .declared_text(ty.0, project.session.defs().get(ty.0).module != module.id)
         {
             let mut value = super::conversions::code_block(&text);
             if let Named::Definition(info) = self.named_at(uri, cursor)
@@ -167,7 +168,6 @@ impl Server {
         // type so hover on `fn foo` shows `foo`'s signature. Otherwise use
         // the expression-walk result, falling back to the definition type
         // when the expression type still has unresolved variables.
-        let ident_at_cursor = find_ident_at_offset(program, cursor);
         // What the name means decides whose type and documentation it
         // has: a definition's (of this file or of the module that
         // declares it), none for a local, the builtin docs for one of
@@ -205,11 +205,6 @@ impl Server {
             if let Some(d) = self
                 .builtin_at(uri, cursor)
                 .and_then(|key| self.builtin_docs.get(&key))
-            {
-                return Some(d.clone());
-            }
-            if let Some(name) = ident_at_cursor
-                && let Some(d) = self.builtin_docs.get(&resolve(name))
             {
                 return Some(d.clone());
             }

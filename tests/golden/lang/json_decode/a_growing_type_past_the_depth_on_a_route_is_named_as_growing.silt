@@ -1,0 +1,17 @@
+-- cmd: run
+-- A type that grows with every level, given at arguments that pass the
+-- depth limit at the step where it is found to grow, is named as
+-- growing by the decoder on a route, as the checker names it written
+-- at the call: the growth is the cause, the depth its effect.
+import json
+type W(a) { v: a }
+type G(a) { kids: List(G(List(a))) }
+fn whole(text: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(text, t)
+}
+fn main() {
+  match whole("""{"kids": []}""", G(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))) {
+    Ok(_) -> println("Ok")
+    Err(e) -> println("Err {e}")
+  }
+}

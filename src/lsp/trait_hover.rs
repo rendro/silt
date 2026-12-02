@@ -9,6 +9,7 @@ use crate::ast::{
 };
 use crate::defs::{TraitId, TypeId};
 use crate::intern::resolve;
+use crate::session::assemble;
 
 use super::Server;
 use super::state::Document;
@@ -25,7 +26,7 @@ impl Server {
             let (decl, q) = self.trait_decl(doc, id)?;
             match q {
                 // A trait of the prelude: the checker's declaration.
-                None => (signature(&decl, None), decl.doc.clone()),
+                None => (written(&decl, None), decl.doc.clone()),
                 // A builtin module's (`json.Encode`): the declaration of
                 // the registry, and its section of the module's page.
                 // It is written as a program names it: the trait and the
@@ -43,9 +44,7 @@ impl Server {
         } else {
             let analysis = session.module_analysis(def.module)?;
             let decl = declared(&analysis.ast.decls, |t| t.name_span == def.span)?;
-            let file = session.graph().module(def.module).file?;
-            let source = session.sources().get(file)?;
-            (signature(decl, Some(&source.text)), decl.doc.clone())
+            (session.declared_text(id.0, true)?, decl.doc.clone())
         };
         let mut value = super::conversions::code_block(&signature);
         if let Some(text) = doc_text.filter(|text| !text.is_empty()) {
@@ -355,74 +354,6 @@ fn below_signature(section: &str) -> String {
         Some((_, below)) => below.trim().to_string(),
         None => section.to_string(),
     }
-}
-
-/// The signature of the trait `t`: its header and each method's
-/// signature (its default body left out), one a line. With the text
-/// `source` of the file that declares it, each part is written as it
-/// is there; a trait of the prelude, which no file declares, is written
-/// from its declaration.
-fn signature(t: &TraitDecl, source: Option<&str>) -> String {
-    let Some(text) = source else {
-        return written(t, None);
-    };
-    let slice = |start: u32, end: u32| text.get(start as usize..end as usize).unwrap_or_default();
-    // The header runs to the brace that opens the body: the first one
-    // outside the brackets of the trait's arguments and bounds.
-    let mut depth = 0i32;
-    let header_end = text
-        .char_indices()
-        .skip_while(|(at, _)| *at < t.name_span.end as usize)
-        .find(|(_, c)| match c {
-            '(' | '[' => {
-                depth += 1;
-                false
-            }
-            ')' | ']' => {
-                depth -= 1;
-                false
-            }
-            '{' => depth == 0,
-            _ => false,
-        })
-        .map_or(t.span.end as usize, |(at, _)| at);
-    let header = slice(t.span.start, header_end as u32).trim_end();
-    let members = t.methods.iter().map(|f| {
-        let end = match f.is_signature_only {
-            true => f.span.end,
-            false => f.body.span.start,
-        };
-        indented(text, f.span.start, slice(f.span.start, end))
-    });
-    assemble(header, members)
-}
-
-/// The header and the members, one a line, in braces.
-fn assemble(header: &str, members: impl Iterator<Item = String>) -> String {
-    let members: Vec<String> = members.collect();
-    match members.is_empty() {
-        true => format!("{header} {{}}"),
-        false => format!("{header} {{\n{}\n}}", members.join("\n")),
-    }
-}
-
-/// `part`, which starts at byte `start` of `text`, as a member of the
-/// trait: indented by two spaces, a line of it that goes on below the
-/// first as far further in as it is in the file.
-fn indented(text: &str, start: u32, part: &str) -> String {
-    let line_start = text[..start as usize].rfind('\n').map_or(0, |at| at + 1);
-    let column = text[line_start..start as usize].chars().count();
-    let mut lines = part.trim_end().lines();
-    let mut out = format!("  {}", lines.next().unwrap_or_default());
-    for line in lines {
-        let kept = line.chars().take(column).all(char::is_whitespace);
-        let line = match kept {
-            true => line.chars().skip(column).collect::<String>(),
-            false => line.trim_start().to_string(),
-        };
-        out.push_str(&format!("\n  {line}"));
-    }
-    out
 }
 
 /// The names of a builtin module that a program writes with the module

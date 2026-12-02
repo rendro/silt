@@ -1,0 +1,11 @@
+-- cmd: check
+-- exit: 1
+-- Two declarations of another language in a row fail as one item; a
+-- map in the first one is inside its braces, so the second is still
+-- known as a declaration of `N`, and the one mistake is one error.
+const M = #{ "k": 1 }
+const N = 2
+
+fn main() {
+  println(N)
+}

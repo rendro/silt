@@ -85,36 +85,6 @@ use std::rc::Rc;
 pub(crate) use tables::*;
 pub(crate) use unify::*;
 
-/// Names of the builtin traits, which the checker registers itself.
-/// User code cannot redeclare a trait with any of these names — doing
-/// so would shadow the compiler's TraitInfo (different method names,
-/// different signatures) and produce nonsensical cascade errors when
-/// the preregistered impls get revalidated against the user's body.
-pub(super) const BUILTIN_TRAIT_NAMES: &[&str] = &[
-    "Equal",
-    "Compare",
-    "Hash",
-    "Display",
-    "Number",
-    "Functor",
-    "Applicative",
-    "Monad",
-];
-
-/// The built-in traits a program cannot implement by hand: they are
-/// derived structurally (see `reject_sealed_trait_impls`).
-pub(super) const SEALED_TRAIT_NAMES: &[&str] = &["Equal", "Compare", "Hash", "Number"];
-
-/// The traits of [`BUILTIN_TRAIT_NAMES`] a type has by its structure,
-/// with no impl (`Display` unless one is written for it). (`json.Encode`
-/// and `json.Decode`, traits of the json module, are too:
-/// [`WRITABLE_STRUCTURAL_TRAITS`].)
-pub(super) const STRUCTURAL_TRAIT_NAMES: &[&str] = &["Equal", "Compare", "Hash", "Display"];
-
-/// The builtin traits a type has by its structure unless an impl of
-/// the trait is written for it.
-pub(super) const WRITABLE_STRUCTURAL_TRAITS: &[&str] = &["Display", "Encode", "Decode"];
-
 // ── The type checker ────────────────────────────────────────────────
 
 /// How a call `x.m(..)` (`receiver` is `x` as written) read `x`, for the
@@ -138,7 +108,7 @@ pub(crate) enum Reading {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct TypeChecker {
     /// Accumulated type errors.
     pub errors: Vec<Diagnostic>,
@@ -869,9 +839,6 @@ pub(crate) struct TypeChecker {
     /// Of those, the ones imported by item, with the module each was
     /// imported from (`names::ModuleScope::refused_imports`).
     pub(super) refused_imports: HashMap<Symbol, crate::defs::ModuleId>,
-    /// The trait and type of each impl whose header was refused: a use
-    /// of the trait for the type owes no second error.
-    pub(super) refused_impl_heads: std::collections::HashSet<(TraitKey, TypeRef)>,
     /// The places of the bounds reported as naming no trait
     /// (`unknown_bound`): each is reported once.
     pub(super) reported_bounds: std::collections::HashSet<Span>,
@@ -949,234 +916,12 @@ impl TypeChecker {
     }
 }
 
-impl Default for TypeChecker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl TypeChecker {
     pub(crate) fn new() -> Self {
         TypeChecker {
-            errors: Vec::new(),
-            arm_mismatches: None,
-            last_alternatives: None,
-            prelude_variant_uses: Vec::new(),
-            match_arm_bodies: Vec::new(),
-            bounds: HashMap::new(),
-            written_bounds: HashMap::new(),
-            current_return_type: None,
-            wanted_result: None,
-            wanted_here: None,
-            never_fn: None,
-            written: std::collections::HashSet::new(),
-            lacking: std::collections::HashSet::new(),
-            refused_calls: Vec::new(),
-            call_results: Vec::new(),
-            trait_reports: Vec::new(),
-            decode_gaps: Vec::new(),
-            decodes_through_calls: Vec::new(),
-            open_type_arguments: std::collections::HashSet::new(),
-            open_vars: std::collections::HashSet::new(),
-            open_var_names: HashMap::new(),
-            fn_spans: Vec::new(),
-            closure_spans: Vec::new(),
-            written_vars: Vec::new(),
-            passed_to: HashMap::new(),
-            arg_names: HashMap::new(),
-            closure_params: Vec::new(),
-            decided_closures: Vec::new(),
-            defaulted_vars: std::collections::HashSet::new(),
-            met_never: std::collections::HashSet::new(),
-            open_bindings: Vec::new(),
-            decoder_uses: Vec::new(),
-            decode_places: std::collections::HashSet::new(),
-            bare_written: HashMap::new(),
-            checked_fn: None,
-            bound_askers: HashMap::new(),
-            decoded_at: HashMap::new(),
-            bound_within: HashMap::new(),
-            owner_routes: HashMap::new(),
-            encode_passing: None,
-            encode_passed: HashMap::new(),
-            encode_deferred: Vec::new(),
-            encode_asked: None,
-            encode_asked_at: HashMap::new(),
-            encode_askers: HashMap::new(),
-            def_encoders_now: None,
-            def_owners_now: None,
-            scheme_owners: HashMap::new(),
-            decoded_owner: HashMap::new(),
-            encoded_owner: HashMap::new(),
-            encoded_asked: HashMap::new(),
-            bound_impls: HashMap::new(),
-            bound_methods: HashMap::new(),
-            impl_decode_vars: HashMap::new(),
-            let_links: HashMap::new(),
-            decode_aliases: HashMap::new(),
-            builtin_needs: HashMap::new(),
-            var_walks: Default::default(),
-            growing_types: Default::default(),
-            need_paths: HashMap::new(),
-            need_owners: HashMap::new(),
-            need_within: HashMap::new(),
-            owing_within: None,
-            given_waiting: Vec::new(),
-            via_needs: HashMap::new(),
-            via_growth: HashMap::new(),
-            via_index: HashMap::new(),
-            body_owner: None,
-            default_body_of: None,
-            via_waiting: Vec::new(),
-            leaf_memo: HashMap::new(),
-            leaf_busy: Vec::new(),
-            leaf_seen: Vec::new(),
             leaf_low: usize::MAX,
-            leaf_gave_up: false,
-            leaf_given_up: Vec::new(),
-            gave_up_spans: Vec::new(),
-            via_refused: Vec::new(),
-            via_cache: HashMap::new(),
-            waiting_decoders: Vec::new(),
-            waiting_vias: Vec::new(),
-            grown_needs: Vec::new(),
-            unplaced: Vec::new(),
-            uses: 0,
-            use_id: 0,
-            given_marks: Vec::new(),
-            given_closed: 0,
-            passing_on: None,
-            callee_position: false,
-            method_values: HashMap::new(),
-            method_value_lets: HashMap::new(),
-            unknown_receiver: None,
-            plain_let_vars: HashMap::new(),
-            readings: HashMap::new(),
-            closure_readings: Vec::new(),
-            held_params: Vec::new(),
-            unannotated_params: Vec::new(),
-            method_call_args: None,
-            type_receiver: false,
-            tuple_spelling: None,
-            type_holders: HashMap::new(),
-            current_qmark_spans: Vec::new(),
-            closure_returns: Vec::new(),
-            closure_return_misfits: Vec::new(),
-            current_fn: None,
-            qmark_decided: HashMap::new(),
-            open_bound_uses: Vec::new(),
-            recovery_stub_names: std::collections::HashSet::new(),
-            current_type_anno_span: None,
-            wanted: Vec::new(),
-            wanted_marks: Vec::new(),
-            closed_mark: 0,
-            named_use: None,
-            instance_header: None,
-            taken_up: std::collections::HashSet::new(),
-            at: Span::BUILTIN,
-            expected_closure: None,
-            sig_names: HashMap::new(),
-            var_as_type: None,
-            constructor_vars: Default::default(),
-            type_param_vars: Default::default(),
-            constructor_traits: Default::default(),
-            declaring_type: None,
-            alias_parts_as_written: false,
-            constructor_labels: HashMap::new(),
-            bare_labels: HashMap::new(),
-            refused_bodies: std::collections::HashSet::new(),
-            resolving_signature: false,
-            descriptor_var: None,
-            decode_params: Vec::new(),
-            header_params: Vec::new(),
-            impl_method_of: None,
-            valued_vars: Default::default(),
-            full_type_refused: Default::default(),
-            undecided_decodes: Vec::new(),
-            full_type_uses: Vec::new(),
-            unheld_full_uses: Vec::new(),
-            unheld_full_calls: Vec::new(),
-            full_type_receivers: HashMap::new(),
-            rigid_of: HashMap::new(),
-            let_vars: std::collections::HashSet::new(),
-            ascribed_vars: std::collections::HashSet::new(),
-            let_value: None,
-            ascribed: Vec::new(),
-            var_written: HashMap::new(),
-            shape_vars: HashMap::new(),
-            unknown_bounds: std::collections::HashSet::new(),
-            group_rigid: HashMap::new(),
-            rigid_alias: HashMap::new(),
-            let_order: Vec::new(),
-            let_rings: std::collections::HashSet::new(),
-            decided_by_use: Vec::new(),
-            escaped_vars: std::collections::HashSet::new(),
-            escaped_rigids: std::collections::HashSet::new(),
-            use_callees: HashMap::new(),
-            impl_sigs: HashMap::new(),
-            receiver_taken: false,
-            method_trait: None,
-            trait_call_self: HashMap::new(),
-            ev: evidence::Ledger::default(),
-            trait_receiver: None,
-            impl_var_names: HashMap::new(),
-            trait_arg_params: HashMap::new(),
-            trait_arg_spans: HashMap::new(),
-            impl_args_keys: HashMap::new(),
-            spelled: HashMap::new(),
-            module_spelled: HashMap::new(),
-            seen_traits: std::collections::HashSet::new(),
-            seen_modules: std::collections::HashSet::new(),
-            builtin_imports: std::collections::HashSet::new(),
-            reach: None,
-            cells: Default::default(),
-            defs: None,
-            statement_calls: Vec::new(),
-            statement_trait_args: Default::default(),
-            reported_trait_args: Default::default(),
-            fn_frames: Vec::new(),
-            frame_owner: None,
-            local_statement_units: HashMap::new(),
-            fixed_statements: Vec::new(),
-            module: crate::defs::ModuleId(0),
-            use_owners: HashMap::new(),
-            owing_also: Vec::new(),
-            instantiating_also: Vec::new(),
-            owed_also: HashMap::new(),
-            owed_for: HashMap::new(),
-            owing: None,
-            instantiating: None,
-            generalized_owners: Vec::new(),
-            let_owners: HashMap::new(),
             module_name: intern("main"),
-            own_types: HashMap::new(),
-            own_traits: HashMap::new(),
-            import_paths: HashMap::new(),
-            dependency_keys: HashMap::new(),
-            farther_keys: Vec::new(),
-            source_text: None,
-            source_lines: std::cell::OnceCell::new(),
-            rejected_types: std::collections::HashSet::new(),
-            refused_traits: std::collections::HashSet::new(),
-            refused_imports: HashMap::new(),
-            refused_impl_heads: std::collections::HashSet::new(),
-            reported_bounds: std::collections::HashSet::new(),
-            bare_variants: HashMap::new(),
-            blanket_traits: std::collections::HashSet::new(),
-            duplicated_impls: std::collections::HashSet::new(),
-            refused_written: Vec::new(),
-            refused_impls: HashMap::new(),
-            headers_asking: Vec::new(),
-            impl_written: HashMap::new(),
-            impl_index: Default::default(),
-            impl_met_index: HashMap::new(),
-            is_cell: false,
-            run_refusals: Vec::new(),
-            named_types: std::collections::HashSet::new(),
-            signatures_only: false,
-            registry_rows: false,
-            never_return: false,
-            tables: Tables::default(),
+            ..Default::default()
         }
     }
 
@@ -1537,18 +1282,10 @@ impl TypeChecker {
     fn report_at_cell(&mut self, program: &Program) {
         // (The cell's first declarations are the session's: the imports
         // of what the earlier cells bind.)
-        let Some(at) = program
-            .decls
-            .iter()
-            .map(|decl| match decl {
-                Decl::Fn(f) => f.span,
-                Decl::Let { span, .. } => *span,
-                Decl::Type(t) => t.span,
-                Decl::Trait(t) => t.span,
-                Decl::TraitImpl(t) => t.span,
-                Decl::Import(_, span) => *span,
+        let Some(at) =
+            program.decls.iter().map(Decl::span).rfind(|span| {
+                span.file != Span::BUILTIN.file && !self.taken_up.contains(&span.file)
             })
-            .rfind(|span| span.file != Span::BUILTIN.file && !self.taken_up.contains(&span.file))
         else {
             return;
         };
@@ -2146,7 +1883,7 @@ impl TypeChecker {
         span: Span,
         env: &mut TypeEnv,
     ) -> bool {
-        let is_value = self.is_syntactic_value(value);
+        let is_value = value.is_syntactic_value(self.defs.as_deref(), &mut |_| {});
         if let PatternKind::Ident(name) = &pattern.kind
             && value.is_closure_literal()
         {

@@ -73,6 +73,7 @@ jobs:
           - fuzz_compiler
           - fuzz_http_request
           - fuzz_run
+          - fuzz_typed
           - fuzz_decode
           - fuzz_package_files
           - fuzz_csv

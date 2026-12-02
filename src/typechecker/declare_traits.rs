@@ -523,7 +523,7 @@ impl TypeChecker {
             }
         }
         for prelude in crate::defs::PRELUDE_TRAITS {
-            if !super::SEALED_TRAIT_NAMES.contains(prelude) {
+            if !crate::defs::SEALED_TRAITS.contains(prelude) {
                 candidates.push((prelude.to_string(), format!("`{prelude}`")));
             }
         }
@@ -1055,7 +1055,7 @@ impl TypeChecker {
         // "missing method" errors when validate_trait_impls runs the
         // preregistered impls against the user's new body.
         let trait_name_str = resolve(t.name);
-        if BUILTIN_TRAIT_NAMES.contains(&trait_name_str.as_str()) {
+        if crate::defs::PRELUDE_TRAITS.contains(&trait_name_str.as_str()) {
             self.error(
                 Code::InvalidTraitDeclaration,
                 format!("trait '{trait_name_str}' is a builtin trait and cannot be redefined"),
@@ -1730,9 +1730,9 @@ impl TypeChecker {
         let mut errors = Vec::new();
         decls.retain(|decl| match decl {
             Decl::TraitImpl(ti)
-                if self
-                    .impl_trait(ti)
-                    .is_some_and(|t| SEALED_TRAIT_NAMES.iter().any(|n| t.is_builtin(n))) =>
+                if self.impl_trait(ti).is_some_and(|t| {
+                    crate::defs::SEALED_TRAITS.iter().any(|n| t.is_builtin(n))
+                }) =>
             {
                 errors.push((ti.trait_name, ti.span));
                 false
@@ -1873,6 +1873,16 @@ impl TypeChecker {
             .map_or_else(|| resolve(ti.trait_name), |tr| self.show_trait(tr))
     }
 
+    /// The trait of the impl `ti` with the arguments it writes
+    /// (`Conv(Int)`), as a header a help writes names it.
+    fn impl_trait_written(&self, ti: &TraitImpl) -> String {
+        let args: Vec<String> = ti.trait_args.iter().map(type_expr_text).collect();
+        match args.is_empty() {
+            true => self.impl_trait_name(ti),
+            false => format!("{}({})", self.impl_trait_name(ti), args.join(", ")),
+        }
+    }
+
     /// The target of the impl `ti`, for the type `target_type`, as
     /// messages name it: as the impl writes it (an alias of the type
     /// keeps its name), a type of another module with its module
@@ -1950,7 +1960,8 @@ impl TypeChecker {
             type_expr_text(typed)
         );
         let help = format!(
-            "write `trait {trait_name} for {head}({})`; a `where` on the impl may bound a variable",
+            "write `trait {} for {head}({})`; a `where` on the impl may bound a variable",
+            self.impl_trait_written(ti),
             args.join(", ")
         );
         self.error_help(Code::KindMismatch, (message, Some(help)), typed.span);
@@ -2035,7 +2046,11 @@ impl TypeChecker {
             let message = format!(
                 "trait '{trait_name}' is for types, not type constructors: name every type argument"
             );
-            let help = format!("write `trait {trait_name} for {head}({})`", args.join(", "));
+            let help = format!(
+                "write `trait {} for {head}({})`",
+                self.impl_trait_written(ti),
+                args.join(", ")
+            );
             self.error_help(Code::KindMismatch, (message, Some(help)), ti.header_span);
             return false;
         }
@@ -2091,7 +2106,11 @@ impl TypeChecker {
                     "trait '{trait_name}' is for type constructors: its impl writes '_' for the \
                      first type argument"
                 );
-                let help = format!("write `trait {trait_name} for {head}({})`", args.join(", "));
+                let help = format!(
+                    "write `trait {} for {head}({})`",
+                    self.impl_trait_written(ti),
+                    args.join(", ")
+                );
                 self.error_help(Code::KindMismatch, (message, Some(help)), ti.header_span);
                 false
             }
@@ -2196,10 +2215,9 @@ impl TypeChecker {
             // A builtin type is stamped with the structural traits it
             // has: that is no impl. (Where an impl of one may be
             // written is `impl_in_its_module`'s to say.)
-            let structural_method = STRUCTURAL_METHODS
-                .iter()
-                .find(|(name, _)| trait_key.is_builtin(name))
-                .map(|(_, method)| intern(method));
+            let structural_method = (crate::defs::STRUCTURAL_TRAITS.iter())
+                .find(|name| trait_key.is_builtin(name))
+                .map(|name| intern(&name.to_ascii_lowercase()));
             let stamp = structural_method.is_some_and(|method| {
                 self.tables
                     .impl_methods
@@ -2504,7 +2522,24 @@ impl TypeChecker {
             return None;
         };
         if !self.impl_header_fits(ti, trait_key, written) {
-            self.refused_impl_heads.insert((trait_key, target_type));
+            let kind = match ti.target_type_args.is_empty() {
+                true => TypeExprKind::Named {
+                    module: ti.target_module,
+                    name: ti.target_type,
+                    name_span: ti.target_type_span,
+                },
+                false => TypeExprKind::Generic {
+                    module: ti.target_module,
+                    name: ti.target_type,
+                    name_span: ti.target_type_span,
+                    args: ti.target_type_args.clone(),
+                },
+            };
+            let target = TypeExpr {
+                res: ti.target_res,
+                ..TypeExpr::new(kind, ti.target_type_span)
+            };
+            self.refuse_header(trait_key, &ti.trait_args, &target, Some(target_type));
             return None;
         }
         Some((written, target_type, trait_key))
@@ -2894,11 +2929,7 @@ impl TypeChecker {
             }
             None => {
                 // (The example keeps the trait's arguments as written.)
-                let args: Vec<String> = ti.trait_args.iter().map(type_expr_text).collect();
-                let head = match args.is_empty() {
-                    true => self.impl_trait_name(ti),
-                    false => format!("{}({})", self.impl_trait_name(ti), args.join(", ")),
-                };
+                let head = self.impl_trait_written(ti);
                 self.error(
                     Code::InvalidTypeAnnotation,
                     format!(
@@ -4219,9 +4250,7 @@ impl TypeChecker {
     /// alone, at any depth of a value shown, encoded or decoded
     /// (`Display`, `json.Encode`, `json.Decode`): a type has one.
     fn reached_at_any_depth(tr: TraitKey) -> bool {
-        STRUCTURAL_METHODS
-            .iter()
-            .any(|(name, _)| tr.is_builtin(name))
+        (crate::defs::STRUCTURAL_TRAITS.iter()).any(|name| tr.is_builtin(name))
     }
 
     /// Whether the impl `ti` is for some instantiations of its type only

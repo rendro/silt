@@ -55,24 +55,6 @@ fn binop_bp(op: BinOp) -> u8 {
     op.binding_power().0
 }
 
-fn binop_token(op: BinOp) -> Token {
-    match op {
-        BinOp::Add => Token::Plus,
-        BinOp::Sub => Token::Minus,
-        BinOp::Mul => Token::Star,
-        BinOp::Div => Token::Slash,
-        BinOp::Mod => Token::Percent,
-        BinOp::Eq => Token::EqEq,
-        BinOp::Neq => Token::NotEq,
-        BinOp::Lt => Token::Lt,
-        BinOp::Gt => Token::Gt,
-        BinOp::Leq => Token::LtEq,
-        BinOp::Geq => Token::GtEq,
-        BinOp::And => Token::AndAnd,
-        BinOp::Or => Token::OrOr,
-    }
-}
-
 /// Where an expression stands, as far as parentheses go.
 #[derive(Clone, Copy)]
 struct Ctx {
@@ -850,7 +832,7 @@ impl Printer<'_> {
         let mut imports: Vec<(&ImportTarget, usize, Doc)> = Vec::new();
         let mut others: Vec<(usize, Doc)> = Vec::new();
         for (index, decl) in program.decls.iter().enumerate() {
-            if self.cur.offset() != decl_start(decl) {
+            if self.cur.offset() != decl.span().start {
                 self.cur
                     .fail("a declaration does not start where the previous one ends");
                 break;
@@ -1499,36 +1481,51 @@ impl Printer<'_> {
                 let (token, crossed_newline) = self.cur.behind_parens(expr.span.end, wrappers);
                 continues_after_braces(token, crossed_newline)
             }) || (ctx.ends_scrutinee && ends_in_stage(expr)));
-        if wrappers > 0 && self.cur.comments_inside_parens(wrappers) {
-            // A comment at the inside of a parenthesis may stand at a
-            // line break that only the parenthesis allows: all stay,
-            // and each can break at its inside, so that the comment
-            // stays there.
+        let keep = shields_brace || shields_match || needs_parens(expr, ctx);
+        self.around(wrappers, keep, |p, kept| {
+            p.bare_expr(expr, if kept { Ctx::top() } else { ctx })
+        })
+    }
+
+    /// The `wrappers` pairs of parentheses around a form that `bare`
+    /// prints, told whether parentheses stay around it. A comment at the
+    /// inside of a parenthesis may stand at a line break that only the
+    /// parenthesis allows: all stay, and each can break at its inside, so
+    /// that the comment stays there. Otherwise one pair stays if `keep`
+    /// says the form needs it, and all go if not.
+    fn around(
+        &mut self,
+        wrappers: usize,
+        keep: bool,
+        bare: impl FnOnce(&mut Self, bool) -> Doc,
+    ) -> Doc {
+        if wrappers == 0 {
+            return bare(self, false);
+        }
+        if self.cur.comments_inside_parens(wrappers) {
             let mut opens = Vec::new();
             for _ in 0..wrappers {
                 opens.push(self.tok(Token::LParen));
             }
-            let mut doc = self.bare_expr(expr, Ctx::top());
+            let mut doc = bare(self, true);
             for open in opens.into_iter().rev() {
                 let tail = self.dangling();
                 let close = self.tok(Token::RParen);
                 doc = parenthesized(open, Doc::concat(vec![doc, tail]), close);
             }
             doc
-        } else if wrappers > 0 && (shields_brace || shields_match || needs_parens(expr, ctx)) {
+        } else if keep {
             let open = self.tok(Token::LParen);
             self.cur.skip_n(&Token::LParen, wrappers - 1);
-            let inner = self.bare_expr(expr, Ctx::top());
+            let inner = bare(self, true);
             let close = self.tok(Token::RParen);
             self.cur.skip_n(&Token::RParen, wrappers - 1);
             Doc::concat(vec![open, inner, close, self.cur.carried()])
-        } else if wrappers > 0 {
+        } else {
             self.cur.skip_n(&Token::LParen, wrappers);
-            let doc = self.bare_expr(expr, ctx);
+            let doc = bare(self, false);
             self.cur.skip_n(&Token::RParen, wrappers);
             Doc::concat(vec![doc, self.cur.carried()])
-        } else {
-            self.bare_expr(expr, ctx)
         }
     }
 
@@ -1826,7 +1823,7 @@ impl Printer<'_> {
         let first = self.expr(first, ctx.left(bp));
         let mut rest = Vec::new();
         for (op, right, closes) in chain.into_iter().rev() {
-            let op_doc = self.tok(binop_token(op));
+            let op_doc = self.tok(op.token());
             let right = self.expr(right, ctx.right(bp + 1));
             if matches!(op, BinOp::Add | BinOp::Sub) {
                 rest.extend([space(), op_doc, Doc::Line, right]);
@@ -2564,34 +2561,7 @@ impl Printer<'_> {
             _ => None,
         };
         let wrappers = self.cur.pattern_wrappers(pattern.span.start, first_end);
-        if wrappers == 0 {
-            return self.bare_pattern(pattern);
-        }
-        if self.cur.comments_inside_parens(wrappers) {
-            let mut opens = Vec::new();
-            for _ in 0..wrappers {
-                opens.push(self.tok(Token::LParen));
-            }
-            let mut doc = self.bare_pattern(pattern);
-            for open in opens.into_iter().rev() {
-                let tail = self.dangling();
-                let close = self.tok(Token::RParen);
-                doc = parenthesized(open, Doc::concat(vec![doc, tail]), close);
-            }
-            doc
-        } else if needed {
-            let open = self.tok(Token::LParen);
-            self.cur.skip_n(&Token::LParen, wrappers - 1);
-            let inner = self.bare_pattern(pattern);
-            let close = self.tok(Token::RParen);
-            self.cur.skip_n(&Token::RParen, wrappers - 1);
-            Doc::concat(vec![open, inner, close, self.cur.carried()])
-        } else {
-            self.cur.skip_n(&Token::LParen, wrappers);
-            let doc = self.bare_pattern(pattern);
-            self.cur.skip_n(&Token::RParen, wrappers);
-            Doc::concat(vec![doc, self.cur.carried()])
-        }
+        self.around(wrappers, needed, |p, _| p.bare_pattern(pattern))
     }
 
     /// The alternatives of an or-pattern, each with the `|` in front of
@@ -2792,27 +2762,7 @@ impl Printer<'_> {
     /// unless a comment stands at their inside.
     fn type_expr(&mut self, ty: &TypeExpr) -> Doc {
         let wrappers = self.cur.wrappers(ty.span.end);
-        if wrappers == 0 {
-            return self.bare_type(ty);
-        }
-        if self.cur.comments_inside_parens(wrappers) {
-            let mut opens = Vec::new();
-            for _ in 0..wrappers {
-                opens.push(self.tok(Token::LParen));
-            }
-            let mut doc = self.bare_type(ty);
-            for open in opens.into_iter().rev() {
-                let tail = self.dangling();
-                let close = self.tok(Token::RParen);
-                doc = parenthesized(open, Doc::concat(vec![doc, tail]), close);
-            }
-            doc
-        } else {
-            self.cur.skip_n(&Token::LParen, wrappers);
-            let doc = self.bare_type(ty);
-            self.cur.skip_n(&Token::RParen, wrappers);
-            Doc::concat(vec![doc, self.cur.carried()])
-        }
+        self.around(wrappers, false, |p, _| p.bare_type(ty))
     }
 
     fn bare_type(&mut self, ty: &TypeExpr) -> Doc {
@@ -2844,15 +2794,5 @@ impl Printer<'_> {
                 ])
             }
         }
-    }
-}
-
-fn decl_start(decl: &Decl) -> u32 {
-    match decl {
-        Decl::Fn(f) => f.span.start,
-        Decl::Type(t) => t.span.start,
-        Decl::Trait(t) => t.span.start,
-        Decl::TraitImpl(t) => t.span.start,
-        Decl::Import(_, span) | Decl::Let { span, .. } => span.start,
     }
 }

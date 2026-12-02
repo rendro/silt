@@ -12,7 +12,7 @@ use crate::session::{Entry, EntryPoint, LockPolicy, TestKind, selected_tests};
 use crate::source::SourceMap;
 use crate::vm::{Exit, Vm};
 
-use crate::cli::help::test_usage_banner;
+use crate::cli::help::usage;
 use crate::cli::paths::{
     FILE_OR_DIRECTORY, HeldProgramFiles, PathArg, ProgramFiles, door_diagnostics, open_entry,
     package_test_files, path_arg, refuse_path,
@@ -35,40 +35,18 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, Option<String>) {
     let mut filter: Option<String> = None;
     let mut i = 2;
     while i < args.len() {
-        if (args[i] == "--filter" || args[i].starts_with("--filter=")) && filter.is_some() {
-            crate::cli::once_only("test", "--filter");
+        if crate::cli::value_flag("test", args, &mut i, ("--filter", "a pattern"), &mut filter) {
+            // (An empty pattern would select every test.)
+            continue;
         }
-        if args[i] == "--filter" {
-            // An empty pattern (`--filter ""`) is refused as `--filter=`
-            // is: it would select every test.
-            if i + 1 < args.len() && !args[i + 1].is_empty() {
-                filter = Some(args[i + 1].clone());
-                i += 2;
-            } else {
-                eprintln!("error: silt test: --filter requires a pattern");
-                process::exit(1);
-            }
-        } else if let Some(value) = args[i].strip_prefix("--filter=") {
-            // GNU-style `--filter=pat` form, to match `silt add --path=...`
-            // and every other subcommand that accepts an `=`-joined value.
-            // An empty value (`--filter=`) is a usage error — treat it
-            // the same as `--filter` with no following argument.
-            if value.is_empty() {
-                eprintln!("error: silt test: --filter requires a pattern");
-                process::exit(1);
-            }
-            filter = Some(value.to_string());
-            i += 1;
-        } else if args[i] == "--" {
+        if args[i] == "--" {
             // The tests are functions of the files, called with no
             // arguments: nothing could read what would follow.
-            eprintln!(
-                "error: silt test: takes no program arguments: '--' passes arguments to a program run by 'silt run'"
-            );
-            eprintln!("Run 'silt test --help' for usage.");
-            process::exit(1);
+            let message =
+                "takes no program arguments: '--' passes arguments to a program run by 'silt run'";
+            crate::cli::usage_error("test", message);
         } else if args[i] == "--help" || args[i] == "-h" {
-            println!("Usage: {}", test_usage_banner());
+            println!("Usage: {}", usage("test"));
             println!();
             println!("Options:");
             println!("  --filter <pat>      Only run tests whose name contains <pat>");
@@ -84,18 +62,8 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, Option<String>) {
             process::exit(0);
         } else if args[i].starts_with('-') {
             // Unknown flag — don't silently treat as a filename.
-            let suggestion = match args[i].as_str() {
-                "--filters" | "-filter" | "-f" => " (did you mean --filter?)",
-                "--h" | "-help" => " (did you mean --help?)",
-                _ => "",
-            };
-            eprintln!(
-                "error: silt test: unknown flag '{}'{}",
-                crate::git::escape_for_display(&args[i]),
-                suggestion
-            );
-            eprintln!("Run 'silt test --help' for usage.");
-            process::exit(1);
+            let near: (&[&str], &str) = (&["--filters", "-filter", "-f"], "--filter");
+            crate::cli::usage_error("test", &crate::cli::unknown_flag(&args[i], &[near]));
         } else {
             paths.push(args[i].clone());
             i += 1;

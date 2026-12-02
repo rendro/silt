@@ -13,7 +13,7 @@
 //!
 //! 1. **No Numeric trait.** silt's built-in trait set is
 //!    `{Equal, Compare, Hash, Display, Error}` (see
-//!    `BUILTIN_TRAIT_NAMES` in `src/typechecker/mod.rs`). The
+//!    `PRELUDE_TRAITS` in `src/defs.rs`). The
 //!    `where a: Numeric` spec hook has no real referent — there's no
 //!    way for the typechecker to record "this tyvar is numeric-only"
 //!    via the existing constraint machinery. Defaulting at end of

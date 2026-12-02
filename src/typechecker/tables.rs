@@ -278,16 +278,6 @@ impl<K: Copy + Eq + std::hash::Hash> Table<std::collections::HashSet<K>, K> {
     }
 }
 
-/// The structural traits, each with its method.
-pub(super) const STRUCTURAL_METHODS: [(&str, &str); 6] = [
-    ("Display", "display"),
-    ("Equal", "equal"),
-    ("Compare", "compare"),
-    ("Hash", "hash"),
-    ("Encode", "encode"),
-    ("Decode", "decode"),
-];
-
 /// The key of an impl: its trait, the head of the type it is for, and
 /// its trait arguments (`crate::defs::ImplArgs`).
 pub(super) type ImplKey = (TraitKey, TypeRef, ImplArgs);

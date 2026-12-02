@@ -29,7 +29,6 @@ use std::time::Duration;
 use notify::{RecursiveMode, Watcher};
 
 use crate::manifest::Manifest;
-use crate::package_graph::LockChange;
 use crate::session::{Config, LockPolicy, ProjectSetup, Session};
 
 /// Banner printed when the command has finished, so the user knows the
@@ -126,12 +125,8 @@ impl WatchSet {
                 host: Vec::new(),
                 builtins: crate::session::Builtins::All,
             });
-            match session.packages().map(|packages| packages.lock) {
-                Ok(LockChange::Updated) => {
-                    eprintln!("Updating silt.lock for the dependencies in silt.toml")
-                }
-                Ok(LockChange::Rewritten) => eprintln!("Updating silt.lock"),
-                _ => {}
+            if let Ok(packages) = session.packages() {
+                packages.lock.announce();
             }
             match session.open(&entry) {
                 Ok(file) => {

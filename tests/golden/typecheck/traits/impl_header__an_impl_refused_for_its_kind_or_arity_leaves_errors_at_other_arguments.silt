@@ -1,0 +1,49 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: write `trait Conv(Int) for Box(a)`
+-- stderr-contains: `Crate` takes 1 type argument here: write `Crate(a)`
+-- stderr-contains: impl_header__an_impl_refused_for_its_kind_or_arity_leaves_errors_at_other_arguments.silt:34:29
+-- stderr-contains: type 'Box(Int)' does not implement trait 'Conv(String)': the matched impl is 'Conv(Float)'
+-- stderr-contains: impl_header__an_impl_refused_for_its_kind_or_arity_leaves_errors_at_other_arguments.silt:38:30
+-- stderr-contains: type 'Crate(Int)' does not implement trait 'Conv(String)': the matched impl is 'Conv(Float)'
+-- stderr-not-contains: Conv(Int)'
+-- An impl refused at its header by the checker, for its kind
+-- (`Box(_)` of a trait of types) or its number of type arguments
+-- (`Crate(Int, Int)`), leaves no error at a use of the trait at its
+-- arguments; a use at other arguments it would not be for is still
+-- reported, as of an impl refused at its trait name. The help keeps the
+-- trait's arguments.
+trait Conv(t) {
+  fn conv(self) -> t
+}
+
+type Box(a) { w: a }
+
+type Crate(a) { w: a }
+
+trait Conv(Float) for Box(Int) {
+  fn conv(self) -> Float { 1.5 }
+}
+
+trait Conv(Int) for Box(_) {
+  fn conv(self) -> Int { 1 }
+}
+
+fn main() {
+  let b = Box { w: 3 }
+  let s: String = Conv.conv(b)
+  let i: Int = Conv.conv(b)
+  println("{s} {i}")
+  let c = Crate { w: 4 }
+  let s2: String = Conv.conv(c)
+  let i2: Int = Conv.conv(c)
+  println("{s2} {i2}")
+}
+
+trait Conv(Float) for Crate(Int) {
+  fn conv(self) -> Float { 1.5 }
+}
+
+trait Conv(Int) for Crate(Int, Int) {
+  fn conv(self) -> Int { 1 }
+}

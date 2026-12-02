@@ -9,7 +9,7 @@ pub(crate) fn dispatch(args: &[String]) {
     for arg in &args[2..] {
         match arg.as_str() {
             "--help" | "-h" => {
-                println!("Usage: silt self-update [--dry-run] [--force]");
+                println!("Usage: {}", crate::cli::help::usage("self-update"));
                 println!();
                 println!("Download the latest release binary and replace this one.");
                 println!();
@@ -23,18 +23,11 @@ pub(crate) fn dispatch(args: &[String]) {
             "--dry-run" => dry_run = true,
             "--force" => force = true,
             other => {
-                let suggestion = match other {
-                    "--dryrun" | "-n" => " (did you mean --dry-run?)",
-                    "-f" | "--reinstall" => " (did you mean --force?)",
-                    "--h" | "-help" => " (did you mean --help?)",
-                    _ => "",
-                };
-                eprintln!(
-                    "error: silt self-update: unknown flag '{}'{suggestion}",
-                    crate::git::escape_for_display(other)
-                );
-                eprintln!("Run 'silt self-update --help' for usage.");
-                process::exit(1);
+                let near: [(&[&str], &str); 2] = [
+                    (&["--dryrun", "-n"], "--dry-run"),
+                    (&["-f", "--reinstall"], "--force"),
+                ];
+                crate::cli::usage_error("self-update", &crate::cli::unknown_flag(other, &near));
             }
         }
     }
