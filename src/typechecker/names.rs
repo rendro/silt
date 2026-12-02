@@ -498,13 +498,10 @@ pub(crate) fn resolve_module(
         resolver.unused_functions(program);
     }
     let own_aliases = std::mem::take(&mut resolver.own_aliases);
-    let mut diagnostics = resolver.diagnostics;
+    let diagnostics = resolver.diagnostics;
     let hidden_modules = resolver.hidden_modules;
     for (alias, ty) in own_aliases {
         defs.set_alias_type(alias, ty);
-    }
-    if kind == ModuleKind::File {
-        report_private_in_public(program, module, defs, &mut diagnostics);
     }
     Resolution {
         scope,
@@ -1153,118 +1150,6 @@ fn bind_imported(
         Binding::Def(id) => bind_variant_aware(namespace, name, id, defs),
         other => {
             namespace.entry(name).or_insert(other);
-        }
-    }
-}
-
-/// Report each private record, enum or trait of `module` that a public
-/// declaration names: a `pub fn`'s parameter and return types and its
-/// where-bounds, a `pub type`'s fields, variants and alias target (not
-/// a `pub opaque type`'s, whose contents nothing outside sees). An
-/// importer could use the public declaration but never name the private
-/// item it leaks.
-fn report_private_in_public(
-    program: &Program,
-    module: ModuleId,
-    defs: &DefTable,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    // A type alias is transparent: a private one stands for a type the
-    // importer can name.
-    let private = |res: Option<Res>| match res {
-        Some(Res::Def(id)) => {
-            let def = defs.get(id);
-            (def.module == module
-                && def.vis == Vis::Private
-                && !matches!(def.kind, DefKind::TypeAlias))
-            .then_some(def)
-        }
-        _ => None,
-    };
-    let mut report = |def: &Def, span: Span, (owner, owner_name): (String, Symbol)| {
-        let what = if matches!(def.kind, DefKind::Trait(_)) {
-            "trait"
-        } else {
-            "type"
-        };
-        diagnostics.push(
-            Diagnostic::error(
-                Code::PrivateItem,
-                span,
-                format!("private {what} '{}' in the signature of {owner}", def.name),
-            )
-            .with_label(
-                def.span,
-                format!("'{}' is declared without `pub`", def.name),
-            )
-            .with_help(format!(
-                "mark `{}` `pub`, or drop the `pub` of '{owner_name}'",
-                def.name
-            )),
-        );
-    };
-    fn type_names(te: &TypeExpr, out: &mut Vec<(Option<Res>, Span)>) {
-        match &te.kind {
-            TypeExprKind::Named { name_span, .. } => out.push((te.res, *name_span)),
-            TypeExprKind::Generic {
-                name_span, args, ..
-            } => {
-                out.push((te.res, *name_span));
-                for a in args {
-                    type_names(a, out);
-                }
-            }
-            TypeExprKind::Tuple(elems) => elems.iter().for_each(|e| type_names(e, out)),
-            TypeExprKind::Function(params, ret) => {
-                params.iter().for_each(|p| type_names(p, out));
-                type_names(ret, out);
-            }
-            TypeExprKind::SelfType => {}
-        }
-    }
-    for decl in &program.decls {
-        let mut names: Vec<(Option<Res>, Span)> = Vec::new();
-        let owner = match decl {
-            Decl::Fn(f) if f.is_pub => {
-                for p in &f.params {
-                    if let Some(ty) = &p.ty {
-                        type_names(ty, &mut names);
-                    }
-                }
-                if let Some(ret) = &f.return_type {
-                    type_names(ret, &mut names);
-                }
-                for wc in &f.where_clauses {
-                    names.push((wc.trait_res, wc.trait_name_span));
-                    wc.trait_args.iter().for_each(|a| type_names(a, &mut names));
-                }
-                (format!("public fn '{}'", f.name), f.name)
-            }
-            // An opaque type shows nothing of what it holds outside its
-            // module: it may hold a private type.
-            Decl::Type(td) if td.is_pub && !td.is_opaque => {
-                match &td.body {
-                    TypeBody::Enum(variants) => variants
-                        .iter()
-                        .flat_map(|v| &v.fields)
-                        .for_each(|t| type_names(t, &mut names)),
-                    TypeBody::Record(fields) => {
-                        fields.iter().for_each(|f| type_names(&f.ty, &mut names))
-                    }
-                    TypeBody::Alias(target) => type_names(target, &mut names),
-                }
-                (format!("public type '{}'", td.name), td.name)
-            }
-            _ => continue,
-        };
-        let mut seen: HashSet<DefId> = HashSet::new();
-        for (res, span) in names {
-            if let Some(def) = private(res)
-                && let Some(Res::Def(id)) = res
-                && seen.insert(id)
-            {
-                report(def, span, owner.clone());
-            }
         }
     }
 }
