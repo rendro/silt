@@ -2225,13 +2225,6 @@ builtins! {
             move |got| {
                 Ok(match got {
                     Got::Start | Got::Emitted => Next::Take(0),
-                    // Functions are not comparable: the stage fails, and the
-                    // sink at the end of the pipeline raises the error.
-                    Got::Value(_, v) if v.contains_fn() => {
-                        return Err(VmError::new(
-                            "stream.dedup: type 'Fn' does not implement Equal".to_string(),
-                        ));
-                    }
                     Got::Value(_, v) if prev.as_ref() == Some(&v) => Next::Take(0),
                     Got::Value(_, v) => {
                         prev = Some(v.clone());

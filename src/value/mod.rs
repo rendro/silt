@@ -1,3 +1,4 @@
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use crate::bytecode;
@@ -288,22 +289,33 @@ impl Value {
         )
     }
 
-    /// Whether the value is a function, or has one inside it: the one
-    /// answer of the run time to whether a value can be compared,
-    /// ordered or hashed. The checker rejects those of a value that
-    /// holds a function (`Equal`, `Compare` and `Hash` are decided by
-    /// structure); where its answer does not reach (a key a callback
-    /// gave to `list.sort_by`), this stands behind it: two functions
-    /// would be ordered by their addresses, differently from run to
-    /// run. A channel, a handle and a connection are equal by
-    /// identity, and are not functions.
-    ///
-    /// Asked by the VM's `compare` (src/vm/arithmetic.rs), the gate of
-    /// `==` and `!=` (src/vm/run.rs), the `equal`, `compare` and
-    /// `hash` methods (src/vm/dispatch.rs) and the collection builtins
-    /// (`ensure_no_fn`, src/builtins/collections.rs). Locked by the goldens
-    /// tests/golden/typecheck/fn_compare/container_fn_compare_runtime_gate__*.
+    /// Whether the value is a function, or has one inside it: what the
+    /// run time's one gate of `Equal`, `Compare` and `Hash` asks
+    /// (`refuse_fn`, src/vm/arithmetic.rs). A channel, a handle and a
+    /// connection are equal by identity, and are not functions.
     pub(crate) fn contains_fn(&self) -> bool {
+        self.find_part(|value| match value.is_fn() {
+            true => ControlFlow::Break(()),
+            false => ControlFlow::Continue(()),
+        })
+        .is_some()
+    }
+
+    /// Whether the value is a URL or holds one: the parts of a URL that
+    /// are shown hidden (`***@`) can make two values that differ be
+    /// written alike (a failed `test.assert_eq` says so).
+    pub(crate) fn holds_url(&self) -> bool {
+        self.find_part(|value| match value {
+            Value::Url(_) => ControlFlow::Break(()),
+            _ => ControlFlow::Continue(()),
+        })
+        .is_some()
+    }
+
+    /// The first answer `at` breaks with, asked of the value and then of
+    /// each value in it: a list's elements, a tuple's parts, a variant's
+    /// and a record's fields, a set's members, a map's keys and values.
+    pub(crate) fn find_part<B>(&self, mut at: impl FnMut(&Value) -> ControlFlow<B>) -> Option<B> {
         // A value without parts answers by itself, before the worklist
         // is made: `==` on two Ints, Floats, Bools or Strings allocates
         // nothing.
@@ -314,49 +326,17 @@ impl Value {
             | Value::Set(_)
             | Value::Map(_)
             | Value::Record(_) => {}
-            other => return other.is_fn(),
+            other => return at(other).break_value(),
         }
         // A worklist, not recursion: values nest as deep as a program
         // builds them.
         let mut pending = vec![self];
         while let Some(value) = pending.pop() {
-            match value {
-                value if value.is_fn() => return true,
-                // (A list that holds no element holds no function, and
-                // has no run.)
-                Value::List(items) => {
-                    for run in items.runs() {
-                        pending.extend(run);
-                    }
-                }
-                Value::Tuple(items) => pending.extend(items.iter()),
-                Value::Variant(variant) => pending.extend(variant.fields()),
-                Value::Set(items) => match items.holds_fn_known() {
-                    Some(true) => return true,
-                    Some(false) => {}
-                    None => pending.extend(items.iter()),
-                },
-                Value::Map(entries) => {
-                    for (k, v) in entries.iter() {
-                        pending.push(k);
-                        pending.push(v);
-                    }
-                }
-                Value::Record(record) => pending.extend(record.fields()),
-                _ => {}
+            if let ControlFlow::Break(found) = at(value) {
+                return Some(found);
             }
-        }
-        false
-    }
-
-    /// Whether the value is a URL or holds one: the parts of a URL that
-    /// are shown hidden (`***@`) can make two values that differ be
-    /// written alike (a failed `test.assert_eq` says so).
-    pub(crate) fn holds_url(&self) -> bool {
-        let mut pending = vec![self];
-        while let Some(value) = pending.pop() {
             match value {
-                Value::Url(_) => return true,
+                // (A list that holds no element has no run.)
                 Value::List(items) => {
                     for run in items.runs() {
                         pending.extend(run);
@@ -375,6 +355,6 @@ impl Value {
                 _ => {}
             }
         }
-        false
+        None
     }
 }
