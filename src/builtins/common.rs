@@ -134,10 +134,29 @@ impl std::io::Write for Bounded {
 /// hold: `<name>: result would exceed maximum string size (N bytes >
 /// 10000000 limit)` (1000000 in WebAssembly). (Where the text was stopped as it was written,
 /// `len` is as far as it had come: it would have been longer.)
-pub(crate) fn too_long_text(name: &str, len: usize) -> VmError {
+pub(crate) fn too_long_text(name: &str, len: impl std::fmt::Display) -> VmError {
     VmError::new(format!(
         "{name}: result would exceed maximum string size ({len} bytes > {MAX_TEXT_LEN} limit)"
     ))
+}
+
+/// A string or `Bytes` of `len` bytes that `name` would make is no
+/// longer than one may be ([`MAX_TEXT_LEN`]); else [`too_long_text`].
+/// (`len` of any integer type: a size counted in `u128` is not cut.)
+pub(crate) fn text_fits<N>(name: &str, len: N) -> Result<(), VmError>
+where
+    N: TryInto<usize> + Copy + std::fmt::Display,
+{
+    match len.try_into() {
+        Ok(n) if n <= MAX_TEXT_LEN => Ok(()),
+        _ => Err(too_long_text(name, len)),
+    }
+}
+
+/// `text`, which `name` made, if it is no longer than a string may be.
+pub(crate) fn text_within(name: &str, text: String) -> Result<String, VmError> {
+    text_fits(name, text.len())?;
+    Ok(text)
 }
 
 pub(crate) fn ok(v: Value) -> Value {

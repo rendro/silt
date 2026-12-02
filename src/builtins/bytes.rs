@@ -13,31 +13,11 @@ use std::sync::Arc;
 
 use base64::Engine;
 
-use super::common::{cut, nibble_to_hex, ok};
+use super::common::{cut, nibble_to_hex, ok, text_fits};
 use super::typed::{Bytes, List, builtins, unsound};
 use crate::typeinfo::bv;
-use crate::value::{MAX_TEXT_LEN, Value};
+use crate::value::Value;
 use crate::vm::VmError;
-
-/// Refuses a string of `len` bytes that `name` would make: more than a
-/// string may hold ([`MAX_TEXT_LEN`]).
-fn text_fits(name: &str, len: usize) -> Result<(), VmError> {
-    match len > MAX_TEXT_LEN {
-        true => Err(super::common::too_long_text(name, len)),
-        false => Ok(()),
-    }
-}
-
-/// Refuses Bytes of `size` that `name` would make: more than a string
-/// or a `Bytes` may hold ([`MAX_TEXT_LEN`]).
-fn fits(name: &str, size: usize) -> Result<(), VmError> {
-    match size > MAX_TEXT_LEN {
-        true => Err(VmError::new(format!(
-            "{name}: result would exceed maximum size ({size} bytes > {MAX_TEXT_LEN} limit)"
-        ))),
-        false => Ok(()),
-    }
-}
 
 /// How `BytesError` shows the variant `tag` with `fields`:
 /// `None` if they are no variant of it.
@@ -252,7 +232,7 @@ builtins! {
     }
 
     fn concat(a: Bytes, b: Bytes) -> Result<Vec<u8>, VmError> {
-        fits("bytes.concat", a.len().saturating_add(b.len()))?;
+        text_fits("bytes.concat", a.len().saturating_add(b.len()))?;
         Ok([a.as_slice(), b.as_slice()].concat())
     }
 
@@ -267,7 +247,7 @@ builtins! {
             };
             size = size.saturating_add(part.len());
         }
-        fits("bytes.concat_all", size)?;
+        text_fits("bytes.concat_all", size)?;
         let mut out = Vec::with_capacity(size);
         for part in parts.iter() {
             if let Value::Bytes(part) = part {

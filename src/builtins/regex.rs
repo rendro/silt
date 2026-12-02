@@ -7,10 +7,10 @@ use regex_automata::util::captures::Captures;
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::common::{ok, too_long_text};
+use super::common::{ok, text_fits};
 use super::typed::{self, Text, builtins, unsound};
 use crate::typeinfo::bv;
-use crate::value::{Compiled, MAX_TEXT_LEN, Value};
+use crate::value::{Compiled, Value};
 use crate::vm::{Step, VmError, iterate, next};
 
 /// How `RegexError` shows the variant `tag` with `fields`:
@@ -115,14 +115,10 @@ fn replaced(
         out.push_str(&text[last..whole.start]);
         caps.interpolate_string_into(text, replacement, &mut out);
         last = whole.end;
-        if out.len() > MAX_TEXT_LEN {
-            return Err(too_long_text(name, out.len()));
-        }
+        text_fits(name, out.len())?;
     }
     out.push_str(&text[last..]);
-    if out.len() > MAX_TEXT_LEN {
-        return Err(too_long_text(name, out.len()));
-    }
+    text_fits(name, out.len())?;
     Ok(string(&out))
 }
 
@@ -282,17 +278,13 @@ builtins! {
                 state.out.push_str(&state.text[state.last_end..start]);
                 state.out.push_str(&replacement);
                 state.last_end = end;
-                if state.out.len() > MAX_TEXT_LEN {
-                    return Err(too_long_text("regex.replace_with", state.out.len()));
-                }
+                text_fits("regex.replace_with", state.out.len())?;
                 next()
             },
             |state| {
                 let mut out = std::mem::take(&mut state.out);
                 out.push_str(&state.text[state.last_end..]);
-                if out.len() > MAX_TEXT_LEN {
-                    return Err(too_long_text("regex.replace_with", out.len()));
-                }
+                text_fits("regex.replace_with", out.len())?;
                 Ok(Value::string(out))
             },
         )

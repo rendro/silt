@@ -1,6 +1,5 @@
 -- exit: 1
--- stderr-contains: pad_right
--- stderr-contains: exceeds maximum
+-- stderr-contains: string.pad_right: result would exceed maximum string size (9223372036854775800 bytes > 10000000 limit)
 import string
 fn main() {
   let _ = string.pad_right("hi", 9223372036854775800, " ")

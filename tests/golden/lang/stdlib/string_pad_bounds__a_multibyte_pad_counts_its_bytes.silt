@@ -1,0 +1,13 @@
+-- exit: 1
+-- stdout-contains: 10000000
+-- stderr-contains: error[runtime]
+-- stderr-contains: string.pad_right: result would exceed maximum string size (10000002 bytes > 10000000 limit)
+-- A string holds at most ten million bytes: a pad of two bytes
+-- fills half as many characters.
+import string
+
+fn main() {
+  println(string.byte_length(string.pad_left("", 5000000, "é")))
+  let _ = string.pad_right("", 5000001, "é")
+  println("not reached")
+}
