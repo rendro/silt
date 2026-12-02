@@ -547,7 +547,7 @@ pub(crate) fn prelude_method_text(trait_name: &str, method: &str) -> Option<Stri
 /// `trait Compare: Equal { fn compare(self, other: Self) -> Int }`.
 fn trait_text(decl: &crate::ast::TraitDecl) -> String {
     use crate::ast::PatternKind;
-    use crate::typechecker::type_expr_text as ty;
+    use crate::typechecker::typeexpr::type_expr_text as ty;
     let mut header = format!("trait {}", decl.name);
     if !decl.supertraits.is_empty() {
         let supers: Vec<String> = (decl.supertraits.iter())
