@@ -595,16 +595,15 @@ impl Gen<'_> {
             }
             10 if depth > 0 => Ty::Tuple(vec![inner(self), inner(self)]),
             11 | 12 if own > 0 => {
-                // (Its arguments never hold `own` itself: a written impl
-                // with a bound of `j` at such an argument sends the
-                // checker into a recursion without end, a known fault,
-                // which would be every finding.)
+                // (An argument may hold `own` itself in a list or an
+                // option, `Slot(List(Rec))`, where a written impl of `j`
+                // bounds its parameter.)
                 let j = self.below(own);
                 let args = (0..self.decls[j].params)
                     .map(|_| match depth {
                         0 if params > 0 && self.ch.one_in(2) => Ty::Param(self.below(params)),
                         0 => Ty::Int,
-                        _ => self.field_ty(own, params, depth - 1, None),
+                        _ => self.field_ty(own, params, depth - 1, selfish.map(|_| false)),
                     })
                     .collect();
                 Ty::Named(j, args)

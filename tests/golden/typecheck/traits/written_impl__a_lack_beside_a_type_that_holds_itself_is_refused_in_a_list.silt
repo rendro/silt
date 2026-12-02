@@ -1,0 +1,44 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: written_impl__a_lack_beside_a_type_that_holds_itself_is_refused_in_a_list.silt:42:11
+-- stderr-contains: type 'Bad' does not implement trait 'Display': field 'h' is of type 'Fn(Int) -> Int', which does not implement trait 'Display'
+-- stderr-contains: written_impl__a_lack_beside_a_type_that_holds_itself_is_refused_in_a_list.silt:43:26
+-- stderr-contains: type 'Bad' does not implement trait 'json.Encode': field 'h' is of type 'Fn(Int) -> Int', which does not implement trait 'json.Encode'
+-- A part that lacks the trait beside a field whose type holds the record
+-- itself through a written impl (`f: Shown(List(R))`) is refused, the
+-- record alone or in a list: the use of the list asks `List(R)` again
+-- through the impl's header, and that ask's error is the use's.
+import json
+
+type Shown(a) {
+  Hidden,
+  Shows(a),
+}
+
+type Sent(a) {
+  Unsent,
+  Sends(a),
+}
+
+type Bad { h: Fn(Int) -> Int }
+
+type R { f: Shown(List(R)), g: Shown(Bad) }
+
+type S { f: Sent(List(S)), g: Sent(Bad) }
+
+trait Display for Shown(a) where a: Display {
+  fn display(self) -> String {
+    "shown"
+  }
+}
+
+trait json.Encode for Sent(a) where a: json.Encode {
+  fn encode(self) -> json.Value {
+    json.Null
+  }
+}
+
+fn main() {
+  println([R { f: Hidden, g: Shows(Bad { h: { x -> x } }) }])
+  println(json.stringify([S { f: Unsent, g: Sends(Bad { h: { x -> x } }) }]))
+}

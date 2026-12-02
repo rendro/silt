@@ -203,12 +203,15 @@ impl TypeChecker {
         };
         // (The arguments an impl leaves to their own decoders are each
         // looked into on a walk of their own: a growth in one, which its
-        // own decoder refuses, or none reads, ends no other.)
+        // own decoder refuses, or none reads, ends no other. The impls'
+        // instances it is inside it does not look into again: `Rec { f:
+        // Slot(List(Rec)) }` of `trait json.Decode for Slot(a)`.)
         if self.decode_impl_at(arena, at) {
             return (self.decode_impl_open_args(head, args, arena).into_iter()).find_map(|part| {
                 let outer = self.outer_in(arena, part);
                 let walk = &mut OpaqueWalk {
                     way: walk.way.clone(),
+                    impls: walk.impls.clone(),
                     ..OpaqueWalk::default()
                 };
                 first(self, arena, walk, &outer)

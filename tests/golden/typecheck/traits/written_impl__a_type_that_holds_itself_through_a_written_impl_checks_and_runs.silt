@@ -1,0 +1,61 @@
+-- A generic type with a written Display, json.Encode or json.Decode impl
+-- that asks the trait of its parameter, given in a field a type that holds
+-- the declaring type itself: checked and run. The impl's header is asked
+-- once of a use at one type, as the walks of a type meet each type once,
+-- and the decoders' walk does not look again into the impl's instance it
+-- is inside. (Checking overflowed the stack, or never ended.)
+import json
+
+type Shown(a) {
+  Hidden,
+  Shows(a),
+}
+
+type Sent(a) {
+  Unsent,
+  Sends(a),
+}
+
+type Read(a) {
+  Unread,
+  Reads(a),
+}
+
+type A {
+  f: Shown(List(A)),
+}
+
+type B {
+  f: Sent(B),
+}
+
+type C {
+  f: Read(List(C)),
+}
+
+trait Display for Shown(a) where a: Display {
+  fn display(self) -> String {
+    "shown"
+  }
+}
+
+trait json.Encode for Sent(a) where a: json.Encode {
+  fn encode(self) -> json.Value {
+    json.String("sent")
+  }
+}
+
+trait json.Decode for Read(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Unread)
+  }
+}
+
+fn main() {
+  println(A { f: Hidden })
+  println(json.stringify(B { f: Unsent }))
+  match json.parse("""{"f": 1}""", C) {
+    Ok(_) -> println("read")
+    Err(e) -> println("not read: {e}")
+  }
+}

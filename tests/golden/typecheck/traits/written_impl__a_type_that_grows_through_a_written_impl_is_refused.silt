@@ -1,0 +1,27 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: written_impl__a_type_that_grows_through_a_written_impl_is_refused.silt:26:11
+-- stderr-contains: cannot be shown to implement trait 'Display': it is nested too deeply, or its definition recurs at ever larger types
+-- A type that grows through the header of a written impl (`Rec(b)`
+-- holds `Slot(Rec(List(b)))`, whose impl asks `Display` of its
+-- argument) is refused as one the structural walk finds growing is: its
+-- check ends. (It never ended.)
+type Slot(a) {
+  Empty,
+  Full(a),
+}
+
+type Rec(b) {
+  f0: Slot(Rec(List(b))),
+}
+
+trait Display for Slot(a) where a: Display {
+  fn display(self) -> String {
+    "Slot"
+  }
+}
+
+fn main() {
+  let r: Rec(Int) = Rec { f0: Empty }
+  println(r)
+}
