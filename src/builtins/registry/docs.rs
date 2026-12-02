@@ -546,19 +546,8 @@ pub(crate) fn prelude_method_text(trait_name: &str, method: &str) -> Option<Stri
 
 /// `trait Compare: Equal { fn compare(self, other: Self) -> Int }`.
 fn trait_text(decl: &crate::ast::TraitDecl) -> String {
-    use crate::ast::{PatternKind, TypeExpr, TypeExprKind};
-    fn ty(te: &TypeExpr) -> String {
-        let all = |types: &[TypeExpr]| types.iter().map(ty).collect::<Vec<_>>().join(", ");
-        match &te.kind {
-            TypeExprKind::Named { name, .. } => crate::intern::resolve(*name),
-            TypeExprKind::Generic { name, args, .. } => {
-                format!("{}({})", crate::intern::resolve(*name), all(args))
-            }
-            TypeExprKind::Tuple(elems) => format!("({})", all(elems)),
-            TypeExprKind::Function(params, ret) => format!("Fn({}) -> {}", all(params), ty(ret)),
-            TypeExprKind::SelfType => "Self".to_string(),
-        }
-    }
+    use crate::ast::PatternKind;
+    use crate::typechecker::type_expr_text as ty;
     let mut header = format!("trait {}", decl.name);
     if !decl.supertraits.is_empty() {
         let supers: Vec<String> = (decl.supertraits.iter())
