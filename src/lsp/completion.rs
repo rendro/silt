@@ -19,7 +19,7 @@ use super::Server;
 use super::conversions::position_to_offset;
 use super::fields::{RecordFields, record_fields_from_type};
 use super::local_bindings::{nearest_local_binding_for, visible_at};
-use super::modules::{MemberKind, ModuleView};
+use super::modules::ModuleView;
 use super::state::{Document, LocalBinding};
 
 impl Server {
@@ -469,7 +469,7 @@ impl Server {
     /// The completion kind of a name bound at the top level: `None` for a
     /// name a bare use of which is an error (an ambiguous variant, a name
     /// of a module that failed to load).
-    fn binding_kind(
+    pub(super) fn binding_kind(
         defs: Option<&crate::defs::DefTable>,
         binding: &Binding,
     ) -> Option<CompletionItemKind> {
@@ -632,19 +632,14 @@ impl Server {
 fn member_item(
     view: &ModuleView,
     member: Symbol,
-    kind: MemberKind,
+    kind: CompletionItemKind,
     written: &dyn Fn(&Type) -> Type,
     signature: &dyn Fn(&crate::typechecker::Signature) -> String,
 ) -> CompletionItem {
     let def = view.definitions.get(&member);
     CompletionItem {
         label: resolve(member),
-        kind: Some(match kind {
-            MemberKind::Function => CompletionItemKind::FUNCTION,
-            MemberKind::Value => CompletionItemKind::VARIABLE,
-            MemberKind::Type => CompletionItemKind::CLASS,
-            MemberKind::Variant => CompletionItemKind::CONSTRUCTOR,
-        }),
+        kind: Some(kind),
         detail: def.and_then(|d| match &d.signature {
             Some(s) => Some(signature(s)),
             None => d.ty.as_ref().map(|t| format!("{}", written(t))),

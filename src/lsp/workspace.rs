@@ -23,7 +23,7 @@ use std::path::PathBuf;
 
 use lsp_types::{Location, SymbolInformation, SymbolKind, Uri};
 
-use crate::ast::{Decl, FnDecl, ImportTarget, PatternKind, Program, Selection, TypeBody, TypeDecl};
+use crate::ast::{Decl, FnDecl, ImportTarget, Program, Selection, TypeBody, TypeDecl};
 use crate::defs::{DefId, DefKind, ModuleId, Res};
 use crate::intern::{Symbol, resolve as resolve_sym};
 use crate::session::Session;
@@ -358,11 +358,7 @@ impl Server {
                 let checked = session.module_analysis(def.module)?;
                 // A variant is known under its own name, as its type is.
                 super::definitions::with_signatures(
-                    super::definitions::build_definitions(
-                        &checked.ast,
-                        Some(&checked.top_level),
-                        &session.tables().record_fields(),
-                    ),
+                    super::definitions::build_definitions(&checked.ast, Some(&checked.top_level)),
                     session,
                     def.module,
                 )
@@ -1017,7 +1013,8 @@ impl Server {
             .map(|doc| doc.path.clone())
             .collect();
         // A project of the workspace that has no open document gets a
-        // session for the query; the next analysis drops it again.
+        // session for the query, which the analyses keep while what it
+        // read is unchanged.
         for path in paths {
             let dir = project_dir(&path);
             self.projects
@@ -1553,23 +1550,34 @@ impl Server {
     }
 
     /// The workspace symbols whose name holds `query`, whatever the
-    /// case; every symbol for an empty query. A document a session has
-    /// checked gives its definitions; one that is only parsed, its
-    /// declarations. Each is at its name.
+    /// case; every symbol for an empty query: the declarations of every
+    /// document, open or indexed (`decl_symbols`, but impls), each at
+    /// its name.
     pub(super) fn workspace_symbols_matching(&self, query: &str) -> Vec<SymbolInformation> {
         let query = query.to_lowercase();
         let mut results = Vec::new();
         for (uri, doc) in &self.documents {
-            let mut symbols = match self.checked(doc) {
-                Some((session, module)) => checked_symbols(session, module, uri, &doc.source),
-                None => match &doc.program {
-                    Some(program) => parsed_symbols(program, uri, &doc.source),
-                    None => Vec::new(),
-                },
+            let Some(program) = &doc.program else {
+                continue;
             };
-            symbols
-                .retain(|symbol| query.is_empty() || symbol.name.to_lowercase().contains(&query));
-            results.extend(symbols);
+            for found in super::document_symbols::decl_symbols(program) {
+                if found.kind == SymbolKind::NAMESPACE
+                    || !(query.is_empty() || found.name.to_lowercase().contains(&query))
+                {
+                    continue;
+                }
+                results.push(SymbolInformation {
+                    name: found.name,
+                    kind: found.kind,
+                    tags: None,
+                    deprecated: None,
+                    location: Location::new(
+                        uri.clone(),
+                        span_to_range(&found.name_span, &doc.source),
+                    ),
+                    container_name: found.container.map(resolve_sym),
+                });
+            }
         }
         results
     }
@@ -1592,116 +1600,5 @@ impl Server {
             (same_text && session.module_analysis(module.id).is_some())
                 .then_some((session, module.id))
         })
-    }
-}
-
-fn symbol(
-    name: Symbol,
-    kind: SymbolKind,
-    span: Span,
-    container: Option<Symbol>,
-    uri: &Uri,
-    source: &SourceFile,
-) -> SymbolInformation {
-    SymbolInformation {
-        name: resolve_sym(name),
-        kind,
-        tags: None,
-        deprecated: None,
-        location: Location::new(uri.clone(), span_to_range(&span, source)),
-        container_name: container.map(resolve_sym),
-    }
-}
-
-/// The definitions of the checked module `module`, in the order they
-/// were declared.
-fn checked_symbols(
-    session: &Session,
-    module: ModuleId,
-    uri: &Uri,
-    source: &SourceFile,
-) -> Vec<SymbolInformation> {
-    let defs = session.defs();
-    let mut ids: Vec<DefId> = defs.of_module(module).to_vec();
-    ids.sort_by_key(|id| defs.get(*id).span.start);
-    ids.into_iter()
-        .filter_map(|id| {
-            let def = defs.get(id);
-            let (kind, container) = match def.kind {
-                DefKind::Fn => (SymbolKind::FUNCTION, None),
-                DefKind::Let => (SymbolKind::CONSTANT, None),
-                // An alias is no type of its own.
-                DefKind::TypeAlias => (SymbolKind::TYPE_PARAMETER, None),
-                DefKind::Type(_) if defs.variants(id).is_empty() => (SymbolKind::STRUCT, None),
-                DefKind::Type(_) => (SymbolKind::ENUM, None),
-                DefKind::Variant { ty, .. } => (SymbolKind::ENUM_MEMBER, Some(defs.get(ty.0).name)),
-                DefKind::Trait(_) => (SymbolKind::INTERFACE, None),
-                DefKind::Host => return None,
-            };
-            def.span
-                .is_in_source()
-                .then(|| symbol(def.name, kind, def.span, container, uri, source))
-        })
-        .collect()
-}
-
-/// The declarations of a module that is only parsed.
-fn parsed_symbols(program: &Program, uri: &Uri, source: &SourceFile) -> Vec<SymbolInformation> {
-    let mut out = Vec::new();
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => out.push(symbol(
-                f.name,
-                SymbolKind::FUNCTION,
-                f.name_span,
-                None,
-                uri,
-                source,
-            )),
-            Decl::Let { pattern, .. } => {
-                if let PatternKind::Ident(name) = &pattern.kind {
-                    out.push(symbol(
-                        *name,
-                        SymbolKind::CONSTANT,
-                        pattern.span,
-                        None,
-                        uri,
-                        source,
-                    ));
-                }
-            }
-            Decl::Type(t) => type_symbols(t, uri, source, &mut out),
-            Decl::Trait(t) => out.push(symbol(
-                t.name,
-                SymbolKind::INTERFACE,
-                t.name_span,
-                None,
-                uri,
-                source,
-            )),
-            Decl::TraitImpl(_) | Decl::Import(..) => {}
-        }
-    }
-    out
-}
-
-fn type_symbols(t: &TypeDecl, uri: &Uri, source: &SourceFile, out: &mut Vec<SymbolInformation>) {
-    let kind = match &t.body {
-        TypeBody::Enum(_) => SymbolKind::ENUM,
-        TypeBody::Record(_) => SymbolKind::STRUCT,
-        TypeBody::Alias(_) => SymbolKind::TYPE_PARAMETER,
-    };
-    out.push(symbol(t.name, kind, t.name_span, None, uri, source));
-    if let TypeBody::Enum(variants) = &t.body {
-        for v in variants {
-            out.push(symbol(
-                v.name,
-                SymbolKind::ENUM_MEMBER,
-                v.name_span,
-                Some(t.name),
-                uri,
-                source,
-            ));
-        }
     }
 }
