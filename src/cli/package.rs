@@ -187,29 +187,32 @@ pub(crate) fn resolve_package_entry_point_in(
         Ok(None) => return Ok(None),
         Err(e) => die_on_manifest_error(e),
     };
-    let entry = root.join("src").join("main.silt");
+    let entry = package_entry(&root, kind);
     if entry.is_file() {
         return Ok(Some(entry));
-    }
-    let lib = root.join("src").join("lib.silt");
-    if lib.is_file() {
-        if kind == EntryPointKind::AllowLib {
-            return Ok(Some(lib));
-        }
-        eprintln!(
-            "package has no entry point — expected `src/main.silt` at {}",
-            crate::source::shown_path(entry)
-        );
-        eprintln!("  = note: found `src/lib.silt` — this is a library-only package");
-        eprintln!(
-            "  = help: `silt check` works on library-only packages; add `src/main.silt` \
-             with a `main()` function to make it runnable"
-        );
-        return Err(());
     }
     eprintln!(
         "package has no entry point — expected `src/main.silt` at {}",
         crate::source::shown_path(entry)
     );
+    if root.join("src").join("lib.silt").is_file() {
+        eprintln!("  = note: found `src/lib.silt` — this is a library-only package");
+        eprintln!(
+            "  = help: `silt check` works on library-only packages; add `src/main.silt` \
+             with a `main()` function to make it runnable"
+        );
+    }
     Err(())
+}
+
+/// The entry file of the package at `root`: its `src/main.silt`, or
+/// under [`EntryPointKind::AllowLib`] its `src/lib.silt` when it has no
+/// main. (It may not be there.)
+pub(crate) fn package_entry(root: &Path, kind: EntryPointKind) -> PathBuf {
+    let main = root.join("src").join("main.silt");
+    let lib = root.join("src").join("lib.silt");
+    match kind == EntryPointKind::AllowLib && !main.is_file() && lib.is_file() {
+        true => lib,
+        false => main,
+    }
 }

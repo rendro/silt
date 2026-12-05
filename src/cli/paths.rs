@@ -147,7 +147,7 @@ pub(crate) fn unicode_path(path: std::path::PathBuf) -> String {
 /// not into one that holds a `silt.toml` of its own: another package (a
 /// path dependency kept inside this one), whose files are its own.
 /// `silt fmt`, `silt test` and `silt check` walk alike.
-fn enters_package_dir(path: &Path) -> bool {
+pub(crate) fn enters_package_dir(path: &Path) -> bool {
     !crate::file_discovery::should_skip_dir(path) && !path.join("silt.toml").is_file()
 }
 

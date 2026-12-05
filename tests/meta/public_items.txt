@@ -511,7 +511,6 @@ src/git.rs: pub fn cache_dir
 src/git.rs: pub fn cache_for
 src/git.rs: pub fn fetch_to_cache
 src/git.rs: pub fn resolve_ref
-src/git.rs: pub fn verify_reachable
 src/git.rs: pub reason
 src/git.rs: pub url
 src/http_wire.rs: pub body
