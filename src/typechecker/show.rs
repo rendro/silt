@@ -685,9 +685,15 @@ impl TypeChecker {
 
     /// The name of `r` as the module being checked writes it, for a
     /// hint that spells code: a type of another module with the module
-    /// (`time.Date`); in a REPL cell the types of the earlier cells are
-    /// in scope by name.
+    /// (`time.Date`), by the name an import here binds it to (`Sq`,
+    /// `sh.Sq`); a prelude type bare unless another type has its name;
+    /// in a REPL cell the types of the earlier cells are in scope by name.
     pub(super) fn written_type(&self, r: TypeRef) -> String {
+        if let Some((_, None)) = crate::defs::builtin_types().get(r.id.0.0 as usize)
+            && !self.type_name_clashes(r)
+        {
+            return r.name.to_string();
+        }
         let qualified = self
             .qualified_type(r)
             .replace(crate::types::AFTER_ARGUMENTS, "");
@@ -729,6 +735,7 @@ impl TypeChecker {
     }
 
     /// The name of the trait `t` as the module being checked writes it:
+    /// by the name an import here binds it to (`Show`, `sh.Show`), else
     /// with its module where another module declares it (`m.Show`,
     /// `json.Encode`), a prelude trait by its name (`Display`); in a
     /// REPL cell the traits of the earlier cells are in scope by name.

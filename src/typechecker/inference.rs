@@ -893,7 +893,7 @@ impl TypeChecker {
                         ),
                         Some(format!(
                             "call it on the type constructor: `{}.{method}({args})`",
-                            self.spell_type(head)
+                            self.written_type(head)
                         )),
                     ),
                     span,
@@ -1525,7 +1525,7 @@ impl TypeChecker {
                     &self.written_builtin("string.from"),
                 )
                 .or_else(|| {
-                    let shown = self.spell_trait(s);
+                    let shown = self.written_trait(s);
                     Some(match self.trait_call(s, field, "x") {
                         Ok(call) => {
                             format!(
@@ -1639,7 +1639,7 @@ impl TypeChecker {
             if let Some((head, entry)) = entry {
                 // (What it decodes is the value's type, as a bound of the
                 // trait decodes it.)
-                let callee = format!("{}.{field}", self.spell_trait(tr));
+                let callee = format!("{}.{field}", self.written_trait(tr));
                 self.decoded_through_type(tr, &recv, callee, span);
                 self.method_trait = Some(tr);
                 self.trait_call_self.insert(span, recv.clone());
@@ -1904,12 +1904,11 @@ impl TypeChecker {
             .map(|(t, _)| *t)
             .filter(|t| self.sees_trait(*t) && self.private_owner(*t).is_none())
             .filter(|t| uncallable_builtin(*t, field, &written).is_none())
-            .any(|t| self.spell_trait(t) == written);
+            .any(|t| self.written_trait(t) == written);
         if !hides {
             return None;
         }
-        let enum_name =
-            (self.spell_def(ty.0)).or_else(|| self.def(ty.0).map(|d| resolve(d.name)))?;
+        let enum_name = self.written_def(ty.0)?;
         Some(format!(
             "`{written}` here is the variant `{enum_name}.{written}`, which hides the trait \
              `{written}` in expressions: {}",
@@ -2547,7 +2546,7 @@ impl TypeChecker {
                     .collect();
                 return self.trait_calls_help(&taking, field, written);
             }
-            let shown = self.spell_trait(tr);
+            let shown = self.written_trait(tr);
             // (A type variable with the bound is called on as a type.)
             // A type held as a value (`type W`) is called on as itself.
             let ty = match ty {
@@ -2568,7 +2567,7 @@ impl TypeChecker {
                 }
                 _ => match self.type_name_for_impl(ty) {
                     Some(t) => {
-                        let name = self.spell_type(t);
+                        let name = self.written_type(t);
                         match self.type_param_names(t).join(", ") {
                             params if params.is_empty() => name,
                             params => format!("{name}({params})"),
@@ -2609,38 +2608,6 @@ impl TypeChecker {
             "`{field}` is a function of module `{module}`: call it as \
              `{written_module}.{field}({written}{rest})`"
         ))
-    }
-
-    /// The trait `tr` as this module writes it: by the name it binds it
-    /// to (its own, an imported item), else through the module it
-    /// imports it by (`sh.Area` after `import shapes as sh`), else with
-    /// the module that declares it.
-    pub(super) fn spell_trait(&self, tr: TraitKey) -> String {
-        if let Some((name, None)) = crate::defs::builtin_trait_of_id(tr.id.0) {
-            return name.to_string();
-        }
-        self.spell_def(tr.id.0)
-            .unwrap_or_else(|| self.show_trait(tr))
-    }
-
-    /// The type `ty` as this module writes it (see `spell_trait`).
-    pub(super) fn spell_type(&self, ty: TypeRef) -> String {
-        self.spell_def(ty.id.0)
-            .unwrap_or_else(|| self.show_type(&Type::Generic(ty, Vec::new())))
-    }
-
-    /// The definition `id` as this module writes it: by the name it
-    /// binds it to, or through the module it imports it by.
-    fn spell_def(&self, id: crate::defs::DefId) -> Option<String> {
-        if let Some(name) = self.spelled.get(&id) {
-            return Some(resolve(*name));
-        }
-        let def = self.def(id)?;
-        if def.module == self.module {
-            return Some(resolve(def.name));
-        }
-        let alias = self.module_spelled.get(&def.module)?;
-        Some(format!("{alias}.{}", def.name))
     }
 
     /// Report `T.field`, through the type `on`, of the method `field` of
@@ -2711,7 +2678,7 @@ impl TypeChecker {
         for t in traits {
             match self.trait_call(*t, field, x) {
                 Ok(call) => {
-                    of.push(format!("trait `{}`", self.spell_trait(*t)));
+                    of.push(format!("trait `{}`", self.written_trait(*t)));
                     calls.push(call);
                 }
                 Err(help) => {
@@ -2734,7 +2701,7 @@ impl TypeChecker {
     /// help that says why and what to do: a variant of the module hides a
     /// builtin trait of its name in expressions (`variant_hiding_trait`).
     fn trait_call(&self, t: TraitKey, field: Symbol, x: &str) -> Result<String, String> {
-        let shown = self.spell_trait(t);
+        let shown = self.written_trait(t);
         let rest = if self.method_arity(t, field) > 1 {
             ", .."
         } else {
@@ -2910,7 +2877,7 @@ impl TypeChecker {
             // which the type does not implement: `String.from_int(1)`.)
             d = d.with_help(format!(
                 "`{field}` is a method of trait `{}`, which type '{shown}' does not implement",
-                self.spell_trait(*tr)
+                self.written_trait(*tr)
             ));
         }
         self.errors.push(d);
