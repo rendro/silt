@@ -1239,7 +1239,12 @@ impl TypeChecker {
                 if let Some(tr) = (self.named_trait(wc.trait_res, wc.trait_name))
                     .filter(|tr| self.tables.traits.contains_key(tr))
                 {
-                    self.trait_args_fit(tr, wc.trait_args.len(), m.span);
+                    self.trait_args_fit(
+                        tr,
+                        (wc.trait_module, wc.trait_name),
+                        wc.trait_args.len(),
+                        m.span,
+                    );
                 }
             }
         }
@@ -1250,7 +1255,7 @@ impl TypeChecker {
             else {
                 continue;
             };
-            self.trait_args_fit(sup, r.args.len(), r.span);
+            self.trait_args_fit(sup, (r.module, r.name), r.args.len(), r.span);
             // (A supertrait's arguments are types and the trait's own
             // parameters: what else they wrote was read as no type at all,
             // which every impl's type then met.)
@@ -2480,7 +2485,12 @@ impl TypeChecker {
             return None;
         };
         if !self.impl_header_fits(ti, trait_key, written)
-            || !self.trait_args_fit(trait_key, ti.trait_args.len(), ti.span)
+            || !self.trait_args_fit(
+                trait_key,
+                (ti.trait_module, ti.trait_name),
+                ti.trait_args.len(),
+                ti.span,
+            )
         {
             let kind = match ti.target_type_args.is_empty() {
                 true => TypeExprKind::Named {
@@ -2801,7 +2811,12 @@ impl TypeChecker {
         // bound — a length-mismatched arg list would sail past
         // verify_trait_obligation's equal-length zip guard and
         // degrade to a bare "implements the trait" check.
-        if !self.trait_args_fit(*trait_name, trait_args.len(), ti.span) {
+        if !self.trait_args_fit(
+            *trait_name,
+            (wc.trait_module, wc.trait_name),
+            trait_args.len(),
+            ti.span,
+        ) {
             return;
         }
         // Resolve the bound's trait args through the impl's
@@ -3356,8 +3371,13 @@ impl TypeChecker {
             self.unknown_bound(wc);
             return None;
         };
-        self.trait_args_fit(tr, wc.trait_args.len(), span)
-            .then_some(tr)
+        self.trait_args_fit(
+            tr,
+            (wc.trait_module, wc.trait_name),
+            wc.trait_args.len(),
+            span,
+        )
+        .then_some(tr)
     }
 
     /// The error of the bound `wc` that names no trait, in a `where`
@@ -4502,16 +4522,22 @@ impl TypeChecker {
     /// Whether the trait `tr` is given as many type arguments, `got`, as it
     /// has parameters, at an impl's header, a where clause or a
     /// supertrait; if not, reported at `span` in the one form for a number
-    /// of type arguments, as a type's: "`Sup` takes no type arguments:
-    /// write `Sup`", "`Holds` takes 1 type argument here: write
-    /// `Holds(a)`". (`true` for a trait not known: reported where it is
-    /// named.)
+    /// of type arguments, as a type's, with the trait as it is `written`
+    /// there: "`Sup` takes no type arguments: write `Sup`", "`geo.Holds`
+    /// takes 1 type argument here: write `geo.Holds(a)`". (`true` for a
+    /// trait not known: reported where it is named.)
     ///
     /// A bound of another number is no bare "implements Cast" check:
     /// `verify_trait_obligation` compares the arguments only at one
     /// number, so `where a: Cast(Int, String)` of `trait Cast(to)` would
     /// meet any `Cast(*)` impl.
-    pub(super) fn trait_args_fit(&mut self, tr: TraitKey, got: usize, span: Span) -> bool {
+    pub(super) fn trait_args_fit(
+        &mut self,
+        tr: TraitKey,
+        written: (Option<Qualifier>, Symbol),
+        got: usize,
+        span: Span,
+    ) -> bool {
         let Some(info) = self.tables.traits.get(&tr) else {
             return true;
         };
@@ -4519,7 +4545,7 @@ impl TypeChecker {
         if got == params.len() {
             return true;
         }
-        let name = tr.name;
+        let name = Qualifier::written(written.0, written.1);
         let msg = match params.len() {
             0 => format!("`{name}` takes no type arguments: write `{name}`"),
             n => format!(

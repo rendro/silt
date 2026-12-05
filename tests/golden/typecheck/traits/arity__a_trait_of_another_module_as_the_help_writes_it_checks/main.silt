@@ -1,0 +1,47 @@
+-- cmd: run
+-- exit: 0
+-- stdout-contains: 1 2 3 4
+-- The program of
+-- arity__a_trait_of_another_module_is_named_as_written_at_every_place
+-- with each help followed (`geo.PubT` takes 1 type argument here: write
+-- `geo.PubT(t)`), its parameter given a type: it checks and runs.
+import geo
+
+pub trait Sh {
+  fn sh(self) -> Int
+}
+
+type Mine { v: Int }
+type Wrap(a) { v: a }
+
+trait geo.PubT(Int) for Mine {
+  fn pp(self) -> Int { 1 }
+}
+
+trait Sh for Wrap(a) where a: geo.PubT(Int) {
+  fn sh(self) -> Int { geo.PubT.pp(self.v) + 1 }
+}
+
+fn f(x: a) -> Int where a: geo.PubT(Int) { geo.PubT.pp(x) + 2 }
+
+trait Q {
+  fn q(self, x: a) -> Int where a: geo.PubT(Int)
+}
+
+trait Q for Mine {
+  fn q(self, x: a) -> Int where a: geo.PubT(Int) { geo.PubT.pp(x) + 3 }
+}
+
+trait Sub: geo.PubT(Int) {
+  fn sub(self) -> Int
+}
+
+trait Sub for Mine {
+  fn sub(self) -> Int { 0 }
+}
+
+fn main() {
+  let m = Mine { v: 0 }
+  let one: Int = geo.PubT.pp(m)
+  println("{one} {Sh.sh(Wrap { v: m })} {f(m)} {Q.q(m, m) + Sub.sub(m)}")
+}
