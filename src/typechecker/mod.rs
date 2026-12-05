@@ -726,8 +726,8 @@ pub(crate) struct TypeChecker {
     /// The names the module binds the modules it imports to (`sh` for
     /// `import shapes as sh`).
     pub(super) module_spelled: HashMap<crate::defs::ModuleId, Symbol>,
-    /// The guesses of an unknown type made (`type_guess`), and the types
-    /// offered, with the number of types declared when they were read.
+    /// The guess made for each unknown type name (`type_guess`), and the
+    /// types offered, each with the number of types declared when made.
     pub(super) type_guesses: std::cell::RefCell<show::TypeGuesses>,
     /// The traits the module names by its imports (`import m.{ T }`),
     /// and the modules it imports: their traits it sees too.

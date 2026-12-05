@@ -2590,3 +2590,46 @@ fn the_reach_of_a_cell_follows_a_long_chain_in_one_pass() {
     assert_eq!(live.len(), n as usize);
     assert_eq!(followed, n as usize);
 }
+
+// ── Guesses of unknown types ────────────────────────────────────
+
+/// The guesses of the unknown types of `source`: of each error about one,
+/// whether it says "did you mean".
+fn unknown_type_guesses(source: &str) -> Vec<bool> {
+    (check_errors(source).iter())
+        .filter(|d| d.message.contains("unknown type"))
+        .map(|d| d.message.contains("did you mean"))
+        .collect()
+}
+
+#[test]
+fn a_misspelt_type_written_past_the_cap_keeps_its_guess() {
+    // The cap counts names, not places: 60 `Strng` are one name, and the
+    // `Lst` after them is the second.
+    let mut source = String::new();
+    for i in 0..60 {
+        source.push_str(&format!("fn f{i}(x: Strng) -> Int {{ 1 }}\n"));
+    }
+    for i in 0..5 {
+        source.push_str(&format!("fn g{i}(x: Lst(Int)) -> Int {{ 1 }}\n"));
+    }
+    source.push_str("fn main() { }\n");
+    let guesses = unknown_type_guesses(&source);
+    assert_eq!(guesses.len(), 65, "{guesses:?}");
+    assert!(guesses.iter().all(|g| *g), "{guesses:?}");
+}
+
+#[test]
+fn a_module_gets_guesses_for_fifty_misspelt_names() {
+    let mut source = String::new();
+    for i in 0..60 {
+        source.push_str(&format!("type Type{i} {{ v: Int }}\n"));
+    }
+    for i in 0..60 {
+        source.push_str(&format!("fn f{i}(x: Typ{i}) -> Int {{ 1 }}\n"));
+    }
+    source.push_str("fn main() { }\n");
+    let guesses = unknown_type_guesses(&source);
+    assert_eq!(guesses.len(), 60, "{guesses:?}");
+    assert_eq!(guesses.iter().filter(|g| **g).count(), 50, "{guesses:?}");
+}

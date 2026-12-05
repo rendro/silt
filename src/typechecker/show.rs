@@ -1,15 +1,18 @@
 use super::*;
 use crate::builtins::registry::decoding::{SHORT_TYPE, Shortens, shown_short};
 
-/// The guesses of an unknown type a module gets (`type_guess`): a
+/// The unknown type names a module gets a guess for (`type_guess`): a
 /// module of hundreds of unknown types is being written or was made by a
 /// program, and each guess reads every type.
 const TYPE_GUESSES: usize = 50;
 
-/// The guesses of an unknown type made, and the types offered
-/// (`types_offered`) with the number of types declared when they were
-/// read.
-pub(super) type TypeGuesses = (usize, Option<(usize, HashMap<String, String>)>);
+/// The guess made for each unknown type name, with the number of types
+/// declared when it was made, and the types offered (`types_offered`)
+/// with the number of types declared when they were read.
+pub(super) type TypeGuesses = (
+    HashMap<String, (usize, Option<(bool, String)>)>,
+    Option<(usize, HashMap<String, String>)>,
+);
 
 /// A type of the checker as a message past a decoder's limit writes it
 /// short: a type of another module by the name the file gives it
@@ -924,27 +927,32 @@ impl TypeChecker {
     /// as this module can write it (`types_offered`), and whether it is
     /// the name but for case and `_`. A one-letter name not applied gets
     /// none: `a`, `e`, `t` are the usual type variables. Each guess reads
-    /// every type: a module gets at most `TYPE_GUESSES` of them, and the
-    /// types offered are read once while no type is declared.
+    /// every type: a module gets guesses for at most `TYPE_GUESSES` names,
+    /// each name's guess and the types offered are kept while no type is
+    /// declared.
     pub(super) fn type_guess(&self, name: &str, applied: bool) -> Option<(bool, String)> {
         if !applied && name.chars().count() < 2 {
             return None;
         }
         let mut guesses = self.type_guesses.borrow_mut();
         let (made, offered) = &mut *guesses;
-        if *made == TYPE_GUESSES {
-            return None;
-        }
-        *made += 1;
         let types =
             self.tables.records.len() + self.tables.enums.len() + self.tables.type_aliases.len();
+        match made.get(name) {
+            Some((known, guess)) if *known == types => return guess.clone(),
+            None if made.len() == TYPE_GUESSES => return None,
+            _ => {}
+        }
         if offered.as_ref().is_none_or(|(known, _)| *known != types) {
             *offered = Some((types, self.types_offered()));
         }
         let offered = &offered.as_ref()?.1;
-        let meant = super::suggest::suggest_similar(name, offered.keys())?;
-        let same = crate::text::folded(&meant) == crate::text::folded(name);
-        Some((same, offered.get(&meant)?.clone()))
+        let guess = super::suggest::suggest_similar(name, offered.keys()).and_then(|meant| {
+            let same = crate::text::folded(&meant) == crate::text::folded(name);
+            Some((same, offered.get(&meant)?.clone()))
+        });
+        made.insert(name.to_string(), (types, guess.clone()));
+        guess
     }
 
     /// The types a "did you mean" may offer, by name, each as this
