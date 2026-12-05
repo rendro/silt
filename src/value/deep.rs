@@ -29,7 +29,7 @@ use std::sync::{Arc, OnceLock};
 use imbl::Vector;
 
 use super::Value;
-use super::map::{Entries, Members};
+use super::map::{Keyed, Stored};
 use super::thin::ThinSlice;
 
 /// How many holders drop what they hold each inside the one before;
@@ -55,8 +55,8 @@ pub(crate) enum Held {
     Shared(Arc<[Value]>),
     Thin(ThinSlice),
     Long(Arc<LongItems>),
-    Entries(Entries),
-    Members(Members),
+    /// What a map or a set keeps.
+    Sorted(Box<dyn std::any::Any>),
 }
 
 impl From<Value> for Held {
@@ -83,15 +83,9 @@ impl From<Arc<[Value]>> for Held {
     }
 }
 
-impl From<Entries> for Held {
-    fn from(entries: Entries) -> Held {
-        Held::Entries(entries)
-    }
-}
-
-impl From<Members> for Held {
-    fn from(members: Members) -> Held {
-        Held::Members(members)
+impl<E: Keyed> From<Stored<E>> for Held {
+    fn from(kept: Stored<E>) -> Held {
+        Held::Sorted(Box::new(kept))
     }
 }
 
