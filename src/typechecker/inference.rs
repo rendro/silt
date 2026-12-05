@@ -2590,14 +2590,12 @@ impl TypeChecker {
             .row(module, &resolve(field))
             .filter(|row| row.enabled)?;
         let rest = if row.params.len() > 1 { ", .." } else { "" };
-        // (As this module writes the module: `l.length` after `import
-        // list as l`.)
-        let written_module = (crate::defs::ModuleId::builtin(module))
-            .and_then(|id| self.module_spelled.get(&id))
-            .map_or_else(|| module.to_string(), |alias| resolve(*alias));
+        // (As this module writes the function: `l.length` after `import
+        // list as l`, `length` after `import list.{ length }`.)
+        let callee = self.written_member(crate::defs::ModuleId::builtin(module)?, &resolve(field));
         Some(format!(
             "`{field}` is a function of module `{module}`: call it as \
-             `{written_module}.{field}({written}{rest})`"
+             `{callee}({written}{rest})`"
         ))
     }
 
