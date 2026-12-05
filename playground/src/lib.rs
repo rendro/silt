@@ -364,7 +364,7 @@ pub struct Completion {
 
 /// The names a program can use: the keywords, what silt declares
 /// without an import, each builtin module of this build and its members
-/// (as `module.member`), and what `source` declares at its top level.
+/// (as `module.member`), and what `source` declares and imports.
 pub fn complete(source: &str) -> Vec<Completion> {
     let (mut session, file) = open(source);
     (silt::playground::completions(&mut session, file).into_iter())

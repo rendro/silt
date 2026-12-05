@@ -102,6 +102,59 @@ impl ModuleScope {
     pub fn implied(&self) -> &HashMap<Symbol, Binding> {
         &self.implied
     }
+
+    /// The names a program sees after the module, for an editor to
+    /// offer, each with the definition it names (none for a module): what
+    /// it declares, the items it imports, and for each module bound by an
+    /// import (`import list`, `import list as l`) its members, `l.map`,
+    /// and for each enum its variants, `C.Red`, `time.Weekday.Monday`. A
+    /// variant name that is ambiguous for the next REPL input (the input's
+    /// own `type D { Red }` beside an earlier `type C { Red }`) and a name
+    /// of a module that failed to load are left out. Sorted, each once.
+    #[cfg(any(feature = "repl", feature = "playground", test, feature = "test-hooks"))]
+    pub fn completion_names<'a>(
+        &self,
+        defs: &DefTable,
+        exports_of: impl Fn(ModuleId) -> Option<&'a Exports>,
+    ) -> Vec<(String, Option<DefId>)> {
+        let (_, builtin_scopes) = builtins();
+        let mut names = Vec::new();
+        let named = |names: &mut Vec<_>, name: String, binding: &Binding| {
+            let Binding::Def(id) = binding else {
+                return names.push((name, None));
+            };
+            for v in defs.variants(*id) {
+                names.push((format!("{name}.{}", defs.get(*v).name), Some(*v)));
+            }
+            names.push((name, Some(*id)));
+        };
+        for (name, binding) in self.values.iter().chain(&self.types).chain(&self.implied) {
+            match binding {
+                Binding::Def(_)
+                    if matches!(self.exports.values.get(name), Some(Binding::Ambiguous(_))) => {}
+                Binding::Def(_) => named(&mut names, resolve(*name), binding),
+                Binding::Module(id) => {
+                    names.push((resolve(*name), None));
+                    let exports = match id.is_builtin() {
+                        true => builtin_scopes.modules.get(id),
+                        false => exports_of(*id),
+                    };
+                    // (An enum of the module offers its variants too:
+                    // `time.Weekday.Monday`.)
+                    let members = exports
+                        .into_iter()
+                        .flat_map(|e| e.values.iter().chain(&e.types));
+                    for (member, binding) in members {
+                        named(&mut names, format!("{name}.{member}"), binding);
+                    }
+                }
+                Binding::Ambiguous(_) | Binding::Poisoned => {}
+            }
+        }
+        names.sort();
+        names.dedup_by(|a, b| a.0 == b.0);
+        names
+    }
 }
 
 /// What an import of a module names, for the resolver.

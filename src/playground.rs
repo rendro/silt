@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use crate::ast::{Decl, PatternKind, TypeBody};
+use crate::defs::DefKind;
 use crate::intern::resolve;
 use crate::lexer::{KEYWORD_LITERALS, KEYWORDS, Lexer, Tok, Token};
 use crate::module;
@@ -61,8 +61,10 @@ pub fn with_note(diagnostic: Diagnostic, note: impl Into<String>) -> Diagnostic 
 
 /// The names a program can use, each with its kind: the keywords, what
 /// silt declares without an import, each builtin module of this build
-/// and its members (as `module.member`), and what `file` declares at
-/// its top level, also when it has errors. A kind is `"keyword"`,
+/// and its members (as `module.member`), and what `file` sees, also
+/// when it has errors: what it declares and imports, an imported
+/// module's members and an enum's variants (`Shape.Circle`), as the
+/// REPL offers them (`ModuleScope::completion_names`). A kind is `"keyword"`,
 /// `"function"`, `"constant"`, `"constructor"`, `"module"`, `"type"` or
 /// `"variable"`.
 pub fn completions(session: &mut Session, file: FileId) -> Vec<(String, &'static str)> {
@@ -96,28 +98,26 @@ pub fn completions(session: &mut Session, file: FileId) -> Vec<(String, &'static
         }
     }
 
+    // (What the file sees: what it declares and imports, each name the
+    // catalogue above does not hold already.)
+    let offered: HashSet<String> = items.iter().map(|(label, _)| label.clone()).collect();
     session.analyze(file);
-    if let Some(analysis) = session.module_analysis(session.module_of(file)) {
-        for decl in &analysis.ast.decls {
-            match decl {
-                Decl::Fn(f) => add(resolve(f.name), "function"),
-                Decl::Type(t) => {
-                    add(resolve(t.name), "type");
-                    if let TypeBody::Enum(variants) = &t.body {
-                        for variant in variants {
-                            add(resolve(variant.name), "constructor");
-                        }
-                    }
-                }
-                Decl::Trait(t) => add(resolve(t.name), "type"),
-                Decl::Let { pattern, .. } => {
-                    if let PatternKind::Ident(name) = &pattern.kind {
-                        add(resolve(*name), "variable");
-                    }
-                }
-                Decl::TraitImpl(_) | Decl::Import(..) => {}
-            }
-        }
+    let Some(analysis) = session.module_analysis(session.module_of(file)) else {
+        return items;
+    };
+    let defs = session.defs();
+    let names = (analysis.scope).completion_names(defs, |id| {
+        session.module_analysis(id).map(|a| &a.scope.exports)
+    });
+    for (name, def) in (names.into_iter()).filter(|(name, _)| !offered.contains(name)) {
+        let kind = match def.map(|def| defs.get(def).kind) {
+            None => "module",
+            Some(DefKind::Fn | DefKind::Host) => "function",
+            Some(DefKind::Let) => "variable",
+            Some(DefKind::Variant { .. }) => "constructor",
+            Some(DefKind::Type(_) | DefKind::TypeAlias | DefKind::Trait(_)) => "type",
+        };
+        items.push((name, kind));
     }
     items
 }

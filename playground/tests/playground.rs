@@ -277,6 +277,28 @@ fn complete_offers_keywords_builtins_and_what_the_text_declares() {
     assert_eq!(kind_of("tcp"), None);
 }
 
+/// What the text sees is offered as the REPL offers it: an item it
+/// imports, an enum's variant under its type, each name a destructuring
+/// `let` binds.
+#[test]
+fn complete_offers_what_the_text_imports_and_binds() {
+    let source = "import list.{ fold }\ntype Shape {\n  Circle(Int),\n}\nlet (lo, hi) = (1, 2)\nfn main() {\n  fo\n}\n";
+    let items = complete(source);
+    let kind_of = |label: &str| {
+        items
+            .iter()
+            .find(|item| item.label == label)
+            .map(|item| item.kind)
+    };
+    assert_eq!(kind_of("fold"), Some("function"));
+    assert_eq!(kind_of("Shape.Circle"), Some("constructor"));
+    assert_eq!(kind_of("lo"), Some("variable"));
+    assert_eq!(kind_of("hi"), Some("variable"));
+    // Each name once.
+    let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(labels.iter().filter(|l| **l == "main").count(), 1);
+}
+
 #[test]
 fn tokens_are_the_lexers_with_utf16_offsets() {
     let source =
