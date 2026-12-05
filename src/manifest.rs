@@ -18,6 +18,7 @@ use crate::git::escape_for_display;
 use crate::intern::{self, Symbol};
 use crate::module::is_builtin_module;
 use crate::source::{FileId, SourceMap, SourceName, Span};
+use crate::text::toml_reason;
 
 // Re-exported for callers that want to construct or pattern-match
 // `Dependency::Git { ref_spec, .. }` without reaching into `crate::git`.
@@ -148,23 +149,13 @@ impl Manifest {
         };
 
         let raw: RawManifest = toml::from_str(&text).map_err(|e| {
-            // The parser's message is shown line by line, as
-            // `toml_error_message` prepares it: the first line is the
-            // message, the others are notes.
-            let message = toml_error_message(e.message(), &text);
-            let mut lines = message.lines().map(escape_for_display);
-            let head = lines.next().unwrap_or_default();
-            let span = e
-                .span()
-                .map(|r| span_of((r.start, r.end)))
-                .unwrap_or(Span::point(file, 0));
-            let mut d = Diagnostic::error(
+            let (start, end) = e.span().map_or((0, 0), |r| (r.start, r.end));
+            let reason = toml_reason(e.message(), text.get(start..).unwrap_or(""));
+            Diagnostic::error(
                 Code::ManifestInvalid,
-                span,
-                format!("invalid manifest: {head}"),
-            );
-            d.notes.extend(lines);
-            d
+                span_of((start, end)),
+                format!("invalid manifest: {}", escape_for_display(&reason)),
+            )
         })?;
 
         // Validation phase ----------------------------------------------------
@@ -296,33 +287,6 @@ pub(crate) fn display_path(path: &Path) -> PathBuf {
             .map(|c| c.as_os_str().to_string_lossy().into_owned()),
     );
     PathBuf::from(parts.join("/"))
-}
-
-// ── The TOML parser's message ─────────────────────────────────────────
-
-/// The message of a TOML parser error about the file `source`, ready to
-/// be shown line by line.
-///
-/// The parser separates the parts of its message by line breaks, for
-/// example `invalid string`, then `expected ...` on the next line, and
-/// those line breaks are kept. But the message also quotes keys of the
-/// file, decoded: a key written with an escape sequence, `"a\nb"`, puts
-/// a line break of its own into the message, and that one must not
-/// start a line of output. The message does not tell the two kinds
-/// apart. The file does: a key or a value can hold a line break only
-/// if it is written with an escape sequence or as a multi-line string,
-/// so only if the file holds a backslash or three quotation marks in a
-/// row. For such a file the message is returned as one line, with its
-/// line breaks written as `\n`; for every other file it is returned as
-/// the parser wrote it.
-pub(crate) fn toml_error_message(message: &str, source: &str) -> String {
-    let value_can_hold_a_line_break =
-        source.contains('\\') || source.contains("\"\"\"") || source.contains("'''");
-    if value_can_hold_a_line_break {
-        escape_for_display(message)
-    } else {
-        message.to_string()
-    }
 }
 
 // ── Validation helpers ────────────────────────────────────────────────
@@ -824,33 +788,6 @@ mod tests {
     const HOSTILE: &str = "x\nerror: FORGED\u{1b}[2K\u{202e}";
     const HOSTILE_ESCAPED: &str = "x\\nerror: FORGED\\u{1b}[2K\\u{202e}";
 
-    #[test]
-    fn toml_error_message_keeps_only_the_line_breaks_of_the_parser() {
-        let message = "invalid string\nexpected `\"`, `'`";
-        // No key and no value of these files can hold a line break.
-        for source in [
-            "",
-            "[package]\nname = oops\n",
-            "[package]\nname = \"app\"\nnote = 'it''s'\n",
-        ] {
-            assert_eq!(toml_error_message(message, source), message, "{source:?}");
-        }
-        // One of these can: an escape sequence, a multi-line string.
-        for source in [
-            "\"a\\nb\" = 1\n",
-            "\"a\\u000Ab\" = 1\n",
-            "# a comment with a \\\nname = oops\n",
-            "a = \"\"\"\nb\"\"\"\n",
-            "a = '''\nb'''\n",
-        ] {
-            assert_eq!(
-                toml_error_message(message, source),
-                "invalid string\\nexpected `\"`, `'`",
-                "{source:?}"
-            );
-        }
-    }
-
     /// The diagnostic of loading `text` as a manifest, and the map it
     /// points into.
     fn load_error(tag: &str, text: &str) -> (SourceMap, Diagnostic) {
@@ -875,16 +812,50 @@ mod tests {
         }
     }
 
+    /// A TOML error reads as `toml.parse` words it, on one line and
+    /// with no note: no empty reason, the parser's second line joined to
+    /// the first. FAIL before: an empty reason, `invalid string` and a
+    /// note, a literal `\n` inside the message of a file with a
+    /// backslash.
     #[test]
-    fn parse_error_shows_the_lines_of_the_parser_and_no_other() {
-        // A file without escape sequences: the parser's lines, the
-        // first as the message and the rest as notes.
-        let (_, plain) = load_error("plain", "[package]\nname = oops\n");
-        assert_eq!(plain.code, Code::ManifestInvalid);
-        assert!(plain.message.starts_with("invalid manifest: "), "{plain:?}");
-        assert!(!plain.notes.is_empty(), "{plain:?}");
-        assert_printable(&plain);
-        // A file with a key that holds a line break: one line.
+    fn a_toml_error_is_worded_as_toml_parse_words_it() {
+        for (tag, text, reason) in [
+            (
+                "end",
+                "[package]\nname = ",
+                "a value is missing at the end of the text",
+            ),
+            (
+                "eol",
+                "[package]\nname = \nversion = \"1.0.0\"\n",
+                "a value is missing at the end of the line",
+            ),
+        ] {
+            let (_, d) = load_error(tag, text);
+            assert_eq!(d.code, Code::ManifestInvalid);
+            assert_eq!(d.message, format!("invalid manifest: {reason}"), "{d:?}");
+            assert!(d.notes.is_empty(), "{d:?}");
+        }
+        for (tag, text, head) in [
+            (
+                "plain",
+                "[package]\nname = oops\n",
+                "invalid string: expected ",
+            ),
+            (
+                "escape",
+                "[package]\nname = \"a\\qb\"\n",
+                "invalid escape sequence: expected ",
+            ),
+        ] {
+            let (_, d) = load_error(tag, text);
+            let expected = format!("invalid manifest: {head}");
+            assert!(d.message.starts_with(&expected), "{d:?}");
+            assert!(d.notes.is_empty() && !d.message.contains("\\n"), "{d:?}");
+            assert_printable(&d);
+        }
+        // A key that holds a line break, quoted by the parser: one line,
+        // the key's line break written `\n`.
         let source = "\"x\\nerror: FORGED\\u001b[2K\\u202e\" = 1\n";
         let (_, quoted) = load_error("quoted", source);
         assert!(quoted.notes.is_empty(), "{quoted:?}");
