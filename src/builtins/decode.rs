@@ -13,7 +13,9 @@ use super::registry::registry;
 use super::time::{LEAP_SECOND, is_leap_second, leap_datetime_message, out_of_range};
 use super::typed::Type;
 use crate::defs::TypeId;
-use crate::typeinfo::{BuiltinVariant, FieldType, Shape, TypeInfo, bv, ty};
+use crate::typeinfo::{
+    Arguments, BuiltinVariant, FieldType, Fitted, Shape, Shaped, TypeInfo, bv, ty,
+};
 use crate::value::Value;
 use crate::vm::{Runtime, VmError};
 
@@ -939,8 +941,12 @@ pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
 pub(crate) struct Reader<'a> {
     rt: &'a Runtime,
     /// The slot of the `decode` the program wrote for a type.
-    impls: Option<&'a dyn Fn(TypeId, &[FieldType]) -> Option<u16>>,
+    impls: Option<&'a Written<'a>>,
 }
+
+/// The slot of the `decode` the program wrote for a type at its type
+/// arguments.
+pub(crate) type Written<'a> = dyn Fn(TypeId, &dyn Arguments) -> Option<u16> + 'a;
 
 /// A part of a document of a type with a written `decode`.
 pub(crate) struct Hole {
@@ -969,10 +975,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A reader that honours the impls `written` says.
-    pub(crate) fn with_impls(
-        rt: &'a Runtime,
-        written: &'a dyn Fn(TypeId, &[FieldType]) -> Option<u16>,
-    ) -> Reader<'a> {
+    pub(crate) fn with_impls(rt: &'a Runtime, written: &'a Written<'a>) -> Reader<'a> {
         Reader {
             rt,
             impls: Some(written),
@@ -981,7 +984,7 @@ impl<'a> Reader<'a> {
 
     /// Whether a written impl decodes values of the type `id` at the type
     /// arguments `args`.
-    fn written(&self, id: TypeId, args: &[FieldType]) -> bool {
+    fn written(&self, id: TypeId, args: &dyn Arguments) -> bool {
         self.impls.and_then(|f| f(id, args)).is_some()
     }
 }
@@ -1324,11 +1327,7 @@ impl Seen {
     /// Whether a written impl of `rt` decodes values of the type `ty` at
     /// the type arguments `args`.
     fn written(&self, rt: &Reader, ty: TypeId, args: &[u32]) -> bool {
-        rt.impls.is_some()
-            && rt.written(
-                ty,
-                &args.iter().map(|arg| self.field(*arg)).collect::<Vec<_>>(),
-            )
+        rt.written(ty, &(self, args))
     }
 
     /// The record and enum types the type `id` names, each with the type
@@ -1347,6 +1346,34 @@ impl Seen {
     /// Whether `id` at `args` for `family` was looked into.
     fn looked_at(&self, id: TypeId, args: &[u32], family: Family) -> bool {
         self.looked.contains(&(id, args.into(), family))
+    }
+}
+
+/// Type arguments of a walk, by their ids in it.
+impl Arguments for (&Seen, &[u32]) {
+    fn count(&self) -> usize {
+        self.1.len()
+    }
+
+    fn fit(&self, i: usize, pattern: &FieldType) -> bool {
+        pattern.fits((self.0, self.1[i]))
+    }
+}
+
+/// A type of a walk, by its id in it.
+impl<'t> Fitted<'t> for (&'t Seen, u32) {
+    fn shaped(self) -> Shaped<'t, Self> {
+        let (seen, id) = self;
+        let at = |t: &u32| (seen, *t);
+        match seen.node(id) {
+            Node::List(t) => Shaped::List(at(t)),
+            Node::Option(t) => Shaped::Option(at(t)),
+            Node::Map(t) => Shaped::Map(at(t)),
+            Node::Tuple(ts) => Shaped::Tuple(ts.iter().map(at).collect()),
+            Node::Applied(ty, ts) => Shaped::Applied(*ty, ts.iter().map(at).collect()),
+            Node::Leaf(leaf) => Shaped::Whole(std::borrow::Cow::Borrowed(leaf)),
+            Node::KeyedMap(..) => Shaped::Whole(std::borrow::Cow::Owned(seen.field(id))),
+        }
     }
 }
 
@@ -2172,7 +2199,9 @@ mod tests {
     /// arguments of 2,047 types, the type of the golden
     /// `a_type_at_the_decoders_bounds_is_checked_in_a_moment`) it costs
     /// about what it costs at arguments of 31 types, where giving every
-    /// instance its arguments afresh cost seconds.
+    /// instance its arguments afresh cost seconds. So with the impls a
+    /// program wrote too, which it asks of each instance at its arguments
+    /// (`json.parse` reads with them, whether the program wrote any).
     #[test]
     fn a_walk_at_the_decoders_bounds_costs_what_it_costs_at_small_arguments() {
         use crate::defs::DefId;
@@ -2200,7 +2229,9 @@ mod tests {
             rt.types.lock().insert(ty);
         }
         let doubled = |depth| (0..depth).fold(F::Int, |t, _| F::Tuple(vec![t.clone(), t]));
-        let cost = |depth| {
+        let none = |_, _: &dyn Arguments| None;
+        let with_impls = &Reader::with_impls(&vm.runtime, &none);
+        let cost = |rt: &Reader, depth| {
             let target = Target::Value(F::Applied(top, vec![doubled(depth)]));
             (0..3)
                 .map(|_| {
@@ -2212,11 +2243,51 @@ mod tests {
                 .min()
                 .expect("three walks")
         };
-        let (small, large) = (cost(4), cost(10));
-        assert!(
-            large < small * 4,
-            "{large:?} at arguments of 2,047 types, {small:?} at 31"
-        );
+        for rt in [rt, with_impls] {
+            let (small, large) = (cost(rt, 4), cost(rt, 10));
+            assert!(
+                large < small * 4,
+                "{large:?} at arguments of 2,047 types, {small:?} at 31"
+            );
+        }
+    }
+
+    /// A written impl's pattern fits the walk's view of an instance's
+    /// arguments, by their ids, as it fits the types themselves.
+    #[test]
+    fn a_pattern_fits_the_walks_ids_as_it_fits_the_types() {
+        use crate::defs::DefId;
+        use FieldType as F;
+        let b = TypeId(DefId(9130));
+        let one = |t: F| Box::new(t);
+        let types = vec![
+            F::Int,
+            F::String,
+            F::Param(0),
+            F::Record(b),
+            F::List(one(F::Int)),
+            F::Option(one(F::String)),
+            F::Map(one(F::Int)),
+            F::KeyedMap(0, one(F::Int)),
+            F::Tuple(vec![F::Int, F::String]),
+            F::Applied(b, vec![F::Int]),
+            F::Applied(b, vec![F::List(one(F::Int))]),
+        ];
+        let patterns = (types.iter().cloned()).chain([
+            F::List(one(F::Param(0))),
+            F::Map(one(F::Param(1))),
+            F::Applied(b, vec![F::Param(0)]),
+            F::Applied(b, vec![F::List(one(F::Param(0)))]),
+            F::Tuple(vec![F::Param(0), F::String]),
+        ]);
+        let mut seen = Seen::default();
+        for actual in &types {
+            let id = seen.at(actual, &[]);
+            for pattern in patterns.clone() {
+                let by_id = (&seen, &[id][..]).fit(0, &pattern);
+                assert_eq!(by_id, pattern.fits(actual), "{pattern:?} of {actual:?}");
+            }
+        }
     }
 
     #[test]

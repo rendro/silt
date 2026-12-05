@@ -195,7 +195,7 @@ pub(crate) fn reaches_written(r: &Reader, rules: &Rules, expected: &FieldType) -
             FieldType::Applied(id, args) => (id, args.as_slice()),
             _ => return false,
         };
-        if r.written(*id, args) {
+        if r.written(*id, &args) {
             return true;
         }
         if seen.contains(ty) {
@@ -801,7 +801,7 @@ impl<'s> Seed<'s> {
         if !self.cx.rules.family.honours_impls() {
             return None;
         }
-        (self.cx.r.impls?)(*id, args)
+        (self.cx.r.impls?)(*id, &args)
     }
 
     /// The part of a type with a written impl the reading meets: its
