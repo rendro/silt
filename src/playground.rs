@@ -11,7 +11,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use crate::defs::DefKind;
+use crate::builtins::registry::registry;
+use crate::defs::{Def, DefKind};
 use crate::intern::resolve;
 use crate::lexer::{KEYWORD_LITERALS, KEYWORDS, Lexer, Tok, Token};
 use crate::module;
@@ -109,13 +110,26 @@ pub fn completions(session: &mut Session, file: FileId) -> Vec<(String, &'static
     let names = (analysis.scope).completion_names(defs, |id| {
         session.module_analysis(id).map(|a| &a.scope.exports)
     });
+    // (A builtin module's member is a constant as the catalogue
+    // says: `pi` of `import math.{ pi }`, `mm.pi` of `import math as mm`.)
+    let constant = |def: &Def| {
+        let row = |m| {
+            registry()
+                .row(m, &resolve(def.name))
+                .map(|row| row.is_constant())
+        };
+        def.module.builtin_name().and_then(row) == Some(true)
+    };
     for (name, def) in (names.into_iter()).filter(|(name, _)| !offered.contains(name)) {
-        let kind = match def.map(|def| defs.get(def).kind) {
+        let kind = match def.map(|def| defs.get(def)) {
             None => "module",
-            Some(DefKind::Fn | DefKind::Host) => "function",
-            Some(DefKind::Let) => "variable",
-            Some(DefKind::Variant { .. }) => "constructor",
-            Some(DefKind::Type(_) | DefKind::TypeAlias | DefKind::Trait(_)) => "type",
+            Some(def) if constant(def) => "constant",
+            Some(def) => match def.kind {
+                DefKind::Fn | DefKind::Host => "function",
+                DefKind::Let => "variable",
+                DefKind::Variant { .. } => "constructor",
+                DefKind::Type(_) | DefKind::TypeAlias | DefKind::Trait(_) => "type",
+            },
         };
         items.push((name, kind));
     }

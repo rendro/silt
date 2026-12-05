@@ -583,7 +583,13 @@ impl Session {
     }
 
     /// The definitions the session's modules and the builtins declare.
-    #[cfg(any(feature = "lsp", feature = "repl", test, feature = "test-hooks"))]
+    #[cfg(any(
+        feature = "lsp",
+        feature = "repl",
+        feature = "playground",
+        test,
+        feature = "test-hooks"
+    ))]
     pub(crate) fn defs(&self) -> &DefTable {
         &self.defs
     }

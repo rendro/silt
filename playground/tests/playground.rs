@@ -294,6 +294,19 @@ fn complete_offers_what_the_text_imports_and_binds() {
     assert_eq!(kind_of("Shape.Circle"), Some("constructor"));
     assert_eq!(kind_of("lo"), Some("variable"));
     assert_eq!(kind_of("hi"), Some("variable"));
+    // A builtin constant reached through an import is a constant, as
+    // the catalogue's `math.pi` is.
+    let items = complete("import math.{ pi }\nimport math as mm\nfn main() {\n  pi\n}\n");
+    let kind_of = |label: &str| {
+        items
+            .iter()
+            .find(|item| item.label == label)
+            .map(|item| item.kind)
+    };
+    assert_eq!(kind_of("math.pi"), Some("constant"));
+    assert_eq!(kind_of("pi"), Some("constant"));
+    assert_eq!(kind_of("mm.pi"), Some("constant"));
+    assert_eq!(kind_of("mm.sqrt"), Some("function"));
     // Each name once.
     let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
     assert_eq!(labels.iter().filter(|l| **l == "main").count(), 1);
