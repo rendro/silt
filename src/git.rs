@@ -395,10 +395,11 @@ impl InvalidGitUrl {
 /// rule, [`userinfo_place`], asks it whether a value is refused.)
 fn git_url_problem(url: &str) -> Option<String> {
     let local = is_local_git_url(url);
-    // A local form may hold what a directory's name holds, but for what a
-    // message escapes (the space it keeps).
+    // A local form may hold what a directory's name holds, but for a
+    // control character, white space other than the space, and an
+    // invisible or direction-control character.
     let is_forbidden: fn(char) -> bool = if local {
-        needs_escape
+        |c| c.is_control() || (c.is_whitespace() && c != ' ') || is_invisible_format_char(c)
     } else {
         is_forbidden_in_network_form
     };
@@ -759,11 +760,11 @@ fn check_url(url: &str) -> Result<(), GitError> {
 ///
 /// The rule is a deny list. Escaped are exactly:
 ///   - every control character;
-///   - every whitespace character ([`char::is_whitespace`]) other than
-///     the ordinary space (U+0020): the no-break and the other unusual
-///     spaces, and the line and paragraph separators;
-///   - every invisible or direction-control character (the list is at
-///     `is_invisible_format_char`).
+///   - every character a reader cannot see or tell from another
+///     ([`crate::text::invisible`]): the no-break and the other unusual
+///     spaces, the line and paragraph separators, every invisible or
+///     direction-control character, the private-use characters and the
+///     noncharacters.
 ///
 /// Everything else is shown as it is: letters and digits, punctuation,
 /// symbols and combining marks of any script. A directory named
@@ -774,7 +775,7 @@ fn check_url(url: &str) -> Result<(), GitError> {
 /// itself escaped, so escaping a text twice gives the same result as
 /// escaping it once.
 pub(crate) fn needs_escape(c: char) -> bool {
-    c.is_control() || (c.is_whitespace() && c != ' ') || is_invisible_format_char(c)
+    c.is_control() || crate::text::invisible(c, true)
 }
 
 /// The bytes of the git URL `url` that hold its user and password: the
@@ -3415,10 +3416,14 @@ mod tests {
         assert_eq!(escape_for_display("a\u{a0}b"), "a\\u{a0}b");
         assert_eq!(escape_for_display("a\u{2028}b"), "a\\u{2028}b");
         assert_eq!(escape_for_display("a\u{2029}b"), "a\\u{2029}b");
+        // A private-use character and a noncharacter, which a reader
+        // cannot know, as a string shows them. FAIL before: shown as they
+        // are.
         let shown_as_escapes = invisible_format_chars()
             .into_iter()
             .chain(ONCE_MISSED_INVISIBLE)
-            .chain(UNUSUAL_SPACES);
+            .chain(UNUSUAL_SPACES)
+            .chain(['\u{e000}', '\u{f0000}', '\u{fdd0}', '\u{fffe}']);
         for c in shown_as_escapes {
             assert!(needs_escape(c), "U+{:04X} must be escaped", c as u32);
             let escaped = escape_for_display(&format!("a{c}b"));
@@ -3435,11 +3440,11 @@ mod tests {
         for c in ' '..='~' {
             assert!(!needs_escape(c), "{c:?} must not be escaped");
         }
-        // Punctuation and symbols outside ASCII, a combining mark, a
-        // private-use character and the replacement character.
+        // Punctuation and symbols outside ASCII, a combining mark and the
+        // replacement character.
         let visible = NON_ASCII_PUNCTUATION
             .into_iter()
-            .chain(['\u{301}', '\u{e000}', '\u{fffd}']);
+            .chain(['\u{301}', '\u{fffd}']);
         for c in visible {
             assert!(!needs_escape(c), "U+{:04X} must not be escaped", c as u32);
         }
@@ -3465,10 +3470,9 @@ mod tests {
     }
 
     #[test]
-    fn a_url_that_passes_holds_nothing_the_display_rule_escapes() {
+    fn a_network_url_that_passes_holds_nothing_the_display_rule_escapes() {
         for c in '\0'..=char::MAX {
-            // The network rule is the local rule (what is shown as an
-            // escape) and more.
+            // The network rule refuses all the display rule escapes.
             if needs_escape(c) {
                 assert!(is_forbidden_in_network_form(c), "U+{:04X}", c as u32);
             }
@@ -3479,6 +3483,10 @@ mod tests {
         for c in NON_ASCII_PUNCTUATION.into_iter().chain(['\u{301}']) {
             assert!(is_forbidden_in_network_form(c) && !needs_escape(c));
         }
+        // A local form holds what a directory's name holds, a private-use
+        // character too, which a message shows as an escape.
+        assert!(validate_git_url("./r\u{e000}.git").is_ok());
+        assert!(validate_git_url("./r\u{3164}.git").is_err());
     }
 
     #[test]
