@@ -904,7 +904,10 @@ impl TypeChecker {
     ) -> String {
         let same = |t: &str| crate::text::folded(t) == crate::text::folded(name);
         let meant = (module.is_none() && (applied || name.chars().count() > 1))
-            .then(|| super::suggest::suggest_similar(name, self.type_names()))
+            .then(|| {
+                let offered = self.type_names().filter(|t| self.type_offered(t).is_some());
+                super::suggest::suggest_similar(name, offered)
+            })
             .flatten()
             .and_then(|t| Some((same(&t), self.type_offered(&t)?)));
         let written = Qualifier::written(module, intern(name));
@@ -970,7 +973,8 @@ impl TypeChecker {
     /// else with the import to add (`regex.Regex` (a type of module
     /// `regex`, after `import regex`)). Of several types of that name the
     /// first of those, in that order. None where no import written here
-    /// reaches any of them.
+    /// reaches any of them, for a type another module keeps private, and
+    /// for `Fn` and `Tuple`, which name a type only in an impl's header.
     fn type_offered(&self, name: &str) -> Option<String> {
         let builtin = crate::defs::builtin_type_id(name).map(|id| TypeRef {
             id,
@@ -981,12 +985,16 @@ impl TypeChecker {
             .chain(self.tables.type_aliases.iter())
             .filter(|r| resolve(r.name) == name)
             .copied();
+        let private =
+            |r: TypeRef| (self.def(r.id.0)).is_some_and(|def| def.vis == crate::defs::Vis::Private);
         builtin
             .into_iter()
             .chain(declared)
+            .filter(|r| super::typeexpr::impl_only_type_message(*r).is_none())
             .filter_map(|r| match self.module_of_type(r) {
                 None => Some((0, format!("`{name}`"))),
                 Some(module) if module == self.module => Some((0, format!("`{name}`"))),
+                Some(_) if private(r) => None,
                 Some(module) => match self.spelling_in_reach(module, name) {
                     Some(written) => Some((1, format!("`{written}`"))),
                     None => self.import_path(module).map(|path| {

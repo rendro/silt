@@ -901,7 +901,7 @@ impl TypeChecker {
 /// only in the header of an impl (`trait T for Tuple`, `trait T for
 /// Fn`), written in a type: a tuple type and a function type are
 /// written with their parts.
-fn impl_only_type_message(ty: TypeRef) -> Option<String> {
+pub(super) fn impl_only_type_message(ty: TypeRef) -> Option<String> {
     let written = match builtin_type_name(ty)? {
         "Tuple" => "a tuple type is written with its parts: `(Int, String)`",
         "Fn" => "a function type is written with its parts: `Fn(Int) -> String`",
