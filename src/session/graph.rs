@@ -202,13 +202,17 @@ impl ModuleGraph {
         &self.modules[id.index()]
     }
 
-    /// Give the error `code` of module `id` at `span` the help `help`
-    /// in place of the one its parse wrote: one only the module's
-    /// resolution can write.
-    pub(super) fn set_help(&mut self, id: ModuleId, code: Code, span: Span, help: String) {
+    /// Give the parse error of each impl of module `id` refused at its
+    /// header the help of `refused`, in place of the one its parse wrote:
+    /// the trait it names is the one the module's resolution found.
+    pub(super) fn set_refused_helps(&mut self, id: ModuleId, refused: &[ast::RefusedImpl]) {
         let problems = &mut self.modules[id.index()].problems;
-        if let Some(problem) = (problems.iter_mut()).find(|d| d.code == code && d.span == span) {
-            problem.help = vec![help];
+        for refused in refused {
+            let at =
+                |d: &&mut Diagnostic| d.code == Code::NameCase && d.span == refused.trait_name_span;
+            if let Some(problem) = problems.iter_mut().find(at) {
+                problem.help = vec![refused.help()];
+            }
         }
     }
 

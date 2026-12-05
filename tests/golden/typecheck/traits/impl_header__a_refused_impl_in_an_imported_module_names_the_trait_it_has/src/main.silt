@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: trait name 'my_shape' must start with an uppercase letter
+-- stderr-contains: help: write `trait MyShape for Box`
+-- stderr-not-contains: My_shape
+-- A refused impl header in a module the entry imports, which fails to
+-- parse and is not checked, gets the help the entry module would: the
+-- trait the module declares under the name but for case and `_`.
+import geo
+
+fn main() {
+  println(geo.MyShape.area(geo.Box { w: 2 }))
+}

@@ -1,0 +1,11 @@
+pub type Box { w: Int }
+
+pub trait MyShape {
+  fn area(self) -> Int
+}
+
+trait my_shape for Box {
+  fn area(self) -> Int {
+    self.w
+  }
+}
