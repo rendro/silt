@@ -2865,12 +2865,16 @@ impl Resolver<'_> {
             | PatternKind::StringLit(..)
             | PatternKind::Range(..)
             | PatternKind::FloatRange(..) => {}
-            // `^x`: the value the name has, a local or a top-level one.
-            // A name that resolves to nothing is reported by the checker.
+            // `^x`: the value the name has, a local or a top-level one;
+            // a name that resolves to nothing as in an expression.
             PatternKind::Pin(name) => {
-                pattern.res = self.lookup_value(*name).map(|found| match found {
-                    Found::Local => Res::Local,
-                    Found::Binding(binding) => self.binding_res(&binding),
+                pattern.res = Some(match self.lookup_value(*name) {
+                    Some(Found::Local) => Res::Local,
+                    Some(Found::Binding(binding)) => self.binding_res(&binding),
+                    None => {
+                        self.unresolved_value(*name, pattern.span, false, " in pin pattern");
+                        Res::Error
+                    }
                 });
                 if pattern.res == Some(Res::Local) {
                     self.use_local(*name);
@@ -3747,7 +3751,7 @@ impl Resolver<'_> {
             }
             Some(Found::Binding(binding)) => self.binding_res(&binding),
             None => {
-                self.unresolved_value(name, span, false);
+                self.unresolved_value(name, span, false, "");
                 Res::Error
             }
         }
@@ -3851,16 +3855,18 @@ impl Resolver<'_> {
     }
 
     /// Report a value name that resolves to nothing.
-    /// A name in a value position that nothing binds; `with_field`: it
-    /// is read with a field behind it (`user.name`), so it is meant as a
-    /// value or a module, not as a builtin function of its name.
-    fn unresolved_value(&mut self, name: Symbol, span: Span, with_field: bool) {
+    /// A name in a value position that nothing binds, `place` saying
+    /// which where it is not an expression (` in pin pattern`);
+    /// `with_field`: it is read with a field behind it (`user.name`), so
+    /// it is meant as a value or a module, not as a builtin function of
+    /// its name.
+    fn unresolved_value(&mut self, name: Symbol, span: Span, with_field: bool, place: &str) {
         let name_str = resolve(name);
         if name_str == "if" {
             self.error(Diagnostic::error(Code::UnresolvedName, span, NO_IF).with_help(NO_IF_HELP));
             return;
         }
-        let mut message = format!("undefined variable '{name_str}'");
+        let mut message = format!("undefined variable '{name_str}'{place}");
         let foreign = match name_str.as_str() {
             "break" | "continue" => Some(NO_BREAK),
             "self" => Some(
@@ -4261,7 +4267,7 @@ impl Resolver<'_> {
                 Some(Res::Error)
             }
             None => {
-                self.unresolved_value(head_name, head_span, true);
+                self.unresolved_value(head_name, head_span, true, "");
                 obj.res = Some(Res::Error);
                 Some(Res::Error)
             }

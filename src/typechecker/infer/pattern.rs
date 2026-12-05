@@ -925,9 +925,11 @@ impl TypeChecker {
                             header: None,
                         },
                     );
-                } else {
-                    let msg = format_undefined_variable_message(*name, env, "in pin pattern");
-                    self.error_help(Code::UndefinedVariable, msg, pattern_span);
+                } else if res != Some(crate::defs::Res::Error) {
+                    // (The resolver reported a name that resolves to
+                    // nothing.)
+                    let message = format!("undefined variable '{name}' in pin pattern");
+                    self.error(Code::UndefinedVariable, message, pattern_span);
                 }
                 Pat::Lit
             }

@@ -9,7 +9,6 @@ use super::infer::pattern::*;
 use super::names::is_placeholder;
 use super::suggest::suggest_similar;
 use super::*;
-use crate::parser::{NO_BREAK, NO_IF, NO_IF_HELP, NO_LOOP, NO_WHILE_FOR};
 
 // The arms of `infer_expr_kind`, by family of forms.
 mod control;
@@ -164,58 +163,6 @@ pub(super) fn format_symbol_set(set: &BTreeSet<Symbol>) -> String {
     let mut names: Vec<String> = set.iter().map(|s| resolve(*s)).collect();
     names.sort();
     format!("{{{}}}", names.join(", "))
-}
-
-/// Format an "undefined variable '<typo>'" error message, with an
-/// optional "did you mean `<cand>`?" help line. Sourced candidates come from every in-scope name
-/// the typechecker's env chain exposes (locals, fn params, top-level
-/// decls, stdlib builtins) — the caller hands us `env`. If no candidate
-/// passes the suggest-similar threshold, we emit the plain error.
-///
-/// See `src/typechecker/suggest.rs`.
-/// Lock: the goldens tests/golden/lang/errors/diagnostic_suggestion__*.
-pub(super) fn format_undefined_variable_message(
-    name: Symbol,
-    env: &TypeEnv,
-    suffix: &str,
-) -> (String, Option<String>) {
-    let name_str = resolve(name);
-    let base = if suffix.is_empty() {
-        format!("undefined variable '{name_str}'")
-    } else {
-        format!("undefined variable '{name_str}' {suffix}")
-    };
-    // If the identifier is a keyword borrowed from another language
-    // that silt has no equivalent for, the edit-distance suggestion
-    // isn't useful — attach a targeted recommendation instead. These
-    // hints used to live in the parser's G1 guard, but that fired on
-    // any parenthesized reference and broke formatter roundtrip;
-    // resolving them here keeps the UX while staying syntax-neutral.
-    if name_str == "if" {
-        return (NO_IF.to_string(), Some(NO_IF_HELP.to_string()));
-    }
-    let foreign_keyword_hint = match name_str.as_str() {
-        "break" | "continue" => Some(NO_BREAK),
-        "while" | "for" => Some(NO_WHILE_FOR),
-        "loop" => Some(NO_LOOP),
-        _ => None,
-    };
-    if let Some(hint) = foreign_keyword_hint {
-        return (base, Some(hint.to_string()));
-    }
-    let mut candidates = BTreeSet::new();
-    env.collect_names(&mut candidates);
-    // Strip fully-qualified builtin names like `list.map` — those are
-    // not useful suggestions for a bare identifier typo. Also drop the
-    // pseudo-binding for `self` which is handled by the Ident arm.
-    let candidate_strs: Vec<String> = candidates
-        .iter()
-        .map(|s| resolve(*s))
-        .filter(|s| !s.contains('.') && s != "self")
-        .collect();
-    let help = suggest_similar(&name_str, candidate_strs.iter())
-        .map(|hint| format!("did you mean `{hint}`?"));
-    (base, help)
 }
 
 /// Append a "did you mean `<cand>`?" hint when a
