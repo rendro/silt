@@ -933,22 +933,30 @@ struct KindUses {
     seen_bare: std::collections::HashSet<Symbol>,
 }
 
+/// The type expression `te` as silt text, as it is written.
 pub(crate) fn type_expr_text(te: &TypeExpr) -> String {
+    type_expr_written(te, &|module, name| Qualifier::written(module, name))
+}
+
+/// The type expression `te` as silt text, each name of a type or trait
+/// as `named` writes it, given the module written before it (hover
+/// writes a builtin module's names with the module: `json.Value`).
+pub(crate) fn type_expr_written(
+    te: &TypeExpr,
+    named: &dyn Fn(Option<Qualifier>, Symbol) -> String,
+) -> String {
     let all = |types: &[TypeExpr]| {
-        types
-            .iter()
-            .map(type_expr_text)
-            .collect::<Vec<_>>()
-            .join(", ")
+        let written: Vec<String> = types.iter().map(|t| type_expr_written(t, named)).collect();
+        written.join(", ")
     };
     match &te.kind {
-        TypeExprKind::Named { module, name, .. } => Qualifier::written(*module, *name),
+        TypeExprKind::Named { module, name, .. } => named(*module, *name),
         TypeExprKind::Generic {
             module, name, args, ..
-        } => format!("{}({})", Qualifier::written(*module, *name), all(args)),
+        } => format!("{}({})", named(*module, *name), all(args)),
         TypeExprKind::Tuple(parts) => format!("({})", all(parts)),
         TypeExprKind::Function(params, ret) => {
-            format!("Fn({}) -> {}", all(params), type_expr_text(ret))
+            format!("Fn({}) -> {}", all(params), type_expr_written(ret, named))
         }
         TypeExprKind::SelfType => "Self".to_string(),
     }

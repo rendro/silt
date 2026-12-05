@@ -6,83 +6,20 @@
 //! or variant of a type the program wrote a `json.Encode` impl for is
 //! written as the `json.Value` the impl's `encode` gives, wherever it is
 //! inside the value. The impl is silt code, so writing such a value is a
-//! frame ([`Encoding`]): the writer leaves a hole for each such part, the
+//! frame ([`Calls`]): the writer leaves a hole for each such part, the
 //! frame calls the impl for each, in the order the writer came to them,
 //! and then fills the holes with what the impls gave. A program with no
 //! written `json.Encode` impl, and a value with no such part, takes no
 //! frame.
 
 use std::cell::Cell;
-use std::sync::Arc;
 
-use super::runtime::{Native, Step};
+use super::runtime::Step;
+use super::show::{Calls, Parts, Written};
 use super::{Vm, VmError};
 use crate::builtins::data::{self, Data, Format, Part};
 use crate::bytecode::Globals;
-use crate::typeinfo::ty;
 use crate::value::Value;
-
-/// What is done with the data of a value once it is written, or with
-/// why the value has none in the format.
-type Then = Box<dyn FnOnce(&mut Vm, Result<Data, VmError>) -> Result<Step, VmError> + Send>;
-
-/// The frame that writes a value with parts a written `json.Encode`
-/// impl writes.
-struct Encoding {
-    caller: String,
-    format: Format,
-    /// The value as data, with a hole for each part.
-    data: Data,
-    parts: Vec<Part>,
-    /// The `encode` of each part's type.
-    impls: Vec<Value>,
-    /// What the impls gave for the parts so far.
-    encoded: Vec<Value>,
-    /// Whether a call is under way.
-    calling: bool,
-    then: Option<Then>,
-}
-
-impl Native for Encoding {
-    fn name(&self) -> &str {
-        "json.encode"
-    }
-
-    fn resume(&mut self, vm: &mut Vm, input: Value) -> Result<Step, VmError> {
-        if self.calling {
-            match &input {
-                Value::Variant(variant) if variant.of(ty::JSON_VALUE) => self.encoded.push(input),
-                other => {
-                    return Err(VmError::type_confusion(format!(
-                        "encode returned {}, not a json.Value",
-                        vm.user_facing_type_name(other)
-                    )));
-                }
-            }
-        }
-        let next = self.encoded.len();
-        if let (Some(part), Some(encode)) = (self.parts.get(next), self.impls.get(next)) {
-            self.calling = true;
-            // (The VM's own copy of the impl's closure, as a call of
-            // the impl's method would take.)
-            let encode = vm.own.value(part.slot, encode.clone());
-            return Ok(vm.call(encode, [part.value.clone()]));
-        }
-        let mut data = std::mem::replace(&mut self.data, Data::Null);
-        let filled = data::fill(
-            &self.caller,
-            self.format,
-            &mut data,
-            &self.parts,
-            &self.encoded,
-        );
-        let then = self
-            .then
-            .take()
-            .ok_or_else(|| VmError::internal("a written value was finished twice"))?;
-        then(vm, filled.map(|()| data))
-    }
-}
 
 impl Vm {
     /// `value` as data in `format`, for `caller`, and go on with `then`,
@@ -97,56 +34,35 @@ impl Vm {
         value: &Value,
         then: impl FnOnce(&mut Vm, Result<Data, VmError>) -> Result<Step, VmError> + Send + 'static,
     ) -> Result<Step, VmError> {
-        // The table the value is written by, where it is not this VM's.
-        let mut wider = None;
-        if !self.view.table.any_encoded() {
-            // No impl in this VM's table. Only a value that can hold a
-            // record or a variant is asked about in a wider one.
-            let holds_parts = matches!(
-                value,
-                Value::Record(_)
-                    | Value::Variant(_)
-                    | Value::List(_)
-                    | Value::Tuple(_)
-                    | Value::Map(_)
-            );
-            wider = holds_parts
-                .then(|| self.wider_table(Globals::any_encoded))
-                .flatten();
-            if wider.is_none() {
-                let data = data::data(caller, format, value);
-                return then(self, data);
-            }
-        }
-        let table = wider.unwrap_or_else(|| self.view.table.clone());
-        let mut written = written_parts(caller, format, &table, value);
-        if let Ok((_, _, true)) = written
-            && Arc::ptr_eq(&table, &self.view.table)
-            && let Some(table) = self.wider_table(Globals::any_encoded)
-        {
-            written = written_parts(caller, format, &table, value);
-        }
-        let (data, parts) = match written {
-            Ok((data, parts, _)) => (data, parts),
+        // Only a value that can hold a record or a variant is asked about
+        // in a wider table.
+        let holds_parts = matches!(
+            value,
+            Value::Record(_) | Value::Variant(_) | Value::List(_) | Value::Tuple(_) | Value::Map(_)
+        );
+        let found = self.find_parts(Globals::any_encoded, holds_parts, |_, table| {
+            written_parts(caller, format, table, value)
+        });
+        let Some((_, found)) = found else {
+            let data = data::data(caller, format, value);
+            return then(self, data);
+        };
+        let (mut data, parts) = match found {
+            Ok(found) => found,
             Err(error) => return then(self, Err(error)),
         };
         if parts.is_empty() {
             return then(self, Ok(data));
         }
-        let impls = parts
+        let calls = parts
             .iter()
-            .map(|part| self.written_encode(part))
-            .collect::<Result<Vec<Value>, VmError>>()?;
-        Ok(Step::Run(Box::new(Encoding {
-            caller: caller.to_string(),
-            format,
-            data,
-            parts,
-            impls,
-            encoded: Vec::new(),
-            calling: false,
-            then: Some(Box::new(then)),
-        })))
+            .map(|part| Ok((part.value.clone(), part.slot, self.written_encode(part)?)))
+            .collect::<Result<Parts, VmError>>()?;
+        let caller = caller.to_string();
+        Ok(Calls::step(Written::Encode, calls, move |vm, encoded| {
+            let filled = data::fill(&caller, format, &mut data, &parts, &encoded);
+            then(vm, filled.map(|()| data))
+        }))
     }
 
     /// Each of `values` as data in `format`, for `caller` (the
@@ -223,7 +139,7 @@ impl Vm {
 }
 
 /// `value` as data with a hole for each part that a written
-/// `json.Encode` impl of the table `table` writes; those parts; and
+/// `json.Encode` impl of the table `table` writes, and those parts; and
 /// whether a record or variant in the value has no written impl in the
 /// table.
 fn written_parts(
@@ -231,7 +147,7 @@ fn written_parts(
     format: Format,
     table: &Globals,
     value: &Value,
-) -> Result<(Data, Vec<Part>, bool), VmError> {
+) -> Result<((Data, Vec<Part>), bool), VmError> {
     let unwritten = Cell::new(false);
     let written = |part: &Value| {
         let ty = match part {
@@ -244,5 +160,5 @@ fn written_parts(
         slot
     };
     let (data, parts) = data::data_with_holes(caller, format, value, &written)?;
-    Ok((data, parts, unwritten.get()))
+    Ok(((data, parts), unwritten.get()))
 }

@@ -1,0 +1,13 @@
+-- exit: 1
+-- stdout-contains: [1, 2, 3]
+-- stderr-contains: error[runtime]
+-- stderr-contains: stream.buffered: capacity exceeds maximum size of 10000000 elements
+-- stream.buffered holds what it reads ahead in a channel's buffer: at
+-- most ten million values, as channel.new takes.
+import stream
+
+fn main() {
+  println(stream.collect(stream.buffered(stream.from_list([1, 2, 3]), 10000000)))
+  let _ = stream.buffered(stream.from_list([1, 2, 3]), 1000000000000)
+  println("not reached")
+}

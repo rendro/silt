@@ -35,6 +35,7 @@ pub(super) struct DefInfo {
 
 /// A local binding (let-bound identifier, function parameter, match binding, …)
 /// with its approximate source position, for hover / goto-def on locals.
+#[derive(Clone)]
 pub(super) struct LocalBinding {
     /// The identifier name (interned).
     pub(super) name: Symbol,
@@ -139,10 +140,4 @@ pub(super) struct ModuleRef {
     /// The project directory (the key of `Server::projects`).
     pub(super) project: PathBuf,
     pub(super) id: ModuleId,
-}
-
-/// A local variable binding visible at a given cursor position.
-pub(super) struct LocalVar {
-    pub(super) name: String,
-    pub(super) ty: Option<Type>,
 }

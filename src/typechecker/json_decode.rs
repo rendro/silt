@@ -126,7 +126,7 @@ impl TypeChecker {
         // decode of it says, the impl there is.)
         let only = match reason.is_empty() {
             true => Some(match self.only_decode_impl(head) {
-                Some(only) => format!("the only impl is for `{}`", self.show_type(&only)),
+                Some(only) => super::solve::only_impl(&self.show_type(&only)),
                 None => format!("it has no `{}` impl", self.written_builtin("json.Decode")),
             }),
             false => None,
@@ -146,6 +146,16 @@ impl TypeChecker {
     /// The one instantiation of `head` with a `json.Decode` impl, where
     /// the program wrote impls for some instantiations of it and that is
     /// the one (`Box(Int)`).
+    /// That `ty`, a type of `head`, does not implement `json.Decode`: with
+    /// the one impl `head` has, if one (`solve::not_implemented`).
+    pub(super) fn not_decoding(&self, ty: &Type, head: TypeRef) -> String {
+        let only = self
+            .only_decode_impl(head)
+            .map(|only| self.show_type(&only));
+        let decode = self.written_builtin("json.Decode");
+        super::solve::not_implemented(&self.show_type(ty), &decode, only.as_deref())
+    }
+
     pub(super) fn only_decode_impl(&self, head: TypeRef) -> Option<Type> {
         let tr = TraitKey::builtin("Decode");
         let instances: Vec<Type> = (self.tables.impl_args_of(tr, head).iter())
@@ -294,60 +304,6 @@ impl TypeChecker {
         }
         let fields = self.tables.decoded_fields(head, &args);
         Some((fields, args))
-    }
-
-    /// Owe, of each use of the definition the decode of `ty` at `origin`
-    /// is in, the decoder's judgement of `ty` whole at the type the use
-    /// gives each annotation variable an `Option` in `ty` holds directly
-    /// (`Option(t)`, `List(Option(t))`): `t` given `Option(Int)` makes an
-    /// Option in an Option, which no decoder has, and the bound `t:
-    /// json.Decode` holds of `Option(Int)`. The need is the variable's,
-    /// as a toml decoder's is (`check_builtin_argument`).
-    pub(super) fn owe_option_around_rigid(
-        &mut self,
-        ty: &Type,
-        origin: Origin,
-        owners: &[crate::defs::ModuleId],
-    ) {
-        fn walk(ty: &Type, out: &mut Vec<Type>) {
-            match ty {
-                Type::Generic(head, args) => {
-                    if head.is_builtin("Option")
-                        && let Some(arg @ Type::Rigid(_)) = args.first()
-                    {
-                        out.push(arg.clone());
-                    }
-                    args.iter().for_each(|arg| walk(arg, out));
-                }
-                Type::Container(Container::List(t)) | Type::Container(Container::Set(t)) => {
-                    walk(t, out)
-                }
-                Type::Container(Container::Map(k, v)) => {
-                    walk(k, out);
-                    walk(v, out);
-                }
-                Type::Container(Container::Tuple(parts)) => {
-                    parts.iter().for_each(|part| walk(part, out))
-                }
-                _ => {}
-            }
-        }
-        let mut rigids = Vec::new();
-        walk(ty, &mut rigids);
-        if rigids.is_empty() {
-            return;
-        }
-        let check = crate::types::BuiltinCheck::Decodes {
-            // (The decoder's key in the registry: not a text)
-            builtin: origin.callee.unwrap_or_else(|| intern("json.parse")),
-            decoding: Decoding::JSON,
-            written: None,
-        };
-        let around = self.owing_within.replace(ty.clone());
-        for rigid in rigids {
-            self.check_builtin_argument(check, &rigid, (None, &[]), owners, origin);
-        }
-        self.owing_within = around;
     }
 
     /// Owe, of each type variable directly in an `Option` in `ty`, a type
@@ -565,17 +521,51 @@ impl TypeChecker {
         owners
     }
 
-    /// The asker of a route by which the decoder's bound on `var` refuses
-    /// an opaque type of `module`: one whose owner is not that module.
-    fn refused_route(&self, var: TyVar, module: crate::defs::ModuleId) -> Option<Asker> {
-        let routes = self.owner_routes.get(&(var, false))?;
-        (routes.iter()).find_map(|(route, asker)| {
-            let owners = match route {
-                OwnerRoute::Direct(owners) => owners.clone(),
-                OwnerRoute::Passed(passed) => self.route_owner(*passed, false),
-            };
-            (!owners.contains(&module)).then_some(*asker).flatten()
-        })
+    /// The routes of the decoder's (or `encode`r's) bound on `var` that
+    /// a known asker takes (`owner_routes`), each with the modules of
+    /// other modules' definitions on it.
+    fn asked_routes(&self, var: TyVar, encode: bool) -> Vec<(Vec<crate::defs::ModuleId>, Asker)> {
+        (self.owner_routes.get(&(var, encode)).into_iter().flatten())
+            .filter_map(|(route, asker)| {
+                let owners = match route {
+                    OwnerRoute::Direct(owners) => owners.clone(),
+                    OwnerRoute::Passed(passed) => self.route_owner(*passed, encode),
+                };
+                Some((owners, (*asker)?))
+            })
+            .collect()
+    }
+
+    /// Of another module's routes of a decoder's or an encoder's bound
+    /// (`Asked::Through`), the links of the one by which an opaque type of
+    /// `refused` is refused: none of its owners is that module, and it
+    /// runs through no function of the module (`mail.load` decodes it,
+    /// `mail.save` encodes it: not the one that refuses it). Where none is
+    /// known to, what is known: the first route's functions before the
+    /// module's, and its `encoder`, last of each route, where it has one.
+    fn through_links(
+        &self,
+        routes: &[crate::types::ThroughRoute],
+        refused: Option<crate::defs::ModuleId>,
+        encoder: bool,
+    ) -> Option<Vec<Symbol>> {
+        let Some(module) = refused else {
+            return routes.first().map(|(_, links)| links.clone());
+        };
+        let prefix = (self.tables.module_names.get(&module)).map(|name| format!("{name}."));
+        let own = |link: &Symbol| (prefix.as_ref()).is_some_and(|p| resolve(*link).starts_with(p));
+        if let Some((_, links)) = (routes.iter())
+            .find(|(owners, links)| !owners.contains(&module) && !links.iter().any(own))
+        {
+            return Some(links.clone());
+        }
+        let first = &routes.first()?.1;
+        let cut = first.iter().position(own).unwrap_or(first.len());
+        let mut links = first[..cut].to_vec();
+        if encoder && cut < first.len() {
+            links.extend(first.last());
+        }
+        Some(links)
     }
 
     /// The module of an opaque type of another module that decoding `ty`
@@ -738,12 +728,8 @@ impl TypeChecker {
                 // (Another module's routes, each ending in its encoder: the
                 // one that refuses the type, where there is one.)
                 Asked::Through(_, through) => {
-                    let routes = Asked::routes(through);
-                    let route = (refused.and_then(|module| {
-                        routes.iter().find(|(owners, _)| !owners.contains(&module))
-                    }))
-                    .or(routes.first())?;
-                    let (encoder, on_the_way) = route.1.split_last()?;
+                    let route = self.through_links(&Asked::routes(through), refused, true)?;
+                    let (encoder, on_the_way) = route.split_last()?;
                     links.extend(on_the_way.iter().copied());
                     return Some((links, *encoder));
                 }
@@ -755,31 +741,14 @@ impl TypeChecker {
             }
             seen.push(var);
             // (A variable of a definition with no annotation: what its
-            // body hands it to.)
-            // (Of those that refuse the type, the first.)
-            let Some(routes) = self.owner_routes.get(&(var, true)) else {
-                let askers = self.encode_askers.get(&var)?;
-                let (_, asker) = (refused.and_then(|module| {
-                    (askers.iter()).find(|(owners, _)| !owners.contains(&module))
-                }))
-                .or(askers.first())?;
-                if !matches!(asker.by, Asked::Builtin(_)) {
-                    links.extend(asker.passer);
-                }
-                asked = asker.by;
-                continue;
+            // body hands it to. Of those that refuse the type, the first.)
+            let askers = match self.owner_routes.contains_key(&(var, true)) {
+                true => self.asked_routes(var, true),
+                false => self.encode_askers.get(&var)?.clone(),
             };
-            let route_owners = |route: &OwnerRoute| match route {
-                OwnerRoute::Direct(owners) => owners.clone(),
-                OwnerRoute::Passed(passed) => self.route_owner(*passed, true),
-            };
-            let asker = (refused.and_then(|module| {
-                (routes.iter()).find(|(route, asker)| {
-                    asker.is_some() && !route_owners(route).contains(&module)
-                })
-            }))
-            .or_else(|| routes.iter().find(|(_, asker)| asker.is_some()))
-            .and_then(|(_, asker)| *asker)?;
+            let (_, asker) = (refused
+                .and_then(|module| (askers.iter()).find(|(owners, _)| !owners.contains(&module))))
+            .or(askers.first())?;
             if !matches!(asker.by, Asked::Builtin(_)) {
                 links.extend(asker.passer);
             }
@@ -792,16 +761,8 @@ impl TypeChecker {
     /// modules' definitions on it, and the functions on the way with the
     /// encoder last.
     fn encode_routes(&self, var: TyVar) -> Vec<crate::types::ThroughRoute> {
-        let var = self.rigid_rep_var(var);
         let mut found = Vec::new();
-        for (route, asker) in self.owner_routes.get(&(var, true)).into_iter().flatten() {
-            let Some(asker) = asker else {
-                continue;
-            };
-            let owners = match route {
-                OwnerRoute::Direct(owners) => owners.clone(),
-                OwnerRoute::Passed(passed) => self.route_owner(*passed, true),
-            };
+        for (owners, asker) in self.asked_routes(self.rigid_rep_var(var), true) {
             let mut links: Vec<Symbol> = match asker.by {
                 Asked::Builtin(_) => Vec::new(),
                 _ => asker.passer.into_iter().collect(),
@@ -1089,40 +1050,11 @@ impl TypeChecker {
                             })
                             .collect();
                     };
-                    // (A route through a function of the type's own
-                    // module, `mail.load`, decodes it: not the one that
-                    // refuses it.)
-                    let own = |module: crate::defs::ModuleId, links: &[Symbol]| {
-                        let name = self.tables.module_names.get(&module).copied();
-                        name.is_some_and(|name| {
-                            let prefix = format!("{name}.");
-                            links.iter().any(|link| resolve(*link).starts_with(&prefix))
-                        })
-                    };
-                    let route = match refused {
-                        Some(module) => routes.iter().find(|(owners, links)| {
-                            !owners.contains(&module) && !own(module, links)
-                        }),
-                        None => routes.first(),
-                    };
-                    match (route, refused) {
-                        (Some((_, route)), _) => links.extend(route.iter().copied()),
-                        // (None known to refuse it: what is known, the
-                        // functions before the type's own module's.)
-                        (None, Some(module)) => {
-                            let name = self.tables.module_names.get(&module).copied();
-                            let prefix = name.map(|name| format!("{name}."));
-                            let first = routes.first().map(|(_, route)| route.as_slice());
-                            links.extend((first.unwrap_or(&[]).iter().copied()).take_while(
-                                |link| {
-                                    prefix
-                                        .as_ref()
-                                        .is_none_or(|p| !resolve(*link).starts_with(p))
-                                },
-                            ));
-                        }
-                        (None, None) => {}
-                    }
+                    links.extend(
+                        self.through_links(&routes, refused, false)
+                            .into_iter()
+                            .flatten(),
+                    );
                     break;
                 }
                 _ => break,
@@ -1134,9 +1066,10 @@ impl TypeChecker {
                 links.extend(self.bound_methods.get(&var));
             }
             seen.push(var);
-            let next = (refused
-                .flatten()
-                .and_then(|module| self.refused_route(var, module)))
+            let next = (refused.flatten().and_then(|module| {
+                (self.asked_routes(var, false).into_iter())
+                    .find_map(|(owners, asker)| (!owners.contains(&module)).then_some(asker))
+            }))
             .or_else(|| self.bound_askers.get(&var).copied())
             .or_else(|| self.impl_asker(var));
             let Some(next) = next else {
@@ -1181,18 +1114,11 @@ impl TypeChecker {
             return single();
         };
         let var = self.rigid_rep_var(var);
-        let Some(routes) = self.owner_routes.get(&(var, false)).filter(|r| r.len() > 1) else {
+        if (self.owner_routes.get(&(var, false))).is_none_or(|routes| routes.len() < 2) {
             return single();
-        };
+        }
         let mut settled = Vec::new();
-        for (route, route_asker) in routes {
-            let Some(route_asker) = route_asker else {
-                continue;
-            };
-            let owners = match route {
-                OwnerRoute::Direct(owners) => owners.clone(),
-                OwnerRoute::Passed(passed) => self.route_owner(*passed, false),
-            };
+        for (owners, route_asker) in self.asked_routes(var, false) {
             let inner = Some(Asker {
                 by: route_asker.by,
                 passer: None,
@@ -1343,8 +1269,7 @@ impl TypeChecker {
             };
             // (Needed in full: named as a later use decided it, by the
             // letters the program wrote, `Box(List((t, a)))`.)
-            if diagnostic.code == Code::InvalidMethodCall
-                && diagnostic.message.contains(" in full here: ")
+            if self.in_full_of(&diagnostic).is_some()
                 && let Some(decided) =
                     self.decided_in_full_text(&resolve(named), &gap.subject, gap.origin.span)
             {
@@ -1678,16 +1603,8 @@ impl TypeChecker {
         if unvalued.is_empty() || !free_vars_in(&decided).is_empty() {
             return None;
         }
-        let (said, help) = super::inference::known_only_by_type(&unvalued, &unvalued);
-        let message = format!(
-            "`{builtin}` needs the type `{}` in full here: {said}",
-            self.show_type(&decided)
-        );
-        let diagnostic = Diagnostic::error(Code::InvalidMethodCall, span, message);
-        Some(match help {
-            Some(help) => diagnostic.with_help(help),
-            None => diagnostic,
-        })
+        let what = (format!("`{builtin}`"), Some(builtin.to_string()));
+        Some(self.in_full(span, what, &decided, (&unvalued, &unvalued)))
     }
 
     /// Whether every part of `ty`, a type a later use decided, is given

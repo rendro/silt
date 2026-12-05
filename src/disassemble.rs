@@ -4,6 +4,7 @@
 
 use std::fmt::Write;
 
+use crate::bytecode::ops::{ConstKind, Operand};
 use crate::bytecode::{Chunk, Const, Function, Globals, Instr, Segment, decode};
 use crate::value::Value;
 
@@ -26,32 +27,19 @@ fn constant_comment(chunk: &Chunk, globals: &Globals, k: Const) -> String {
     }
 }
 
-/// The lines of a list of names: one continuation line per entry, with
-/// `label` as the per-entry prefix (`"field"` or `"exclude"`).
-fn name_lines(
-    chunk: &Chunk,
-    globals: &Globals,
-    names: impl Iterator<Item = Const>,
-    label: &str,
-) -> String {
-    let mut lines = String::new();
-    for k in names {
-        write!(
-            lines,
-            "\n      |  {label} {:<5} ; {}",
-            k.index(),
-            constant_comment(chunk, globals, k)
-        )
-        .unwrap();
-    }
-    lines
-}
-
 // ── Instruction disassembly ───────────────────────────────────────
 
 /// Disassemble the instruction `instr`, decoded at `offset`; the one
 /// after it is at `next`. The first `hidden` slots of the frame hold the
 /// function's dictionaries.
+///
+/// An instruction is printed from its operands as its row lists them:
+/// its name, then a column for each number, constant, jump distance and
+/// list (by its count), then a comment (a constant as a program writes
+/// it, a global by its name, a builtin by its name, a trait after "of",
+/// a jump's target after "->"), then a line for each item of a list.
+/// The few instructions whose operands read otherwise are printed by
+/// their own arms.
 fn disassemble_instruction(
     chunk: &Chunk,
     globals: &Globals,
@@ -62,177 +50,56 @@ fn disassemble_instruction(
 ) -> String {
     let code = chunk.code();
     let name = instr.op().name();
+    let head = format!("{offset:04}  {name:<20}");
     // The operand of a jump is its distance from the next instruction,
     // negative for a jump back.
     let distance = |target: usize| match target >= next {
         true => (target - next).to_string(),
         false => format!("-{}", next - target),
     };
-    let jump = |target: usize| {
-        let distance = distance(target);
-        format!("{offset:04}  {name:<20} {distance:<5} -> {target:04}")
-    };
-    // An instruction whose one operand is a constant.
-    let with_constant = |k: Const| {
-        let comment = constant_comment(chunk, globals, k);
-        format!("{offset:04}  {name:<20} {:<5} ; {comment}", k.index())
-    };
-    // An instruction whose one operand is a number.
-    let with_number = |n: usize| format!("{offset:04}  {name:<20} {n}");
-    // An instruction whose operands are a constant and a count.
-    let with_constant_and_count = |k: Const, count: usize| {
-        let comment = constant_comment(chunk, globals, k);
-        format!(
-            "{offset:04}  {name:<20} {:<5} {count:<3} ; {comment}",
-            k.index()
-        )
-    };
+    let comment = |k: Const| constant_comment(chunk, globals, k);
 
     match instr {
-        // ── No operands ───────────────────────────────────────
-        Instr::Unit
-        | Instr::True
-        | Instr::False
-        | Instr::Add
-        | Instr::Sub
-        | Instr::Mul
-        | Instr::Div
-        | Instr::Mod
-        | Instr::Eq
-        | Instr::Neq
-        | Instr::Lt
-        | Instr::Gt
-        | Instr::Leq
-        | Instr::Geq
-        | Instr::Negate
-        | Instr::Not
-        | Instr::DisplayValue
-        | Instr::Return
-        | Instr::Pop
-        | Instr::Dup
-        | Instr::MakeRange
-        | Instr::ListConcat
-        | Instr::QuestionMark
-        | Instr::Panic
-        | Instr::GetClosure
-        | Instr::FrameDict
-        | Instr::DictType => format!("{offset:04}  {name}"),
-
-        // ── A count, an index or a slot ───────────────────────
-        Instr::GetUpvalue { index: n }
-        | Instr::Call { argc: n }
-        | Instr::TailCall { argc: n }
-        | Instr::MakeTuple { count: n }
-        | Instr::TestTupleLen { len: n }
-        | Instr::TestListMin { len: n }
-        | Instr::TestListExact { len: n }
-        | Instr::DestructTuple { index: n }
-        | Instr::DestructVariant { index: n }
-        | Instr::DestructList { index: n }
-        | Instr::DestructListRest { start: n }
-        | Instr::GetField { index: n }
-        | Instr::DestructRecordField { index: n }
-        | Instr::SetLocal { slot: n }
-        | Instr::Slide { slot: n }
-        | Instr::MakeList { count: n }
-        | Instr::MakeMap { pairs: n }
-        | Instr::MakeSet { count: n }
-        | Instr::DictSub { k: n }
-        | Instr::TypeArg { k: n }
-        | Instr::SuperDict { index: n }
-        | Instr::WhereDict { index: n }
-        | Instr::Bind { n } => with_number(n),
-
-        // GetLocal: the slot, and of a hidden parameter, what it is.
+        // GetLocal of a hidden parameter: what it is.
         Instr::GetLocal { slot } if slot < hidden => {
-            format!("{offset:04}  {name:<20} {slot:<5} ; dictionary {slot}")
+            return format!("{head} {slot:<5} ; dictionary {slot}");
         }
-        Instr::GetLocal { slot } => with_number(slot),
-
-        // MakeDict: the impl, and how many dictionaries its header has.
-        Instr::MakeDict { k, n } => with_constant_and_count(k, n),
-        // CallDict: the method's place in its trait, the arguments (the
-        // dictionaries among them), and the receiver.
+        // The arguments (the dictionaries among them), the impl, and the
+        // receiver (arguments counted from 1, as a reader counts them).
         Instr::CallChecked { argc, at, template }
-        | Instr::TailCallChecked { argc, at, template } => format!(
-            "{offset:04}  {name:<20} {argc:<5} {template:<3} ; receiver: argument {}",
-            usize::from(at) + 1
-        ),
+        | Instr::TailCallChecked { argc, at, template } => {
+            let at = usize::from(at) + 1;
+            return format!("{head} {argc:<5} {template:<3} ; receiver: argument {at}");
+        }
         Instr::TailCallKeep { argc, keep } => {
-            format!("{offset:04}  {name:<20} {argc:<5} {keep:<3} ; keeps {keep}")
+            return format!("{head} {argc:<5} {keep:<3} ; keeps {keep}");
         }
-        Instr::CallDict { method, argc, at } | Instr::TailCallDict { method, argc, at } => match at
-        {
-            u8::MAX => format!("{offset:04}  {name:<20} {method:<5} {argc}"),
-            at => format!(
-                "{offset:04}  {name:<20} {method:<5} {argc:<3} ; receiver: argument {}",
-                usize::from(at) + 1
-            ),
-        },
-
-        // Recur: the parameters, the first of their slots, and the jump
-        // back.
+        // The method's place in its trait, the arguments, and the
+        // receiver unless it is found from the dictionary.
+        Instr::CallDict { method, argc, at } | Instr::TailCallDict { method, argc, at } => {
+            return match at {
+                u8::MAX => format!("{head} {method:<5} {argc}"),
+                at => format!(
+                    "{head} {method:<5} {argc:<3} ; receiver: argument {}",
+                    usize::from(at) + 1
+                ),
+            };
+        }
+        // The parameters, the first of their slots, and the jump back.
         Instr::Recur { argc, first, to } => {
-            let distance = distance(to);
-            format!("{offset:04}  {name:<20} {argc}  slot {first}  {distance:<5} -> {to:04}")
+            return format!(
+                "{head} {argc}  slot {first}  {:<5} -> {to:04}",
+                distance(to)
+            );
         }
-
-        // ── A constant ────────────────────────────────────────
-        // TestTag: the variant the test is for (its operand is the
-        // variant's tag, kept as a constructor constant).
-        Instr::TestTag { tag } => {
-            let comment = format!("<variant:{}>", chunk.tag(tag));
-            format!("{offset:04}  {name:<20} {:<5} ; {comment}", tag.index())
-        }
-
-        Instr::Constant { k }
-        | Instr::AddConst { k }
-        | Instr::SubConst { k }
-        | Instr::TestEqual { k }
-        | Instr::TestRecordTag { ty: k }
-        | Instr::TestMapHasKey { key: k }
-        | Instr::DestructMapValue { key: k } => with_constant(k),
-
-        // ── A global slot, commented with its definition ──────
-        Instr::GetGlobal { slot } | Instr::SetGlobal { slot } => {
-            format!("{offset:04}  {name:<20} {slot:<5} ; {}", globals.name(slot))
-        }
-
-        // ── The two bounds of a range pattern ─────────────────
+        // The two bounds of a range pattern.
         Instr::TestIntRange { lo, hi } | Instr::TestFloatRange { lo, hi } => {
-            let lo_comment = constant_comment(chunk, globals, lo);
-            let hi_comment = constant_comment(chunk, globals, hi);
-            format!(
-                "{offset:04}  {name:<20} {:<5} {:<5} ; {lo_comment}..{hi_comment}",
-                lo.index(),
-                hi.index()
-            )
+            let (l, h) = (lo.index(), hi.index());
+            return format!("{head} {l:<5} {h:<5} ; {}..{}", comment(lo), comment(hi));
         }
-
-        // ── Jumps: the distance and the target offset ─────────
-        Instr::Jump { to }
-        | Instr::JumpIfFalse { to }
-        | Instr::JumpIfTrue { to }
-        | Instr::JumpIfNotLt { to }
-        | Instr::JumpIfNotGt { to }
-        | Instr::JumpIfNotLeq { to }
-        | Instr::JumpIfNotGeq { to }
-        | Instr::JumpIfNotEq { to }
-        | Instr::JumpIfNotNeq { to } => jump(to),
-
-        // CallBuiltin: the number of arguments, and the builtin by its
-        // name (its id is its place among the rows of this build).
-        Instr::CallBuiltin { builtin, argc } => {
-            format!("{offset:04}  {name:<20} {argc:<5} ; {builtin}")
-        }
-        // CallMethod: the id of the method's name, argc, and the name
-        // with the trait whose method it calls (shown after the name
-        // when the call names one), and the argument it is found by
-        // where that is not the first.
-        Instr::DictMethod { method, of } => match globals.trait_name(of) {
-            Some(tr) => format!("{offset:04}  {name:<20} {method:<5} ; of {tr}"),
-            None => format!("{offset:04}  {name:<20} {method}"),
-        },
+        // The id of the method's name, argc, and the name with the trait
+        // whose method it calls (when the call names one), and the
+        // argument it is found by where that is not the first.
         Instr::CallMethod {
             method,
             argc,
@@ -246,63 +113,94 @@ fn disassemble_instruction(
             at,
         } => {
             let named = globals.method_name(method).unwrap_or("?");
-            let line = format!("{offset:04}  {name:<20} {method:<5} {argc:<3} ; \"{named}\"");
-            let line = match globals.trait_name(of) {
-                Some(t) => format!("{line} of {t}"),
-                None => line,
+            let mut line = format!("{head} {method:<5} {argc:<3} ; \"{named}\"");
+            if let Some(t) = globals.trait_name(of) {
+                write!(line, " of {t}").unwrap();
+            }
+            if at != 0 {
+                write!(line, ", by argument {}", at + 1).unwrap();
+            }
+            return line;
+        }
+        _ => {}
+    }
+
+    let mut columns: Vec<String> = Vec::new();
+    let mut tail = String::new();
+    let mut lines = String::new();
+    instr.operands(|operand| match operand {
+        Operand::Plain(n) | Operand::Slot(n) | Operand::Upvalue(n) => columns.push(n.to_string()),
+        Operand::Const(k, kind) => {
+            columns.push(k.index().to_string());
+            tail = match kind {
+                // A variant test is for the variant its constructor makes.
+                ConstKind::Tag => format!(" ; <variant:{}>", chunk.tag(k)),
+                _ => format!(" ; {}", comment(k)),
             };
-            // (Arguments counted from 1, as a reader counts them.)
-            match at {
-                0 => line,
-                at => format!("{line}, by argument {}", at + 1),
+        }
+        Operand::Global(slot) => {
+            columns.push(slot.to_string());
+            tail = format!(" ; {}", globals.name(slot));
+        }
+        Operand::Trait(of) => {
+            if let Some(t) = globals.trait_name(of) {
+                tail = format!(" ; of {t}");
             }
         }
-
-        // ── MakeClosure: the function, then what it captures ──
-        Instr::MakeClosure { f, captures } => {
-            let mut line = with_constant_and_count(f, captures.len());
+        // (The builtin's id is its place among the rows of this build.)
+        Operand::Builtin(builtin) => tail = format!(" ; {builtin}"),
+        Operand::Target(to) => {
+            columns.push(distance(to));
+            tail = format!(" -> {to:04}");
+        }
+        Operand::Strs(names) => {
+            columns.push(names.len().to_string());
+            for k in names.iter(code) {
+                write!(lines, "\n      |  field {:<5} ; {}", k.index(), comment(k)).unwrap();
+            }
+        }
+        Operand::Captures(captures) => {
+            columns.push(captures.len().to_string());
             for capture in captures.iter(code) {
                 let locality = if capture.is_local { "local" } else { "upvalue" };
-                write!(line, "\n      |  {locality} {}", capture.index).unwrap();
+                write!(lines, "\n      |  {locality} {}", capture.index).unwrap();
                 if capture.is_local && capture.index < hidden {
-                    write!(line, " (dictionary {})", capture.index).unwrap();
+                    write!(lines, " (dictionary {})", capture.index).unwrap();
                 }
             }
-            line
         }
-
-        // ── Interpolate: the segments, in their order ─────────
-        Instr::Interpolate { segments } => {
-            let mut line = with_number(segments.len());
+        Operand::Segments(segments) => {
+            columns.push(segments.len().to_string());
             for segment in segments.iter(code) {
                 match segment {
                     Segment::Literal(k) => write!(
-                        line,
+                        lines,
                         "\n      |  literal {:<5} ; {}",
                         k.index(),
-                        constant_comment(chunk, globals, k)
+                        comment(k)
                     )
                     .unwrap(),
-                    Segment::Value => line.push_str("\n      |  value"),
+                    Segment::Value => lines.push_str("\n      |  value"),
                 }
             }
-            line
         }
-
-        Instr::MakeType { ty, count } => with_constant_and_count(ty, count),
-
-        // ── MakeRecord: the type, then the field names ────────
-        Instr::MakeRecord { ty, fields } => {
-            with_constant_and_count(ty, fields.len())
-                + &name_lines(chunk, globals, fields.iter(code), "field")
-        }
-
-        // ── A list of names ───────────────────────────────────
-        //   RecordUpdate:        label "field".
-        Instr::RecordUpdate { fields } => {
-            with_number(fields.len()) + &name_lines(chunk, globals, fields.iter(code), "field")
-        }
+    });
+    if columns.is_empty() {
+        return format!("{offset:04}  {name}{lines}");
     }
+    // The first column is 5 wide, the next 3; the last is not padded
+    // when nothing follows it on the line.
+    let mut line = head;
+    let last = columns.len() - 1;
+    for (i, column) in columns.iter().enumerate() {
+        match (i == last && tail.is_empty(), i) {
+            (true, _) => write!(line, " {column}"),
+            (false, 0) => write!(line, " {column:<5}"),
+            (false, _) => write!(line, " {column:<3}"),
+        }
+        .unwrap();
+    }
+    line + &tail + &lines
 }
 
 // ── Chunk disassembly ─────────────────────────────────────────────
