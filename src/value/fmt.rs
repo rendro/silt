@@ -19,7 +19,7 @@ use std::fmt;
 use std::ops::ControlFlow;
 
 use super::list::Runs;
-use super::{List, MapIter, Record, SetIter, TooLong, Value};
+use super::{Items, List, Record, TooLong, Value};
 use crate::typeinfo::{FieldType, ty};
 use crate::value::{Date, Time};
 
@@ -139,9 +139,9 @@ enum Parts<'a> {
     ),
     /// The entries of a map, a key and then its value: the entries
     /// left, and the value of the key last written.
-    Entries(MapIter<'a>, Option<&'a Value>),
+    Entries(Items<'a, (Value, Value)>, Option<&'a Value>),
     /// The members of a set.
-    Members(SetIter<'a>),
+    Members(Items<'a, Value>),
 }
 
 /// A part of a value, as the formatter comes to it.
