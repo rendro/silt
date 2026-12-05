@@ -737,7 +737,6 @@ src/repl.rs: pub fn completion_names
 src/repl.rs: pub fn completions_at
 src/repl.rs: pub fn eval
 src/repl.rs: pub fn new
-src/repl.rs: pub fn scope_completion_names
 src/repl.rs: pub fn show
 src/repl.rs: pub struct Evaluation
 src/repl.rs: pub struct Repl
@@ -1115,6 +1114,7 @@ src/typechecker/names.rs: pub complete
 src/typechecker/names.rs: pub diagnostics
 src/typechecker/names.rs: pub enum Binding
 src/typechecker/names.rs: pub exports
+src/typechecker/names.rs: pub fn completion_names
 src/typechecker/names.rs: pub fn implied
 src/typechecker/names.rs: pub hidden_imports
 src/typechecker/names.rs: pub hidden_modules
