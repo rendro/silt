@@ -298,6 +298,12 @@ impl TypeChecker {
     /// variable it is a use of, for a message.
     fn name_constructors(&self, ty: &Type) -> Type {
         let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+        // (And a type variable the code names where it writes the type a
+        // refusal is about: `t` of `W(t)`, `shown_at`.)
+        let written = self.shown_at.get().map(|at| self.written_names(at));
+        for (var, name) in written.into_iter().flatten() {
+            mapping.insert(var, Type::Rigid(RigidId { var, name }));
+        }
         collect_app_heads(ty, &mut |v| {
             if let Some(name) = self.tables.constructor_names.get(&v) {
                 mapping.insert(

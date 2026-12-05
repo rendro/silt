@@ -477,7 +477,7 @@ impl TypeChecker {
         }
         // (One error for one type at one place, as `solve_wanted` says.)
         for (tr, args, subject, origin) in refused {
-            if self.lacking.insert((origin.span, self.show_type(&subject))) {
+            if (self.refused).insert((origin.span, Refused::Trait(self.show_type(&subject)))) {
                 self.applied_constructor_var(tr, &args, &subject, origin);
             }
         }
@@ -615,7 +615,7 @@ impl TypeChecker {
                 || !matches!(self.apply(subject), Type::Var(_))
                 || self.waits_for_outer(subject)
                 || !self.carries_full_type(key)
-                || self.full_type_refused.contains(&wanted.origin.span)
+                || (self.refused).contains(&(wanted.origin.span, Refused::InFull))
                 || (self.undecided_decodes.iter()).any(|(at, _)| *at == wanted.origin.span)
             {
                 continue;
