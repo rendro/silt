@@ -4,7 +4,7 @@
 //! A value is shown by the VM's formatter (`Value`'s `Display`), but a
 //! record or variant of a type the program wrote a `Display` impl for is
 //! shown as the impl says, wherever it is inside the value. The impl is
-//! silt code, so showing such a value is a frame ([`Showing`]): it calls
+//! silt code, so showing such a value is a frame ([`Calls`]): it calls
 //! the impl for each such part, in the order the parts are written, and
 //! then writes the value with what the impls gave. A program with no
 //! written `Display` impl, and a value with no such part, takes no
@@ -20,6 +20,7 @@ use super::runtime::{Native, Step};
 use super::{Vm, VmError};
 use crate::builtins::common::Bounded;
 use crate::bytecode::Globals;
+use crate::typeinfo::ty;
 use crate::value::{Shown, Value};
 
 /// How long the text of a shown value may be.
@@ -253,42 +254,70 @@ pub(crate) fn write_plain(out: &mut String, value: &Value) -> bool {
     true
 }
 
-/// The parts of a value that written `Display` impls show, each with
-/// its type's `display` and the global slot of it, in the order the
-/// formatter comes to them.
-type Parts = Vec<(Value, u16, Value)>;
+/// The parts of a value that written impls (of `Display`, of
+/// `json.Encode`) handle, each with its global slot and the closure of
+/// its impl, in the order the formatter or the writer comes to them.
+pub(super) type Parts = Vec<(Value, u16, Value)>;
 
 /// What is done with the text of a value once it is shown.
 type Then = Box<dyn FnOnce(&mut Vm, String) -> Result<Step, VmError> + Send>;
 
-/// The frame that shows a value with parts a written `Display` impl
-/// shows.
-struct Showing {
-    value: Value,
-    /// The table the parts were found with: the VM may have a newer
-    /// one by the time the impls have run.
-    table: Arc<Globals>,
-    parts: Parts,
-    /// What the impls gave for the parts so far.
-    texts: Vec<String>,
-    /// Whether a call is under way.
-    calling: bool,
-    /// What is done with the text.
-    deliver: Option<Deliver>,
+/// What a [`Calls`] frame does with what the impls gave, once each has.
+type Finish = Box<dyn FnOnce(&mut Vm, Vec<Value>) -> Result<Step, VmError> + Send>;
+
+/// The trait whose written impls a [`Calls`] frame calls.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Written {
+    Display,
+    Encode,
 }
 
-impl Native for Showing {
+/// The frame that calls the written impl of a trait for each part of a
+/// value, in order, checks that each gives a value of the type its
+/// method returns, and then finishes with what they gave.
+pub(super) struct Calls {
+    of: Written,
+    parts: Parts,
+    /// What the impls gave so far.
+    given: Vec<Value>,
+    /// Whether a call is under way.
+    calling: bool,
+    finish: Option<Finish>,
+}
+
+impl Calls {
+    /// The frame, as the step that runs it.
+    pub(super) fn step(
+        of: Written,
+        parts: Parts,
+        finish: impl FnOnce(&mut Vm, Vec<Value>) -> Result<Step, VmError> + Send + 'static,
+    ) -> Step {
+        Step::Run(Box::new(Calls {
+            of,
+            parts,
+            given: Vec::new(),
+            calling: false,
+            finish: Some(Box::new(finish)),
+        }))
+    }
+}
+
+impl Native for Calls {
     fn name(&self) -> &str {
-        "display"
+        match self.of {
+            Written::Display => "display",
+            Written::Encode => "json.encode",
+        }
     }
 
     /// An error passes through while the written `display` of a part
     /// runs: that is the impl that failed, unless one dropped before
     /// (further in) was.
     fn abandon(&mut self, vm: &mut Vm) {
-        if self.calling
+        if self.of == Written::Display
+            && self.calling
             && vm.display_failed.is_none()
-            && let Some((part, ..)) = self.parts.get(self.texts.len())
+            && let Some((part, ..)) = self.parts.get(self.given.len())
         {
             vm.display_failed = Some(vm.user_facing_type_name(part));
         }
@@ -296,45 +325,34 @@ impl Native for Showing {
 
     fn resume(&mut self, vm: &mut Vm, input: Value) -> Result<Step, VmError> {
         if self.calling {
-            match input {
-                Value::String(text, _) => self.texts.push(text.to_string()),
-                other => {
-                    return Err(VmError::type_confusion(format!(
-                        "display returned {}, not a String",
-                        vm.user_facing_type_name(&other)
-                    )));
-                }
+            let (method, returns, right) = match self.of {
+                Written::Display => ("display", "a String", matches!(input, Value::String(..))),
+                Written::Encode => (
+                    "encode",
+                    "a json.Value",
+                    matches!(&input, Value::Variant(variant) if variant.of(ty::JSON_VALUE)),
+                ),
+            };
+            if !right {
+                return Err(VmError::type_confusion(format!(
+                    "{method} returned {}, not {returns}",
+                    vm.user_facing_type_name(&input)
+                )));
             }
+            self.given.push(input);
         }
-        if let Some((part, slot, display)) = self.parts.get(self.texts.len()) {
+        if let Some((part, slot, written)) = self.parts.get(self.given.len()) {
             self.calling = true;
             // (The VM's own copy of the impl's closure, as a call of
             // the impl's method would take.)
-            let display = vm.own.value(*slot, display.clone());
-            return Ok(vm.call(display, [part.clone()]));
+            let written = vm.own.value(*slot, written.clone());
+            return Ok(vm.call(written, [part.clone()]));
         }
-        let texts = std::mem::take(&mut self.texts);
-        let table = self.table.clone();
-        let value = self.value.clone();
-        let deliver = self
-            .deliver
+        let finish = self
+            .finish
             .take()
-            .ok_or_else(|| VmError::internal("a shown value was finished twice"))?;
-        // (Written again from the start each time: a print may write it
-        // twice, the second time on a thread of its own.)
-        deliver.deliver(
-            vm,
-            Arc::new(move |out| {
-                let next = Cell::new(0);
-                let shown = Shown(&value, &|part, f| {
-                    written_slot(&table, part)?;
-                    let text = texts.get(next.get())?;
-                    next.set(next.get() + 1);
-                    Some(f.write_str(text))
-                });
-                write!(out, "{shown}")
-            }),
-        )
+            .ok_or_else(|| VmError::internal("the calls of written impls were finished twice"))?;
+        finish(vm, std::mem::take(&mut self.given))
     }
 }
 
@@ -376,7 +394,7 @@ impl Vm {
     }
 
     /// What the formatter writes for `value`, with nothing for the
-    /// parts a written impl of the table `table` shows; those parts,
+    /// parts a written impl of the table `table` shows, and those parts,
     /// each with its type's `display`, in the order the formatter comes
     /// to them; and whether a record or variant in the value has no
     /// written impl in the table.
@@ -385,7 +403,7 @@ impl Vm {
         table: &Globals,
         value: &Value,
         limit: Limit,
-    ) -> Result<(String, Parts, bool), VmError> {
+    ) -> Result<((String, Parts), bool), VmError> {
         let parts: RefCell<Parts> = RefCell::new(Vec::new());
         let unset: RefCell<Option<VmError>> = RefCell::new(None);
         let unwritten = Cell::new(false);
@@ -407,7 +425,7 @@ impl Vm {
         let text = written(limit, |out| write!(out, "{shown}"))?;
         match unset.into_inner() {
             Some(error) => Err(error),
-            None => Ok((text, parts.into_inner(), unwritten.get())),
+            None => Ok(((text, parts.into_inner()), unwritten.get())),
         }
     }
 
@@ -436,6 +454,35 @@ impl Vm {
     fn entry_table(&mut self, any: fn(&Globals) -> bool) -> Option<Arc<Globals>> {
         self.look_again();
         any(&self.view.entry).then(|| self.view.entry.clone())
+    }
+
+    /// The table the parts of a value that written impls of a trait
+    /// handle are found by, and what `find` finds with it (it also says
+    /// whether a record or variant in the value has no impl in the
+    /// table): this VM's table, or the wider one ([`Vm::wider_table`])
+    /// where this VM's has no impl of the trait (`any`) and the value
+    /// `holds_parts`, or where this VM's has none for a part. `None`
+    /// where this VM's table has no impl of the trait and no wider one
+    /// is asked about or found: the value has no such part.
+    pub(super) fn find_parts<T, E>(
+        &mut self,
+        any: fn(&Globals) -> bool,
+        holds_parts: bool,
+        find: impl Fn(&Vm, &Globals) -> Result<(T, bool), E>,
+    ) -> Option<(Arc<Globals>, Result<T, E>)> {
+        let (mut table, widened) = match any(&self.view.table) {
+            true => (self.view.table.clone(), false),
+            false => (holds_parts.then(|| self.wider_table(any)).flatten()?, true),
+        };
+        let mut found = find(self, &table);
+        if !widened
+            && let Ok((_, true)) = found
+            && let Some(wider) = self.wider_table(any)
+        {
+            found = find(self, &wider);
+            table = wider;
+        }
+        Some((table, found.map(|(found, _)| found)))
     }
 
     /// Show `value` as a message (a panic's): cut at [`MESSAGE_MOST`]
@@ -489,48 +536,36 @@ impl Vm {
     fn show_to(&mut self, value: &Value, deliver: Deliver) -> Result<Step, VmError> {
         value.writable()?;
         let limit = deliver.limit();
-        // The table the value is shown by, where it is not this VM's.
-        let mut wider = None;
-        if !self.view.table.any_shown() {
-            // No impl in this VM's table. Only a value that can hold a
-            // record or a variant is asked about in a wider one.
-            let holds_parts = matches!(
-                value,
-                Value::Record(_)
-                    | Value::Variant(_)
-                    | Value::List(_)
-                    | Value::Tuple(_)
-                    | Value::Map(_)
-                    | Value::Set(_)
+        // Only a value that can hold a record or a variant is asked about
+        // in a wider table.
+        let holds_parts = matches!(
+            value,
+            Value::Record(_)
+                | Value::Variant(_)
+                | Value::List(_)
+                | Value::Tuple(_)
+                | Value::Map(_)
+                | Value::Set(_)
+        );
+        let found = self.find_parts(Globals::any_shown, holds_parts, |vm, table| {
+            vm.parts_shown(table, value, limit)
+        });
+        let Some((table, found)) = found else {
+            let value = value.clone();
+            return deliver.deliver(
+                self,
+                Arc::new(move |out| match &value {
+                    Value::String(s, _) => out.write_str(s),
+                    Value::Int(n) => write!(out, "{n}"),
+                    Value::Float(f) => write!(out, "{f}"),
+                    Value::Bool(b) => out.write_str(if *b { "true" } else { "false" }),
+                    value => write!(out, "{value}"),
+                }),
             );
-            wider = holds_parts
-                .then(|| self.wider_table(Globals::any_shown))
-                .flatten();
-            if wider.is_none() {
-                let value = value.clone();
-                return deliver.deliver(
-                    self,
-                    Arc::new(move |out| match &value {
-                        Value::String(s, _) => out.write_str(s),
-                        Value::Int(n) => write!(out, "{n}"),
-                        Value::Float(f) => write!(out, "{f}"),
-                        Value::Bool(b) => out.write_str(if *b { "true" } else { "false" }),
-                        value => write!(out, "{value}"),
-                    }),
-                );
-            }
-        }
+        };
         // What the formatter writes, with nothing for the parts a
         // written impl shows: complete if there is no such part.
-        let table = wider.as_deref().unwrap_or(&self.view.table);
-        let (mut text, mut parts, unwritten) = self.parts_shown(table, value, limit)?;
-        if unwritten
-            && wider.is_none()
-            && let Some(table) = self.wider_table(Globals::any_shown)
-        {
-            (text, parts, _) = self.parts_shown(&table, value, limit)?;
-            wider = Some(table);
-        }
+        let (text, parts) = found?;
         if parts.is_empty() {
             return match deliver {
                 Deliver::Text(_, then) => then(self, text),
@@ -540,14 +575,26 @@ impl Vm {
                 }
             };
         }
-        Ok(Step::Run(Box::new(Showing {
-            value: value.clone(),
-            table: wider.unwrap_or_else(|| self.view.table.clone()),
-            parts,
-            texts: Vec::new(),
-            calling: false,
-            deliver: Some(deliver),
-        })))
+        let value = value.clone();
+        Ok(Calls::step(Written::Display, parts, move |vm, texts| {
+            // (Written again from the start each time: a print may write
+            // it twice, the second time on a thread of its own.)
+            deliver.deliver(
+                vm,
+                Arc::new(move |out| {
+                    let next = Cell::new(0);
+                    let shown = Shown(&value, &|part, f| {
+                        written_slot(&table, part)?;
+                        let Value::String(text, _) = texts.get(next.get())? else {
+                            return None;
+                        };
+                        next.set(next.get() + 1);
+                        Some(f.write_str(text))
+                    });
+                    write!(out, "{shown}")
+                }),
+            )
+        }))
     }
 
     /// The text `value` is shown with, for a host that has a value in
