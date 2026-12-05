@@ -642,6 +642,67 @@ fn watch_check_of_a_package_finds_a_tests_directory_made_later() {
     );
 }
 
+/// `silt check` and `silt test` of a package read every test file the
+/// walk of the package finds, in `examples/` too: a test file written
+/// there, in a directory made after the watch started, is read. `main`
+/// is the program (beside a test file `tests/a_test.silt`), whose first
+/// run shows `first`; the new test file is `test`, whose run shows
+/// `marker`.
+fn reruns_on_a_test_file_made_in_examples(args: &[&str], runs: [&str; 4]) {
+    let [main, first, test, marker] = runs;
+    let dir = TempDir::new(&format!("examples_{}", args[0]));
+    package_with(
+        dir.path(),
+        &[
+            ("src/main.silt", main),
+            (
+                "tests/a_test.silt",
+                "fn test_a() {\n  println(\"first-test-ran\")\n}\n",
+            ),
+        ],
+    );
+    let proc = WatchProc::spawn_with(args, dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains(first)
+    });
+
+    let deep = dir.path().join("examples").join("deep");
+    fs::create_dir_all(&deep).unwrap();
+    thread::sleep(Duration::from_millis(1500));
+    fs::write(deep.join("x_test.silt"), test).unwrap();
+    proc.wait_until(
+        "rerun after a test file was written in examples/deep/",
+        Duration::from_secs(10),
+        |snap| snap.contains(marker),
+    );
+}
+
+#[test]
+fn watch_check_of_a_package_reruns_on_a_test_file_made_in_examples() {
+    reruns_on_a_test_file_made_in_examples(
+        &["check", "-w", "--format", "json"],
+        [
+            "fn main() {\n  main_v1\n}\n",
+            "main_v1",
+            "fn test_x() {\n  example_check_v1\n}\n",
+            "example_check_v1",
+        ],
+    );
+}
+
+#[test]
+fn watch_test_of_a_package_reruns_on_a_test_file_made_in_examples() {
+    reruns_on_a_test_file_made_in_examples(
+        &["test", "-w"],
+        [
+            "fn main() {\n  println(\"ok\")\n}\n",
+            "first-test-ran",
+            "fn test_x() {\n  println(\"example-test-ran\")\n}\n",
+            "example-test-ran",
+        ],
+    );
+}
+
 /// `silt check` of a directory that is no package checks the `.silt`
 /// files under it, so `silt check --watch` of it reruns when one is
 /// created. FAILS on the base.

@@ -17,7 +17,7 @@ use crate::cli::package::find_project_root;
 #[cfg(feature = "watch")]
 use crate::session::LockPolicy;
 #[cfg(feature = "watch")]
-use crate::watch::{Target, discovery_of};
+use crate::watch::Target;
 
 /// If `--watch` / `-w` is present in `args`, handle the watch loop and
 /// return `true`. Return `false` to let the caller proceed with normal
@@ -211,7 +211,7 @@ fn handle_watch(args: &[String]) {
     // package or another directory); with no path, `test` in the working
     // directory and `check` in its package. A file created or removed
     // where they look is a change when the files found are others.
-    let dirs: Vec<PathBuf> = match (sub, all.is_empty()) {
+    let discovery: Vec<PathBuf> = match (sub, all.is_empty()) {
         ("test", true) => vec![cwd],
         ("check", true) => find_project_root(&cwd)
             .ok()
@@ -225,7 +225,6 @@ fn handle_watch(args: &[String]) {
             .collect(),
         _ => Vec::new(),
     };
-    let discovery = dirs.iter().flat_map(|dir| discovery_of(dir)).collect();
     // `disasm` reads the lockfile; the others bring it up to date.
     let lock = if sub == "disasm" {
         LockPolicy::ReadOnly
