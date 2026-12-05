@@ -4,7 +4,7 @@
 
 use std::ops::ControlFlow;
 
-use crate::value::{IntoIter, List, Map, MapIntoIter, Set, SetIntoIter, Value};
+use crate::value::{IntoItems, IntoIter, List, Map, Set, Value};
 
 use super::runtime::{Again, Native, Step};
 use super::{Vm, VmError};
@@ -34,8 +34,8 @@ pub(crate) type Args<S> = fn(&mut S, &Value, &mut Vec<Value>);
 /// of a set, in order.
 pub(crate) enum Items {
     List(IntoIter),
-    Map(MapIntoIter),
-    Set(SetIntoIter),
+    Map(IntoItems<(Value, Value)>),
+    Set(IntoItems<Value>),
 }
 
 impl Iterator for Items {
