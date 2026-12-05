@@ -2138,18 +2138,7 @@ impl TypeChecker {
         let Type::Generic(head, _) = &part else {
             return;
         };
-        let decode = self.written_builtin("json.Decode");
-        let message = match self.only_decode_impl(*head) {
-            Some(only) => format!(
-                "type `{}` does not implement trait `{decode}`: the only impl is for `{}`",
-                self.show_type(&part),
-                self.show_type(&only)
-            ),
-            None => format!(
-                "type '{}' does not implement trait '{decode}'",
-                self.show_type(&part)
-            ),
-        };
+        let message = self.not_decoding(&part, *head);
         let span = use_.origin.span;
         // (One error for one place: a bound the caller lacks there, `c` not
         // known to implement `json.Decode`, says it first.)

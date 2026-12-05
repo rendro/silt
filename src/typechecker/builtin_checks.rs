@@ -427,7 +427,7 @@ impl TypeChecker {
         if (self.errors.iter()).any(|e| {
             e.span == span
                 && (e.message == diagnostic.message
-                    || (e.code == Code::InvalidMethodCall && e.message.contains(" in full here: "))
+                    || self.in_full_of(e).is_some()
                     || (nested.is_some() && option_in_option_named(&e.message).is_some()))
         }) {
             return;
@@ -769,19 +769,7 @@ impl TypeChecker {
                 // (As a decode of it through its trait says: the one impl
                 // there is, if one.)
                 return lacks.then(|| {
-                    let message = match self.only_decode_impl(head) {
-                        Some(only) => format!(
-                            "type `{}` does not implement trait `{}`: the only impl is for `{}`",
-                            self.show_type(ty),
-                            self.written_builtin("json.Decode"),
-                            self.show_type(&only)
-                        ),
-                        None => format!(
-                            "type '{}' does not implement trait '{}'",
-                            self.show_type(ty),
-                            self.written_builtin("json.Decode")
-                        ),
-                    };
+                    let message = self.not_decoding(ty, head);
                     Diagnostic::error(Code::MissingTraitImpl, span, message)
                 });
             }
@@ -1093,16 +1081,9 @@ impl TypeChecker {
         if unheld.is_empty() {
             return None;
         }
-        let (said, help) = super::inference::known_only_by_type(&unheld, &unheld);
-        let message = format!(
-            "`{shown_builtin}` needs the type `{}` in full here: {said}",
-            self.show_type(&substitute_vars(ty, &names))
-        );
-        let diagnostic = Diagnostic::error(Code::InvalidMethodCall, span, message);
-        Some(match help {
-            Some(help) => diagnostic.with_help(help),
-            None => diagnostic,
-        })
+        let what = (format!("`{shown_builtin}`"), Some(shown_builtin));
+        let ty = substitute_vars(ty, &names);
+        Some(self.in_full(span, what, &ty, (&unheld, &unheld)))
     }
 
     /// The error of the decoder `builtin`, which decodes as `decoding`
@@ -1213,13 +1194,15 @@ impl TypeChecker {
                                 (true, _) => format!(", as {MAP_KEY}"),
                                 // (As a decode of it at the top says.)
                                 (false, Type::Generic(head, _)) if no_instance => {
-                                    match self.only_decode_impl(*head) {
-                                        Some(only) => format!(
-                                            ": the only impl is for `{}`",
-                                            self.show_type(&only)
-                                        ),
-                                        None => String::new(),
-                                    }
+                                    (self.only_decode_impl(*head)).map_or_else(
+                                        String::new,
+                                        |only| {
+                                            format!(
+                                                ": {}",
+                                                super::solve::only_impl(&self.show_type(&only))
+                                            )
+                                        },
+                                    )
                                 }
                                 (false, _) => String::new(),
                             }
