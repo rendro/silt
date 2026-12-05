@@ -386,7 +386,7 @@ pub(super) fn modules() -> Vec<Module> {
                 pub trait Encode { fn encode(self) -> Value }\n\
                 pub trait Decode { fn decode(value: Value) -> Result(Self, JsonError) }\n\
             ",
-            error: "JsonError" => json::error_text,
+            error: "JsonError" => |tag, fields| crate::builtins::decode::error_text("json", tag, fields),
             rows: [
                 f("fn decode(value: Value, type a) -> Result(a, JsonError) where a: Decode", "Decode a json.Value into a typed value", json::decode).decodes(Decoding::JSON),
                 f("fn encode(value: a) -> Value where a: Encode", "Encode a value as a json.Value", json::encode),
@@ -402,7 +402,7 @@ pub(super) fn modules() -> Vec<Module> {
             types: "\
                 pub type TomlError { Syntax(String, Int, Int, Int), TypeMismatch(String, String, Int, Int, Int), MissingField(String, Int, Int, Int), Other(String, Int, Int, Int), UnknownField(String, List(String), Int, Int, Int) }\n\
             ",
-            error: "TomlError" => toml::error_text,
+            error: "TomlError" => |tag, fields| crate::builtins::decode::error_text("toml", tag, fields),
             rows: [
                 f("fn parse(s: String, type a) -> Result(a, TomlError) where a: json.Decode", "Parse a TOML document (top-level table) into a record, an enum that has a variant with fields, a `json.Value` or a type with a `json.Decode` impl", toml::parse).decodes(Decoding::TOML_RECORD),
                 f("fn parse_list(s: String, type a) -> Result(List(a), TomlError) where a: json.Decode", "Parse the one array of a document (such as a `[[items]]` section) into a list", toml::parse_list).decodes(Decoding::TOML),

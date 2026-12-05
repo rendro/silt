@@ -3386,7 +3386,7 @@ enum Mend {
     None,
 }
 
-/// `expected`, a type as `decode::shown_short` writes it, with the
+/// `expected`, a type as `decoding::shown_short` writes it, with the
 /// lists and options it is at its top written in full (`List^3(Int)`
 /// as `List(List(List(Int)))`), as `mend` reads a type.
 fn lists_in_full(expected: &str) -> std::borrow::Cow<'_, str> {
@@ -3422,7 +3422,7 @@ fn lists_in_full(expected: &str) -> std::borrow::Cow<'_, str> {
 /// field that only a document fills (a record, a map, a tuple, a type
 /// with a `json.Decode` impl: any type but those a column of another
 /// type holds, and lists of them) says so; any other is cast.
-/// (`expected` as `decode::shown_short` writes it: a run of three
+/// (`expected` as `decoding::shown_short` writes it: a run of three
 /// lists or more as `List^n(..)`.)
 fn mend(expected: &str, actual: &str) -> Mend {
     let expected = &*lists_in_full(expected);
@@ -4099,7 +4099,7 @@ mod tests {
             assert_eq!(mend("List(Option(Int))", actual), Mend::Cast, "{actual}");
             assert_eq!(mend("List(List(Option(time.Date)))", actual), Mend::Cast);
             assert_eq!(mend("List(Option(Meta))", actual), Mend::JsonArray);
-            // (As `decode::shown_short` writes a run of three lists.)
+            // (As `decoding::shown_short` writes a run of three lists.)
             assert_eq!(mend("List^3(Int)", actual), Mend::Cast, "{actual}");
             assert_eq!(mend("List^3(Option(time.Date))", actual), Mend::Cast);
             assert_eq!(mend("List(Option(List^4(Meta)))", actual), Mend::JsonArray);

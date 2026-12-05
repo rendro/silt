@@ -1,7 +1,5 @@
 //! The `json.*` builtin functions and the typed decoding `toml.*` shares.
 
-use std::sync::Arc;
-
 use super::data::{self, Data, Format};
 use super::decode::{self, Decoder, I64_MAX_PLUS_ONE, Numbers, Rules};
 use super::registry::decoding::Family;
@@ -13,22 +11,13 @@ use crate::vm::{Source, Step, Vm, VmError};
 
 // ── JsonError helpers ────────────────────────────────────────────────
 //
-// Phase 1 of the stdlib error redesign: every fallible json.* call now
-// surfaces a typed `JsonError` variant wrapped in `Err(...)` instead of
-// a bare `Err(String)`. These helpers mirror `io_error_to_variant` +
-// `io_result_err` in `src/builtins/io.rs` so the two modules stay in
-// step.
-//
-// `JsonError` variants, each with the byte offset of where it is and
+// Every fallible json.* call gives a `JsonError` variant in `Err(...)`,
+// shown by `decode::error_text` as toml's errors are. `JsonError` variants, each with the byte offset of where it is and
 // that byte's line and column (`decode::place`):
 //   Syntax(message, byte_offset, line, column)
 //   TypeMismatch(expected, actual, byte_offset, line, column)
 //   MissingField(name, byte_offset, line, column)
 //   Other(message, byte_offset, line, column)
-
-fn json_err_wrap(inner: Value) -> Value {
-    Value::variant(bv::ERR, [inner])
-}
 
 /// Classify a `serde_json::Error` of reading `text` into one of the
 /// `JsonError` variants. Syntax/Eof errors get `Syntax(msg, offset,
@@ -94,7 +83,10 @@ fn after_mark(error: Value, mark: usize) -> Value {
 /// Build a full `Err(JsonError)` from a `serde_json::Error` of reading
 /// `text`, read after a byte order mark of `mark` bytes.
 pub(crate) fn json_result_err(err: &serde_json::Error, text: &[u8], mark: usize) -> Value {
-    json_err_wrap(after_mark(json_error_to_variant(err, text), mark))
+    Value::variant(
+        bv::ERR,
+        [after_mark(json_error_to_variant(err, text), mark)],
+    )
 }
 
 /// Where in `text` the syntax error `err` is, as a 0-based byte offset
@@ -121,79 +113,6 @@ fn syntax_offset(err: &serde_json::Error, text: &[u8]) -> usize {
         column => line_start + column - 1,
     };
     at.min(text.len())
-}
-
-/// Build `Err(Other(msg))` for ad-hoc failures (unknown type
-/// descriptor, internal unexpected results, etc.).
-pub(crate) fn json_unknown_err<S: Into<Arc<str>>>(msg: S) -> Value {
-    let [offset, line, column] = decode::NO_PLACE;
-    json_err_wrap(Value::variant(
-        bv::JSON_OTHER,
-        [Value::string(msg), offset, line, column],
-    ))
-}
-
-/// Where an error is, as its shown text says it: ` at line 2, column 5`,
-/// nothing for one of no place in a text (line 0). `pub(crate)` for
-/// `toml`'s errors, which say it so too.
-pub(crate) fn at_place(line: i64, column: i64) -> String {
-    match line {
-        0 => String::new(),
-        line => format!(" at line {line}, column {column}"),
-    }
-}
-
-/// How `JsonError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        (
-            "Syntax",
-            [
-                Value::String(m, _),
-                Value::Int(_),
-                Value::Int(line),
-                Value::Int(column),
-            ],
-        ) => {
-            format!("json syntax error{}: {m}", at_place(*line, *column))
-        }
-        (
-            "TypeMismatch",
-            [
-                Value::String(exp, _),
-                Value::String(act, _),
-                Value::Int(_),
-                Value::Int(line),
-                Value::Int(column),
-            ],
-        ) => {
-            let at = at_place(*line, *column);
-            format!("json type mismatch{at}: expected {exp}, got {act}")
-        }
-        (
-            "MissingField",
-            [
-                Value::String(n, _),
-                Value::Int(_),
-                Value::Int(line),
-                Value::Int(column),
-            ],
-        ) => {
-            format!("json missing field{}: {n}", at_place(*line, *column))
-        }
-        // (Its place is in fields of its own: the message is the text.)
-        (
-            "Other",
-            [
-                Value::String(m, _),
-                Value::Int(_),
-                Value::Int(_),
-                Value::Int(_),
-            ],
-        ) => m.to_string(),
-        _ => return None,
-    })
 }
 
 /// `json`, which is made of data, with every number that is a whole
@@ -550,7 +469,7 @@ pub(crate) fn decode_field(
 #[cfg(feature = "postgres")]
 pub(crate) fn message(error: &Value) -> std::string::String {
     let text = match error {
-        Value::Variant(why) => error_text(why.name(), why.fields()),
+        Value::Variant(why) => decode::error_text("json", why.name(), why.fields()),
         _ => None,
     };
     text.unwrap_or_else(|| error.to_string())
@@ -564,7 +483,8 @@ pub(crate) fn decode_value(vm: &mut Vm, value: &Value, ty: Type) -> Result<Step,
     // `json.parse` gives one for a document nested too deep.
     let expected = decode::target(&DECODE, ty)?.element();
     let read = |r: &decode::Reader, expected: &FieldType, parts: &decode::seed::Parts| {
-        decode::seed::json_value(r, expected, value, parts).map_err(json_unknown_err)
+        decode::seed::json_value(r, expected, value, parts)
+            .map_err(|m| decode::other_err(&RULES, m))
     };
     let source = || -> Box<dyn Source> { Box::new(Read(value.clone())) };
     vm.decode_read("json.decode", &RULES, expected, read, source)
@@ -580,7 +500,8 @@ impl Source for Read {
         expected: &FieldType,
         parts: &decode::seed::Parts,
     ) -> Result<decode::seed::Outcome, Value> {
-        decode::seed::json_value(r, expected, &self.0, parts).map_err(json_unknown_err)
+        decode::seed::json_value(r, expected, &self.0, parts)
+            .map_err(|m| decode::other_err(&RULES, m))
     }
 }
 
