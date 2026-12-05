@@ -14,6 +14,7 @@ use crate::support::LspClient;
 const TT_FUNCTION: u64 = 0;
 const TT_TYPE: u64 = 1;
 const TT_ENUM: u64 = 2;
+const TT_ENUM_MEMBER: u64 = 3;
 const TT_INTERFACE: u64 = 4;
 const TT_KEYWORD: u64 = 8;
 
@@ -211,5 +212,52 @@ fn deep_before_fn_is_a_keyword_token() {
         }
     }
     assert_eq!(keywords, vec![(0, 0, 4)], "{resp}");
+    client.shutdown();
+}
+
+/// A name is coloured by what it means, not by how it is spelled:
+/// `Monday` imported from `time` is time's variant (ENUM_MEMBER), even
+/// with another open file declaring a record type `Monday`.
+#[test]
+fn an_imported_variant_is_coloured_by_what_it_means() {
+    let mut client = LspClient::spawn();
+    let other = "file:///tmp/silt_sem_tokens_monday_other.silt";
+    client.did_open_and_wait(
+        other,
+        "type Monday { r: Float }\nfn main() { println(Monday { r: 1.0 }.r) }\n",
+    );
+    let uri = "file:///tmp/silt_sem_tokens_monday_main.silt";
+    client.did_open_and_wait(
+        uri,
+        "import time.{ Monday }\nfn main() {\n  let d = Monday\n  println(d)\n}\n",
+    );
+    let resp = client.request(
+        "textDocument/semanticTokens/full",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    let data = resp
+        .pointer("/result/data")
+        .and_then(|v| v.as_array())
+        .unwrap_or_else(|| panic!("expected /result/data array; got: {resp}"));
+    let (mut line, mut start) = (0u64, 0u64);
+    let mut tokens: Vec<(u64, u64, u64, u64)> = Vec::new();
+    for chunk in data.as_chunks::<5>().0 {
+        let dl = chunk[0].as_u64().expect("deltaLine");
+        let ds = chunk[1].as_u64().expect("deltaStart");
+        match dl {
+            0 => start += ds,
+            _ => {
+                line += dl;
+                start = ds;
+            }
+        }
+        let len = chunk[2].as_u64().expect("length");
+        tokens.push((line, start, len, chunk[3].as_u64().expect("tokenType")));
+    }
+    // `  let d = Monday`: `Monday` at line 2, column 10.
+    assert!(
+        tokens.contains(&(2, 10, 6, TT_ENUM_MEMBER)),
+        "time's variant Monday: {tokens:?}"
+    );
     client.shutdown();
 }

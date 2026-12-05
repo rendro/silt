@@ -535,6 +535,47 @@ fn dot_completion_on_a_module_offers_its_members() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A module's members are what it exports: its traits and the binders
+/// of a pattern `let` too, after `geo.` and as items of
+/// `import geo.{ .. }`.
+#[test]
+fn completion_offers_every_member_a_module_exports() {
+    let geo = "pub trait Area {\n  fn area(self) -> Int\n}\n\npub let (lo, hi) = (1, 2)\n\npub fn f() -> Int { 3 }\n";
+    let dot = "import geo\n\nfn main() {\n  let a = geo.\n  println(\"{a}\")\n}\n";
+    let items = "import geo.{ lo, f, Area }\n\nfn main() {\n  println(lo + f())\n  \n}\n";
+    let dir = project(
+        "exports",
+        &[("geo.silt", geo), ("dot.silt", dot), ("main.silt", items)],
+    );
+    let mut client = LspClient::spawn_with_root(Some(&uri(&dir)));
+    let dot_uri = uri(&dir.join("dot.silt"));
+    client.did_open_and_wait(&dot_uri, dot);
+    let at = position_of(dot, "geo.\n", 4);
+    let labels = completion_labels(&request_at(
+        &mut client,
+        "textDocument/completion",
+        &dot_uri,
+        at,
+    ));
+    for member in ["Area", "lo", "hi", "f"] {
+        assert!(labels.contains(&member.to_string()), "{member}: {labels:?}");
+    }
+    let main_uri = uri(&dir.join("main.silt"));
+    client.did_open_and_wait(&main_uri, items);
+    let at = position_of(items, "  \n}", 2);
+    let labels = completion_labels(&request_at(
+        &mut client,
+        "textDocument/completion",
+        &main_uri,
+        at,
+    ));
+    for item in ["Area", "lo", "f"] {
+        assert!(labels.contains(&item.to_string()), "{item}: {labels:?}");
+    }
+    client.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A client that does not watch files: a missing import created on disk
 /// by another program is seen at the next request, with no edit.
 #[test]
