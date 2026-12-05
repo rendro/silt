@@ -905,11 +905,11 @@ impl TypeChecker {
         let same = |t: &str| crate::text::folded(t) == crate::text::folded(name);
         let meant = (module.is_none() && (applied || name.chars().count() > 1))
             .then(|| {
-                let offered = self.type_names().filter(|t| self.type_offered(t).is_some());
-                super::suggest::suggest_similar(name, offered)
+                let offered = self.types_offered();
+                let meant = super::suggest::suggest_similar(name, offered.keys())?;
+                Some((same(&meant), offered.get(&meant)?.clone()))
             })
-            .flatten()
-            .and_then(|t| Some((same(&t), self.type_offered(&t)?)));
+            .flatten();
         let written = Qualifier::written(module, intern(name));
         match meant {
             Some((true, type_name)) => format!(
@@ -967,35 +967,40 @@ impl TypeChecker {
         Some(format!("`{name}` is a variant of `{enum_name}`"))
     }
 
-    /// The type named `name` as this module can write it, for a "did
-    /// you mean": bare for the module's own and the prelude's, as an
-    /// import here puts it in reach (`regex.Regex` under `import regex`),
-    /// else with the import to add (`regex.Regex` (a type of module
-    /// `regex`, after `import regex`)). Of several types of that name the
-    /// first of those, in that order. None where no import written here
-    /// reaches any of them, for a type another module keeps private, and
-    /// for `Fn` and `Tuple`, which name a type only in an impl's header.
-    fn type_offered(&self, name: &str) -> Option<String> {
-        let builtin = crate::defs::builtin_type_id(name).map(|id| TypeRef {
-            id,
-            name: intern(name),
+    /// The types a "did you mean" may offer, by name, each as this
+    /// module can write it: bare for the module's own and the prelude's,
+    /// as an import here puts it in reach (`regex.Regex` under `import
+    /// regex`), else with the import to add (`regex.Regex` (a type of
+    /// module `regex`, after `import regex`)); of several types of one
+    /// name the first of those, in that order. Not a type no import
+    /// written here reaches, a type another module keeps private, nor
+    /// `Fn` and `Tuple`, which name a type only in an impl's header. One
+    /// pass over the session's types: a guess made for each unknown type.
+    fn types_offered(&self) -> HashMap<String, String> {
+        let builtin = (crate::types::builtins::BUILTIN_TYPES.iter()).filter_map(|t| {
+            let id = crate::defs::builtin_type_id(t.name)?;
+            Some(TypeRef {
+                id,
+                name: intern(t.name),
+            })
         });
         let declared = (self.tables.records.keys())
             .chain(self.tables.enums.keys())
             .chain(self.tables.type_aliases.iter())
-            .filter(|r| resolve(r.name) == name)
             .copied();
         let private =
             |r: TypeRef| (self.def(r.id.0)).is_some_and(|def| def.vis == crate::defs::Vis::Private);
-        builtin
-            .into_iter()
-            .chain(declared)
-            .filter(|r| super::typeexpr::impl_only_type_message(*r).is_none())
-            .filter_map(|r| match self.module_of_type(r) {
+        let mut offered: HashMap<String, (u8, String)> = HashMap::new();
+        for r in builtin.chain(declared) {
+            if super::typeexpr::impl_only_type_message(r).is_some() {
+                continue;
+            }
+            let name = resolve(r.name);
+            let shown = match self.module_of_type(r) {
                 None => Some((0, format!("`{name}`"))),
                 Some(module) if module == self.module => Some((0, format!("`{name}`"))),
                 Some(_) if private(r) => None,
-                Some(module) => match self.spelling_in_reach(module, name) {
+                Some(module) => match self.spelling_in_reach(module, &name) {
                     Some(written) => Some((1, format!("`{written}`"))),
                     None => self.import_path(module).map(|path| {
                         (
@@ -1006,9 +1011,16 @@ impl TypeChecker {
                         )
                     }),
                 },
-            })
-            .min()
-            .map(|(_, shown)| shown)
+            };
+            if let Some(shown) = shown
+                && offered.get(&name).is_none_or(|known| shown < *known)
+            {
+                offered.insert(name, shown);
+            }
+        }
+        (offered.into_iter())
+            .map(|(name, (_, shown))| (name, shown))
+            .collect()
     }
 }
 

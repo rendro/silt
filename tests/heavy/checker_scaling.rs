@@ -1285,3 +1285,45 @@ fn a_default_calling_itself_called_at_twelve_types_costs_what_the_function_does(
 fn a_default_wrapping_its_type_in_32_records_costs_what_the_function_does() {
     default_costs_what_the_function_does("wrap32", |default| self_calls_wrapping(32, default));
 }
+
+/// A module of `n` record types and 30 annotations that each name one of
+/// them misspelt (`Tpye7` for `Type7`): each is refused with a guess.
+fn misspelt_types(n: usize) -> String {
+    let mut source = String::new();
+    for i in 0..n {
+        source.push_str(&format!("type Type{i} {{ v: Int }}\n"));
+    }
+    for j in 0..30 {
+        source.push_str(&format!(
+            "fn f{j}(x: Tpye{}) -> Int {{ 1 }}\n",
+            j * (n / 30)
+        ));
+    }
+    source.push_str("fn main() { println(1) }\n");
+    source
+}
+
+/// Four times the types take at most eight times as long to check where
+/// 30 annotations name an unknown type: about three times (debug build).
+/// The guess of each looked at every type and then, for each, at every
+/// type again for how the module writes it: n squared, 5,000 types and
+/// 30 misspelt annotations took 21.8 s in a release build (0.11 s
+/// without the guesses). What may be offered is now found in one pass.
+#[test]
+fn four_times_the_types_take_about_four_times_as_long_to_guess_an_unknown_one_among() {
+    let (small, large) = (1_000, 4_000);
+    let measured = refused_grows_within(
+        "misspelt_types",
+        misspelt_types(small),
+        misspelt_types(large),
+        8.0,
+    );
+    if let Err(over) = measured {
+        panic!(
+            "`silt check` of {large} types with 30 misspelt annotations took more than eight \
+             times as long as with {small} types in each of three measurements ({}): the guess \
+             of an unknown type looks at every type for every type",
+            shown(&over)
+        );
+    }
+}
