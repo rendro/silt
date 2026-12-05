@@ -22,6 +22,13 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Whether `path` is a silt source file: its name ends in `.silt`. A
+/// file named `.silt` is one too, so every walk and the checksum of a
+/// package take it, and checking it says it has no module name.
+pub(crate) fn is_silt_file(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(".silt")
+}
+
 /// The files under `root` that `wanted` takes, in the directories
 /// `enter` lets the walk into, in the order of names (see
 /// [`walk_files`]).

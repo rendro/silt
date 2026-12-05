@@ -5,17 +5,18 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use lsp_types::Uri;
+use lsp_types::{CompletionItemKind, Uri};
 
 use crate::ast::{Decl, ImportTarget, Program};
+use crate::defs::{DefKind, Vis};
 use crate::intern::Symbol;
 use crate::lexer::{Tok, Token};
 use crate::session::{ImportResolution, ModuleAnalysis};
+use crate::typechecker::names::Binding;
 use crate::types::{Type, TypeRef};
 
 use super::Server;
 use super::definitions::build_definitions;
-use super::fields::RecordFields;
 use super::local_bindings::nearest_local_binding_for;
 use super::project::path_key;
 use super::state::{DefInfo, Document};
@@ -27,18 +28,9 @@ pub(super) struct ModuleView {
     pub(super) uri: Uri,
     /// Its top-level definitions, with the checker's types.
     pub(super) definitions: HashMap<Symbol, DefInfo>,
-    /// What it exports, in declaration order: its `pub` functions,
-    /// `let`s and types, and the variants of its `pub` enums.
-    pub(super) members: Vec<(Symbol, MemberKind)>,
-}
-
-/// What an exported member of a module is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum MemberKind {
-    Function,
-    Value,
-    Type,
-    Variant,
+    /// What it exports, as the resolver has it, in declaration order,
+    /// each with its kind of completion item.
+    pub(super) members: Vec<(Symbol, CompletionItemKind)>,
 }
 
 /// The fields of the record types of `tables` that the module `module`
@@ -56,34 +48,38 @@ pub(super) fn visible_fields(
     record_fields
 }
 
-/// The exported members of `program`.
-fn members(program: &Program) -> Vec<(Symbol, MemberKind)> {
-    let mut out = Vec::new();
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) if f.is_pub => out.push((f.name, MemberKind::Function)),
-            Decl::Let {
-                pattern,
-                is_pub: true,
-                ..
-            } => {
-                if let crate::ast::PatternKind::Ident(name) = &pattern.kind {
-                    out.push((*name, MemberKind::Value));
-                }
+/// The members module `id` of `session` exports (`analysis` is its
+/// check), in declaration order: its `pub` functions, `let` binders,
+/// types and traits, and the variants of its `pub` enums but an opaque
+/// type's (another module cannot build its values).
+fn members(
+    session: &crate::session::Session,
+    analysis: &ModuleAnalysis,
+) -> Vec<(Symbol, CompletionItemKind)> {
+    let defs = session.defs();
+    let exports = &analysis.scope.exports;
+    let mut out: Vec<(u32, Symbol, CompletionItemKind)> = (exports.values.iter())
+        .chain(&exports.types)
+        .filter_map(|(name, binding)| {
+            let id = match binding {
+                Binding::Def(id) => *id,
+                Binding::Ambiguous(ids) => *ids.first()?,
+                Binding::Module(_) | Binding::Poisoned => return None,
+            };
+            let def = defs.get(id);
+            if let DefKind::Variant { ty, .. } = def.kind
+                && defs.get(ty.0).vis == Vis::Opaque
+            {
+                return None;
             }
-            Decl::Type(t) if t.is_pub => {
-                out.push((t.name, MemberKind::Type));
-                // (Another module cannot build an opaque type's values.)
-                if let crate::ast::TypeBody::Enum(variants) = &t.body
-                    && !t.is_opaque
-                {
-                    out.extend(variants.iter().map(|v| (v.name, MemberKind::Variant)));
-                }
-            }
-            _ => {}
-        }
-    }
-    out
+            let kind = Server::binding_kind(Some(defs), &Binding::Def(id))?;
+            Some((def.span.start, *name, kind))
+        })
+        .collect();
+    out.sort_by_key(|(at, ..)| *at);
+    out.into_iter()
+        .map(|(_, name, kind)| (name, kind))
+        .collect()
 }
 
 impl Server {
@@ -174,9 +170,13 @@ impl Server {
         doc: &Document,
         s: &crate::typechecker::Signature,
     ) -> String {
-        s.written(&|t| format!("{}", self.written_here(doc, t)), &|t| {
-            self.written_trait_here(doc, t)
-        })
+        let name = format!("fn {}", s.parts.name);
+        s.written(
+            &name,
+            false,
+            &|t| format!("{}", self.written_here(doc, t)),
+            &|t| self.written_trait_here(doc, t),
+        )
     }
 
     /// The definition `def` with its types as [`Server::written_here`]
@@ -187,6 +187,7 @@ impl Server {
             ty: def.ty.as_ref().map(|ty| self.written_here(doc, ty)),
             signature: (def.signature.as_ref()).map(|s| crate::typechecker::Signature {
                 text: self.written_signature(doc, s),
+                generic: s.generic,
                 ty: self.written_here(doc, &s.ty),
                 parts: s.parts.clone(),
             }),
@@ -307,24 +308,20 @@ impl Server {
                 })?;
         let target_module = graph.module(target);
         target_module.file?;
+        // (A module that failed to load or parse exports nothing.)
         let (definitions, members) = match session.module_analysis(target) {
             Some(checked) => (
                 super::definitions::with_signatures(
-                    build_definitions(
-                        &checked.ast,
-                        Some(&checked.top_level),
-                        &session.tables().record_fields(),
-                    ),
-                    &checked.signatures,
+                    build_definitions(&checked.ast, Some(&checked.top_level)),
+                    session,
+                    target,
                 ),
-                members(&checked.ast),
+                members(session, checked),
             ),
             None => {
                 let ast = target_module.ast.as_ref()?;
-                (
-                    build_definitions(ast, None, &RecordFields::new()),
-                    members(ast),
-                )
+                let definitions = build_definitions(ast, None);
+                (definitions, Vec::new())
             }
         };
         Some(ModuleView {
@@ -389,7 +386,7 @@ fn builtin_module_hover(module: Symbol) -> Option<String> {
 /// The `(module, member)` of the qualified access `module.member` whose
 /// member name holds `cursor`, when its receiver is a plain identifier.
 pub(super) fn qualified_access_at(program: &Program, cursor: usize) -> Option<(Symbol, Symbol)> {
-    find_qualified_access(program, |_, member| member.contains(&cursor))
+    find_qualified_access(program, cursor, |_, member| member.contains(&cursor))
 }
 
 /// The name before a dot at byte `cursor` of the open document `doc`
@@ -437,49 +434,29 @@ fn type_qualifier_at(tokens: &[Tok], cursor: usize) -> Option<Symbol> {
 /// The receiver `module` of a qualified access `module.member` whose
 /// receiver holds `cursor`, when it is a plain identifier.
 fn qualifier_at(program: &Program, cursor: usize) -> Option<Symbol> {
-    find_qualified_access(program, |receiver, _| receiver.contains(&cursor)).map(|(m, _)| m)
+    find_qualified_access(program, cursor, |receiver, _| receiver.contains(&cursor)).map(|(m, _)| m)
 }
 
-/// The `(receiver, member)` of the last qualified access `name.member`
-/// (a plain identifier before the dot) for which `hit` accepts the byte
-/// ranges of the receiver and of the member name.
+/// The `(receiver, member)` of the deepest qualified access
+/// `name.member` (a plain identifier before the dot) at byte `cursor`
+/// for which `hit` accepts the byte ranges of the receiver and of the
+/// member name.
 fn find_qualified_access(
     program: &Program,
+    cursor: usize,
     hit: impl Fn(std::ops::Range<usize>, std::ops::Range<usize>) -> bool,
 ) -> Option<(Symbol, Symbol)> {
-    use crate::ast::{Expr, ExprKind};
-
-    fn walk(
-        expr: &Expr,
-        hit: &dyn Fn(std::ops::Range<usize>, std::ops::Range<usize>) -> bool,
-        found: &mut Option<(Symbol, Symbol)>,
-    ) {
-        if let ExprKind::FieldAccess(receiver, field, field_span) = &expr.kind
-            && let ExprKind::Ident(module) = &receiver.kind
-            && hit(
-                receiver.span.start as usize..receiver.span.end as usize,
-                field_span.start as usize..field_span.end as usize,
-            )
-        {
-            *found = Some((*module, *field));
+    use crate::ast::ExprKind;
+    let range = |span: crate::source::Span| span.start as usize..span.end as usize;
+    (super::ast_walk::exprs_at(program, cursor).into_iter().rev()).find_map(|expr| {
+        match &expr.kind {
+            ExprKind::FieldAccess(receiver, field, field_span) => match receiver.kind {
+                ExprKind::Ident(module) if hit(range(receiver.span), range(*field_span)) => {
+                    Some((module, *field))
+                }
+                _ => None,
+            },
+            _ => None,
         }
-        expr.for_each_child(|child| walk(child, hit, found));
-    }
-    let mut found = None;
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => walk(&f.body, &hit, &mut found),
-            Decl::Let { value, .. } => walk(value, &hit, &mut found),
-            Decl::Trait(t) => t
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, &hit, &mut found)),
-            Decl::TraitImpl(ti) => ti
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, &hit, &mut found)),
-            _ => {}
-        }
-    }
-    found
+    })
 }

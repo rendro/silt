@@ -200,7 +200,7 @@ impl WatchSet {
     /// or a `.silt` file or a directory (made, or one looked in removed)
     /// in a directory looked in for entries.
     pub(crate) fn concerns(&self, path: &Path) -> bool {
-        let silt = path.extension().is_some_and(|ext| ext == "silt");
+        let silt = crate::file_discovery::is_silt_file(path);
         self.files.contains_key(path)
             || self.discovery.as_ref().is_some_and(|found| {
                 path.parent().is_some_and(|dir| found.dirs.contains(dir))

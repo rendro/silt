@@ -782,7 +782,7 @@ fn duplicate_lockfile_key_is_escaped() {
 
 /// A lockfile that is not TOML: the line the parser stops at holds an
 /// escape character and U+202E as they are. The error points at the
-/// position, gives the parser's message on the parser's two lines, and
+/// position, gives the reason `toml.parse` gives on one line, and
 /// shows the line of the file by the display rule. FAILS on the base
 /// commit: the line is quoted as it is.
 #[test]
@@ -803,17 +803,17 @@ fn lockfile_syntax_error_does_not_quote_the_file() {
         "the line of the file must be shown escaped; {out:?}"
     );
     let lines: Vec<&str> = out.stderr.lines().collect();
-    assert_eq!(
-        lines[0], "error[package]: invalid lockfile: invalid string",
-        "expected a lockfile error with the parser's first line; {out:?}"
+    assert!(
+        lines[0].starts_with("error[package]: invalid lockfile: invalid string: expected "),
+        "expected a lockfile error with the reason on one line; {out:?}"
     );
     assert_eq!(
         lines[1], " --> silt.lock:4:8",
         "expected the position; {out:?}"
     );
     assert!(
-        lines.iter().any(|l| l.starts_with("  = note: expected ")),
-        "expected the parser's second line; {out:?}"
+        !out.stderr.contains("= note:"),
+        "the reason must not go on in a note; {out:?}"
     );
     assert_eq!(
         fs::read_to_string(app.join("silt.lock")).unwrap(),
@@ -823,47 +823,21 @@ fn lockfile_syntax_error_does_not_quote_the_file() {
     let _ = fs::remove_dir_all(&ws);
 }
 
-// ── 1d. The TOML parser's own line breaks ─────────────────────────────
+// ── 1d. The TOML parser's reason ──────────────────────────────────
 
-/// A manifest with a syntax error, which the parser reports on two
-/// lines.
+/// A manifest with a syntax error, for which the parser writes what it
+/// expected on a second line.
 const SYNTAX_ERROR: &str = "[package]\nname = oops\nversion = \"0.1.0\"\n";
 
-/// The parser separates the parts of its message by line breaks, and
-/// those are kept. GUARD against the base commit, which passes; FAILS
-/// on the first version of this fix, which put the message on one line
-/// with a `\n` in it.
+/// The reason reads as `toml.parse` gives it: on one line, the parser's
+/// second line joined to the first, whether or not the file holds a
+/// backslash or a multi-line string. FAILS on the base commit, which
+/// put the second line in a note, or wrote it after a literal `\n`
+/// when the file holds a backslash.
 #[test]
-fn manifest_syntax_error_keeps_the_lines_of_the_parser() {
-    let ws = fresh_workspace("manifest_syntax");
-    let app = ws.join("app");
-    write_app(&app, SYNTAX_ERROR);
-
-    let out = silt(&ws, &app, &["check"]);
-
-    assert_printable_outcome(&out, 1, "manifest_syntax");
-    let lines: Vec<&str> = out.stderr.lines().collect();
-    assert_eq!(
-        lines[0], "error[package]: invalid manifest: invalid string",
-        "expected the parser's first line; {out:?}"
-    );
-    assert_eq!(lines[1], " --> silt.toml:2:8", "{out:?}");
-    assert!(
-        lines.last().unwrap().starts_with("  = note: expected "),
-        "expected the parser's second line as a note; {out:?}"
-    );
-    let _ = fs::remove_dir_all(&ws);
-}
-
-/// The parser's message also quotes keys of the file, and a key written
-/// with an escape sequence can hold a line break. The message does not
-/// tell such a line break from the parser's own, so for a file that
-/// holds a backslash or a multi-line string the whole message is one
-/// line. Here the backslash is in a comment. FAILS on the base commit,
-/// which prints two lines.
-#[test]
-fn manifest_syntax_error_is_one_line_if_a_value_can_hold_a_line_break() {
+fn manifest_syntax_error_is_one_line_as_toml_parse_gives_it() {
     for (tag, first_line) in [
+        ("plain", ""),
         ("backslash", "# a note with a backslash: \\\n"),
         ("basic", "# a note with three quotation marks: \"\"\"\n"),
         ("literal", "# a note with three quotation marks: '''\n"),
@@ -877,11 +851,11 @@ fn manifest_syntax_error_is_one_line_if_a_value_can_hold_a_line_break() {
         assert_printable_outcome(&out, 1, tag);
         assert!(
             out.stderr
-                .starts_with("error[package]: invalid manifest: invalid string\\nexpected "),
-            "{tag}: expected the parser's message on one line; {out:?}"
+                .starts_with("error[package]: invalid manifest: invalid string: expected "),
+            "{tag}: expected the reason on one line; {out:?}"
         );
         assert!(
-            !out.stderr.contains("= note:"),
+            !out.stderr.contains("= note:") && !out.stderr.contains("\\nexpected"),
             "{tag}: the message must not go on; {out:?}"
         );
         let _ = fs::remove_dir_all(&ws);

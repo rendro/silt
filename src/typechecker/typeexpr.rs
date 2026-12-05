@@ -50,22 +50,6 @@ impl TypeChecker {
         }
     }
 
-    /// The trait of a trait definition. A builtin trait is known by its
-    /// id alone (see `def_type`).
-    pub(super) fn def_trait(&self, id: crate::defs::DefId) -> Option<TraitKey> {
-        if let Some((name, _)) = crate::defs::builtin_trait_of_id(id) {
-            return Some(TraitKey::builtin(name));
-        }
-        let def = self.def(id)?;
-        match def.kind {
-            crate::defs::DefKind::Trait(t) => Some(TraitKey {
-                id: t,
-                name: def.name,
-            }),
-            _ => None,
-        }
-    }
-
     /// The type a resolver slot names.
     pub(super) fn res_type(&self, res: Option<crate::defs::Res>) -> Option<TypeRef> {
         match res {
@@ -231,7 +215,7 @@ impl TypeChecker {
         name: Symbol,
     ) -> Option<TraitKey> {
         match res {
-            Some(crate::defs::Res::Def(id)) => self.def_trait(id),
+            Some(crate::defs::Res::Def(id)) => self.trait_key(id),
             Some(_) => None,
             None => self.own_traits.get(&name).copied().or_else(|| {
                 crate::defs::builtin_trait_id(&resolve(name)).map(|id| TraitKey { id, name })
@@ -384,6 +368,9 @@ impl TypeChecker {
                 self.tables.constructor_names.insert(var, name);
                 Type::Var(var)
             }
+            // (Reported already: a type declaration's variable that is
+            // not one of its parameters.)
+            Some(Type::Error) => return Type::Error,
             // Written without a type argument elsewhere: a signature's
             // own check says so (`check_signature_kinds`), an annotation
             // in its body here.
@@ -933,22 +920,30 @@ struct KindUses {
     seen_bare: std::collections::HashSet<Symbol>,
 }
 
+/// The type expression `te` as silt text, as it is written.
 pub(crate) fn type_expr_text(te: &TypeExpr) -> String {
+    type_expr_written(te, &|module, name| Qualifier::written(module, name))
+}
+
+/// The type expression `te` as silt text, each name of a type or trait
+/// as `named` writes it, given the module written before it (hover
+/// writes a builtin module's names with the module: `json.Value`).
+pub(crate) fn type_expr_written(
+    te: &TypeExpr,
+    named: &dyn Fn(Option<Qualifier>, Symbol) -> String,
+) -> String {
     let all = |types: &[TypeExpr]| {
-        types
-            .iter()
-            .map(type_expr_text)
-            .collect::<Vec<_>>()
-            .join(", ")
+        let written: Vec<String> = types.iter().map(|t| type_expr_written(t, named)).collect();
+        written.join(", ")
     };
     match &te.kind {
-        TypeExprKind::Named { module, name, .. } => Qualifier::written(*module, *name),
+        TypeExprKind::Named { module, name, .. } => named(*module, *name),
         TypeExprKind::Generic {
             module, name, args, ..
-        } => format!("{}({})", Qualifier::written(*module, *name), all(args)),
+        } => format!("{}({})", named(*module, *name), all(args)),
         TypeExprKind::Tuple(parts) => format!("({})", all(parts)),
         TypeExprKind::Function(params, ret) => {
-            format!("Fn({}) -> {}", all(params), type_expr_text(ret))
+            format!("Fn({}) -> {}", all(params), type_expr_written(ret, named))
         }
         TypeExprKind::SelfType => "Self".to_string(),
     }

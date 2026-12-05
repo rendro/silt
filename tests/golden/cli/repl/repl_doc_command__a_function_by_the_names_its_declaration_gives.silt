@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: fn mx(a: n, b: n) -> n where n: Compare { match a > b { true -> a\nfalse -> b } }\nfn pair(first: x, second: y) -> (x, y) { (first, second) }\n:doc mx\nlet one = 1\n:doc mx\n:doc pair\n:quit\n
+-- :doc of a function writes its signature as hover does: its type
+-- variables by the names its annotations give them (no letter is the
+-- name of a parameter), also of a function of an earlier entry.

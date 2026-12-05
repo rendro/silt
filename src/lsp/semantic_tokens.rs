@@ -13,11 +13,13 @@ use lsp_types::{
 };
 
 use crate::ast::*;
+use crate::defs::{DefKind, DefTable, Res};
 use crate::intern::{Symbol, resolve};
 use crate::source::{SourceFile, Span};
 
 use super::Server;
-use super::state::Document;
+use super::local_bindings::nearest_local_binding_for;
+use super::state::LocalBinding;
 
 // ── Token legend ───────────────────────────────────────────────────
 
@@ -75,7 +77,14 @@ impl Server {
         let program = doc.program.as_ref()?;
 
         let mut tokens: Vec<RawToken> = Vec::new();
-        collect_tokens(self, doc, program, &mut tokens);
+        let defs = (doc.module.as_ref())
+            .and_then(|module| self.projects.get(&module.project))
+            .map(|project| project.session.defs());
+        let cx = Meanings {
+            defs,
+            locals: &doc.locals,
+        };
+        collect_tokens(cx, &doc.source, program, &mut tokens);
 
         // LSP requires tokens to be reported in order (sorted by line, then
         // by starting character). Without this, delta encoding produces
@@ -126,15 +135,13 @@ fn encode_deltas(tokens: &[RawToken]) -> Vec<SemanticToken> {
 
 // ── Collection ─────────────────────────────────────────────────────
 
-fn collect_tokens(server: &Server, doc: &Document, program: &Program, out: &mut Vec<RawToken>) {
-    let source = &doc.source;
-
+fn collect_tokens(cx: Meanings, source: &SourceFile, program: &Program, out: &mut Vec<RawToken>) {
     for decl in &program.decls {
         match decl {
             Decl::Fn(f) => {
                 emit_fn_decl_tokens(f, source, out);
                 if !f.is_signature_only && !f.is_recovery_stub {
-                    emit_expr_tokens(&f.body, source, doc, server, out);
+                    emit_expr_tokens(&f.body, source, cx, out);
                 }
             }
             Decl::Type(t) => {
@@ -144,7 +151,7 @@ fn collect_tokens(server: &Server, doc: &Document, program: &Program, out: &mut 
                 emit_trait_decl_tokens(t, source, out);
                 for method in &t.methods {
                     if !method.is_signature_only && !method.is_recovery_stub {
-                        emit_expr_tokens(&method.body, source, doc, server, out);
+                        emit_expr_tokens(&method.body, source, cx, out);
                     }
                 }
             }
@@ -152,7 +159,7 @@ fn collect_tokens(server: &Server, doc: &Document, program: &Program, out: &mut 
                 for method in &ti.methods {
                     emit_fn_decl_tokens(method, source, out);
                     if !method.is_signature_only && !method.is_recovery_stub {
-                        emit_expr_tokens(&method.body, source, doc, server, out);
+                        emit_expr_tokens(&method.body, source, cx, out);
                     }
                 }
             }
@@ -160,7 +167,7 @@ fn collect_tokens(server: &Server, doc: &Document, program: &Program, out: &mut 
                 if let PatternKind::Ident(name) = &pattern.kind {
                     emit_binding_token(source, &pattern.span, *name, TT_VARIABLE, out);
                 }
-                emit_expr_tokens(value, source, doc, server, out);
+                emit_expr_tokens(value, source, cx, out);
             }
             _ => {}
         }
@@ -190,7 +197,7 @@ fn emit_fn_decl_tokens(f: &FnDecl, source: &SourceFile, out: &mut Vec<RawToken>)
 
     // Body traversal for ident classification is driven by the caller
     // (see `collect_tokens`) so both top-level decls and impl methods
-    // reach it via the same path with full `doc`/`server` context.
+    // reach it via the same path with the session's definitions.
 }
 
 fn emit_type_decl_tokens(t: &TypeDecl, source: &SourceFile, out: &mut Vec<RawToken>) {
@@ -274,16 +281,10 @@ fn push_token_at_offset(
 
 // ── Expression-body walker ─────────────────────────────────────────
 
-fn emit_expr_tokens(
-    expr: &Expr,
-    source: &SourceFile,
-    doc: &Document,
-    server: &Server,
-    out: &mut Vec<RawToken>,
-) {
+fn emit_expr_tokens(expr: &Expr, source: &SourceFile, cx: Meanings, out: &mut Vec<RawToken>) {
     match &expr.kind {
         ExprKind::Ident(name) => {
-            if let Some(tt) = classify_ident(*name, expr.span.start as usize, doc, server) {
+            if let Some(tt) = classify_ident(expr.res, *name, expr.span.start as usize, cx) {
                 let name_str = resolve(*name);
                 push_token_at_offset(source, expr.span.start as usize, &name_str, tt, out);
             }
@@ -298,7 +299,7 @@ fn emit_expr_tokens(
             let name_str = resolve(*name);
             push_token_at_offset(source, name_span.start as usize, &name_str, TT_TYPE, out);
             for (_, v) in fields {
-                emit_expr_tokens(v, source, doc, server, out);
+                emit_expr_tokens(v, source, cx, out);
             }
         }
         // A method named through its trait (`Greet.greet`): the trait
@@ -322,18 +323,18 @@ fn emit_expr_tokens(
                 // `m.Tr.f`: the module as any module, the trait an
                 // INTERFACE.
                 ExprKind::FieldAccess(module, name, name_span) => {
-                    emit_expr_tokens(module, source, doc, server, out);
+                    emit_expr_tokens(module, source, cx, out);
                     let start = name_span.start as usize;
                     push_token_at_offset(source, start, &resolve(*name), TT_INTERFACE, out);
                 }
-                _ => emit_expr_tokens(receiver, source, doc, server, out),
+                _ => emit_expr_tokens(receiver, source, cx, out),
             }
             let start = field_span.start as usize;
             push_token_at_offset(source, start, &resolve(*field), TT_FUNCTION, out);
         }
         ExprKind::Block(stmts) => {
             for stmt in stmts {
-                emit_stmt_tokens(stmt, source, doc, server, out);
+                emit_stmt_tokens(stmt, source, cx, out);
             }
         }
         ExprKind::Lambda { params, body } => {
@@ -348,27 +349,21 @@ fn emit_expr_tokens(
                     _ => emit_pattern_binding_tokens(&param.pattern, source, out),
                 }
             }
-            emit_expr_tokens(body, source, doc, server, out);
+            emit_expr_tokens(body, source, cx, out);
         }
         _ => {
             expr.for_each_child(|child| {
-                emit_expr_tokens(child, source, doc, server, out);
+                emit_expr_tokens(child, source, cx, out);
             });
         }
     }
 }
 
-fn emit_stmt_tokens(
-    stmt: &Stmt,
-    source: &SourceFile,
-    doc: &Document,
-    server: &Server,
-    out: &mut Vec<RawToken>,
-) {
+fn emit_stmt_tokens(stmt: &Stmt, source: &SourceFile, cx: Meanings, out: &mut Vec<RawToken>) {
     match stmt {
         Stmt::Let { pattern, value, .. } => {
             emit_pattern_binding_tokens(pattern, source, out);
-            emit_expr_tokens(value, source, doc, server, out);
+            emit_expr_tokens(value, source, cx, out);
         }
         Stmt::When {
             pattern,
@@ -376,18 +371,18 @@ fn emit_stmt_tokens(
             else_body,
         } => {
             emit_pattern_binding_tokens(pattern, source, out);
-            emit_expr_tokens(expr, source, doc, server, out);
-            emit_expr_tokens(else_body, source, doc, server, out);
+            emit_expr_tokens(expr, source, cx, out);
+            emit_expr_tokens(else_body, source, cx, out);
         }
         Stmt::WhenBool {
             condition,
             else_body,
         } => {
-            emit_expr_tokens(condition, source, doc, server, out);
-            emit_expr_tokens(else_body, source, doc, server, out);
+            emit_expr_tokens(condition, source, cx, out);
+            emit_expr_tokens(else_body, source, cx, out);
         }
         Stmt::Expr(e) => {
-            emit_expr_tokens(e, source, doc, server, out);
+            emit_expr_tokens(e, source, cx, out);
         }
     }
 }
@@ -424,88 +419,36 @@ fn emit_shorthand_field_tokens(
     }
 }
 
-/// Classify an identifier reference at `offset` using (in priority order)
-/// local bindings, current-file definitions, and the workspace index.
-/// Returns None when we can't be confident — callers should omit the
-/// token rather than mis-classify (the textmate grammar still covers
-/// keywords / literals).
-fn classify_ident(name: Symbol, offset: usize, doc: &Document, server: &Server) -> Option<u32> {
-    // Local binding (let / param): VARIABLE. We distinguish PARAMETER at
-    // binding sites only — references to a param are just VARIABLEs in
-    // the standard LSP encoding since the semantics are the same for
-    // the reader.
-    if super::local_bindings::nearest_local_binding_for(&doc.locals, name, offset).is_some() {
-        return Some(TT_VARIABLE);
-    }
+/// What the names of a document mean: the definitions of its session
+/// and its local bindings.
+#[derive(Clone, Copy)]
+struct Meanings<'a> {
+    defs: Option<&'a DefTable>,
+    locals: &'a [LocalBinding],
+}
 
-    // Current file definitions.
-    if doc.definitions.contains_key(&name) {
-        // We don't keep kind info on DefInfo, so consult the program's
-        // decl list directly.
-        if let Some(program) = doc.program.as_ref() {
-            for decl in &program.decls {
-                match decl {
-                    Decl::Fn(f) if f.name == name => return Some(TT_FUNCTION),
-                    Decl::Type(t) if t.name == name => {
-                        return Some(match &t.body {
-                            TypeBody::Enum(_) => TT_ENUM,
-                            TypeBody::Record(_) => TT_TYPE,
-                            // Phase D: alias names highlight as a regular type.
-                            TypeBody::Alias(_) => TT_TYPE,
-                        });
-                    }
-                    Decl::Type(t) => {
-                        if let TypeBody::Enum(variants) = &t.body
-                            && variants.iter().any(|v| v.name == name)
-                        {
-                            return Some(TT_ENUM_MEMBER);
-                        }
-                    }
-                    Decl::Trait(tr) if tr.name == name => return Some(TT_INTERFACE),
-                    Decl::Let { pattern, .. } => {
-                        if let PatternKind::Ident(n) = &pattern.kind
-                            && *n == name
-                        {
-                            return Some(TT_VARIABLE);
-                        }
-                    }
-                    _ => {}
-                }
-            }
+/// The token of the name `name` at byte `at` by what the resolver says
+/// it means (`res`): a local binding a VARIABLE (a type variable, also
+/// local, none), a definition by its kind. A name that means nothing
+/// (or a document no session checked) gets no token; the textmate
+/// grammar still covers it.
+fn classify_ident(res: Option<Res>, name: Symbol, at: usize, cx: Meanings) -> Option<u32> {
+    match res? {
+        Res::Local => nearest_local_binding_for(cx.locals, name, at).map(|_| TT_VARIABLE),
+        Res::Def(id) => {
+            let defs = cx.defs?;
+            Some(match defs.get(id).kind {
+                DefKind::Fn | DefKind::Host => TT_FUNCTION,
+                DefKind::Let => TT_VARIABLE,
+                DefKind::TypeAlias => TT_TYPE,
+                DefKind::Type(_) if defs.variants(id).is_empty() => TT_TYPE,
+                DefKind::Type(_) => TT_ENUM,
+                DefKind::Variant { .. } => TT_ENUM_MEMBER,
+                DefKind::Trait(_) => TT_INTERFACE,
+            })
         }
-        // Fallback: we know it's defined but couldn't locate which kind.
-        return Some(TT_VARIABLE);
+        Res::Module(_) | Res::Error => None,
     }
-
-    // Workspace lookup: search other open documents.
-    for other in server.documents.values() {
-        if let Some(program) = other.program.as_ref() {
-            for decl in &program.decls {
-                match decl {
-                    Decl::Fn(f) if f.name == name => return Some(TT_FUNCTION),
-                    Decl::Type(t) if t.name == name => {
-                        return Some(match &t.body {
-                            TypeBody::Enum(_) => TT_ENUM,
-                            TypeBody::Record(_) => TT_TYPE,
-                            // Phase D: alias names highlight as a regular type.
-                            TypeBody::Alias(_) => TT_TYPE,
-                        });
-                    }
-                    Decl::Type(t) => {
-                        if let TypeBody::Enum(variants) = &t.body
-                            && variants.iter().any(|v| v.name == name)
-                        {
-                            return Some(TT_ENUM_MEMBER);
-                        }
-                    }
-                    Decl::Trait(tr) if tr.name == name => return Some(TT_INTERFACE),
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    None
 }
 
 // ── Tests ──────────────────────────────────────────────────────────

@@ -1139,12 +1139,10 @@ pub(crate) fn excerpt_around(line: &str, col: usize) -> Excerpt {
 /// (an escape sequence, a carriage return that goes back to the start
 /// of the line) nor moves the caret off its place. A C0 control and DEL
 /// are their symbol of the Control Pictures block (`␛`, `␍`, `␇`), the
-/// others `�`: the C1 controls, the twelve bidirectional controls
-/// (U+061C, U+200E, U+200F, U+202A..U+202E, U+2066..U+2069), and the
-/// characters that show as nothing or break the line: the soft hyphen
-/// (U+00AD), the zero-width ones (U+200B..U+200D, U+2060..U+2064,
-/// U+206A..U+206F, U+FEFF), the line and paragraph separators (U+2028,
-/// U+2029) and the tag characters (U+E0000..U+E007F).
+/// others `�`: the C1 controls and the characters a reader cannot see
+/// or tell from another ([`crate::text::invisible`]: the bidirectional
+/// controls, the characters that show as nothing, the spaces other than
+/// ASCII's, the line and paragraph separators, ...).
 pub(crate) fn visible_line(line: &str) -> String {
     line.chars()
         .map(|ch| match ch {
@@ -1178,24 +1176,11 @@ pub(crate) fn short_string_literal(value: &str) -> Option<String> {
     (value.len() <= 20 && plain && quotable(value)).then(|| format!("\"{value}\""))
 }
 
-/// Whether `ch` acts on a terminal or shows as nothing outside ASCII: a
-/// C1 control, a bidirectional control, a character that shows as
-/// nothing or breaks the line (see `visible_line`).
+/// Whether `ch` acts on a terminal or a reader cannot see it outside
+/// ASCII: a C1 control, or a character of [`crate::text::invisible`]
+/// (a variation selector behind a character shows as that character).
 fn hidden_in_text(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{80}'..='\u{9f}'
-            | '\u{ad}'
-            | '\u{61c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{e0000}'..='\u{e007f}'
-    )
+    matches!(ch, '\u{80}'..='\u{9f}') || crate::text::invisible(ch, false)
 }
 
 /// A message, a label, a note or a help as a terminal is given it: the
@@ -1549,6 +1534,14 @@ mod tests {
             "a\u{fffd}b\u{fffd}c\u{fffd}d\u{fffd}e\u{fffd}f\u{fffd}g\u{fffd}h"
         );
         assert_eq!(visible_line("let s = \"é 日本\""), "let s = \"é 日本\"");
+        // Every character a string writes as an escape, past the
+        // controls: a filler, a blank, a space other than ASCII's, a
+        // private-use character. FAIL before: shown as they are. A
+        // variation selector behind a character stays.
+        assert_eq!(
+            visible_line("a\u{3164}b\u{2800}c\u{3000}d\u{e000}e\u{2065}f\u{fe0f}"),
+            "a\u{fffd}b\u{fffd}c\u{fffd}d\u{fffd}e\u{fffd}f\u{fe0f}"
+        );
     }
 
     #[test]

@@ -94,6 +94,24 @@ impl Goal {
     }
 }
 
+/// That the type shown `ty` does not implement the trait shown `tr`:
+/// with the one impl there is at other arguments, shown `only`, if one.
+pub(super) fn not_implemented(ty: &str, tr: &str, only: Option<&str>) -> String {
+    match only {
+        Some(only) => format!(
+            "type `{ty}` does not implement trait `{tr}`: {}",
+            only_impl(only)
+        ),
+        None => format!("type '{ty}' does not implement trait '{tr}'"),
+    }
+}
+
+/// The clause that names the one impl a type has, shown `only`: "the
+/// only impl is for `Box(Int)`".
+pub(super) fn only_impl(only: &str) -> String {
+    format!("the only impl is for `{only}`")
+}
+
 /// `ty` with each part that is `part` taken to be an error type, which
 /// has every trait.
 fn replace_part(ty: &Type, part: &Type) -> Type {
@@ -671,6 +689,58 @@ impl TypeChecker {
             [key] => Some(*key),
             _ => None,
         }
+    }
+
+    /// The impl of `tr` for `head` that gives the type `ours` (with
+    /// the trait arguments `ours_args`) the trait at `args`: the one a
+    /// use reaches (`impl_reached`); of several that could be it, the
+    /// one that is it at every type `ours` stands for (`Get(a) for
+    /// Box(a)` for `Get(a)` of `Box(a)`, beside `Get(String) for
+    /// Box(Int)`); else the type's one impl.
+    pub(super) fn impl_for_use(
+        &self,
+        (tr, head): (TraitKey, TypeRef),
+        ours: Option<&Type>,
+        ours_args: &[Type],
+        args: &[Type],
+    ) -> Option<ImplKey> {
+        (self.impl_reached(tr, head, ours, args))
+            .or_else(|| {
+                let ours = ours?;
+                (self.tables.impl_args_of(tr, head).iter())
+                    .map(|at| (tr, head, *at))
+                    .find(|key| {
+                        let written = (self.tables.impl_trait_args.get(key))
+                            .cloned()
+                            .unwrap_or_default();
+                        written.len() == args.len()
+                            && self.super_args_hold(*key, ours, ours_args, args, &written)
+                    })
+            })
+            .or_else(|| self.tables.one_impl(tr, head))
+    }
+
+    /// The variables of the impl `key` as a use at the type `ty` and the
+    /// trait arguments `args` gives them: its type matched with `ty`,
+    /// then each trait argument it writes with the asked one (a variable
+    /// only its trait arguments have, `r` of `Conv(r) for Box(a)`, is
+    /// what the use asks).
+    pub(super) fn impl_vars_at(
+        &self,
+        key: ImplKey,
+        ty: &Type,
+        args: &[Type],
+    ) -> HashMap<TyVar, Type> {
+        let mut mapping = HashMap::new();
+        if let Some(impl_ty) = self.tables.impl_self_types.get(&key) {
+            super::builtin_needs::match_type(impl_ty, ty, &free_vars_in(impl_ty), &mut mapping);
+        }
+        for (written, asked) in
+            (self.tables.impl_trait_args.get(&key).into_iter().flatten()).zip(args)
+        {
+            super::builtin_needs::match_type(written, asked, &free_vars_in(written), &mut mapping);
+        }
+        mapping
     }
 
     /// Whether a trait argument of a use is a type variable nothing has
@@ -1785,7 +1855,6 @@ impl TypeChecker {
                     }
                     _ => origin,
                 };
-                self.owe_option_around_rigid(&resolved, decoder_origin, &owners);
                 self.owe_option_around_variables(&resolved, decoder_origin, &owners);
                 // What a type variable in a decoded list, option, map or
                 // tuple stands for is decoded too. (Not of a type written
@@ -1992,7 +2061,7 @@ impl TypeChecker {
             );
         }
         match (gap.path.is_empty(), gap.why) {
-            (true, None) => format!("type '{}' does not implement trait '{tr}'", gap.full),
+            (true, None) => not_implemented(&gap.full, &tr, None),
             (true, Some(why)) => {
                 format!("type '{}' does not implement trait '{tr}': {why}", gap.full)
             }
@@ -2290,8 +2359,10 @@ impl TypeChecker {
     /// checker), its trait arguments and type as the module's names
     /// resolve, kept by the trait and the type's head (`head` where the
     /// checker knows it): a use the impl would be for owes no error of
-    /// its own (`refused_covers`). What does not resolve (`_`, an
-    /// argument too many) is any type.
+    /// its own (`refused_covers`). What does not resolve (`_`) is any
+    /// type; of another number of trait arguments than the trait's
+    /// parameters, the header's go as far as the parameters, the rest any
+    /// type.
     pub(super) fn refuse_header(
         &mut self,
         tr: TraitKey,
@@ -2303,9 +2374,13 @@ impl TypeChecker {
         // (The header's variables are one in its trait arguments and its
         // type.)
         let mut vars = HashMap::new();
-        let args: Vec<Type> = (trait_args.iter())
+        let mut args: Vec<Type> = (trait_args.iter())
             .map(|arg| self.resolve_type_expr(arg, &mut vars))
             .collect();
+        if let Some(info) = self.tables.traits.get(&tr) {
+            let params = info.params.len();
+            args.resize_with(params, || self.fresh_var());
+        }
         let ty = self.resolve_type_expr(target, &mut vars);
         self.errors.truncate(reported);
         let Some(head) = head.or_else(|| self.type_name_for_impl(&ty)) else {
@@ -2331,6 +2406,22 @@ impl TypeChecker {
     /// nothing of them.)
     fn refused_covers(&self, tr: TraitKey, args: &[Type], resolved: &Type) -> bool {
         !self.refused_covering(tr, args, resolved).is_empty()
+    }
+
+    /// Report `message` of a use at `span` of `tr` at the trait
+    /// arguments `args` for `resolved` that no impl gives: nothing where
+    /// an impl refused at its header would be for it (`refused_covers`).
+    fn refuse_use(
+        &mut self,
+        (tr, args): (TraitKey, &[Type]),
+        resolved: &Type,
+        span: Span,
+        message: impl FnOnce(&Self) -> String,
+    ) {
+        if !self.refused_covers(tr, args, resolved) {
+            let message = message(self);
+            self.error(Code::MissingTraitImpl, message, span);
+        }
     }
 
     /// The headers (trait arguments, type) of the refused impls of `tr`
@@ -2382,7 +2473,9 @@ impl TypeChecker {
                 }
             };
         }
-        if matches!(written, Type::Error)
+        // (A variable written applied, `m(Int)`, refuses the header it
+        // is in: it could be any type.)
+        if matches!(written, Type::Error | Type::App(..))
             || matches!(ty, Type::Var(_) | Type::Error)
             || written == ty
         {
@@ -2466,10 +2559,10 @@ impl TypeChecker {
                 ),
                 _ => (self.type_value_message(trait_name, bound_trait_args, &resolved))
                     .unwrap_or_else(|| {
-                        format!(
-                            "type '{}' does not implement trait '{}'",
-                            self.show_subject(&resolved, type_name, trait_name),
-                            self.show_bound(trait_name, bound_trait_args)
+                        not_implemented(
+                            &self.show_subject(&resolved, type_name, trait_name),
+                            &self.show_bound(trait_name, bound_trait_args),
+                            None,
                         )
                     }),
             };
@@ -2501,16 +2594,16 @@ impl TypeChecker {
             // below, as the matched impl.
             [] => self.tables.one_impl(trait_name, type_name),
         };
+        let used = (trait_name, bound_trait_args);
         if key.is_none() && !self.tables.impl_args_of(trait_name, type_name).is_empty() {
-            if self.refused_covers(trait_name, bound_trait_args, &resolved) {
-                return;
-            }
-            let message = format!(
-                "type '{}' does not implement trait '{}'",
-                self.show_subject(&resolved, type_name, trait_name),
-                self.show_bound(trait_name, bound_trait_args)
-            );
-            self.error(Code::MissingTraitImpl, message, span);
+            self.refuse_use(used, &resolved, span, |checker| {
+                let subject = checker.show_subject(&resolved, type_name, trait_name);
+                not_implemented(
+                    &subject,
+                    &checker.show_bound(trait_name, bound_trait_args),
+                    None,
+                )
+            });
             return;
         }
         let impl_args = key.map_or_else(ImplArgs::none, |key| key.2);
@@ -2557,23 +2650,14 @@ impl TypeChecker {
         if let Some(impl_self) = &impl_self {
             let impl_self = substitute_vars(impl_self, &fresh);
             let impl_args = self.type_args_of(&impl_self);
+            let only_one = |checker: &Self| {
+                let (obligated, only) = checker.show_apart(&resolved, &impl_self);
+                let bound = checker.show_bound(trait_name, bound_trait_args);
+                not_implemented(&obligated, &bound, Some(&only))
+            };
             if obligated_args.len() == impl_args.len() {
                 if !self.impl_self_args_consistent(&obligated_args, &impl_args) {
-                    // (A use an impl refused at its header would be for.)
-                    if self.refused_covers(trait_name, bound_trait_args, &resolved) {
-                        return;
-                    }
-                    let (obligated, only) = self.show_apart(&resolved, &impl_self);
-                    self.error(
-                        Code::MissingTraitImpl,
-                        format!(
-                            "type `{}` does not implement trait `{}`: the only impl is for `{}`",
-                            obligated,
-                            self.show_bound(trait_name, bound_trait_args),
-                            only
-                        ),
-                        span,
-                    );
+                    self.refuse_use(used, &resolved, span, only_one);
                     return;
                 }
                 // The only impl is this one: what it says of the
@@ -2582,20 +2666,7 @@ impl TypeChecker {
                 // error.)
                 for (ob, im) in obligated_args.iter().zip(&impl_args) {
                     if self.unify_types(ob, im).is_err() {
-                        if self.refused_covers(trait_name, bound_trait_args, &resolved) {
-                            return;
-                        }
-                        let (obligated, only) = self.show_apart(&resolved, &impl_self);
-                        self.error(
-                            Code::MissingTraitImpl,
-                            format!(
-                                "type `{}` does not implement trait `{}`: the only impl is for `{}`",
-                                obligated,
-                                self.show_bound(trait_name, bound_trait_args),
-                                only
-                            ),
-                            span,
-                        );
+                        self.refuse_use(used, &resolved, span, only_one);
                         return;
                     }
                 }
@@ -2612,20 +2683,7 @@ impl TypeChecker {
                 // of another length or a function of other parameters.
                 // (The impl for every tuple has a variable for its self
                 // type, and says nothing of the subject's parts.)
-                if self.refused_covers(trait_name, bound_trait_args, &resolved) {
-                    return;
-                }
-                let (obligated, only) = self.show_apart(&resolved, &impl_self);
-                self.error(
-                    Code::MissingTraitImpl,
-                    format!(
-                        "type `{}` does not implement trait `{}`: the only impl is for `{}`",
-                        obligated,
-                        self.show_bound(trait_name, bound_trait_args),
-                        only
-                    ),
-                    span,
-                );
+                self.refuse_use(used, &resolved, span, only_one);
                 return;
             }
         }
@@ -2650,28 +2708,22 @@ impl TypeChecker {
                     .iter()
                     .any(|w| fresh.get(w) == Some(&Type::Var(v)))
             });
-            let subject_shown = |checker: &Self| match whole {
-                true => checker.show_type(&checker.apply(&resolved)),
-                false => checker.show_subject(&resolved, type_name, trait_name),
+            let matched = |checker: &Self| {
+                let subject = match whole {
+                    true => checker.show_type(&checker.apply(&resolved)),
+                    false => checker.show_subject(&resolved, type_name, trait_name),
+                };
+                format!(
+                    "type '{subject}' does not implement trait '{}': the matched impl is '{}'",
+                    checker.show_bound(trait_name, bound_trait_args),
+                    checker.show_bound(trait_name, &impl_trait_args),
+                )
             };
             for (bound_arg, impl_arg) in bound_trait_args.iter().zip(&impl_trait_args) {
                 let b = self.apply(bound_arg);
                 let i = self.apply(impl_arg);
                 if !fitted && !self.trait_arg_compatible(&b, &i) {
-                    // (A use an impl refused at its header would be for.)
-                    if self.refused_covers(trait_name, bound_trait_args, &resolved) {
-                        return;
-                    }
-                    self.error(
-                        Code::MissingTraitImpl,
-                        format!(
-                            "type '{}' does not implement trait '{}': the matched impl is '{}'",
-                            subject_shown(self),
-                            self.show_bound(trait_name, bound_trait_args),
-                            self.show_bound(trait_name, &impl_trait_args),
-                        ),
-                        span,
-                    );
+                    self.refuse_use(used, &resolved, span, matched);
                     return;
                 }
             }
@@ -2679,19 +2731,7 @@ impl TypeChecker {
             // argument built from one must be the use's.)
             for (bound_arg, impl_arg) in bound_trait_args.iter().zip(&impl_trait_args) {
                 if self.unify_types(bound_arg, impl_arg).is_err() {
-                    if self.refused_covers(trait_name, bound_trait_args, &resolved) {
-                        return;
-                    }
-                    self.error(
-                        Code::MissingTraitImpl,
-                        format!(
-                            "type '{}' does not implement trait '{}': the matched impl is '{}'",
-                            subject_shown(self),
-                            self.show_bound(trait_name, bound_trait_args),
-                            self.show_bound(trait_name, &impl_trait_args),
-                        ),
-                        span,
-                    );
+                    self.refuse_use(used, &resolved, span, matched);
                     return;
                 }
             }
@@ -2948,7 +2988,7 @@ impl TypeChecker {
         if let Some((name, _)) = crate::defs::builtin_trait_of_id(id) {
             return Some(TraitKey::builtin(name));
         }
-        let def = self.defs.as_ref()?.get(id);
+        let def = self.def(id)?;
         match def.kind {
             crate::defs::DefKind::Trait(t) => Some(TraitKey {
                 id: t,

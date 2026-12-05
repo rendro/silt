@@ -469,20 +469,7 @@ fn args(q: Option<&Qualify>, args: &[TypeExpr]) -> String {
     }
 }
 
+/// The type expression `te`, its names qualified as `q` says.
 fn type_expr(q: Option<&Qualify>, te: &TypeExpr) -> String {
-    let all = |types: &[TypeExpr]| types.iter().map(|t| type_expr(q, t)).collect::<Vec<_>>();
-    match &te.kind {
-        TypeExprKind::Named { module, name, .. } => named(q, *module, *name),
-        TypeExprKind::Generic {
-            module,
-            name,
-            args: a,
-            ..
-        } => format!("{}{}", named(q, *module, *name), args(q, a)),
-        TypeExprKind::Tuple(elems) => format!("({})", all(elems).join(", ")),
-        TypeExprKind::Function(params, ret) => {
-            format!("Fn({}) -> {}", all(params).join(", "), type_expr(q, ret))
-        }
-        TypeExprKind::SelfType => "Self".to_string(),
-    }
+    crate::typechecker::typeexpr::type_expr_written(te, &|module, name| named(q, module, name))
 }

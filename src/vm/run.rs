@@ -15,6 +15,7 @@ use super::give;
 use super::runtime::{Again, Frame, Step};
 use super::show::write_plain;
 use super::{Vm, VmError};
+use crate::builtins::common::too_long_text;
 use crate::runtime::sync::Wait;
 
 /// Whether `a` and `b` are equal, for `==` and `!=`. Two Ints are
@@ -942,10 +943,7 @@ impl Vm {
                             )));
                         }
                         Err(Unwritten::TooLong(len)) => {
-                            fail!(VmError::new(format!(
-                                "string interpolation: result would exceed maximum string \
-                                 size ({len} bytes > {MAX_TEXT_LEN} limit)"
-                            )));
+                            fail!(too_long_text("string interpolation", len));
                         }
                     }
                 }

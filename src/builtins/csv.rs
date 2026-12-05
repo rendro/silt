@@ -12,13 +12,13 @@
 use serde::de::value::MapDeserializer;
 use serde::de::{self, DeserializeSeed, SeqAccess, Visitor};
 
-use super::common::{ok, too_long_text};
+use super::common::{ok, text_fits, text_within};
 use super::data::{self, Data, Format};
 use super::decode::{self, Decoder, Numbers, Rules};
 use super::registry::decoding::Family;
 use super::typed::{self, Type, builtins, unsound};
 use crate::typeinfo::{FieldType, bv};
-use crate::value::{MAX_TEXT_LEN, Value};
+use crate::value::Value;
 use crate::vm::{Source, Step, Vm, VmError};
 
 /// How `CsvError` shows the variant `tag` with `fields`:
@@ -653,9 +653,7 @@ builtins! {
                 .collect::<Result<Vec<String>, VmError>>()?;
             write_line(&mut out, cells.iter().map(String::as_str));
             out.push('\n');
-            if out.len() > MAX_TEXT_LEN {
-                return Err(too_long_text("csv.stringify", out.len()));
-            }
+            text_fits("csv.stringify", out.len())?;
         }
         Ok(out)
     }
@@ -672,10 +670,7 @@ builtins! {
         }
         let mut out = String::new();
         write_line(&mut out, texts.iter().map(|text| &**text));
-        if out.len() > MAX_TEXT_LEN {
-            return Err(too_long_text("csv.join_line", out.len()));
-        }
-        Ok(out)
+        text_within("csv.join_line", out)
     }
 
     fn split_line(line: &str) -> Value {

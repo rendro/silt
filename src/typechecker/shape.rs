@@ -25,6 +25,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::order::{is_ring, strong_parts};
 use crate::ast::*;
 use crate::defs::{DefKind, DefTable, Res};
 use crate::diagnostic::{Code, Diagnostic};
@@ -1484,17 +1485,12 @@ impl<'a, 'd> Walk<'a, 'd> {
     fn groups(&self) -> Vec<Vec<usize>> {
         let n = self.nodes.len();
         let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
-        let mut self_edge = vec![false; n];
         for site in &self.sites {
             edges[site.from].push(site.to);
-            if site.from == site.to {
-                self_edge[site.from] = true;
-            }
         }
-        let comps = strongly_connected(&edges);
-        let mut groups: Vec<Vec<usize>> = comps
-            .into_iter()
-            .filter(|c| c.len() > 1 || self_edge[c[0]])
+        let all: Vec<usize> = (0..n).collect();
+        let mut groups: Vec<Vec<usize>> = (strong_parts(&all, &edges).into_iter())
+            .filter(|c| is_ring(c, &edges))
             .map(|mut c| {
                 c.sort_unstable();
                 c
@@ -2422,74 +2418,6 @@ pub(crate) fn element_call(callee: &Expr) -> Option<usize> {
         } else {
             0
         })
-}
-
-/// The strongly connected parts of the graph `edges` (Tarjan's).
-fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    struct State {
-        index: Vec<Option<usize>>,
-        low: Vec<usize>,
-        on_stack: Vec<bool>,
-        stack: Vec<usize>,
-        next: usize,
-        out: Vec<Vec<usize>>,
-    }
-    let n = edges.len();
-    let mut s = State {
-        index: vec![None; n],
-        low: vec![0; n],
-        on_stack: vec![false; n],
-        stack: Vec::new(),
-        next: 0,
-        out: Vec::new(),
-    };
-    // (Iterative: a call chain can be long.)
-    for root in 0..n {
-        if s.index[root].is_some() {
-            continue;
-        }
-        let mut work: Vec<(usize, usize)> = vec![(root, 0)];
-        s.index[root] = Some(s.next);
-        s.low[root] = s.next;
-        s.next += 1;
-        s.stack.push(root);
-        s.on_stack[root] = true;
-        while let Some(&mut (v, ref mut i)) = work.last_mut() {
-            if *i < edges[v].len() {
-                let w = edges[v][*i];
-                *i += 1;
-                match s.index[w] {
-                    None => {
-                        s.index[w] = Some(s.next);
-                        s.low[w] = s.next;
-                        s.next += 1;
-                        s.stack.push(w);
-                        s.on_stack[w] = true;
-                        work.push((w, 0));
-                    }
-                    Some(iw) if s.on_stack[w] => s.low[v] = s.low[v].min(iw),
-                    Some(_) => {}
-                }
-            } else {
-                work.pop();
-                if let Some(&(parent, _)) = work.last() {
-                    s.low[parent] = s.low[parent].min(s.low[v]);
-                }
-                if Some(s.low[v]) == s.index[v] {
-                    let mut comp = Vec::new();
-                    while let Some(w) = s.stack.pop() {
-                        s.on_stack[w] = false;
-                        comp.push(w);
-                        if w == v {
-                            break;
-                        }
-                    }
-                    s.out.push(comp);
-                }
-            }
-        }
-    }
-    s.out
 }
 
 #[cfg(test)]

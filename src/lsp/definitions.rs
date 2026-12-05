@@ -5,22 +5,30 @@
 use std::collections::HashMap;
 
 use crate::ast::*;
-use crate::intern::{Symbol, resolve};
-use crate::types::{Container, Type};
+use crate::intern::Symbol;
+use crate::types::Type;
 
-use super::fields::{RecordFields, record_field_types};
 use super::state::DefInfo;
 
 // ── Build definitions map from declarations ────────────────────────
 
-/// `defs` with the signature the checker writes for each generic
-/// function (`signatures`, by name), for hover.
+/// `defs`, the definitions of the module `module` of `session`, with
+/// the signature the checker writes for each of its generic functions,
+/// for hover.
 pub(super) fn with_signatures(
     mut defs: HashMap<Symbol, DefInfo>,
-    signatures: &HashMap<Symbol, crate::typechecker::Signature>,
+    session: &crate::session::Session,
+    module: crate::defs::ModuleId,
 ) -> HashMap<Symbol, DefInfo> {
-    for (name, signature) in signatures {
-        if let Some(def) = defs.get_mut(name) {
+    let Some(analysis) = session.module_analysis(module) else {
+        return defs;
+    };
+    for (name, def) in defs.iter_mut() {
+        if let Some(crate::typechecker::names::Binding::Def(id)) = analysis.scope.values.get(name)
+            && session.defs().get(*id).module == module
+            && let Some(signature) = session.tables().signature_of(*id)
+            && signature.generic
+        {
             def.signature = Some(signature.clone());
         }
     }
@@ -32,7 +40,6 @@ pub(super) fn with_signatures(
 pub(super) fn build_definitions(
     program: &Program,
     top_level: Option<&HashMap<Symbol, Type>>,
-    records: &RecordFields,
 ) -> HashMap<Symbol, DefInfo> {
     let checked = |name: Symbol| top_level.and_then(|types| types.get(&name)).cloned();
     let mut defs = HashMap::new();
@@ -101,165 +108,25 @@ pub(super) fn build_definitions(
                     },
                 );
             }
-            Decl::Let {
-                pattern,
-                value,
-                doc,
-                ..
-            } => {
-                // Walk the pattern recursively so top-level destructuring
-                // (`let (a, b) = ...`, `let P { x, y } = ...`, etc.) also
-                // registers each leaf identifier as a definition. Each leaf
-                // of a compound pattern uses its own ident span; a bare
-                // `let x = ...` uses its name span.
-                let value_ty = match &pattern.kind {
-                    PatternKind::Ident(name) => checked(*name).or_else(|| value.ty.clone()),
-                    _ => value.ty.clone(),
-                };
-                collect_let_pattern_defs(
-                    pattern,
-                    value_ty.as_ref(),
-                    doc.as_deref(),
-                    true,
-                    &mut defs,
-                    records,
-                );
+            // Each name a top-level `let` binds, with the checker's type;
+            // only a `let` of one name gives it the `let`'s doc.
+            Decl::Let { pattern, doc, .. } => {
+                let doc = matches!(pattern.kind, PatternKind::Ident(_)).then(|| doc.clone());
+                for name in pattern.binder_names() {
+                    let info = DefInfo {
+                        signature: None,
+                        fields: None,
+                        ty: checked(name),
+                        params: vec![],
+                        doc: doc.clone().flatten(),
+                    };
+                    defs.insert(name, info);
+                }
             }
             _ => {}
         }
     }
     defs
-}
-
-/// Recursively walk a `let` pattern from a top-level `Decl::Let`, inserting a
-/// `DefInfo` for every leaf identifier introduced by the pattern. Tuple,
-/// Record, Constructor, List, and Or patterns are traversed so that
-/// destructured top-level bindings (e.g. `let (a, b) = (1, 2)`) are known
-/// just like bare `let x = ...`.
-///
-/// `value_ty` is the value expression's type; when it matches the pattern's shape we propagate component types
-/// to leaves so hover can render `Int` for `a` in `let (a, b) = (1, 2)`.
-fn collect_let_pattern_defs(
-    pattern: &Pattern,
-    value_ty: Option<&Type>,
-    doc: Option<&str>,
-    is_top: bool,
-    defs: &mut HashMap<Symbol, DefInfo>,
-    records: &RecordFields,
-) {
-    match &pattern.kind {
-        PatternKind::Ident(name) if resolve(*name) != "_" => {
-            defs.insert(
-                *name,
-                DefInfo {
-                    signature: None,
-                    fields: None,
-                    ty: value_ty.cloned(),
-                    params: vec![],
-                    // Only the bare binding inherits the let's doc; a
-                    // destructured leaf has no dedicated doc comment.
-                    doc: if is_top {
-                        doc.map(|s| s.to_string())
-                    } else {
-                        None
-                    },
-                },
-            );
-        }
-        PatternKind::Tuple(pats) => {
-            let elem_tys: Option<Vec<Type>> = match value_ty {
-                Some(Type::Container(Container::Tuple(tys))) if tys.len() == pats.len() => {
-                    Some(tys.clone())
-                }
-                _ => None,
-            };
-            for (i, p) in pats.iter().enumerate() {
-                let inner = elem_tys.as_ref().and_then(|t| t.get(i));
-                collect_let_pattern_defs(p, inner, None, false, defs, records);
-            }
-        }
-        PatternKind::Or(pats) => {
-            for p in pats {
-                collect_let_pattern_defs(p, value_ty, None, false, defs, records);
-            }
-        }
-        PatternKind::Constructor {
-            name: ctor,
-            args: fields,
-            ..
-        } => {
-            let inner_ty: Option<Type> = match (resolve(*ctor).as_str(), value_ty) {
-                ("Ok", Some(Type::Generic(_, args))) => args.first().cloned(),
-                ("Err", Some(Type::Generic(_, args))) => args.get(1).cloned(),
-                ("Some", Some(Type::Generic(_, args))) => args.first().cloned(),
-                _ => None,
-            };
-            for p in fields {
-                collect_let_pattern_defs(p, inner_ty.as_ref(), None, false, defs, records);
-            }
-        }
-        PatternKind::Record { fields, .. } => {
-            let field_tys = value_ty.and_then(|ty| record_field_types(ty, records));
-            let lookup_field_ty = |fname: Symbol| -> Option<Type> {
-                field_tys
-                    .as_ref()
-                    .and_then(|fs| fs.iter().find(|(n, _)| *n == fname).map(|(_, t)| t.clone()))
-            };
-            for (name, _, sub) in fields {
-                if let Some(p) = sub {
-                    let ty = lookup_field_ty(*name);
-                    collect_let_pattern_defs(p, ty.as_ref(), None, false, defs, records);
-                } else if resolve(*name) != "_" {
-                    defs.insert(
-                        *name,
-                        DefInfo {
-                            signature: None,
-                            fields: None,
-                            ty: lookup_field_ty(*name),
-                            params: vec![],
-                            doc: None,
-                        },
-                    );
-                }
-            }
-        }
-        PatternKind::Map(entries) => {
-            // Map-pattern values bind (`#{ "k": v }` binds
-            // `v`); keys are string literals, never binders.
-            for (_, _, p) in entries {
-                collect_let_pattern_defs(p, None, None, false, defs, records);
-            }
-        }
-        PatternKind::List(pats, rest) => {
-            let (elem_ty, list_ty): (Option<Type>, Option<Type>) = match value_ty {
-                Some(t @ Type::Container(Container::List(inner))) => {
-                    (Some((**inner).clone()), Some(t.clone()))
-                }
-                _ => (None, None),
-            };
-            for p in pats {
-                collect_let_pattern_defs(p, elem_ty.as_ref(), None, false, defs, records);
-            }
-            if let Some(r) = rest {
-                collect_let_pattern_defs(r, list_ty.as_ref(), None, false, defs, records);
-            }
-        }
-        // `p as name`: the name is the whole value.
-        PatternKind::As { pattern, name, .. } => {
-            collect_let_pattern_defs(pattern, value_ty, None, false, defs, records);
-            defs.insert(
-                *name,
-                DefInfo {
-                    signature: None,
-                    fields: None,
-                    ty: value_ty.cloned(),
-                    params: vec![],
-                    doc: None,
-                },
-            );
-        }
-        _ => {}
-    }
 }
 
 pub(super) fn fn_param_names(f: &FnDecl) -> Vec<String> {
@@ -303,7 +170,7 @@ mod tests {
         let source =
             "fn add(a, b) { a + b }\ntype Color {\n  Red,\n  Green,\n  Blue,\n}\nlet x = 42";
         let (program, top_level) = crate::lsp::testing::checked(source);
-        let defs = build_definitions(&program, Some(&top_level), &RecordFields::new());
+        let defs = build_definitions(&program, Some(&top_level));
 
         assert!(defs.contains_key(&intern("add")), "should have fn 'add'");
         assert!(
@@ -332,7 +199,7 @@ mod tests {
     fn test_build_definitions_fn_has_params() {
         let source = "fn greet(name, times) { name }";
         let program = crate::lsp::testing::parsed(source);
-        let defs = build_definitions(&program, None, &RecordFields::new());
+        let defs = build_definitions(&program, None);
 
         let def = defs.get(&intern("greet")).unwrap();
         assert_eq!(def.params, vec!["name", "times"]);
@@ -344,7 +211,7 @@ mod tests {
     fn test_build_definitions_trait() {
         let source = "trait Printable {\n  fn show(self) -> String\n}\nfn main() { 0 }";
         let (program, top_level) = crate::lsp::testing::checked(source);
-        let defs = build_definitions(&program, Some(&top_level), &RecordFields::new());
+        let defs = build_definitions(&program, Some(&top_level));
 
         assert!(
             defs.contains_key(&intern("Printable")),
@@ -356,7 +223,7 @@ mod tests {
     fn test_build_definitions_let_type() {
         let source = "let x = 42\nfn main() { x }";
         let (program, top_level) = crate::lsp::testing::checked(source);
-        let defs = build_definitions(&program, Some(&top_level), &RecordFields::new());
+        let defs = build_definitions(&program, Some(&top_level));
 
         let def = defs.get(&intern("x")).expect("should have 'x'");
         assert_eq!(def.ty, Some(Type::Int));
@@ -368,7 +235,7 @@ mod tests {
     fn test_build_definitions_enum_variants() {
         let source = "type Shape {\n  Circle(Float),\n  Rect(Float, Float),\n}\nfn main() { 0 }";
         let (program, top_level) = crate::lsp::testing::checked(source);
-        let defs = build_definitions(&program, Some(&top_level), &RecordFields::new());
+        let defs = build_definitions(&program, Some(&top_level));
 
         assert!(defs.contains_key(&intern("Shape")));
         assert!(defs.contains_key(&intern("Circle")));
@@ -379,7 +246,7 @@ mod tests {
     fn test_build_definitions_multiple_functions() {
         let source = "fn add(a, b) { a + b }\nfn sub(a, b) { a - b }\nfn main() { 0 }";
         let (program, top_level) = crate::lsp::testing::checked(source);
-        let defs = build_definitions(&program, Some(&top_level), &RecordFields::new());
+        let defs = build_definitions(&program, Some(&top_level));
 
         assert!(defs.contains_key(&intern("add")));
         assert!(defs.contains_key(&intern("sub")));
@@ -394,7 +261,7 @@ mod tests {
     fn a_function_has_the_checker_type() {
         let source = "fn double(n) { n * 2 }";
         let (program, top_level) = crate::lsp::testing::checked(source);
-        let defs = build_definitions(&program, Some(&top_level), &RecordFields::new());
+        let defs = build_definitions(&program, Some(&top_level));
         assert_eq!(
             defs[&intern("double")].ty,
             Some(Type::Fun(vec![Type::Int], Box::new(Type::Int)))

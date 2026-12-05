@@ -292,7 +292,9 @@ fn check(
     let mut wrong: Option<String> = None;
     instr.operands(|operand| {
         let result = match operand {
-            Operand::Plain | Operand::Target(_) => Ok(()),
+            Operand::Plain(_) | Operand::Global(_) | Operand::Trait(_) | Operand::Target(_) => {
+                Ok(())
+            }
             Operand::Slot(slot) if slot >= frame.height => Err(format!(
                 "`{op}` names slot {slot} of a frame of {}",
                 frame.height

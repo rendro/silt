@@ -10,19 +10,17 @@ use lsp_types::{
 use crate::ast::*;
 use crate::defs::DefKind;
 use crate::intern::{Symbol, intern, resolve};
-use crate::lexer::{KEYWORD_LITERALS, KEYWORDS};
+use crate::lexer::{KEYWORD_LITERALS, KEYWORDS, Tok, Token};
 use crate::module;
-use crate::source::SourceFile;
 use crate::typechecker::names::Binding;
 use crate::types::Type;
 
 use super::Server;
-use super::ast_walk::find_ident_type_by_name;
 use super::conversions::position_to_offset;
 use super::fields::{RecordFields, record_fields_from_type};
-use super::locals::locals_at_offset;
-use super::modules::{MemberKind, ModuleView};
-use super::state::Document;
+use super::local_bindings::{nearest_local_binding_for, visible_at};
+use super::modules::ModuleView;
+use super::state::{Document, LocalBinding};
 
 impl Server {
     // ── Completion ─────────────────────────────────────────────────
@@ -34,10 +32,8 @@ impl Server {
         let uri = &params.text_document_position.text_document.uri;
         let pos = params.text_document_position.position;
         // Detect dot-completion context: extract the identifier before the `.`
-        let prefix = self
-            .documents
-            .get(uri)
-            .and_then(|doc| extract_dot_prefix(&doc.source, &pos));
+        let prefix = (self.documents.get(uri))
+            .and_then(|doc| dot_receiver(doc, position_to_offset(&doc.source, &pos)));
         if let Some(prefix) = prefix {
             let doc = self.documents.get(uri)?;
             let cursor = position_to_offset(&doc.source, &pos);
@@ -60,9 +56,9 @@ impl Server {
             // exact source. A partial expression at the cursor (`xs.|`)
             // is a parse error that the parser's recovery currently turns
             // into an empty function-body stub — every earlier `let`
-            // inside that fn vanishes from `program.decls`, so
-            // `locals_at_offset` returns nothing and the type-narrowing
-            // path can't find the receiver's inferred type. Analyse a
+            // inside that fn vanishes from `program.decls`, so the
+            // receiver's binding is not there and the type-narrowing
+            // path can't find its type. Analyse a
             // fix-up source where the partial dot is completed with a
             // placeholder identifier so the surrounding statements (and
             // the receiver's `let` binding) survive. Falls back to the
@@ -75,10 +71,17 @@ impl Server {
             return Some(CompletionResponse::Array(items));
         }
         let doc = self.documents.get(uri);
+        // A dot right before the cursor that is no receiver's (in a
+        // comment, a string's text, a number, `..`): nothing to offer.
+        if let Some(doc) = doc
+            && doc.source.text[..position_to_offset(&doc.source, &pos)].ends_with('.')
+        {
+            return Some(CompletionResponse::Array(Vec::new()));
+        }
 
         // After `import `: the modules there are to import.
         if let Some(doc) = doc
-            && at_import_name(&doc.source, &pos)
+            && at_import_name(doc, position_to_offset(&doc.source, &pos))
         {
             return Some(CompletionResponse::Array(import_completions(uri)));
         }
@@ -219,19 +222,17 @@ impl Server {
                 }
             }
 
-            // Local variables in scope at the cursor position
-            if let Some(program) = &doc.program {
-                let cursor = position_to_offset(&doc.source, &pos);
-                for local in locals_at_offset(program, cursor) {
-                    let detail =
-                        (local.ty.as_ref()).map(|t| format!("{}", self.written_here(doc, t)));
-                    items.push(CompletionItem {
-                        label: local.name,
-                        kind: Some(CompletionItemKind::VARIABLE),
-                        detail,
-                        ..CompletionItem::default()
-                    });
-                }
+            // The local bindings visible at the cursor, each with its
+            // type.
+            let cursor = position_to_offset(&doc.source, &pos);
+            for local in visible_at(&doc.locals, cursor) {
+                let detail = (local.ty.as_ref()).map(|t| format!("{}", self.written_here(doc, t)));
+                items.push(CompletionItem {
+                    label: resolve(local.name),
+                    kind: Some(CompletionItemKind::VARIABLE),
+                    detail,
+                    ..CompletionItem::default()
+                });
             }
         }
 
@@ -239,10 +240,10 @@ impl Server {
     }
 
     /// Produce completions after a `.`: a builtin module's members, or
-    /// the fields of the receiver's type when the LSP can infer it (a
-    /// let-bound local, or an identifier whose type was recovered from
-    /// the typed AST). A dot after a value is a field: no trait's method
-    /// is offered there (they are offered after the trait's name).
+    /// the fields of the receiver's type: the type of the binding the
+    /// name before the dot means there (a local, else a top-level
+    /// value). A dot after a value is a field: no trait's method is
+    /// offered there (they are offered after the trait's name).
     fn dot_completions(
         &self,
         doc: &Document,
@@ -323,27 +324,12 @@ impl Server {
         let Some(checked) = checked else {
             return items;
         };
-        let program = &*checked.program;
-
-        // The receiver's inferred type, for its fields. Two sources are
-        // tried:
-        //
-        //   (a) a let-bound local in scope at the cursor whose type was
-        //       recovered from the value expression (annotation included);
-        //   (b) any typed-AST occurrence of `prefix` as an identifier
-        //       whose `expr.ty` survived inference without unresolved
-        //       variables.
-        //
-        // Anything else (complex expressions, generics with unresolved
-        // tyvars, non-identifier prefixes) leaves `receiver_ty = None`:
-        // no fields are offered.
-        let locals = locals_at_offset(program, cursor);
-        let receiver_ty: Option<Type> = locals
-            .iter()
-            .rev()
-            .find(|l| l.name == prefix)
-            .and_then(|l| l.ty.clone())
-            .or_else(|| find_ident_type_by_name(program, prefix));
+        // (A longer expression before the dot has no binding: no fields.)
+        let name = intern(prefix);
+        let receiver_ty = match nearest_local_binding_for(&checked.locals, name, cursor) {
+            Some(local) => local.ty.clone(),
+            None => checked.top_level.get(&name).cloned(),
+        };
 
         // 2. Record fields, if the receiver is a record-shaped type.
         if let Some(ref ty) = receiver_ty
@@ -373,11 +359,7 @@ impl Server {
         prefix: &str,
         cursor: usize,
     ) -> Option<Vec<CompletionItem>> {
-        if doc.program.as_ref().is_some_and(|program| {
-            locals_at_offset(program, cursor)
-                .iter()
-                .any(|local| local.name == prefix)
-        }) {
+        if local_named(doc, prefix, cursor) {
             return None;
         }
         let id = self.trait_written(doc, prefix)?;
@@ -406,11 +388,7 @@ impl Server {
         prefix: &str,
         cursor: usize,
     ) -> Option<Vec<CompletionItem>> {
-        if doc.program.as_ref().is_some_and(|program| {
-            locals_at_offset(program, cursor)
-                .iter()
-                .any(|local| local.name == prefix)
-        }) {
+        if local_named(doc, prefix, cursor) {
             return None;
         }
         let scope = &self.checked_module(doc)?.scope;
@@ -473,11 +451,7 @@ impl Server {
         prefix: &str,
         cursor: usize,
     ) -> Option<&'static str> {
-        if doc.program.as_ref().is_some_and(|program| {
-            locals_at_offset(program, cursor)
-                .iter()
-                .any(|local| local.name == prefix)
-        }) {
+        if local_named(doc, prefix, cursor) {
             return None;
         }
         match self.checked_module(doc) {
@@ -495,7 +469,7 @@ impl Server {
     /// The completion kind of a name bound at the top level: `None` for a
     /// name a bare use of which is an error (an ambiguous variant, a name
     /// of a module that failed to load).
-    fn binding_kind(
+    pub(super) fn binding_kind(
         defs: Option<&crate::defs::DefTable>,
         binding: &Binding,
     ) -> Option<CompletionItemKind> {
@@ -524,8 +498,9 @@ impl Server {
         let tables = self.checked_tables(doc)?;
         let record_fields = self.visible_record_fields(doc, tables);
         Some(Checked {
-            program: checked.ast.clone(),
             record_fields,
+            locals: doc.locals.clone(),
+            top_level: checked.top_level.clone(),
         })
     }
 
@@ -539,11 +514,7 @@ impl Server {
         cursor: usize,
     ) -> Option<Vec<CompletionItem>> {
         let name = intern(prefix);
-        if doc.program.as_ref().is_some_and(|program| {
-            locals_at_offset(program, cursor)
-                .iter()
-                .any(|local| local.name == prefix)
-        }) {
+        if local_named(doc, prefix, cursor) {
             return None;
         }
         let view = self.imported_module(doc, name)?;
@@ -575,8 +546,7 @@ impl Server {
     /// `parse_fn_decl`, which leaves a *recovery stub* for
     /// the enclosing function — an `FnDecl` with an empty body. Every
     /// prior `let` in that function disappears from the AST, which means
-    /// `locals_at_offset` returns nothing for the receiver `xs` and its
-    /// fields cannot be offered.
+    /// the receiver `xs` has no binding and its fields cannot be offered.
     ///
     /// The fix-up gives the project's session, for a moment, a copy of
     /// the text where the partial dot is followed by a placeholder
@@ -630,15 +600,23 @@ impl Server {
             .map(|m| m.id)
             .collect();
 
-        let id = project.set_text(&path, &Arc::from(fixed))?;
+        let id = project.set_text(&path, &Arc::from(fixed.as_str()))?;
         let file = project.file(id);
         project.session.analyze(file);
         let tables = project.session.tables();
         let defs = project.session.defs();
         let record_fields = super::modules::visible_fields(tables, defs, id);
         let checked = project.session.module_analysis(id).map(|checked| Checked {
-            program: checked.ast.clone(),
             record_fields,
+            locals: super::local_bindings::collect_local_bindings(
+                &checked.ast,
+                &fixed,
+                Some(&checked.top_level),
+                &tables.record_fields(),
+                Some(tables),
+            )
+            .0,
+            top_level: checked.top_level.clone(),
         });
         project.set_text(&path, &original);
         for id in open {
@@ -654,19 +632,14 @@ impl Server {
 fn member_item(
     view: &ModuleView,
     member: Symbol,
-    kind: MemberKind,
+    kind: CompletionItemKind,
     written: &dyn Fn(&Type) -> Type,
     signature: &dyn Fn(&crate::typechecker::Signature) -> String,
 ) -> CompletionItem {
     let def = view.definitions.get(&member);
     CompletionItem {
         label: resolve(member),
-        kind: Some(match kind {
-            MemberKind::Function => CompletionItemKind::FUNCTION,
-            MemberKind::Value => CompletionItemKind::VARIABLE,
-            MemberKind::Type => CompletionItemKind::CLASS,
-            MemberKind::Variant => CompletionItemKind::CONSTRUCTOR,
-        }),
+        kind: Some(kind),
         detail: def.and_then(|d| match &d.signature {
             Some(s) => Some(signature(s)),
             None => d.ty.as_ref().map(|t| format!("{}", written(t))),
@@ -681,48 +654,20 @@ fn member_item(
 /// What dot completion reads about a module: the session's analysis of
 /// it.
 struct Checked {
-    program: Arc<Program>,
     record_fields: RecordFields,
+    /// The local bindings of its text.
+    locals: Vec<LocalBinding>,
+    /// The type of each top-level value it binds.
+    top_level: std::collections::HashMap<Symbol, Type>,
+}
+
+/// Whether a local binding named `prefix` is visible at byte `cursor`
+/// of `doc` (and hides a module, a trait or a type of that name).
+fn local_named(doc: &Document, prefix: &str, cursor: usize) -> bool {
+    nearest_local_binding_for(&doc.locals, intern(prefix), cursor).is_some()
 }
 
 // ── Dot-completion helpers ─────────────────────────────────────────
-
-/// Extract the identifier (or postfix-call / index-expression receiver)
-/// before the `.` at the cursor position.
-///
-/// Returns `None` if the cursor is not in a dot-completion context.
-///
-/// The walk handles chained method calls and index expressions — `xs.first().`
-/// and `arr[0].` must trigger completion on the receiver, not bail because
-/// `)` / `]` terminate the identifier scan. We scan char-by-char from right
-/// to left, skipping over matched `()` / `[]` spans, then greedily collect
-/// identifier characters (plus `.` for qualified names like `mod.inner.`).
-/// Anything else terminates the walk — keeps multi-statement lines from
-/// greedily swallowing the previous expression.
-/// Whether the position `pos` of `source` is at the module name of an
-/// import being written: the line up to it is `import` and a name begun.
-fn at_import_name(source: &SourceFile, pos: &Position) -> bool {
-    let Some((_, line)) = source.lsp_line(pos.line) else {
-        return false;
-    };
-    let mut units = 0usize;
-    let end = line
-        .char_indices()
-        .find(|(_, ch)| {
-            let past = units >= pos.character as usize;
-            units += ch.len_utf16();
-            past
-        })
-        .map_or(line.len(), |(at, _)| at);
-    let Some(name) = line[..end].trim_start().strip_prefix("import") else {
-        return false;
-    };
-    name.starts_with(char::is_whitespace)
-        && name
-            .trim_start()
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-}
 
 /// The modules the file `uri` may import: silt's own that this build
 /// has, and the other `.silt` files beside it but a program's entry
@@ -758,89 +703,80 @@ fn import_completions(uri: &Uri) -> Vec<CompletionItem> {
     items
 }
 
-fn extract_dot_prefix(source: &SourceFile, pos: &Position) -> Option<String> {
-    let (_, line) = source.lsp_line(pos.line)?;
-    let col = pos.character as usize;
-    if col == 0 {
+/// Whether `tok` is a word: a name, a keyword, a number, `true` or
+/// `false`.
+fn is_word(tok: &Tok) -> bool {
+    matches!(
+        tok.kind,
+        Token::Ident(_) | Token::Int(_) | Token::Float(_) | Token::Bool(_)
+    ) || tok.kind.keyword().is_some()
+}
+
+/// The tokens of `doc` before byte `cursor`, but a word being written
+/// there (`T` of `time.Weekday.T`, the client's to filter by), and the
+/// byte that word starts at (`cursor` when there is none).
+fn before_word(doc: &Document, cursor: usize) -> (&[Tok], usize) {
+    let tokens = doc.tokens();
+    let before = &tokens[..tokens.partition_point(|tok| (tok.span.start as usize) < cursor)];
+    match before.split_last() {
+        Some((word, rest)) if is_word(word) && word.span.end as usize >= cursor => {
+            (rest, word.span.start as usize)
+        }
+        _ => (before, cursor),
+    }
+}
+
+/// What is written before the dot right before byte `cursor` of `doc`
+/// (a word being written after the dot aside), as the lexer reads it: a
+/// receiver `xs`, `m.T`, `xs.first()` or `arr[0]` (closed brackets
+/// before a run of names and dots, each token right behind the next).
+/// `None` where no dot of code is there: in a comment or a string's
+/// text.
+fn dot_receiver(doc: &Document, cursor: usize) -> Option<String> {
+    let (before, end) = before_word(doc, cursor);
+    let (dot, before) = before.split_last()?;
+    if dot.kind != Token::Dot || dot.span.end as usize != end {
         return None;
     }
-    // Convert UTF-16 offset to byte offset
-    let mut utf16_offset = 0usize;
-    let mut byte_offset = line.len();
-    for (byte_idx, ch) in line.char_indices() {
-        if utf16_offset >= col {
-            byte_offset = byte_idx;
-            break;
-        }
-        utf16_offset += ch.len_utf16();
-    }
-    // A word being typed after the dot (`time.Weekday.T`) is the
-    // client's to filter by.
-    let before = line[..byte_offset].trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
-    // The last character should be '.' (cursor is right after it)
-    if !before.ends_with('.') {
-        return None;
-    }
-    let before_dot = &before[..before.len() - 1];
-    // Walk backwards, skipping balanced `()` / `[]` groups so method
-    // chains like `xs.first().` and index expressions like `arr[0].`
-    // resolve to a sensible receiver instead of bailing on the closer.
-    let chars: Vec<char> = before_dot.chars().collect();
-    let mut end = chars.len(); // exclusive upper bound of the prefix
-    loop {
-        if end == 0 {
-            break;
-        }
-        let last = chars[end - 1];
-        match last {
-            ')' | ']' => {
-                let (open, close) = if last == ')' { ('(', ')') } else { ('[', ']') };
-                // Scan back to the matching opener, handling nesting.
-                let mut depth = 1i32;
-                let mut i = end - 1; // index of the closer
-                while i > 0 {
-                    i -= 1;
-                    let c = chars[i];
-                    if c == close {
-                        depth += 1;
-                    } else if c == open {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                }
-                if depth != 0 {
-                    // Unbalanced — stop here.
-                    break;
-                }
-                // `i` now points at the matching opener; consume through it.
-                end = i;
+    let mut start = dot.span.start as usize;
+    let mut i = before.len();
+    let joined = |i: usize, start: usize| i > 0 && before[i - 1].span.end as usize == start;
+    // The closed brackets, each back to its opener.
+    while joined(i, start) && matches!(before[i - 1].kind, Token::RParen | Token::RBracket) {
+        let mut depth = 0;
+        let opener = (0..i).rev().find(|&j| {
+            match before[j].kind {
+                Token::RParen | Token::RBracket => depth += 1,
+                Token::LParen | Token::LBracket | Token::HashBracket => depth -= 1,
+                _ => {}
             }
-            c if c.is_alphanumeric() || c == '_' || c == '.' => {
-                // Greedily consume the identifier (possibly qualified).
-                while end > 0 {
-                    let ch = chars[end - 1];
-                    if ch.is_alphanumeric() || ch == '_' || ch == '.' {
-                        end -= 1;
-                    } else {
-                        break;
-                    }
-                }
-                break;
-            }
-            _ => break,
-        }
+            depth == 0
+        });
+        let Some(opener) = opener else { break };
+        i = opener;
+        start = before[i].span.start as usize;
     }
-    let prefix: String = chars[end..].iter().collect();
-    // Strip a trailing `.` — shouldn't happen in practice but keeps the
-    // contract "returned prefix never ends with `.`" trivially true.
-    let prefix = prefix.trim_end_matches('.').to_string();
-    if prefix.is_empty() {
-        None
-    } else {
-        Some(prefix)
+    while joined(i, start) && (is_word(&before[i - 1]) || before[i - 1].kind == Token::Dot) {
+        i -= 1;
+        start = before[i].span.start as usize;
     }
+    let receiver = &doc.source.text[start..dot.span.start as usize];
+    (!receiver.is_empty()).then(|| receiver.to_string())
+}
+
+/// Whether byte `cursor` of `doc` is at the module name of an import
+/// being written: `import` first on its line, then a name begun or a
+/// space, as the lexer reads the line.
+fn at_import_name(doc: &Document, cursor: usize) -> bool {
+    let (before, end) = before_word(doc, cursor);
+    let Some((import, rest)) = before.split_last() else {
+        return false;
+    };
+    let after = import.span.end as usize;
+    import.kind == Token::Import
+        && (rest.is_empty() || import.newlines_before > 0)
+        && after < end
+        && !doc.source.text[after..cursor].contains('\n')
 }
 
 // ── Completion data ────────────────────────────────────────────────

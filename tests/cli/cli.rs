@@ -392,7 +392,7 @@ fn test_an_entry_file_name_must_be_a_module_name() {
              not starting with a digit"
         )
     };
-    let cases: [(&str, String, Option<&str>); 7] = [
+    let cases: [(&str, String, Option<&str>); 8] = [
         (
             "match",
             "the module `match` cannot be imported: `match` is a keyword".to_string(),
@@ -420,7 +420,16 @@ fn test_an_entry_file_name_must_be_a_module_name() {
             invalid("a.test"),
             Some("rename `a.test.silt` to `a_test.silt`"),
         ),
-        ("2nd", invalid("2nd"), None),
+        (
+            "2nd",
+            invalid("2nd"),
+            Some("rename `2nd.silt` to `_2nd.silt`"),
+        ),
+        (
+            "a+b",
+            invalid("a+b"),
+            Some("rename `a+b.silt` to `a_b.silt`"),
+        ),
         (
             "string",
             "the module `string` cannot be imported: `import string` names the builtin \
@@ -456,15 +465,50 @@ fn test_an_entry_file_name_must_be_a_module_name() {
             }
         }
     }
-    // A module name runs.
+    // A module name runs, the name a help gives too.
     fs::write(dir.join("my_entry2.silt"), "fn main() {\n  println(1)\n}\n").unwrap();
-    let output = silt_cmd()
-        .arg("run")
-        .arg("my_entry2.silt")
-        .current_dir(&dir)
-        .output()
-        .expect("failed to run silt");
-    assert!(output.status.success(), "{output:?}");
+    fs::rename(dir.join("2nd.silt"), dir.join("_2nd.silt")).unwrap();
+    for file in ["my_entry2.silt", "_2nd.silt"] {
+        let output = silt_cmd()
+            .arg("run")
+            .arg(file)
+            .current_dir(&dir)
+            .output()
+            .expect("failed to run silt");
+        assert!(output.status.success(), "{output:?}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A file named `.silt` directly in `src/` is a silt file to `check`,
+/// `run` and `test` of a package alike, as to every walk: it has no
+/// module name, said once. FAILS on the base commit: all three left it
+/// out (check passed, run ran, test found no test).
+#[test]
+fn test_a_file_named_dot_silt_in_src_is_refused_by_check_run_and_test() {
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("silt_test_tl21_{n}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("silt.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.silt"), "fn main() {\n  println(1)\n}\n").unwrap();
+    fs::write(dir.join("src/.silt"), "pub fn f() { 1 }\n").unwrap();
+    for cmd in ["check", "run", "test"] {
+        let output = silt_cmd()
+            .arg(cmd)
+            .current_dir(&dir)
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("failed to run silt");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{cmd}: {stderr}");
+        let said = stderr.matches("error[compile]: the file `.silt` has no module name");
+        assert_eq!(said.count(), 1, "{cmd}: {stderr}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

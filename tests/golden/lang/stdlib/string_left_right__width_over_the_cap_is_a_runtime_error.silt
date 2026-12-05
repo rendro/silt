@@ -1,5 +1,5 @@
 -- exit: 1
--- stderr-contains: string.right: width 10000001 exceeds maximum of 10000000
+-- stderr-contains: string.right: result would exceed maximum string size (10000001 bytes > 10000000 limit)
 -- As for string.pad_left, a width no string can have is an error.
 import string
 

@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::support::LspClient;
 
@@ -401,4 +401,62 @@ fn pull_diagnostic_returns_cached_errors() {
     );
 
     client.shutdown();
+}
+
+/// The outline and the workspace symbols list a module's declarations
+/// alike: a top-level `let`'s names, also of a pattern, as constants;
+/// an enum's variants (in the outline as its children); an indexed
+/// file's names as an open one's.
+#[test]
+fn outline_and_workspace_symbols_list_the_same_declarations() {
+    let dir = unique_tmp_dir("symbols");
+    let main = "type Color { Red, Green }\n\nlet limit = 10\n\nlet (lo, hi) = (1, 2)\n\n\
+                fn main() {\n  println(limit + lo + hi)\n}\n";
+    fs::create_dir_all(dir.join("lib")).unwrap();
+    fs::write(dir.join("main.silt"), main).unwrap();
+    fs::write(
+        dir.join("lib").join("other.silt"),
+        "pub let (a, b) = (1, 2)\n",
+    )
+    .unwrap();
+    let mut client = LspClient::spawn_with_root(Some(&path_to_uri(&dir)));
+    let main_uri = path_to_uri(&dir.join("main.silt"));
+    client.did_open_and_wait(&main_uri, main);
+
+    // SymbolKind: ENUM 10, CONSTANT 14, ENUM_MEMBER 22.
+    let outline = client.request_result(
+        "textDocument/documentSymbol",
+        json!({ "textDocument": { "uri": main_uri } }),
+    );
+    let entry = |name: &str| {
+        (outline.as_array().expect("an outline").iter())
+            .find(|s| s["name"] == name)
+            .unwrap_or_else(|| panic!("{name} in the outline: {outline}"))
+            .clone()
+    };
+    for name in ["limit", "lo", "hi"] {
+        assert_eq!(entry(name)["kind"], 14, "{name}: {outline}");
+    }
+    let variants: Vec<(Value, Value)> = (entry("Color")["children"].as_array())
+        .expect("the variants")
+        .iter()
+        .map(|v| (v["name"].clone(), v["kind"].clone()))
+        .collect();
+    assert_eq!(
+        variants,
+        [(json!("Red"), json!(22)), (json!("Green"), json!(22))]
+    );
+
+    let symbols = client.request_result("workspace/symbol", json!({ "query": "" }));
+    let kind_of = |name: &str| {
+        (symbols.as_array().expect("symbols").iter())
+            .find(|s| s["name"] == name)
+            .map(|s| s["kind"].clone())
+    };
+    for name in ["limit", "lo", "hi", "a", "b"] {
+        assert_eq!(kind_of(name), Some(json!(14)), "{name}: {symbols}");
+    }
+    assert_eq!(kind_of("Red"), Some(json!(22)), "{symbols}");
+    client.shutdown();
+    let _ = fs::remove_dir_all(&dir);
 }

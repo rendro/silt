@@ -1,0 +1,17 @@
+import json
+
+pub opaque type Email {
+  addr: String,
+}
+
+pub fn make() -> Email {
+  Email { addr: "a@b" }
+}
+
+pub fn save(x: a) -> String where a: json.Encode {
+  json.stringify(x)
+}
+
+pub fn load(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}

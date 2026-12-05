@@ -321,3 +321,32 @@ fn test_hover_on_declared_record_destructure_binder_and_usage() {
 
     client.shutdown();
 }
+
+/// A top-level `let` through a variant of the program's own enum: each
+/// binder has the checker's type, at the binder and where it is used.
+#[test]
+fn test_hover_on_top_level_binders_through_a_user_variant() {
+    let mut client = LspClient::spawn();
+    let source = "type W { W(Int), V(Float) }\n\
+                  let W(wrapped) = W(5)\n\
+                  let (V(inner), other) = (V(2.5), true)\n\
+                  fn main() {\n  println(wrapped + 1)\n}\n";
+    let uri = unique_uri();
+    client.did_open_and_wait(&uri, source);
+    // (line, column, type): `wrapped` at its binder and its use, `inner`
+    // and `other` at their binders.
+    for (line, column, ty) in [
+        (1, 6, "Int"),
+        (4, 10, "Int"),
+        (2, 7, "Float"),
+        (2, 15, "Bool"),
+    ] {
+        let shown = hover_value_at(&mut client, &uri, line, column)
+            .unwrap_or_else(|| panic!("hover at {line}:{column} must answer"));
+        assert!(
+            shown.contains(ty),
+            "{line}:{column} must show {ty}, got: {shown}"
+        );
+    }
+    client.shutdown();
+}

@@ -1,0 +1,5 @@
+error[type]: type variable 'm' of the impl for 'Box' is written with a type argument: the type variables of an impl's target are types
+ --> impl_header__a_type_variable_applied_in_the_target_is_refused.silt:13:19
+    |
+ 13 | trait Get for Box(m(Int)) {
+    |                   ^^^^^^ here

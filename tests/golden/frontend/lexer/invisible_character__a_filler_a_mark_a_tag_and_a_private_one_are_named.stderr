@@ -1,0 +1,23 @@
+error[lex]: unexpected character: U+3164 (invisible)
+ --> invisible_character__a_filler_a_mark_a_tag_and_a_private_one_are_named.silt:7:12
+   |
+ 7 |   let a = 1�
+   |            ^ unexpected character: U+3164 (invisible)
+
+error[lex]: unexpected character: U+061C (invisible)
+ --> invisible_character__a_filler_a_mark_a_tag_and_a_private_one_are_named.silt:8:12
+   |
+ 8 |   let b = 2�
+   |            ^ unexpected character: U+061C (invisible)
+
+error[lex]: unexpected character: U+E0001 (invisible)
+ --> invisible_character__a_filler_a_mark_a_tag_and_a_private_one_are_named.silt:9:12
+   |
+ 9 |   let c = 3�
+   |            ^ unexpected character: U+E0001 (invisible)
+
+error[lex]: unexpected character: U+E000 (invisible)
+ --> invisible_character__a_filler_a_mark_a_tag_and_a_private_one_are_named.silt:10:12
+    |
+ 10 |   let d = 4�
+    |            ^ unexpected character: U+E000 (invisible)

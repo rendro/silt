@@ -1,0 +1,15 @@
+error[type]: type 'mail.Email' cannot be encoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Encode' impl for it
+ --> main.silt:11:22
+    |
+ 11 |   println(bridge.enc(mail.make()))
+    |                      ^^^^^^^^^^^ type 'mail.Email' cannot be encoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Encode' impl for it
+  = note: `bridge.enc` passes it to `bridge.both`, which passes it to `json.stringify`
+  = help: encode it inside module 'mail', or write `trait json.Encode for Email` there
+
+error[type]: type 'mail.Email' cannot be decoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Decode' impl for it
+ --> main.silt:12:29
+    |
+ 12 |   println(bridge.dec("\{}", mail.Email))
+    |                             ^^^^^^^^^^ type 'mail.Email' cannot be decoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Decode' impl for it
+  = note: `bridge.dec` passes it to `bridge.mixed`, which passes it to `json.parse`
+  = help: decode it inside module 'mail', or write `trait json.Decode for Email` there

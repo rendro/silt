@@ -270,7 +270,7 @@ fn package_modules(root: &Path, entry: &Path, tests: &[String]) -> Vec<String> {
     let mut files: Vec<String> = dir
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "silt") && p.is_file())
+        .filter(|p| crate::file_discovery::is_silt_file(p) && p.is_file())
         .map(unicode_path)
         .collect();
     let below = find_silt_files(&src).into_iter().filter(|file| {

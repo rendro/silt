@@ -3,7 +3,9 @@
 //! A document belongs to the project of the nearest `silt.toml` above it,
 //! or, without one, to its directory. Each project has one
 //! [`Session`] (read-only: the LSP never writes `silt.lock`) that lives as
-//! long as a document of the project is open. Every open document is an
+//! long as a document of the project is open, or, for a project of
+//! files no document has open, made for a query that needs what their
+//! names mean, until a file it read changes. Every open document is an
 //! overlay of the session, so each module is read once and checked again
 //! only when it or a module it imports changed.
 

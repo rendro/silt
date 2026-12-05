@@ -3,7 +3,8 @@
 //! (`typechecker::suggest`) and the command line's (an unknown command
 //! of `silt`); and the hiding of a URL's user and password in a text
 //! that is shown, by the rule of the http client's errors (a git URL is
-//! hidden by the rule of `git::display_url`).
+//! hidden by the rule of `git::display_url`); the wording of a TOML
+//! syntax error; the characters a reader cannot see.
 
 /// The places of `msg` that hold the user and password of a URL, the
 /// one rule of what is hidden: whatever stands after a `//`, of any
@@ -66,6 +67,78 @@ pub(crate) fn hide_url_userinfo_counting(msg: &str, looked: &mut usize) -> Strin
     }
     out.push_str(&msg[copied..]);
     out
+}
+
+/// Whether a reader cannot see the character `c` past the control
+/// characters, or cannot tell it from another, so that two texts that
+/// differ would look alike: such a character is written as an escape in
+/// a quoted string (`\u{3164}`) and in a message of untrusted text, and
+/// as `�` in a line of source a diagnostic shows. That is a character
+/// that shows nothing or turns the text around (the format characters
+/// and the fillers of [`crate::git::is_invisible_format_char`], the line
+/// and paragraph separators); a space other than ASCII's (U+00A0,
+/// U+1680, U+2000 to U+200A, U+202F, U+205F, U+3000), which looks like
+/// one; a private-use character or a noncharacter, which a reader cannot
+/// know. A variation selector and the combining grapheme joiner change
+/// the character before them, so they count only where there is none
+/// (`first`), as Rust's `escape_debug` does.
+pub(crate) fn invisible(c: char, first: bool) -> bool {
+    let attached = matches!(c, '\u{034F}' | '\u{180B}'..='\u{180D}' | '\u{FE00}'..='\u{FE0F}')
+        || matches!(c, '\u{E0100}'..='\u{E01EF}');
+    if attached {
+        return first;
+    }
+    let code = c as u32;
+    crate::git::is_invisible_format_char(c)
+        || matches!(c, '\u{2028}' | '\u{2029}')
+        || matches!(
+            c,
+            '\u{00A0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+        )
+        || matches!(code, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
+        || matches!(code, 0xFDD0..=0xFDEF)
+        || code & 0xFFFE == 0xFFFE
+}
+
+/// The reason of a `toml` syntax error in silt's words, from the
+/// crate's message, the one wording of `toml.parse`, `silt.toml` and
+/// `silt.lock`: on one line (the crate writes what it expected on a
+/// second one: "invalid table header\nduplicate key `a` in document
+/// root"), with no reason left empty (a control character in a
+/// comment), and a number too large worded as `int.parse` words it.
+/// `rest` is the text from where the error is: an empty reason there,
+/// with nothing but white space left, is a value missing at the end
+/// (`a = `); a string the crate looked for where nothing but white space
+/// or a comment is left on the line, a value missing at the end of the
+/// line (`a = ⏎`). A line break between backticks is one of a key the
+/// crate quotes (`"a\nb" = 1` given twice), not the crate's: it is
+/// written `\n`.
+pub(crate) fn toml_reason(message: &str, rest: &str) -> String {
+    let mut quoted = false;
+    let mut message_text = String::with_capacity(message.len());
+    for c in message.chars() {
+        quoted ^= c == '`';
+        match c {
+            '\n' if quoted => message_text.push_str("\\n"),
+            c => message_text.push(c),
+        }
+    }
+    let lines: Vec<&str> = (message_text.lines())
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let line_rest = rest.split('\n').next().unwrap_or("").trim();
+    match lines.as_slice() {
+        [] if rest.trim().is_empty() => "a value is missing at the end of the text".to_string(),
+        ["invalid string", ..] if line_rest.is_empty() || line_rest.starts_with('#') => {
+            "a value is missing at the end of the line".to_string()
+        }
+        [] => "a character that is not allowed here".to_string(),
+        ["number too large to fit in target type"] => "number too large".to_string(),
+        ["number too small to fit in target type"] => "number too small".to_string(),
+        lines => lines.join(": "),
+    }
 }
 
 /// The Levenshtein edit distance of `a` and `b`, by characters: the

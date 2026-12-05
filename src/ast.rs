@@ -434,6 +434,41 @@ impl TypeExpr {
             res: None,
         }
     }
+
+    /// Call `each` on every type variable this type writes, as often as
+    /// it is: a lower-case bare name (`a`), at its name, or the head of
+    /// an applied variable (`m` of `m(Int)`), at the applied type and
+    /// `true`.
+    pub(crate) fn each_type_var(&self, each: &mut impl FnMut(Symbol, Span, bool)) {
+        let variable = |module: &Option<Qualifier>, name: Symbol| {
+            module.is_none() && crate::intern::resolve(name).starts_with(char::is_lowercase)
+        };
+        match &self.kind {
+            TypeExprKind::Named {
+                module,
+                name,
+                name_span,
+            } => {
+                if variable(module, *name) {
+                    each(*name, *name_span, false);
+                }
+            }
+            TypeExprKind::Generic {
+                module, name, args, ..
+            } => {
+                if variable(module, *name) {
+                    each(*name, self.span, true);
+                }
+                args.iter().for_each(|arg| arg.each_type_var(each));
+            }
+            TypeExprKind::Tuple(parts) => parts.iter().for_each(|part| part.each_type_var(each)),
+            TypeExprKind::Function(params, ret) => {
+                params.iter().for_each(|param| param.each_type_var(each));
+                ret.each_type_var(each);
+            }
+            TypeExprKind::SelfType => {}
+        }
+    }
 }
 
 /// An impl refused at its header for a trait name in lower case

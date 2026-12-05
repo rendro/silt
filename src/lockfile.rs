@@ -64,8 +64,9 @@ use sha2::{Digest, Sha256};
 
 use crate::diagnostic::{Code, Diagnostic};
 use crate::git::{self, GitRef};
-use crate::manifest::{display_path, toml_error_message};
+use crate::manifest::display_path;
 use crate::source::{SourceMap, SourceName, Span};
+use crate::text::toml_reason;
 
 // ── Public types ───────────────────────────────────────────────────────
 
@@ -172,15 +173,12 @@ impl Lockfile {
                 start: e.span.0 as u32,
                 end: e.span.1 as u32,
             };
-            let mut lines = e.message.lines().map(git::escape_for_display);
-            let head = lines.next().unwrap_or_default();
-            let mut d = Diagnostic::error(
+            Diagnostic::error(
                 Code::LockfileInvalid,
                 span,
-                format!("invalid lockfile: {head}"),
-            );
-            d.notes.extend(lines);
-            d.with_help("delete silt.lock and run `silt update` to write it again")
+                format!("invalid lockfile: {}", e.message),
+            )
+            .with_help("delete silt.lock and run `silt update` to write it again")
         })
     }
 
@@ -408,7 +406,7 @@ fn collect_silt_files(
         }
         if kind.is_dir() {
             collect_silt_files(pkg_root, &path, out)?;
-        } else if path.extension().and_then(|s| s.to_str()) == Some("silt") {
+        } else if crate::file_discovery::is_silt_file(&path) {
             let hash = file_hash(&fs::read(&path)?);
             // Use forward slashes for stable hashing across platforms.
             // Otherwise checksums computed on Windows wouldn't match
@@ -510,9 +508,8 @@ fn toml_escape_str(s: &str) -> String {
     out
 }
 
-/// Why a text is not a lockfile: a message (the TOML parser's keeps its
-/// own line breaks, see [`toml_error_message`]) and the byte range it is
-/// about.
+/// Why a text is not a lockfile: a message on one line, escaped by the
+/// display rule, and the byte range it is about.
 #[derive(Debug)]
 pub(crate) struct LockParseError {
     message: String,
@@ -541,11 +538,13 @@ pub(crate) fn parse_lockfile(text: &str, base: &Path) -> Result<Lockfile, LockPa
     // the manual extraction below is easy to follow and emits sharper
     // error messages.
     let value: toml::Value = toml::from_str(text).map_err(|e: toml::de::Error| {
-        // Only the parser's message is kept. Its own rendering of the
-        // error quotes the offending line of the file.
+        // Only the parser's reason is kept, in silt's words. Its own
+        // rendering of the error quotes the offending line of the file.
+        let span = e.span().map_or((0, 0), |r| (r.start, r.end));
+        let reason = toml_reason(e.message(), text.get(span.0..).unwrap_or(""));
         LockParseError {
-            message: toml_error_message(e.message(), text),
-            span: e.span().map_or((0, 0), |r| (r.start, r.end)),
+            message: git::escape_for_display(&reason),
+            span,
         }
     })?;
     // The same text as a document, for the byte range of each entry.
@@ -1034,19 +1033,30 @@ mod tests {
     }
 
     #[test]
-    fn toml_parse_error_has_a_position_and_the_lines_of_the_parser() {
+    fn toml_parse_error_has_a_position_and_the_reason_of_toml_parse() {
         // The offending line holds an escape character and U+202E; the
-        // parser's own rendering would quote it. The file holds no
-        // escape sequence, so the parser's lines are kept.
+        // parser's own rendering would quote it. The reason is
+        // `toml.parse`'s, on one line.
         let text = "version = 1\n\n[[package]]\nname = oops\u{1b}[2K\u{202e} error: FORGED\n";
         let err = parse_lockfile(text, Path::new(".")).unwrap_err();
-        assert!(err.message.lines().count() >= 2, "{err:?}");
-        assert!(!err.message.contains("FORGED"), "{err:?}");
+        assert!(
+            err.message.starts_with("invalid string: expected "),
+            "{err:?}"
+        );
+        assert!(
+            !err.message.contains('\n') && !err.message.contains("FORGED"),
+            "{err:?}"
+        );
         // On the fourth line, at `oops`.
         assert_eq!(&text[err.span.0..err.span.0 + 4], "oops", "{err:?}");
 
+        // No empty reason. FAIL before: `invalid lockfile: `.
+        let d = load_error("end", "version = ");
+        let expected = "invalid lockfile: a value is missing at the end of the text";
+        assert_eq!(d.message, expected, "{d:?}");
+
         // A key is quoted in the parser's message, and the key holds a
-        // line break: one line.
+        // line break: one line, the key's line break written `\n`.
         let text = "version = 1\n\"x\\nerror: FORGED\\u001b[2K\\u202e\" = 1\n\
                     \"x\\nerror: FORGED\\u001b[2K\\u202e\" = 2\n";
         let d = load_error("dupkey", text);
@@ -1153,6 +1163,19 @@ mod tests {
         let h_a = checksum_path_source(&dir.join("a")).unwrap();
         let h_b = checksum_path_source(&dir.join("b")).unwrap();
         assert_eq!(h_a, h_b, "checksums should match: {h_a} vs {h_b}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file named `.silt` is a silt file to every walk, the checksum's
+    /// too. FAIL before: left out (it has no extension).
+    #[test]
+    fn checksum_covers_a_file_named_dot_silt() {
+        let dir = std::env::temp_dir().join(format!("silt_lockfile_dot_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        let before = checksum_path_source(&dir).unwrap();
+        fs::write(dir.join("src/.silt"), b"pub fn g() { 2 }\n").unwrap();
+        assert_ne!(before, checksum_path_source(&dir).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 
