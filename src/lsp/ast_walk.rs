@@ -14,16 +14,7 @@ use crate::types::{RigidId, TyVar, Type, free_vars_in, substitute_vars};
 
 /// Returns true if the type contains any unresolved type variables (e.g. Var(189)).
 pub(super) fn has_unresolved_vars(ty: &Type) -> bool {
-    match ty {
-        Type::Var(_) => true,
-        Type::Fun(params, ret) => {
-            params.iter().any(has_unresolved_vars) || has_unresolved_vars(ret)
-        }
-        Type::Container(c) => c.parts().any(has_unresolved_vars),
-        Type::Generic(_, args) | Type::Con(_, args) => args.iter().any(has_unresolved_vars),
-        Type::App(k, v) => has_unresolved_vars(k) || has_unresolved_vars(v),
-        _ => false,
-    }
+    ty.any(&mut |t| matches!(t, Type::Var(_)))
 }
 
 /// `ty` with each type variable nothing decided written as a letter, in

@@ -554,53 +554,24 @@ impl TypeChecker {
     /// `visiting` Vec carries the alias names seen so far on this
     /// walk; the head is the alias being declared.
     fn find_alias_cycle(&self, ty: &Type, visiting: &mut Vec<TypeRef>) -> Option<Vec<TypeRef>> {
-        match ty {
-            Type::Generic(name, args) => {
-                if visiting.contains(name) {
-                    // Direct or indirect self-reference. Append the
-                    // closing name so the diagnostic shows
-                    // `A -> B -> A`.
-                    let mut chain = visiting.clone();
-                    chain.push(*name);
-                    return Some(chain);
-                }
-                if let Some(info) = self.tables.resolver.lookup_alias(*name) {
-                    visiting.push(*name);
-                    let result = self.find_alias_cycle(&info.target, visiting);
-                    visiting.pop();
-                    if result.is_some() {
-                        return result;
-                    }
-                }
-                for a in args {
-                    if let Some(c) = self.find_alias_cycle(a, visiting) {
-                        return Some(c);
-                    }
-                }
-                None
+        if let Type::Generic(name, _) = ty {
+            if visiting.contains(name) {
+                // Direct or indirect self-reference. Append the
+                // closing name so the diagnostic shows
+                // `A -> B -> A`.
+                let mut chain = visiting.clone();
+                chain.push(*name);
+                return Some(chain);
             }
-            Type::Container(c) => c.parts().find_map(|t| self.find_alias_cycle(t, visiting)),
-            Type::Fun(params, ret) => {
-                for p in params {
-                    if let Some(c) = self.find_alias_cycle(p, visiting) {
-                        return Some(c);
-                    }
+            if let Some(info) = self.tables.resolver.lookup_alias(*name) {
+                visiting.push(*name);
+                let result = self.find_alias_cycle(&info.target, visiting);
+                visiting.pop();
+                if result.is_some() {
+                    return result;
                 }
-                self.find_alias_cycle(ret, visiting)
             }
-            Type::App(head, arg) => self
-                .find_alias_cycle(head, visiting)
-                .or_else(|| self.find_alias_cycle(arg, visiting)),
-            Type::Con(_, rest) => rest.iter().find_map(|t| self.find_alias_cycle(t, visiting)),
-            Type::Int
-            | Type::Float
-            | Type::Bool
-            | Type::String
-            | Type::Unit
-            | Type::Var(_)
-            | Type::Rigid(_)
-            | Type::Error
-            | Type::Never => None,
         }
+        ty.parts().find_map(|t| self.find_alias_cycle(t, visiting))
     }
 }

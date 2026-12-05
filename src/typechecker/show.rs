@@ -975,20 +975,11 @@ impl TypeChecker {
 /// Call `f` with each unification variable of `ty` (those of type
 /// constructor variables have names).
 fn collect_app_heads(ty: &Type, f: &mut impl FnMut(TyVar)) {
-    match ty {
-        Type::Var(v) => f(*v),
-        Type::App(head, arg) => {
-            collect_app_heads(head, f);
-            collect_app_heads(arg, f);
+    ty.each(&mut |t| {
+        if let Type::Var(v) = t {
+            f(*v);
         }
-        Type::Fun(params, ret) => {
-            params.iter().for_each(|t| collect_app_heads(t, f));
-            collect_app_heads(ret, f);
-        }
-        Type::Container(c) => c.parts().for_each(|t| collect_app_heads(t, f)),
-        Type::Generic(_, ts) | Type::Con(_, ts) => ts.iter().for_each(|t| collect_app_heads(t, f)),
-        _ => {}
-    }
+    });
 }
 
 /// The name `name` of the builtin module `module` as a file writes it: bare
