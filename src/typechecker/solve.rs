@@ -2009,7 +2009,7 @@ impl TypeChecker {
             );
         }
         match (gap.path.is_empty(), gap.why) {
-            (true, None) => format!("type '{}' does not implement trait '{tr}'", gap.full),
+            (true, None) => not_implemented(&gap.full, &tr, None),
             (true, Some(why)) => {
                 format!("type '{}' does not implement trait '{tr}': {why}", gap.full)
             }
@@ -2499,10 +2499,10 @@ impl TypeChecker {
                 ),
                 _ => (self.type_value_message(trait_name, bound_trait_args, &resolved))
                     .unwrap_or_else(|| {
-                        format!(
-                            "type '{}' does not implement trait '{}'",
-                            self.show_subject(&resolved, type_name, trait_name),
-                            self.show_bound(trait_name, bound_trait_args)
+                        not_implemented(
+                            &self.show_subject(&resolved, type_name, trait_name),
+                            &self.show_bound(trait_name, bound_trait_args),
+                            None,
                         )
                     }),
             };
