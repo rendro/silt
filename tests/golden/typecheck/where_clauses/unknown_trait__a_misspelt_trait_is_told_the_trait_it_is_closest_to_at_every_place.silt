@@ -1,0 +1,35 @@
+-- cmd: check
+-- exit: 1
+trait Shape {
+  fn area(self) -> Int
+}
+
+type Box { w: Int }
+
+trait Shpae for Box {
+  fn area(self) -> Int { self.w }
+}
+
+fn total(x: a) -> Int where a: Shpae {
+  1
+}
+
+fn same(x: a, y: a) -> Bool where a: Equl {
+  x == y
+}
+
+trait Solid: Shpae {
+  fn volume(self) -> Int
+}
+
+trait Wrap {
+  fn size(self) -> Int
+}
+
+trait Wrap for List(t) where t: Shpae {
+  fn size(self) -> Int { 1 }
+}
+
+fn main() {
+  println("{total(Box { w: 1 })} {same(1, 1)}")
+}

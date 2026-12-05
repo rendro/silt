@@ -1,0 +1,34 @@
+error[type]: trait 'Shpae' is not declared
+ --> unknown_trait__a_misspelt_trait_is_told_the_trait_it_is_closest_to_at_every_place.silt:9:1
+   |
+ 9 | trait Shpae for Box {
+   | ^^^^^^^^^^^^^^^^^^^^^ trait 'Shpae' is not declared
+  = help: did you mean `Shape`?
+
+error[type]: unknown trait 'Shpae' in where clause for 'a'
+ --> unknown_trait__a_misspelt_trait_is_told_the_trait_it_is_closest_to_at_every_place.silt:13:32
+    |
+ 13 | fn total(x: a) -> Int where a: Shpae {
+    |                                ^^^^^ unknown trait 'Shpae' in where clause for 'a'
+  = help: did you mean `Shape`?
+
+error[type]: unknown trait 'Equl' in where clause for 'a'
+ --> unknown_trait__a_misspelt_trait_is_told_the_trait_it_is_closest_to_at_every_place.silt:17:38
+    |
+ 17 | fn same(x: a, y: a) -> Bool where a: Equl {
+    |                                      ^^^^ unknown trait 'Equl' in where clause for 'a'
+  = help: did you mean `Equal`?
+
+error[type]: trait 'Solid' lists unknown supertrait 'Shpae'
+ --> unknown_trait__a_misspelt_trait_is_told_the_trait_it_is_closest_to_at_every_place.silt:21:14
+    |
+ 21 | trait Solid: Shpae {
+    |              ^^^^^ trait 'Solid' lists unknown supertrait 'Shpae'
+  = help: did you mean `Shape`?
+
+error[type]: unknown trait 'Shpae' in where clause on trait impl 'Wrap for List'
+ --> unknown_trait__a_misspelt_trait_is_told_the_trait_it_is_closest_to_at_every_place.silt:29:33
+    |
+ 29 | trait Wrap for List(t) where t: Shpae {
+    |                                 ^^^^^ unknown trait 'Shpae' in where clause on trait impl 'Wrap for List'
+  = help: did you mean `Shape`?

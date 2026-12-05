@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 0
+-- stderr-not-contains: error[
+trait Shape {
+  fn area(self) -> Int
+}
+
+type Box { w: Int }
+
+trait Shape for Box {
+  fn area(self) -> Int { self.w }
+}
+
+fn total(x: a) -> Int where a: Shape {
+  1
+}
+
+fn same(x: a, y: a) -> Bool where a: Equal {
+  x == y
+}
+
+trait Solid: Shape {
+  fn volume(self) -> Int
+}
+
+fn main() {
+  println("{total(Box { w: 1 })} {same(1, 1)}")
+}
