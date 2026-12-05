@@ -242,7 +242,7 @@ impl Server {
     /// later.
     pub(super) fn update_document(&mut self, uri: Uri, text: String) {
         let path = uri_to_path(&uri);
-        if !path.starts_with(UNSAVED) && path.extension().is_none_or(|ext| ext != "silt") {
+        if !path.starts_with(UNSAVED) && !crate::file_discovery::is_silt_file(&path) {
             return;
         }
         let source = SourceFile::new(SourceName::Overlay(path.clone()), text.into());
@@ -298,7 +298,7 @@ impl Server {
                 continue;
             }
             let path = uri_to_path(&change.uri);
-            let is_silt = path.extension().is_some_and(|ext| ext == "silt");
+            let is_silt = crate::file_discovery::is_silt_file(&path);
             match std::fs::read_to_string(&path) {
                 Ok(text) if is_silt && change.typ != lsp_types::FileChangeType::DELETED => {
                     self.documents
@@ -767,6 +767,38 @@ mod tests {
                 server.published
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file named `.silt` is a silt file to the server as to every walk:
+    /// opened, it is analysed (it has no module name); changed on disk
+    /// once closed, it is indexed again, not dropped. FAIL before: it was
+    /// never analysed, and its first change dropped it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_named_dot_silt_is_analysed_and_kept() {
+        let dir = std::env::temp_dir().join(format!("silt_lsp_dot_silt_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".silt"), "fn main() { 1 }\n").unwrap();
+        let uri = Uri::from_str(&format!("file://{}/.silt", dir.display())).unwrap();
+        let (connection, _client) = Connection::memory();
+        let mut server = Server::new(connection);
+        server.update_document(uri.clone(), "fn main() { 1 }\n".to_string());
+        server.analyse_pending();
+        let found = server
+            .published
+            .get(&uri)
+            .expect("diagnostics are published");
+        assert!(
+            found
+                .iter()
+                .any(|d| d.message.contains("has no module name")),
+            "{found:?}"
+        );
+        server.close_document(uri.clone());
+        let typ = lsp_types::FileChangeType::CHANGED;
+        server.files_changed_on_disk(vec![lsp_types::FileEvent::new(uri.clone(), typ)]);
+        assert!(server.documents.contains_key(&uri));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -157,7 +157,7 @@ impl WatchSet {
         self.files.contains_key(path)
             || self.discovery.as_ref().is_some_and(|(dirs, _)| {
                 dirs.iter().any(|dir| path.starts_with(dir))
-                    && path.extension().is_some_and(|ext| ext == "silt")
+                    && crate::file_discovery::is_silt_file(path)
             })
     }
 
