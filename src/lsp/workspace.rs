@@ -1013,7 +1013,8 @@ impl Server {
             .map(|doc| doc.path.clone())
             .collect();
         // A project of the workspace that has no open document gets a
-        // session for the query; the next analysis drops it again.
+        // session for the query, which the analyses keep while what it
+        // read is unchanged.
         for path in paths {
             let dir = project_dir(&path);
             self.projects

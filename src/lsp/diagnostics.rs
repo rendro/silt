@@ -390,8 +390,21 @@ impl Server {
                 texts.push((doc.path.clone(), doc.source.text.clone()));
             }
         }
-        self.projects.retain(|dir, _| by_project.contains_key(dir));
         let disk_events = std::mem::take(&mut self.disk_events);
+        // A project with no open document keeps the session a query made
+        // for its files (`check_unopened`), so the next query does not
+        // check them again, until a file it read changes or was edited
+        // (or closed) in the editor.
+        let edited: Vec<&PathBuf> = (pending.iter())
+            .filter_map(|uri| Some(&self.documents.get(uri)?.path))
+            .collect();
+        self.projects.retain(|dir, project| {
+            by_project.contains_key(dir)
+                || !(project.is_stale(dir)
+                    || !project.changed_files().is_empty()
+                    || (disk_events.iter().chain(edited.iter().copied()))
+                        .any(|path| project.has_module(path)))
+        });
         let open_keys: HashSet<PathBuf> = self
             .documents
             .values()
@@ -852,5 +865,61 @@ mod tests {
         }
         server.analyse_pending();
         assert_eq!(published_uris(&client), sorted);
+    }
+
+    /// The session a query made for a workspace file that no document
+    /// has open (here, to find the impls of a trait) is kept across an
+    /// analysis: an edit of another file does not make the next query
+    /// check that file again. Editing the file itself drops it.
+    #[test]
+    fn an_edit_elsewhere_keeps_the_session_of_an_unopened_file() {
+        let dir = std::env::temp_dir().join(format!("silt_lsp_kept_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let dir = crate::source::canonical_path(&dir);
+        let (main, lib) = (
+            dir.join("a").join("main.silt"),
+            dir.join("b").join("lib.silt"),
+        );
+        let lib_text = "pub trait Sz {\n  fn sz(self) -> Int\n}\n\ntrait Sz for Int {\n  fn sz(self) -> Int { 1 }\n}\n";
+        std::fs::write(&main, "fn main() {\n  println(1)\n}\n").unwrap();
+        std::fs::write(&lib, lib_text).unwrap();
+        let (connection, _client) = Connection::memory();
+        let mut server = Server::new(connection);
+        let lib_uri = super::super::path_to_file_uri(&lib).unwrap();
+        (server.documents).insert(
+            lib_uri.clone(),
+            indexed_document(lib.clone(), lib_text.into()),
+        );
+        let main_uri = super::super::path_to_file_uri(&main).unwrap();
+        server.update_document(
+            main_uri.clone(),
+            "fn main() {\n  println(1)\n}\n".to_string(),
+        );
+        server.analyse_pending();
+        server.impls_of(&[]);
+        let lib_dir = super::super::project::project_dir(&lib);
+        let checked = |server: &Server| {
+            server.projects.get(&lib_dir).is_some_and(|project| {
+                let module = project.session.graph().module_at(&lib);
+                module.is_some_and(|id| project.session.module_analysis(id).is_some())
+            })
+        };
+        assert!(checked(&server), "the query checks the unopened file");
+        server.update_document(main_uri, "fn main() {\n  println(2)\n}\n".to_string());
+        server.analyse_pending();
+        assert!(
+            checked(&server),
+            "an edit of another file keeps its session"
+        );
+        server.update_document(lib_uri, format!("{lib_text}\n"));
+        server.analyse_pending();
+        let fresh = &server.projects[&lib_dir].session;
+        assert!(
+            fresh.graph().module_at(&lib).is_some(),
+            "opened, it is analysed"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
