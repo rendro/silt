@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: trait impl target 'Circel' is not a declared type — did you mean `Circle`?
+-- An impl's target that names no type gets the guess an annotation's
+-- unknown type gets.
+type Circle { r: Int }
+trait Show { fn show(self) -> String }
+trait Show for Circel { fn show(self) -> String { "c" } }
+fn main() { }
