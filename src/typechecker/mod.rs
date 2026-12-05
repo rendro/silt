@@ -982,137 +982,153 @@ impl TypeChecker {
         self.own_traits = traits;
     }
 
-    /// Report each private record or enum type of the module that a
-    /// public definition's checked type names: a `pub fn`'s or `pub let`'s
-    /// scheme (inferred parts and aliases included), a `pub trait`'s method
-    /// signatures; and each private trait a `pub trait` lists as a
-    /// supertrait. An importer could reach the value but never name its
-    /// type. A private type written in the definition's own annotations is
-    /// reported by the resolver already.
-    fn report_private_in_schemes(&mut self, program: &Program, env: &TypeEnv) {
+    /// Report each private record, enum or trait of the module that a
+    /// public declaration names, so that an importer could use the
+    /// declaration but never name what it uses: what a `pub fn` writes
+    /// (parameter and return types, where-bounds) and the inferred parts
+    /// of its scheme, a `pub let`'s type, a `pub type`'s fields, variants
+    /// and alias target (not a `pub opaque type`'s, whose contents nothing
+    /// outside sees), a `pub trait`'s supertraits, bounds and method
+    /// signatures with their where-bounds. A name written is reported
+    /// where it is written, a type inferred at the declaration's name.
+    fn report_private_in_public(&mut self, program: &Program, env: &TypeEnv) {
+        use crate::defs::{DefKind, Res, Vis};
         let Some(defs) = self.defs.clone() else {
             return;
         };
         let module = self.module;
-        let private_type = |r: &TypeRef| {
-            let def = defs.get(r.id.0);
-            def.module == module
-                && def.vis == crate::defs::Vis::Private
-                && matches!(def.kind, crate::defs::DefKind::Type(_))
+        // (A type alias is transparent: a private one stands for a type
+        // the importer can name.)
+        let private = |id: crate::defs::DefId| {
+            let def = defs.get(id);
+            (def.module == module && def.vis == Vis::Private && def.kind != DefKind::TypeAlias)
+                .then_some(def)
         };
-        let mut found: Vec<(TypeRef, String, Symbol, Span)> = Vec::new();
-        let leaks = |this: &Self,
-                     ty: &Type,
-                     written: &std::collections::HashSet<crate::defs::DefId>,
-                     owner: String,
-                     owner_name: Symbol,
-                     span: Span,
-                     found: &mut Vec<(TypeRef, String, Symbol, Span)>| {
-            let ty = crate::types::canonical::canonicalize(&this.tables.resolver, &this.apply(ty));
-            let mut refs = Vec::new();
-            ty.collect_refs(&mut refs);
-            let mut seen = std::collections::HashSet::new();
-            for r in refs {
-                if private_type(&r) && !written.contains(&r.id.0) && seen.insert(r.id) {
-                    found.push((r, owner.clone(), owner_name, span));
+        fn names(te: &TypeExpr, out: &mut Vec<(Option<Res>, Span)>) {
+            match &te.kind {
+                TypeExprKind::Named { name_span, .. } => out.push((te.res, *name_span)),
+                TypeExprKind::Generic {
+                    name_span, args, ..
+                } => {
+                    out.push((te.res, *name_span));
+                    args.iter().for_each(|a| names(a, out));
                 }
+                TypeExprKind::Tuple(elems) => elems.iter().for_each(|e| names(e, out)),
+                TypeExprKind::Function(params, ret) => {
+                    params.iter().for_each(|p| names(p, out));
+                    names(ret, out);
+                }
+                TypeExprKind::SelfType => {}
             }
-        };
+        }
+        fn signature(f: &FnDecl, out: &mut Vec<(Option<Res>, Span)>) {
+            for te in (f.params.iter().filter_map(|p| p.ty.as_ref())).chain(&f.return_type) {
+                names(te, out);
+            }
+            bounds(&f.where_clauses, out);
+        }
+        fn bounds(clauses: &[WhereClause], out: &mut Vec<(Option<Res>, Span)>) {
+            for wc in clauses {
+                out.push((wc.trait_res, wc.trait_name_span));
+                wc.trait_args.iter().for_each(|a| names(a, out));
+            }
+        }
         for decl in &program.decls {
-            match decl {
+            // What the declaration writes, the types of it to look into,
+            // and the declaration as a message names it.
+            let mut written: Vec<(Option<Res>, Span)> = Vec::new();
+            let mut types: Vec<Type> = Vec::new();
+            let (kind, name, name_span) = match decl {
                 Decl::Fn(f) if f.is_pub => {
-                    let mut written = std::collections::HashSet::new();
-                    for te in f
-                        .params
-                        .iter()
-                        .filter_map(|p| p.ty.as_ref())
-                        .chain(&f.return_type)
-                    {
-                        written_defs(te, &mut written);
-                    }
-                    if let Some(scheme) = env.lookup(f.name) {
-                        let owner = format!("public fn '{}'", f.name);
-                        leaks(
-                            self,
-                            &scheme.ty,
-                            &written,
-                            owner,
-                            f.name,
-                            f.name_span,
-                            &mut found,
-                        );
-                    }
+                    signature(f, &mut written);
+                    types.extend(env.lookup(f.name).map(|scheme| scheme.ty.clone()));
+                    ("fn", f.name, f.name_span)
                 }
                 Decl::Let { is_pub: true, .. } => {
                     for (name, span, _) in crate::parser::top_level_binders(decl) {
                         if let Some(scheme) = env.lookup(name) {
-                            let none = std::collections::HashSet::new();
-                            let owner = format!("public let '{name}'");
-                            leaks(self, &scheme.ty, &none, owner, name, span, &mut found);
+                            let types = [scheme.ty.clone()];
+                            self.report_private_parts(&private, &[], &types, ("let", name, span));
                         }
                     }
+                    continue;
+                }
+                Decl::Type(td) if td.is_pub && !td.is_opaque => {
+                    match &td.body {
+                        TypeBody::Enum(variants) => (variants.iter())
+                            .flat_map(|v| &v.fields)
+                            .for_each(|t| names(t, &mut written)),
+                        TypeBody::Record(fields) => {
+                            fields.iter().for_each(|f| names(&f.ty, &mut written))
+                        }
+                        TypeBody::Alias(target) => names(target, &mut written),
+                    }
+                    ("type", td.name, td.name_span)
                 }
                 Decl::Trait(t) if t.is_pub => {
+                    for sup in &t.supertraits {
+                        written.push((sup.res, sup.span));
+                        sup.args.iter().for_each(|a| names(a, &mut written));
+                    }
+                    bounds(&t.param_where_clauses, &mut written);
+                    t.methods.iter().for_each(|m| signature(m, &mut written));
                     let key = self.own_trait(t.name);
-                    let Some(info) = self.tables.traits.get(&key).cloned() else {
-                        continue;
-                    };
-                    let none = std::collections::HashSet::new();
-                    for (_, method_ty) in &info.methods {
-                        let owner = format!("public trait '{}'", t.name);
-                        leaks(
-                            self,
-                            method_ty,
-                            &none,
-                            owner,
-                            t.name,
-                            t.name_span,
-                            &mut found,
-                        );
+                    if let Some(info) = self.tables.traits.get(&key) {
+                        types.extend(info.methods.iter().map(|(_, ty)| ty.clone()));
                     }
-                    for sup in &info.supertraits {
-                        if let Some(sup_info) = self.tables.traits.get(sup)
-                            && sup_info
-                                .private_to
-                                .is_some_and(|(owner, _)| owner == module)
-                        {
-                            let def = defs.get(sup.id.0);
-                            self.errors.push(
-                                Diagnostic::error(
-                                    Code::PrivateItem,
-                                    t.name_span,
-                                    format!(
-                                        "private trait '{}' is a supertrait of public trait '{}'",
-                                        sup.name, t.name
-                                    ),
-                                )
-                                .with_label(
-                                    def.span,
-                                    format!("'{}' is declared without `pub`", sup.name),
-                                )
-                                .with_help(format!(
-                                    "mark `{}` `pub`, or drop the `pub` of '{}'",
-                                    sup.name, t.name
-                                )),
-                            );
-                        }
-                    }
+                    ("trait", t.name, t.name_span)
                 }
-                _ => {}
-            }
+                _ => continue,
+            };
+            self.report_private_parts(&private, &written, &types, (kind, name, name_span));
         }
-        for (ty, owner, owner_name, span) in found {
-            let def = defs.get(ty.id.0);
+    }
+
+    /// `report_private_in_public` of one declaration (its kind, name and
+    /// the place of its name): each private definition (`private`) it
+    /// names, once, where it is `written` or else at its name for one of
+    /// its `types`.
+    fn report_private_parts<'d>(
+        &mut self,
+        private: &dyn Fn(crate::defs::DefId) -> Option<&'d crate::defs::Def>,
+        written: &[(Option<crate::defs::Res>, Span)],
+        types: &[Type],
+        (kind, name, name_span): (&str, Symbol, Span),
+    ) {
+        let mut found: Vec<(crate::defs::DefId, Span)> = (written.iter())
+            .filter_map(|(res, span)| match res {
+                Some(crate::defs::Res::Def(id)) => Some((*id, *span)),
+                _ => None,
+            })
+            .collect();
+        for ty in types {
+            let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
+            let mut refs = Vec::new();
+            ty.collect_refs(&mut refs);
+            found.extend(refs.into_iter().map(|r| (r.id.0, name_span)));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (id, span) in found {
+            let Some(def) = private(id).filter(|_| seen.insert(id)) else {
+                continue;
+            };
+            let what = match def.kind {
+                crate::defs::DefKind::Trait(_) => "trait",
+                _ => "type",
+            };
             self.errors.push(
                 Diagnostic::error(
                     Code::PrivateItem,
                     span,
-                    format!("private type '{}' in the type of {owner}", ty.name),
+                    format!("private {what} '{}' in public {kind} '{name}'", def.name),
                 )
-                .with_label(def.span, format!("'{}' is declared without `pub`", ty.name))
+                .with_label(
+                    def.span,
+                    format!("'{}' is declared without `pub`", def.name),
+                )
                 .with_help(format!(
-                    "mark `{}` `pub`, or drop the `pub` of '{owner_name}'",
-                    ty.name
+                    "mark `{}` `pub`, or drop the `pub` of '{name}'",
+                    def.name
                 )),
             );
         }
@@ -1460,7 +1476,7 @@ impl TypeChecker {
                         // the record (`kids: List(Tree(a))`) or another
                         // generic record of the module resolves.
                         if !td.params.is_empty() {
-                            let vars = td.params.iter().map(|_| self.fresh_tyvar_id()).collect();
+                            let vars = td.params.iter().map(|_| self.fresh_tv().1).collect();
                             self.tables.record_param_var_ids.insert(ty, vars);
                         }
                     }
@@ -2066,22 +2082,6 @@ fn rejected_type_name(name: &str) -> bool {
     name == "TypeOf" || crate::types::builtins::is_prelude_name(name)
 }
 
-/// The definitions the type names written in `te` resolve to.
-fn written_defs(te: &TypeExpr, out: &mut std::collections::HashSet<crate::defs::DefId>) {
-    if let Some(crate::defs::Res::Def(id)) = te.res {
-        out.insert(id);
-    }
-    match &te.kind {
-        TypeExprKind::Generic { args, .. } => args.iter().for_each(|a| written_defs(a, out)),
-        TypeExprKind::Tuple(elems) => elems.iter().for_each(|e| written_defs(e, out)),
-        TypeExprKind::Function(params, ret) => {
-            params.iter().for_each(|p| written_defs(p, out));
-            written_defs(ret, out);
-        }
-        TypeExprKind::Named { .. } | TypeExprKind::SelfType => {}
-    }
-}
-
 pub(crate) use crate::types::canonical::{canonical_head, head_of_canon as head_of};
 
 /// A function's signature as an editor writes it. (The language server
@@ -2540,7 +2540,7 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
     checker.drop_errors_of_refused_calls();
     checker.drop_ambiguities_over_errors();
     checker.help_for_hidden_prelude_variants();
-    checker.report_private_in_schemes(program, &env);
+    checker.report_private_in_public(program, &env);
     checker.report_unknown_let_types(program, &env);
     checker.enter_schemes(&env);
     // The type of each top-level value: the module's own, by name; an

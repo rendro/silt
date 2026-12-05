@@ -98,7 +98,7 @@ impl TypeChecker {
         // Soundness: lambda param lists are a single conjunctive
         // scope too — `|a, a| ...` must be rejected the same way
         // `fn f(a, a)` is.
-        self.check_fn_params_duplicate_bindings(params);
+        self.check_duplicate_bindings(params.iter().map(|p| &p.pattern));
         // The parameter types the place the closure stands in
         // expects (an argument of a call whose callee is known):
         // an unannotated parameter has that type before the body
@@ -324,7 +324,7 @@ impl TypeChecker {
                     // top of the first. Reject duplicate binders
                     // in the arm pattern before check_pattern walks
                     // it and defines them in the arm's frame.
-                    self.check_pattern_duplicate_bindings(&arm.pattern);
+                    self.check_duplicate_bindings([&arm.pattern]);
                     // A name in the pattern the resolver reported:
                     // what the arm covers is not known.
                     if names_unresolved(&arm.pattern) {

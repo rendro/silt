@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 1
+-- Each private item a pub declaration names is reported once, where it
+-- is written (a parameter, a supertrait, a trait method's parameter, a
+-- field), or at the declaration's name when its type is inferred (g).
+type Priv { w: Int }
+
+trait PrivT {
+  fn p(self) -> Int
+}
+
+pub fn f(x: Priv) -> Int { 1 }
+
+pub fn g() { Priv { w: 1 } }
+
+pub trait Pub2: PrivT {
+  fn q(self) -> Int
+}
+
+pub trait Pub3 {
+  fn r(self, x: Priv) -> Int
+}
+
+pub type Wrap { v: Priv }
+
+fn main() {
+  println("x")
+}

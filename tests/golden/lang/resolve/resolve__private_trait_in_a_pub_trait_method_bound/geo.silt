@@ -1,0 +1,19 @@
+trait PrivT {
+  fn p(self) -> Int
+}
+
+trait PrivT for Int {
+  fn p(self) -> Int { self }
+}
+
+pub type Box { n: Int }
+
+pub trait Pub6 {
+  fn u(self, x: a) -> Int where a: PrivT
+}
+
+trait Pub6 for Box {
+  fn u(self, x: a) -> Int where a: PrivT {
+    self.n + PrivT.p(x)
+  }
+}

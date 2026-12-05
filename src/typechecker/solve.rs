@@ -2415,7 +2415,9 @@ impl TypeChecker {
                 }
             };
         }
-        if matches!(written, Type::Error)
+        // (A variable written applied, `m(Int)`, refuses the header it
+        // is in: it could be any type.)
+        if matches!(written, Type::Error | Type::App(..))
             || matches!(ty, Type::Var(_) | Type::Error)
             || written == ty
         {
@@ -2928,7 +2930,7 @@ impl TypeChecker {
         if let Some((name, _)) = crate::defs::builtin_trait_of_id(id) {
             return Some(TraitKey::builtin(name));
         }
-        let def = self.defs.as_ref()?.get(id);
+        let def = self.def(id)?;
         match def.kind {
             crate::defs::DefKind::Trait(t) => Some(TraitKey {
                 id: t,

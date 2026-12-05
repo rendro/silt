@@ -1406,7 +1406,7 @@ impl TypeChecker {
             // (A default body's names are checked with the body; a
             // method without one names its parameters once all the same.)
             if m.is_signature_only {
-                self.check_fn_params_duplicate_bindings(&m.params);
+                self.check_duplicate_bindings(m.params.iter().map(|p| &p.pattern));
             }
             let applied = self.check_signature_kinds(m);
             let outer_signature = std::mem::replace(&mut self.resolving_signature, true);
@@ -1974,6 +1974,25 @@ impl TypeChecker {
     /// (`trait Functor for Result(_, e)`), an impl of a trait of types
     /// names every type argument. What does not fit is reported.
     fn impl_header_fits(&mut self, ti: &TraitImpl, tr: TraitKey, written: TypeRef) -> bool {
+        // A type variable of the target is a type: one written applied
+        // (`Box(m(Int))`) fits no type.
+        let mut applied: Vec<Symbol> = Vec::new();
+        for arg in &ti.target_type_args {
+            arg.each_type_var(&mut |name, at, is_applied| {
+                if is_applied && !applied.contains(&name) {
+                    applied.push(name);
+                    let message = format!(
+                        "type variable '{name}' of the impl for '{}' is written with a type \
+                         argument: the type variables of an impl's target are types",
+                        ti.target_type
+                    );
+                    self.error(Code::KindMismatch, message, at);
+                }
+            });
+        }
+        if !applied.is_empty() {
+            return false;
+        }
         let holes: Vec<usize> = (ti.target_type_args.iter().enumerate())
             .filter(|(_, arg)| is_hole(arg))
             .map(|(i, _)| i)

@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 1
+-- A type variable of an impl's target is a type: one written applied
+-- (`Box(m(Int))`) refuses the header, which no type would fit; its
+-- uses and its body say nothing more, and it is no impl: the impl for
+-- `Box(Int)` beside it overlaps nothing.
+type Box(a) { v: a }
+
+trait Get {
+  fn get(self) -> Int
+}
+
+trait Get for Box(m(Int)) {
+  fn get(self) -> Int {
+    self.v + 1
+  }
+}
+
+trait Get for Box(Int) {
+  fn get(self) -> Int {
+    self.v
+  }
+}
+
+fn main() {
+  println("{Get.get(Box { v: Some(1) })}")
+  println("{Get.get(Box { v: 5 })}")
+}

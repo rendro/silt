@@ -97,7 +97,7 @@
 //! top-level `let`s it names outside closures, whose values it reads.
 //! Any other `let` needs every `let` its initialiser reaches.
 
-use super::order::{Mention, references_in_expr, references_in_pattern};
+use super::order::{Mention, is_ring, references_in_expr, references_in_pattern, strong_parts};
 use super::*;
 use crate::ast::Selection;
 use crate::defs::{DefId, TraitId, TypeId};
@@ -154,63 +154,9 @@ fn builtin_through(checker: &TypeChecker, ty: &Type) -> bool {
 /// one, and one that needs itself.
 fn on_a_ring(nodes: &[usize], next: &[Vec<usize>]) -> std::collections::HashSet<usize> {
     (strong_parts(nodes, next).into_iter())
-        .filter(|part| part.len() > 1 || next[part[0]].contains(&part[0]))
+        .filter(|part| is_ring(part, next))
         .flatten()
         .collect()
-}
-
-/// The strongly connected parts of the graph `next` (each node's
-/// successors, by node) that the nodes `nodes` reach, each part after the
-/// parts it reaches. Tarjan's search, without recursion.
-fn strong_parts(nodes: &[usize], next: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    const UNSEEN: usize = usize::MAX;
-    let mut index: Vec<usize> = vec![UNSEEN; next.len()];
-    let mut low: Vec<usize> = vec![0; next.len()];
-    let mut on_stack: Vec<bool> = vec![false; next.len()];
-    let mut stack: Vec<usize> = Vec::new();
-    let mut seen = 0;
-    let mut parts = Vec::new();
-    for &root in nodes {
-        if index[root] != UNSEEN {
-            continue;
-        }
-        // (The node, and how many of its successors are looked at.)
-        let mut work: Vec<(usize, usize)> = vec![(root, 0)];
-        while let Some(&mut (node, ref mut at)) = work.last_mut() {
-            if *at == 0 && index[node] == UNSEEN {
-                index[node] = seen;
-                low[node] = seen;
-                seen += 1;
-                stack.push(node);
-                on_stack[node] = true;
-            }
-            if let Some(&succ) = next[node].get(*at) {
-                *at += 1;
-                if index[succ] == UNSEEN {
-                    work.push((succ, 0));
-                } else if on_stack[succ] {
-                    low[node] = low[node].min(index[succ]);
-                }
-                continue;
-            }
-            work.pop();
-            if let Some(&(parent, _)) = work.last() {
-                low[parent] = low[parent].min(low[node]);
-            }
-            if low[node] == index[node] {
-                let mut part = Vec::new();
-                while let Some(member) = stack.pop() {
-                    on_stack[member] = false;
-                    part.push(member);
-                    if member == node {
-                        break;
-                    }
-                }
-                parts.push(part);
-            }
-        }
-    }
-    parts
 }
 
 /// The `let`s of the node graph `edges` that `start` reaches without
