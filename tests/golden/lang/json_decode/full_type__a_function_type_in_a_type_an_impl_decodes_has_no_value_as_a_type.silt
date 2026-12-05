@@ -1,0 +1,39 @@
+-- cmd: check
+-- exit: 1
+-- A type given to a decoder whose impl decodes it (`B(F)` with an
+-- impl for `B(Fn(Int) -> Int)`, `F` an alias of the function type)
+-- is refused where it is given, as a function's `type` parameter
+-- refuses it: a function type has no value as a type. Without an
+-- impl, the decoder says what it cannot decode.
+import json
+import toml
+
+type F = Fn(Int) -> Int
+
+type B(a) {
+  v: a,
+}
+
+trait json.Decode for B(Fn(Int) -> Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Err(json.Other("impl", 0, 0, 0))
+  }
+}
+
+type C(a) {
+  v: a,
+}
+
+fn ok(r: Result(a, e)) -> Bool {
+  match r {
+    Ok(_) -> true
+    Err(_) -> false
+  }
+}
+
+fn main() {
+  println(ok(json.parse("\{\"v\": 1}", B(F))))
+  println(ok(json.decode(json.Null, B(F))))
+  println(ok(toml.parse("v = 1", B(F))))
+  println(ok(json.parse("\{\"v\": 1}", C(F))))
+}

@@ -3456,19 +3456,31 @@ impl TypeChecker {
     /// function type (of an alias written alone, the type it stands
     /// for; of a type written in full, any of its parts). `takes` names
     /// the function and its type parameter when `arg` is a type
-    /// argument. Whether it was reported.
-    fn valueless_type(&mut self, arg: &Expr, ty: &Type, takes: Option<(Symbol, Symbol)>) -> bool {
-        fn part(ty: &Type, whole: bool) -> Option<&Type> {
+    /// argument. Of a `decoder`'s type argument, only a part in a type
+    /// a written `json.Decode` impl decodes (`B(F)` of an impl for
+    /// `B(Fn(Int) -> Int)`): the decoder refuses any other itself.
+    /// Whether it was reported.
+    fn valueless_type(
+        &mut self,
+        arg: &Expr,
+        ty: &Type,
+        takes: Option<(Symbol, Symbol)>,
+        decoder: bool,
+    ) -> bool {
+        fn part<'t>(tc: &TypeChecker, ty: &'t Type, whole: bool, told: bool) -> Option<&'t Type> {
             match ty {
-                Type::Fun(..) => Some(ty),
+                Type::Fun(..) if told => Some(ty),
                 _ if !whole => None,
-                Type::Container(c) => c.parts().find_map(|t| part(t, true)),
-                Type::Generic(_, ts) => ts.iter().find_map(|t| part(t, true)),
+                Type::Container(c) => c.parts().find_map(|t| part(tc, t, true, told)),
+                Type::Generic(head, ts) => {
+                    let told = told || tc.has_decode_impl_at(*head, ts);
+                    ts.iter().find_map(|t| part(tc, t, true, told))
+                }
                 _ => None,
             }
         }
         let alone = matches!(arg.kind, ExprKind::Ident(_) | ExprKind::FieldAccess(..));
-        let Some(part) = part(ty, !alone) else {
+        let Some(part) = part(self, ty, !alone, !decoder) else {
             return false;
         };
         let shown = self.show_type(part);
@@ -4211,14 +4223,13 @@ impl TypeChecker {
                 if matches!(self.apply(param),
                     Type::Generic(name, _) if name.is_builtin(crate::defs::TYPE_OF)) =>
             {
-                // (json's and toml's decoders say what they
-                // cannot decode themselves; postgres's rows
-                // would reach the compiler.)
-                let builtin = (self.res_def(callee.res))
+                // (json's and toml's decoders say what they cannot
+                // decode themselves: `valueless_type`.)
+                let decoder = (self.res_def(callee.res))
                     .is_some_and(|def| matches!(def.module.builtin_name(), Some("json" | "toml")));
                 let takes = self.type_param_of(callee, i);
                 match self.spelled_type(arg, env) {
-                    Some(ty) if !builtin && self.valueless_type(arg, &ty, takes) => {
+                    Some(ty) if self.valueless_type(arg, &ty, takes, decoder) => {
                         arg.ty = Some(Type::Error);
                         Some(Type::Error)
                     }
@@ -5036,7 +5047,7 @@ impl TypeChecker {
         {
             let ty = match ty {
                 Type::Error => Type::Error,
-                ty if self.valueless_type(expr, &ty, None) => Type::Error,
+                ty if self.valueless_type(expr, &ty, None, false) => Type::Error,
                 ty => Type::type_of(ty),
             };
             expr.ty = Some(ty.clone());
