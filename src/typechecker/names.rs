@@ -1974,8 +1974,9 @@ impl Resolver<'_> {
     }
 
     /// The trait whose name is `name` but for case and `_` (`MyShape`
-    /// of `My_shape`), if there is one such: of the module's own and
-    /// imported names, or of the exports of the module bound to `module`.
+    /// of `My_shape`), if there is one such and its name starts with a
+    /// capital (a help can write it): of the module's own and imported
+    /// names, or of the exports of the module bound to `module`.
     fn trait_spelled(&self, module: Option<Qualifier>, name: Symbol) -> Option<Symbol> {
         let folded = |name: Symbol| crate::text::folded(&resolve(name));
         let types = match module {
@@ -1994,7 +1995,9 @@ impl Resolver<'_> {
                     if matches!(self.defs.get(*def).kind, DefKind::Trait(_)))
             })
             .map(|(spelled, _)| *spelled)
-            .filter(|spelled| folded(*spelled) == wanted)
+            .filter(|spelled| {
+                resolve(*spelled).starts_with(char::is_uppercase) && folded(*spelled) == wanted
+            })
             .collect();
         match found.as_slice() {
             [one] => Some(*one),

@@ -492,14 +492,14 @@ pub struct RefusedImpl {
     pub target: TypeExpr,
     /// The header as written before and after the trait's name, where
     /// it stands on one line (`trait ` and ` for Box(a)`).
-    pub header: Option<(String, String)>,
+    pub(crate) header: Option<(String, String)>,
 }
 
 impl RefusedImpl {
     /// The help of the refusal: the header with the trait's name as
     /// `trait_name` (`trait MyShape for Box(a)` of `trait my_shape for
     /// Box(a)`).
-    pub fn help(&self) -> String {
+    pub(crate) fn help(&self) -> String {
         let name = crate::intern::resolve(self.trait_name);
         match &self.header {
             Some((before, after)) => format!("write `{before}{name}{after}`"),
