@@ -5,12 +5,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use lsp_types::Uri;
+use lsp_types::{CompletionItemKind, Uri};
 
 use crate::ast::{Decl, ImportTarget, Program};
+use crate::defs::{DefKind, Vis};
 use crate::intern::Symbol;
 use crate::lexer::{Tok, Token};
 use crate::session::{ImportResolution, ModuleAnalysis};
+use crate::typechecker::names::Binding;
 use crate::types::{Type, TypeRef};
 
 use super::Server;
@@ -27,18 +29,9 @@ pub(super) struct ModuleView {
     pub(super) uri: Uri,
     /// Its top-level definitions, with the checker's types.
     pub(super) definitions: HashMap<Symbol, DefInfo>,
-    /// What it exports, in declaration order: its `pub` functions,
-    /// `let`s and types, and the variants of its `pub` enums.
-    pub(super) members: Vec<(Symbol, MemberKind)>,
-}
-
-/// What an exported member of a module is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum MemberKind {
-    Function,
-    Value,
-    Type,
-    Variant,
+    /// What it exports, as the resolver has it, in declaration order,
+    /// each with its kind of completion item.
+    pub(super) members: Vec<(Symbol, CompletionItemKind)>,
 }
 
 /// The fields of the record types of `tables` that the module `module`
@@ -56,34 +49,38 @@ pub(super) fn visible_fields(
     record_fields
 }
 
-/// The exported members of `program`.
-fn members(program: &Program) -> Vec<(Symbol, MemberKind)> {
-    let mut out = Vec::new();
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) if f.is_pub => out.push((f.name, MemberKind::Function)),
-            Decl::Let {
-                pattern,
-                is_pub: true,
-                ..
-            } => {
-                if let crate::ast::PatternKind::Ident(name) = &pattern.kind {
-                    out.push((*name, MemberKind::Value));
-                }
+/// The members module `id` of `session` exports (`analysis` is its
+/// check), in declaration order: its `pub` functions, `let` binders,
+/// types and traits, and the variants of its `pub` enums but an opaque
+/// type's (another module cannot build its values).
+fn members(
+    session: &crate::session::Session,
+    analysis: &ModuleAnalysis,
+) -> Vec<(Symbol, CompletionItemKind)> {
+    let defs = session.defs();
+    let exports = &analysis.scope.exports;
+    let mut out: Vec<(u32, Symbol, CompletionItemKind)> = (exports.values.iter())
+        .chain(&exports.types)
+        .filter_map(|(name, binding)| {
+            let id = match binding {
+                Binding::Def(id) => *id,
+                Binding::Ambiguous(ids) => *ids.first()?,
+                Binding::Module(_) | Binding::Poisoned => return None,
+            };
+            let def = defs.get(id);
+            if let DefKind::Variant { ty, .. } = def.kind
+                && defs.get(ty.0).vis == Vis::Opaque
+            {
+                return None;
             }
-            Decl::Type(t) if t.is_pub => {
-                out.push((t.name, MemberKind::Type));
-                // (Another module cannot build an opaque type's values.)
-                if let crate::ast::TypeBody::Enum(variants) = &t.body
-                    && !t.is_opaque
-                {
-                    out.extend(variants.iter().map(|v| (v.name, MemberKind::Variant)));
-                }
-            }
-            _ => {}
-        }
-    }
-    out
+            let kind = Server::binding_kind(Some(defs), &Binding::Def(id))?;
+            Some((def.span.start, *name, kind))
+        })
+        .collect();
+    out.sort_by_key(|(at, ..)| *at);
+    out.into_iter()
+        .map(|(_, name, kind)| (name, kind))
+        .collect()
 }
 
 impl Server {
@@ -312,6 +309,7 @@ impl Server {
                 })?;
         let target_module = graph.module(target);
         target_module.file?;
+        // (A module that failed to load or parse exports nothing.)
         let (definitions, members) = match session.module_analysis(target) {
             Some(checked) => (
                 super::definitions::with_signatures(
@@ -323,14 +321,12 @@ impl Server {
                     session,
                     target,
                 ),
-                members(&checked.ast),
+                members(session, checked),
             ),
             None => {
                 let ast = target_module.ast.as_ref()?;
-                (
-                    build_definitions(ast, None, &RecordFields::new()),
-                    members(ast),
-                )
+                let definitions = build_definitions(ast, None, &RecordFields::new());
+                (definitions, Vec::new())
             }
         };
         Some(ModuleView {
