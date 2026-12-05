@@ -83,7 +83,10 @@ fn after_mark(error: Value, mark: usize) -> Value {
 /// Build a full `Err(JsonError)` from a `serde_json::Error` of reading
 /// `text`, read after a byte order mark of `mark` bytes.
 pub(crate) fn json_result_err(err: &serde_json::Error, text: &[u8], mark: usize) -> Value {
-    Value::variant(bv::ERR, [after_mark(json_error_to_variant(err, text), mark)])
+    Value::variant(
+        bv::ERR,
+        [after_mark(json_error_to_variant(err, text), mark)],
+    )
 }
 
 /// Where in `text` the syntax error `err` is, as a 0-based byte offset
@@ -480,7 +483,8 @@ pub(crate) fn decode_value(vm: &mut Vm, value: &Value, ty: Type) -> Result<Step,
     // `json.parse` gives one for a document nested too deep.
     let expected = decode::target(&DECODE, ty)?.element();
     let read = |r: &decode::Reader, expected: &FieldType, parts: &decode::seed::Parts| {
-        decode::seed::json_value(r, expected, value, parts).map_err(|m| decode::other_err(&RULES, m))
+        decode::seed::json_value(r, expected, value, parts)
+            .map_err(|m| decode::other_err(&RULES, m))
     };
     let source = || -> Box<dyn Source> { Box::new(Read(value.clone())) };
     vm.decode_read("json.decode", &RULES, expected, read, source)
@@ -496,7 +500,8 @@ impl Source for Read {
         expected: &FieldType,
         parts: &decode::seed::Parts,
     ) -> Result<decode::seed::Outcome, Value> {
-        decode::seed::json_value(r, expected, &self.0, parts).map_err(|m| decode::other_err(&RULES, m))
+        decode::seed::json_value(r, expected, &self.0, parts)
+            .map_err(|m| decode::other_err(&RULES, m))
     }
 }
 

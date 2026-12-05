@@ -21,7 +21,6 @@ use crate::types::canonical::canonicalize;
 /// JSON object or a TOML table are strings.
 const MAP_KEY: &str = "a decoded map's key type must be String";
 
-
 /// The help of a refusal of a field whose type holds an Option in an
 /// Option.
 const OPTION_IN_OPTION_HELP: &str =

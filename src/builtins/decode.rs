@@ -457,7 +457,9 @@ impl Shortens for Runtime {
             FieldType::Map(t) => ("Map(String, ".into(), vec![&**t]),
             FieldType::KeyedMap(_, t) => ("Map(_, ".into(), vec![&**t]),
             FieldType::Tuple(ts) => ("(".into(), ts.iter().collect()),
-            FieldType::Applied(id, ts) => (format!("{}(", self.name(&(2, *id))), ts.iter().collect()),
+            FieldType::Applied(id, ts) => {
+                (format!("{}(", self.name(&(2, *id))), ts.iter().collect())
+            }
             leaf => return Err(shown(self, leaf)),
         })
     }
@@ -1809,7 +1811,16 @@ pub(crate) fn error_text(format: &str, tag: &str, fields: &[Value]) -> Option<st
         ("Syntax", [String(m, _), Int(_), Int(line), Int(column)]) => {
             format!("{format} syntax error{}: {m}", at(line, column))
         }
-        ("TypeMismatch", [String(exp, _), String(act, _), Int(_), Int(line), Int(column)]) => {
+        (
+            "TypeMismatch",
+            [
+                String(exp, _),
+                String(act, _),
+                Int(_),
+                Int(line),
+                Int(column),
+            ],
+        ) => {
             let at = at(line, column);
             format!("{format} type mismatch{at}: expected {exp}, got {act}")
         }
@@ -1820,7 +1831,10 @@ pub(crate) fn error_text(format: &str, tag: &str, fields: &[Value]) -> Option<st
         ("Other", [String(m, _), Int(_), Int(_), Int(_)]) => m.to_string(),
         ("UnknownField", [String(n, _), List(expected), Int(_), Int(line), Int(column)]) => {
             let expected = super::toml::expected_keys(expected);
-            format!("{format} unknown field{}: {n}, {expected}", at(line, column))
+            format!(
+                "{format} unknown field{}: {n}, {expected}",
+                at(line, column)
+            )
         }
         _ => return None,
     })

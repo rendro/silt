@@ -1247,8 +1247,7 @@ impl<'s> Seed<'s> {
             });
         }
         let at = self.at;
-        let mismatch =
-            |expected: &'static str| Error::mismatch(expected, self.cx.rules.table, at);
+        let mismatch = |expected: &'static str| Error::mismatch(expected, self.cx.rules.table, at);
         let failed = match self.want() {
             Want::Option(inner) => {
                 let some = self.of(inner, at).table(entries)?;

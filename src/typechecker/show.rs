@@ -30,7 +30,9 @@ impl Shortens for TypeChecker {
             Type::Container(Container::Map(..)) => "Map(".to_string(),
             Type::Container(Container::Set(_)) => "Set(".to_string(),
             Type::Container(Container::Channel(_)) => "Channel(".to_string(),
-            Type::Generic(head, args) if !args.is_empty() => format!("{}(", self.name(&Some(*head))),
+            Type::Generic(head, args) if !args.is_empty() => {
+                format!("{}(", self.name(&Some(*head)))
+            }
             other => return Err(self.show_type(other)),
         };
         let parts = match ty {

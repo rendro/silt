@@ -40,7 +40,6 @@
 //! - Integer overflow: TOML integers are `i64` per spec, which matches silt's
 //!   `Int` exactly; no demotion risk.
 
-
 use chrono::{NaiveDate, NaiveTime};
 
 use super::registry::decoding::{Family, shown_short};
@@ -296,8 +295,8 @@ fn from_impl(error: &Value, at: &str) -> Value {
         _ if json.is(bv::JSON_MISSING_FIELD) => bv::TOML_MISSING_FIELD,
         _ if json.is(bv::JSON_OTHER) => bv::TOML_OTHER,
         _ if json.is(bv::JSON_SYNTAX) => {
-            let message =
-                decode::error_text("json", json.name(), &fields).unwrap_or_else(|| error.to_string());
+            let message = decode::error_text("json", json.name(), &fields)
+                .unwrap_or_else(|| error.to_string());
             let [offset, line, column] = decode::NO_PLACE;
             return Value::variant(
                 bv::TOML_OTHER,
@@ -910,9 +909,8 @@ mod tests {
     /// says the line and the column, not the byte.
     #[test]
     fn an_error_says_its_line_and_column() {
-        let text = |name: &str, fields: Vec<Value>| {
-            decode::error_text("toml", name, &fields).expect(name)
-        };
+        let text =
+            |name: &str, fields: Vec<Value>| decode::error_text("toml", name, &fields).expect(name);
         let place = |offset, line, column| decode::place(offset, line, column).to_vec();
         let keys = Value::list(vec![Value::string("match"), Value::string("account")]);
         let unknown = [
