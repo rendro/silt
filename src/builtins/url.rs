@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use super::common::{ok, too_long_text};
+use super::common::{ok, text_fits, text_within};
 use super::typed::{self, List, builtins, unsound};
 use crate::typeinfo::bv;
 use crate::url::{self, Url, UrlError};
-use crate::value::{MAX_TEXT_LEN, Value};
+use crate::value::Value;
 use crate::vm::VmError;
 
 /// How `UrlError` shows the variant `tag` with `fields`: `None` if they
@@ -42,10 +42,8 @@ fn result(made: Result<Value, UrlError>) -> Value {
 /// The Url value of `u`, or the error of `name` when its text is longer
 /// than a string may be (a `with_` function given a long part).
 fn url_value(name: &str, u: Url) -> Result<Value, VmError> {
-    match u.as_str().len() > MAX_TEXT_LEN {
-        true => Err(too_long_text(name, u.as_str().len())),
-        false => Ok(Value::Url(Arc::new(u))),
-    }
+    text_fits(name, u.as_str().len())?;
+    Ok(Value::Url(Arc::new(u)))
 }
 
 /// [`url_value`] of a change that can be refused.
@@ -54,15 +52,6 @@ fn changed(name: &str, made: Result<Url, UrlError>) -> Result<Value, VmError> {
         Ok(u) => Ok(url_value(name, u)?),
         Err(error) => Err(error),
     }))
-}
-
-/// A text the body made, or the error of `name` when it is longer than a
-/// string may be.
-fn text(name: &str, out: String) -> Result<String, VmError> {
-    match out.len() > MAX_TEXT_LEN {
-        true => Err(too_long_text(name, out.len())),
-        false => Ok(out),
-    }
 }
 
 /// The strings of a `List(String)`.
@@ -77,9 +66,7 @@ fn strings(name: &str, list: List) -> Result<Vec<String>, VmError> {
             return Err(unsound(name, "segments"));
         };
         held += s.len();
-        if held > MAX_TEXT_LEN {
-            return Err(too_long_text(name, held));
-        }
+        text_fits(name, held)?;
         out.push(s.to_string());
     }
     Ok(out)
@@ -99,9 +86,7 @@ fn pairs(name: &str, list: List) -> Result<Vec<(String, String)>, VmError> {
             return Err(unsound(name, "pairs"));
         };
         held += key.len() + value.len();
-        if held > MAX_TEXT_LEN {
-            return Err(too_long_text(name, held));
-        }
+        text_fits(name, held)?;
         out.push((key.to_string(), value.to_string()));
     }
     Ok(out)
@@ -226,7 +211,7 @@ builtins! {
     // ── Escaping text ───────────────────────────────────────────────
 
     fn escape(s: &str) -> Result<String, VmError> {
-        text("url.escape", url::escape(s))
+        text_within("url.escape", url::escape(s))
     }
 
     fn unescape(s: &str) -> Value {
@@ -250,9 +235,7 @@ builtins! {
                 out.push('&');
             }
             url::push_form_pair(&mut out, key, value);
-            if out.len() > MAX_TEXT_LEN {
-                return Err(too_long_text("url.encode_form", out.len()));
-            }
+            text_fits("url.encode_form", out.len())?;
         }
         Ok(out)
     }

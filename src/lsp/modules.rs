@@ -174,9 +174,13 @@ impl Server {
         doc: &Document,
         s: &crate::typechecker::Signature,
     ) -> String {
-        s.written(&|t| format!("{}", self.written_here(doc, t)), &|t| {
-            self.written_trait_here(doc, t)
-        })
+        let name = format!("fn {}", s.parts.name);
+        s.written(
+            &name,
+            false,
+            &|t| format!("{}", self.written_here(doc, t)),
+            &|t| self.written_trait_here(doc, t),
+        )
     }
 
     /// The definition `def` with its types as [`Server::written_here`]
@@ -187,6 +191,7 @@ impl Server {
             ty: def.ty.as_ref().map(|ty| self.written_here(doc, ty)),
             signature: (def.signature.as_ref()).map(|s| crate::typechecker::Signature {
                 text: self.written_signature(doc, s),
+                generic: s.generic,
                 ty: self.written_here(doc, &s.ty),
                 parts: s.parts.clone(),
             }),
@@ -315,7 +320,8 @@ impl Server {
                         Some(&checked.top_level),
                         &session.tables().record_fields(),
                     ),
-                    &checked.signatures,
+                    session,
+                    target,
                 ),
                 members(&checked.ast),
             ),
@@ -389,7 +395,7 @@ fn builtin_module_hover(module: Symbol) -> Option<String> {
 /// The `(module, member)` of the qualified access `module.member` whose
 /// member name holds `cursor`, when its receiver is a plain identifier.
 pub(super) fn qualified_access_at(program: &Program, cursor: usize) -> Option<(Symbol, Symbol)> {
-    find_qualified_access(program, |_, member| member.contains(&cursor))
+    find_qualified_access(program, cursor, |_, member| member.contains(&cursor))
 }
 
 /// The name before a dot at byte `cursor` of the open document `doc`
@@ -437,49 +443,29 @@ fn type_qualifier_at(tokens: &[Tok], cursor: usize) -> Option<Symbol> {
 /// The receiver `module` of a qualified access `module.member` whose
 /// receiver holds `cursor`, when it is a plain identifier.
 fn qualifier_at(program: &Program, cursor: usize) -> Option<Symbol> {
-    find_qualified_access(program, |receiver, _| receiver.contains(&cursor)).map(|(m, _)| m)
+    find_qualified_access(program, cursor, |receiver, _| receiver.contains(&cursor)).map(|(m, _)| m)
 }
 
-/// The `(receiver, member)` of the last qualified access `name.member`
-/// (a plain identifier before the dot) for which `hit` accepts the byte
-/// ranges of the receiver and of the member name.
+/// The `(receiver, member)` of the deepest qualified access
+/// `name.member` (a plain identifier before the dot) at byte `cursor`
+/// for which `hit` accepts the byte ranges of the receiver and of the
+/// member name.
 fn find_qualified_access(
     program: &Program,
+    cursor: usize,
     hit: impl Fn(std::ops::Range<usize>, std::ops::Range<usize>) -> bool,
 ) -> Option<(Symbol, Symbol)> {
-    use crate::ast::{Expr, ExprKind};
-
-    fn walk(
-        expr: &Expr,
-        hit: &dyn Fn(std::ops::Range<usize>, std::ops::Range<usize>) -> bool,
-        found: &mut Option<(Symbol, Symbol)>,
-    ) {
-        if let ExprKind::FieldAccess(receiver, field, field_span) = &expr.kind
-            && let ExprKind::Ident(module) = &receiver.kind
-            && hit(
-                receiver.span.start as usize..receiver.span.end as usize,
-                field_span.start as usize..field_span.end as usize,
-            )
-        {
-            *found = Some((*module, *field));
+    use crate::ast::ExprKind;
+    let range = |span: crate::source::Span| span.start as usize..span.end as usize;
+    (super::ast_walk::exprs_at(program, cursor).into_iter().rev()).find_map(|expr| {
+        match &expr.kind {
+            ExprKind::FieldAccess(receiver, field, field_span) => match receiver.kind {
+                ExprKind::Ident(module) if hit(range(receiver.span), range(*field_span)) => {
+                    Some((module, *field))
+                }
+                _ => None,
+            },
+            _ => None,
         }
-        expr.for_each_child(|child| walk(child, hit, found));
-    }
-    let mut found = None;
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => walk(&f.body, &hit, &mut found),
-            Decl::Let { value, .. } => walk(value, &hit, &mut found),
-            Decl::Trait(t) => t
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, &hit, &mut found)),
-            Decl::TraitImpl(ti) => ti
-                .methods
-                .iter()
-                .for_each(|m| walk(&m.body, &hit, &mut found)),
-            _ => {}
-        }
-    }
-    found
+    })
 }

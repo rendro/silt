@@ -6,13 +6,12 @@ use super::*;
 const SHORT_TYPE: usize = 200;
 
 impl TypeChecker {
-    /// The signature of the generic function `f`, of the scheme
-    /// `scheme`, as an editor's hover writes it (HK8): `fn ident(x: a) ->
-    /// a`, `fn twice(xs: m(Int)) -> m(Int) where m: Functor`, a type
-    /// constructor variable by the name its annotation gives it (else
-    /// `m`, `n`, ...), a type variable by a letter; and the function's
-    /// type with its variables so named. `None` for a function whose type
-    /// holds no type variable of its own.
+    /// The signature of the function `f`, of the scheme `scheme`, as an
+    /// editor's hover and the REPL's `:doc` write it (HK8): `fn ident(x:
+    /// a) -> a`, `fn twice(xs: m(Int)) -> m(Int) where m: Functor`, a
+    /// type variable by the name its annotation gives it (else a type
+    /// constructor variable `m`, `n`, ..., a type variable a letter);
+    /// and the function's type with its variables so named.
     pub(super) fn written_signature(&self, f: &FnDecl, scheme: &Scheme) -> Option<Signature> {
         let ty = self.apply(&scheme.ty);
         let Type::Fun(params, ret) = &ty else {
@@ -22,7 +21,7 @@ impl TypeChecker {
         let quantified: Distinct<TyVar> = scheme.vars.iter().copied().collect();
         let free = free_vars_in(&ty);
         let generic = free.iter().any(|v| quantified.contains(v));
-        if !generic || params.len() != f.params.len() {
+        if params.len() != f.params.len() {
             return None;
         }
         let heads: Distinct<TyVar> = (crate::types::constructor_heads(&ty).into_iter())
@@ -142,6 +141,7 @@ impl TypeChecker {
         }
         Some(Signature {
             text,
+            generic,
             ty: substitute_vars(&ty, &mapping),
             parts: Box::new(SignatureParts {
                 name: f.name,

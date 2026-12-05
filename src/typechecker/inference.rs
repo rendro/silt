@@ -890,25 +890,69 @@ impl TypeChecker {
         let takeable: Vec<Symbol> = (names.iter().copied())
             .filter(|name| !self.header_params.contains(name))
             .collect();
-        let (said, help) = known_only_by_type(&names, &takeable);
         let what = match method {
-            Some((tr, field)) => format!("method '{field}' of trait '{}'", self.show_trait(tr)),
+            Some((tr, field)) => (
+                format!("method '{field}' of trait '{}'", self.show_trait(tr)),
+                Some(field.to_string()),
+            ),
             None => match callee {
-                Some(callee) => format!("`{callee}`"),
-                None => format!("trait '{}'", self.show_trait(key.0)),
+                Some(callee) => (format!("`{callee}`"), Some(callee.to_string())),
+                None => (format!("trait '{}'", self.show_trait(key.0)), None),
             },
         };
-        self.error_help(
-            Code::InvalidMethodCall,
-            (
-                format!(
-                    "{what} needs the type `{}` in full here: {said}",
-                    self.show_type(&recv)
-                ),
-                help,
-            ),
-            span,
-        );
+        let refusal = self.in_full(span, what, &recv, (&names, &takeable));
+        self.errors.push(refusal);
+    }
+
+    /// The refusal at `span` of a use of `what` (`` `twice` ``, a trait's
+    /// method, with the name of the function or method) as needing the
+    /// type `ty` in full: `names`, letters of it, are known only by a
+    /// value's type; the help takes those of them in `takeable` as type
+    /// parameters. Kept for `settle_in_full_refusals`.
+    pub(super) fn in_full(
+        &self,
+        span: Span,
+        (what, callee): (String, Option<String>),
+        ty: &Type,
+        (names, takeable): (&[Symbol], &[Symbol]),
+    ) -> Diagnostic {
+        let (said, help) = known_only_by_type(names, takeable);
+        let shown = self.show_type(ty);
+        let message = format!("{what} needs the type `{shown}` in full here: {said}");
+        let letter = names[0];
+        let self_as_t = (letter == intern("Self")).then(|| {
+            self.show_type(&map_rigid(ty, &mut |r| match r.name == letter {
+                true => Type::Rigid(RigidId {
+                    name: intern("t"),
+                    ..r
+                }),
+                false => Type::Rigid(r),
+            }))
+        });
+        let head = shown.split_once('(').map(|(head, _)| head.to_string());
+        let found = InFull {
+            callee,
+            letter,
+            head,
+            self_as_t,
+        };
+        self.in_full
+            .borrow_mut()
+            .insert((span, message.clone()), found);
+        let diagnostic = Diagnostic::error(Code::InvalidMethodCall, span, message);
+        match help {
+            Some(help) => diagnostic.with_help(help),
+            None => diagnostic,
+        }
+    }
+
+    /// The record of `error` if it refuses a use as needing its type in
+    /// full (`in_full`).
+    pub(super) fn in_full_of(&self, error: &Diagnostic) -> Option<InFull> {
+        let key = (error.span, error.message.clone());
+        (error.code == Code::InvalidMethodCall)
+            .then(|| self.in_full.borrow().get(&key).cloned())
+            .flatten()
     }
 
     /// Whether the dictionaries of the impl `key` carry its type in full
@@ -5628,10 +5672,7 @@ pub(super) fn distinct(traits: &mut Vec<TraitKey>) {
 /// What an in-full refusal says of the letters `names` only a value
 /// holds (`` `a` is known only by its type ``), and the help that takes
 /// those of them in `takeable` as type parameters.
-pub(super) fn known_only_by_type(
-    names: &[Symbol],
-    takeable: &[Symbol],
-) -> (String, Option<String>) {
+fn known_only_by_type(names: &[Symbol], takeable: &[Symbol]) -> (String, Option<String>) {
     let quoted = |names: &[Symbol]| -> Vec<String> {
         names.iter().map(|name| format!("`{name}`")).collect()
     };

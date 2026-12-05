@@ -602,6 +602,9 @@ pub(crate) struct TypeChecker {
     pub(super) valued_vars: std::collections::HashSet<TyVar>,
     /// The places refused by `refuse_type_without_value`, once each.
     pub(super) full_type_refused: std::collections::HashSet<Span>,
+    /// Each refusal of a use as needing its type in full, by its place
+    /// and message (`in_full`), as `settle_in_full_refusals` reads it.
+    pub(super) in_full: std::cell::RefCell<HashMap<(Span, String), InFull>>,
     /// The uses that give a decoder a type nothing decides, with their
     /// refusal (`settle_undecided_decodes`).
     pub(super) undecided_decodes: Vec<(Span, Diagnostic)>,
@@ -2081,15 +2084,18 @@ fn written_defs(te: &TypeExpr, out: &mut std::collections::HashSet<crate::defs::
 
 pub(crate) use crate::types::canonical::{canonical_head, head_of_canon as head_of};
 
-/// A function's signature as an editor writes it, for a generic
-/// function.
-/// (The language server reads it.)
+/// A function's signature as an editor writes it. (The language server
+/// reads it, and the REPL's `:doc`.)
 #[derive(Debug, Clone)]
-#[cfg_attr(not(any(feature = "lsp", feature = "test-hooks")), allow(dead_code))]
+#[cfg_attr(not(any(feature = "lsp", feature = "repl")), allow(dead_code))]
 pub struct Signature {
     /// `fn twice(xs: m(Int)) -> m(Int) where m: Functor`, as the module
     /// that declares the function writes it.
     pub text: String,
+    /// Whether the function's type holds a type variable of its own: an
+    /// editor shows the signature of a generic function only.
+    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
+    pub generic: bool,
     /// The function's type, its variables by those names
     /// (`Fn(m(Int)) -> m(Int)`).
     pub ty: Type,
@@ -2102,20 +2108,26 @@ pub struct Signature {
 /// names (with whether each is a `type` parameter) and its bounds, each
 /// variable's traits with their arguments.
 #[derive(Debug, Clone)]
-#[cfg_attr(not(any(feature = "lsp", feature = "test-hooks")), allow(dead_code))]
+#[cfg_attr(not(any(feature = "lsp", feature = "repl")), allow(dead_code))]
 pub struct SignatureParts {
+    /// (The editor writes the function by it; `:doc` by the name asked.)
+    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
     pub name: Symbol,
     pub params: Vec<(String, bool)>,
     pub bounds: Vec<(String, Vec<(TraitKey, Vec<Type>)>)>,
 }
 
-#[cfg(feature = "lsp")]
+#[cfg(any(feature = "lsp", feature = "repl"))]
 impl Signature {
-    /// The text as a module writes it: each type by `ty`, each trait by
-    /// `tr` (the editor's names: `Session::written_type_name`,
+    /// The text as a module writes it, the function called `name`
+    /// (`fn twice` for an editor, `twice` for `:doc`, which writes a
+    /// `()` result too, as it does a builtin's): each type by `ty`, each
+    /// trait by `tr` (the editor's names: `Session::written_type_name`,
     /// `Session::written_trait_name`).
     pub(crate) fn written(
         &self,
+        name: &str,
+        unit: bool,
         ty: &dyn Fn(&Type) -> String,
         tr: &dyn Fn(TraitKey) -> String,
     ) -> String {
@@ -2123,13 +2135,13 @@ impl Signature {
             return self.text.clone();
         };
         let params: Vec<String> = (self.parts.params.iter().zip(param_types))
-            .map(|((name, is_type), t)| match is_type {
-                true => format!("type {name}"),
-                false => format!("{name}: {}", ty(t)),
+            .map(|((param, is_type), t)| match is_type {
+                true => format!("type {param}"),
+                false => format!("{param}: {}", ty(t)),
             })
             .collect();
-        let mut text = format!("fn {}({})", self.parts.name, params.join(", "));
-        if !matches!(**ret, Type::Unit) {
+        let mut text = format!("{name}({})", params.join(", "));
+        if unit || !matches!(**ret, Type::Unit) {
             text.push_str(&format!(" -> {}", ty(ret)));
         }
         if let Some(bounds) = self.written_bounds(ty, tr) {
@@ -2170,10 +2182,6 @@ pub(crate) struct ModuleCheck {
     /// The inferred type of each top-level value the module binds by a
     /// declaration: its functions, its `let`s and the items it imports.
     pub top_level: HashMap<Symbol, Type>,
-    /// The signature an editor writes for each of the module's generic
-    /// functions (`fn ident(x: a) -> a`, `fn twice(xs: m(Int)) -> m(Int)
-    /// where m: Functor`), by name.
-    pub signatures: HashMap<Symbol, Signature>,
     /// The module's top-level `let`s, by the span of each, in the order
     /// they are initialised in: each after the `let`s its initialiser
     /// can reach, and in source order where nothing orders two.
@@ -2538,7 +2546,6 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
     // The type of each top-level value: the module's own, by name; an
     // imported item, by its definition.
     let mut top_level = HashMap::new();
-    let mut signatures = HashMap::new();
     for decl in &program.decls {
         let names: Vec<Symbol> = match decl {
             Decl::Fn(f) => vec![f.name],
@@ -2552,17 +2559,21 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
             _ => Vec::new(),
         };
         for name in names {
-            let scheme = match scope.values.get(&name) {
-                Some(names::Binding::Def(id)) => {
-                    checker.def_scheme(Some(crate::defs::Res::Def(*id)), &env)
-                }
-                _ => env.lookup(name).cloned(),
+            let def = match scope.values.get(&name) {
+                Some(names::Binding::Def(id)) => Some(*id),
+                _ => None,
+            };
+            let scheme = match def {
+                Some(id) => checker.def_scheme(Some(crate::defs::Res::Def(id)), &env),
+                None => env.lookup(name).cloned(),
             };
             if let Some(scheme) = scheme {
-                if let Decl::Fn(f) = decl
-                    && let Some(text) = checker.written_signature(f, &scheme)
+                // (A function's signature, by its definition: the REPL
+                // reads one of a cell whose check it gave up.)
+                if let (Decl::Fn(f), Some(id)) = (decl, def)
+                    && let Some(signature) = checker.written_signature(f, &scheme)
                 {
-                    signatures.insert(name, text);
+                    checker.tables.signatures.insert(id, signature);
                 }
                 top_level.insert(name, checker.apply(&scheme.ty));
             }
@@ -2618,7 +2629,6 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
             checker.errors
         },
         top_level,
-        signatures,
         let_order: checker.let_order,
         entry_display,
         module_names,
@@ -2685,6 +2695,22 @@ fn in_reach(
 
 #[cfg(test)]
 mod tests;
+
+/// A refusal of a use as needing its type in full (`twice` needs the
+/// type `Box(a)` in full here: `a` is known only by its type), as
+/// `settle_in_full_refusals` reads it.
+#[derive(Clone, Debug)]
+pub(crate) struct InFull {
+    /// The function or method the refusal names: `twice`, `again` of
+    /// "method 'again' of trait 'Dec'"; none for a trait.
+    pub(super) callee: Option<String>,
+    /// The first letter it says is known only by its type.
+    pub(super) letter: Symbol,
+    /// The head of the type, if it has type arguments: `Box` of `Box(a)`.
+    pub(super) head: Option<String>,
+    /// Of a letter `Self`: the type with `t` written for it, `R(t)`.
+    pub(super) self_as_t: Option<String>,
+}
 
 /// A function that can take a parameter for a type, as
 /// `settle_in_full_refusals` reads it: its place, its name, its

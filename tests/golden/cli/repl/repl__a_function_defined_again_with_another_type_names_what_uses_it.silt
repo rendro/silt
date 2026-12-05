@@ -1,0 +1,7 @@
+-- cmd: repl
+-- stdin: fn f(n: Int) -> Int { n + 1 }\nfn g(n: Int) -> Int { f(n) }\nlet h = g\nlet k = { x -> f(x) }\ntrait T { fn t(self) -> Int }\ntrait T for Int { fn t(self) -> Int { f(self) } }\nlet v = f(1)\nlet w = Some({ x -> f(x) })\nlet (p, q) = ({ x -> f(x) }, 2)\nfn f(n: String) -> String { n }\n:quit\n
+-- A function defined again with another type is refused while code
+-- the session binds names it: each function, each `let` whose closures
+-- name it (a tuple's part by its own part), then each method. An alias
+-- (`let h = g`), a value that ran its call (`let v = f(1)`) and a part
+-- with no closure (`q`) are no users.
