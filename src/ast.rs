@@ -477,9 +477,9 @@ impl TypeExpr {
 #[derive(Debug, Clone)]
 pub struct RefusedImpl {
     /// The trait's qualifier and name as the help writes them: `Shape`
-    /// of `trait shape for Box(a)`, or the trait the module declares or
-    /// imports whose name is the written one but for case and `_`
-    /// (`MyShape` of `trait my_shape`).
+    /// of `trait shape for Box(a)`; the resolver puts in its place the
+    /// trait the module has whose name is the written one but for case
+    /// and `_` (`MyShape` of `trait my_shape`).
     pub trait_module: Option<Qualifier>,
     pub trait_name: Symbol,
     pub trait_name_span: Span,
@@ -490,6 +490,22 @@ pub struct RefusedImpl {
     /// The type the impl is for (`Box(a)`, `geo.Box`, `(Int, Int)`),
     /// its names filled in by the resolver.
     pub target: TypeExpr,
+    /// The header as written before and after the trait's name, where
+    /// it stands on one line (`trait ` and ` for Box(a)`).
+    pub(crate) header: Option<(String, String)>,
+}
+
+impl RefusedImpl {
+    /// The help of the refusal: the header with the trait's name as
+    /// `trait_name` (`trait MyShape for Box(a)` of `trait my_shape for
+    /// Box(a)`).
+    pub(crate) fn help(&self) -> String {
+        let name = crate::intern::resolve(self.trait_name);
+        match &self.header {
+            Some((before, after)) => format!("write `{before}{name}{after}`"),
+            None => format!("write `{name}`"),
+        }
+    }
 }
 
 /// A segment written before a name, with its span: the `m` of `m.Shape`,

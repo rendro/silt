@@ -79,39 +79,39 @@ string when variant branching isn't needed.
 
 | Name | Signature | Description |
 |------|-----------|-------------|
-| `now` | `() -> Instant` | Current UTC time as nanosecond epoch |
-| `today` | `() -> Date` | Current local date |
-| `date` | `(Int, Int, Int) -> Result(Date, TimeError)` | Validated date from year, month, day |
-| `time` | `(Int, Int, Int) -> Result(Time, TimeError)` | Validated time from hour, min, sec (ns=0) |
-| `datetime` | `(Date, Time) -> DateTime` | Combine date and time (infallible) |
-| `to_datetime` | `(Instant, Int) -> DateTime` | Convert instant to local datetime with UTC offset in minutes |
-| `to_instant` | `(DateTime, Int) -> Instant` | Convert local datetime to instant with UTC offset in minutes |
-| `format` | `(DateTime, String) -> Result(String, TimeError)` | Format datetime with strftime pattern |
-| `format_date` | `(Date, String) -> Result(String, TimeError)` | Format date with strftime pattern |
-| `parse` | `(String, String) -> Result(DateTime, TimeError)` | Parse string into datetime with strftime pattern |
-| `parse_date` | `(String, String) -> Result(Date, TimeError)` | Parse string into date with strftime pattern |
-| `parse_instant` | `(String, String) -> Result(Instant, TimeError)` | Parse string with a UTC offset (`%z`, `%:z`, or `Z`) into the instant it names |
-| `add_days` | `(Date, Int) -> Date` | Add/subtract days from a date |
-| `add_months` | `(Date, Int) -> Date` | Add/subtract months, clamping to end-of-month |
-| `add` | `(Instant, Duration) -> Instant` | Add duration to an instant |
-| `since` | `(Instant, Instant) -> Duration` | Signed duration between two instants (to − from) |
-| `hours` | `(Int) -> Duration` | Create duration from hours |
-| `minutes` | `(Int) -> Duration` | Create duration from minutes |
-| `seconds` | `(Int) -> Duration` | Create duration from seconds |
-| `ms` | `(Int) -> Duration` | Create duration from milliseconds |
-| `micros` | `(Int) -> Duration` | Create duration from microseconds |
-| `nanos` | `(Int) -> Duration` | Create duration from nanoseconds |
-| `weekday` | `(Date) -> Weekday` | Day of the week |
-| `days_between` | `(Date, Date) -> Int` | Signed number of days between two dates |
+| `now` | `() -> time.Instant` | Current UTC time as nanosecond epoch |
+| `today` | `() -> time.Date` | Current local date |
+| `date` | `(Int, Int, Int) -> Result(time.Date, time.TimeError)` | Validated date from year, month, day |
+| `time` | `(Int, Int, Int) -> Result(time.Time, time.TimeError)` | Validated time from hour, min, sec (ns=0) |
+| `datetime` | `(time.Date, time.Time) -> time.DateTime` | Combine date and time (infallible) |
+| `to_datetime` | `(time.Instant, Int) -> time.DateTime` | Convert instant to local datetime with UTC offset in minutes |
+| `to_instant` | `(time.DateTime, Int) -> time.Instant` | Convert local datetime to instant with UTC offset in minutes |
+| `format` | `(time.DateTime, String) -> Result(String, time.TimeError)` | Format datetime with strftime pattern |
+| `format_date` | `(time.Date, String) -> Result(String, time.TimeError)` | Format date with strftime pattern |
+| `parse` | `(String, String) -> Result(time.DateTime, time.TimeError)` | Parse string into datetime with strftime pattern |
+| `parse_date` | `(String, String) -> Result(time.Date, time.TimeError)` | Parse string into date with strftime pattern |
+| `parse_instant` | `(String, String) -> Result(time.Instant, time.TimeError)` | Parse string with a UTC offset (`%z`, `%:z`, or `Z`) into the instant it names |
+| `add_days` | `(time.Date, Int) -> time.Date` | Add/subtract days from a date |
+| `add_months` | `(time.Date, Int) -> time.Date` | Add/subtract months, clamping to end-of-month |
+| `add` | `(time.Instant, time.Duration) -> time.Instant` | Add duration to an instant |
+| `since` | `(time.Instant, time.Instant) -> time.Duration` | Signed duration between two instants (to − from) |
+| `hours` | `(Int) -> time.Duration` | Create duration from hours |
+| `minutes` | `(Int) -> time.Duration` | Create duration from minutes |
+| `seconds` | `(Int) -> time.Duration` | Create duration from seconds |
+| `ms` | `(Int) -> time.Duration` | Create duration from milliseconds |
+| `micros` | `(Int) -> time.Duration` | Create duration from microseconds |
+| `nanos` | `(Int) -> time.Duration` | Create duration from nanoseconds |
+| `weekday` | `(time.Date) -> time.Weekday` | Day of the week |
+| `days_between` | `(time.Date, time.Date) -> Int` | Signed number of days between two dates |
 | `days_in_month` | `(Int, Int) -> Int` | Days in month for given year and month |
 | `is_leap_year` | `(Int) -> Bool` | Check if a year is a leap year |
-| `sleep` | `(Duration) -> ()` | Fiber-aware sleep |
+| `sleep` | `(time.Duration) -> ()` | Fiber-aware sleep |
 
 
 ## `time.now`
 
 ```
-time.now() -> Instant
+time.now() -> time.Instant
 ```
 
 Returns the current UTC time as nanoseconds since the Unix epoch (1970-01-01T00:00:00Z).
@@ -129,7 +129,7 @@ fn main() {
 ## `time.today`
 
 ```
-time.today() -> Date
+time.today() -> time.Date
 ```
 
 Returns the current date in the system's local timezone.
@@ -146,7 +146,7 @@ fn main() {
 ## `time.date`
 
 ```
-time.date(year: Int, month: Int, day: Int) -> Result(Date, TimeError)
+time.date(year: Int, month: Int, day: Int) -> Result(time.Date, time.TimeError)
 ```
 
 Creates a validated `Date`. Returns `Err(OutOfRange(msg))` for every
@@ -167,7 +167,7 @@ fn main() {
 ## `time.time`
 
 ```
-time.time(hour: Int, min: Int, sec: Int) -> Result(Time, TimeError)
+time.time(hour: Int, min: Int, sec: Int) -> Result(time.Time, time.TimeError)
 ```
 
 Creates a validated `Time` with `ns` set to 0. Returns `Err(OutOfRange(msg))`
@@ -186,7 +186,7 @@ fn main() {
 ## `time.datetime`
 
 ```
-time.datetime(date: Date, time: Time) -> DateTime
+time.datetime(date: time.Date, time: time.Time) -> time.DateTime
 ```
 
 Combines a `Date` and `Time` into a `DateTime`. Infallible since both inputs are already validated.
@@ -206,7 +206,7 @@ fn main() -> Result((), time.TimeError) {
 ## `time.to_datetime`
 
 ```
-time.to_datetime(instant: Instant, offset_minutes: Int) -> DateTime
+time.to_datetime(instant: time.Instant, offset_minutes: Int) -> time.DateTime
 ```
 
 Converts an `Instant` to a `DateTime` by applying a UTC offset in minutes.
@@ -229,7 +229,7 @@ fn main() {
 ## `time.to_instant`
 
 ```
-time.to_instant(datetime: DateTime, offset_minutes: Int) -> Instant
+time.to_instant(datetime: time.DateTime, offset_minutes: Int) -> time.Instant
 ```
 
 Converts a local `DateTime` to an `Instant` by subtracting the UTC offset.
@@ -249,7 +249,7 @@ fn main() -> Result((), time.TimeError) {
 ## `time.format`
 
 ```
-time.format(datetime: DateTime, pattern: String) -> Result(String, TimeError)
+time.format(datetime: time.DateTime, pattern: String) -> Result(String, time.TimeError)
 ```
 
 Formats a `DateTime` using a strftime pattern. The pattern may hold every
@@ -277,7 +277,7 @@ fn main() -> Result((), time.TimeError) {
 ## `time.format_date`
 
 ```
-time.format_date(date: Date, pattern: String) -> Result(String, TimeError)
+time.format_date(date: time.Date, pattern: String) -> Result(String, time.TimeError)
 ```
 
 Formats a `Date` using strftime patterns. A pattern that is no pattern of a
@@ -299,7 +299,7 @@ fn main() -> Result((), time.TimeError) {
 ## `time.parse`
 
 ```
-time.parse(s: String, pattern: String) -> Result(DateTime, TimeError)
+time.parse(s: String, pattern: String) -> Result(time.DateTime, time.TimeError)
 ```
 
 Parses a string into a `DateTime` using a strftime pattern.
@@ -359,7 +359,7 @@ fn main() {
 ## `time.parse_date`
 
 ```
-time.parse_date(s: String, pattern: String) -> Result(Date, TimeError)
+time.parse_date(s: String, pattern: String) -> Result(time.Date, time.TimeError)
 ```
 
 Parses a string into a `Date` using a strftime pattern. A pattern that
@@ -384,7 +384,7 @@ fn main() {
 ## `time.parse_instant`
 
 ```
-time.parse_instant(s: String, pattern: String) -> Result(Instant, TimeError)
+time.parse_instant(s: String, pattern: String) -> Result(time.Instant, time.TimeError)
 ```
 
 Parses a string that names an instant by its UTC offset, such as
@@ -450,7 +450,7 @@ fn main() {
 ## `time.add_days`
 
 ```
-time.add_days(date: Date, days: Int) -> Date
+time.add_days(date: time.Date, days: Int) -> time.Date
 ```
 
 Adds (or subtracts, if negative) days from a date.
@@ -470,7 +470,7 @@ fn main() -> Result((), time.TimeError) {
 ## `time.add_months`
 
 ```
-time.add_months(date: Date, months: Int) -> Date
+time.add_months(date: time.Date, months: Int) -> time.Date
 ```
 
 Adds (or subtracts) months from a date. Clamps to the last valid day of the target month.
@@ -490,7 +490,7 @@ fn main() -> Result((), time.TimeError) {
 ## `time.add`
 
 ```
-time.add(instant: Instant, duration: Duration) -> Instant
+time.add(instant: time.Instant, duration: time.Duration) -> time.Instant
 ```
 
 Adds a duration to an instant.
@@ -509,7 +509,7 @@ fn main() {
 ## `time.since`
 
 ```
-time.since(from: Instant, to: Instant) -> Duration
+time.since(from: time.Instant, to: time.Instant) -> time.Duration
 ```
 
 Returns the signed duration from `from` to `to` (computed as `to.epoch_ns − from.epoch_ns`).
@@ -529,12 +529,12 @@ fn main() {
 ## `time.hours`, `time.minutes`, `time.seconds`, `time.ms`, `time.micros`, `time.nanos`
 
 ```
-time.hours(n: Int) -> Duration
-time.minutes(n: Int) -> Duration
-time.seconds(n: Int) -> Duration
-time.ms(n: Int) -> Duration
-time.micros(n: Int) -> Duration
-time.nanos(n: Int) -> Duration
+time.hours(n: Int) -> time.Duration
+time.minutes(n: Int) -> time.Duration
+time.seconds(n: Int) -> time.Duration
+time.ms(n: Int) -> time.Duration
+time.micros(n: Int) -> time.Duration
+time.nanos(n: Int) -> time.Duration
 ```
 
 Duration constructor functions. All units return a `Duration` with
@@ -560,7 +560,7 @@ fn main() {
 ## `time.weekday`
 
 ```
-time.weekday(date: Date) -> Weekday
+time.weekday(date: time.Date) -> time.Weekday
 ```
 
 Returns the day of the week. Pattern-match on the result for exhaustive handling.
@@ -583,7 +583,7 @@ fn main() {
 ## `time.days_between`
 
 ```
-time.days_between(from: Date, to: Date) -> Int
+time.days_between(from: time.Date, to: time.Date) -> Int
 ```
 
 Returns the signed number of days between two dates.
@@ -642,7 +642,7 @@ fn main() {
 ## `time.sleep`
 
 ```
-time.sleep(duration: Duration) -> ()
+time.sleep(duration: time.Duration) -> ()
 ```
 
 Blocks the current task for the given duration. Other tasks continue running.

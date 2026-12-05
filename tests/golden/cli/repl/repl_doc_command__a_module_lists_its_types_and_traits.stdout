@@ -1,11 +1,11 @@
 Silt REPL (type :quit to exit, :help for commands)
-type JsonError { Syntax(String, Int, Int, Int), TypeMismatch(String, String, Int, Int, Int), MissingField(String, Int, Int, Int), Other(String, Int, Int, Int) }
-type Value { Null, Bool(Bool), Int(Int), Float(Float), String(String), Array(List(Value)), Object(Map(String, Value)) }
-trait Encode { fn encode(self) -> Value }
-trait Decode { fn decode(value: Value) -> Result(Self, JsonError) }
-json.decode(value: Value, type a) -> Result(a, JsonError) where a: Decode
-json.encode(value: a) -> Value where a: Encode
-json.parse(s: String, type a) -> Result(a, JsonError) where a: Decode
-json.parse_with(s: String, keys: Map(String, String), type a) -> Result(a, JsonError) where a: Decode
-json.pretty(value: a) -> String where a: Encode
-json.stringify(value: a) -> String where a: Encode
+type json.JsonError { Syntax(String, Int, Int, Int), TypeMismatch(String, String, Int, Int, Int), MissingField(String, Int, Int, Int), Other(String, Int, Int, Int) }
+type json.Value { Null, Bool(Bool), Int(Int), Float(Float), String(String), Array(List(json.Value)), Object(Map(String, json.Value)) }
+trait json.Encode { fn encode(self) -> json.Value }
+trait json.Decode { fn decode(value: json.Value) -> Result(Self, json.JsonError) }
+json.decode(value: json.Value, type a) -> Result(a, json.JsonError) where a: json.Decode
+json.encode(value: a) -> json.Value where a: json.Encode
+json.parse(s: String, type a) -> Result(a, json.JsonError) where a: json.Decode
+json.parse_with(s: String, keys: Map(String, String), type a) -> Result(a, json.JsonError) where a: json.Decode
+json.pretty(value: a) -> String where a: json.Encode
+json.stringify(value: a) -> String where a: json.Encode

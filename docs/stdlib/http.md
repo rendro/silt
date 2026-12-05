@@ -79,10 +79,10 @@ resource.
 
 | Name | Signature | Description |
 |------|-----------|-------------|
-| `get` | `(Url) -> Result(Response, HttpError)` | HTTP GET request |
-| `request` | `(Method, Url, Bytes, Map(String, String)) -> Result(Response, HttpError)` | HTTP request with method, URL, body, headers |
-| `request_once` | `(Method, Url, Bytes, Map(String, String)) -> Result(Response, HttpError)` | One HTTP request, whose redirect is the response, not followed |
-| `serve` | `(TcpListener, Fn(Request) -> Response) -> ()` | Serve HTTP on a listener made with `tcp.listen`, a task per connection |
+| `get` | `(url.Url) -> Result(http.Response, http.HttpError)` | HTTP GET request |
+| `request` | `(http.Method, url.Url, Bytes, Map(String, String)) -> Result(http.Response, http.HttpError)` | HTTP request with method, URL, body, headers |
+| `request_once` | `(http.Method, url.Url, Bytes, Map(String, String)) -> Result(http.Response, http.HttpError)` | One HTTP request, whose redirect is the response, not followed |
+| `serve` | `(tcp.TcpListener, Fn(http.Request) -> http.Response) -> ()` | Serve HTTP on a listener made with `tcp.listen`, a task per connection |
 
 ## Errors
 
@@ -179,7 +179,7 @@ message naming the status (`CONNECT proxy failed: proxy server responded
 ## `http.get`
 
 ```
-http.get(u: Url) -> Result(Response, HttpError)
+http.get(u: url.Url) -> Result(http.Response, http.HttpError)
 ```
 
 Makes an HTTP GET request. Returns `Ok(Response)` for a response of any
@@ -277,7 +277,7 @@ fn fetch_user(api: url.Url, name: String) -> Result(User, FetchError) {
 ## `http.request`
 
 ```
-http.request(method: Method, u: Url, body: Bytes, headers: Map(String, String)) -> Result(Response, HttpError)
+http.request(method: http.Method, u: url.Url, body: Bytes, headers: Map(String, String)) -> Result(http.Response, http.HttpError)
 ```
 
 Makes an HTTP request with full control over method, body, and headers. Use this for POST, PUT, DELETE, or any request that needs custom headers.
@@ -376,7 +376,7 @@ let resp = http.request(
 ## `http.request_once`
 
 ```
-http.request_once(method: Method, u: Url, body: Bytes, headers: Map(String, String)) -> Result(Response, HttpError)
+http.request_once(method: http.Method, u: url.Url, body: Bytes, headers: Map(String, String)) -> Result(http.Response, http.HttpError)
 ```
 
 Sends one request, as `http.request` sends it (its method, body,
@@ -429,7 +429,7 @@ from a task.
 ## `http.serve`
 
 ```
-http.serve(listener: TcpListener, handler: Fn(Request) -> Response) -> ()
+http.serve(listener: tcp.TcpListener, handler: Fn(http.Request) -> http.Response) -> ()
 ```
 
 Serves HTTP on a listener made with [`tcp.listen`](tcp.md). The address

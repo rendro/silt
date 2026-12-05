@@ -1,0 +1,22 @@
+-- cmd: check
+-- exit: 1
+-- A decoder's refusal of a type an unannotated function writes with
+-- its parameters names each type variable as the code writes it: one
+-- variable, two, and one in a type nested in another.
+import json
+
+type W(a) { v: a, s: Set(Int) }
+
+type W2(a, b) { v: a, w: b, s: Set(Int) }
+
+fn one(text, t) { json.parse(text, W(t)) }
+
+fn two(text, t, u) { json.parse(text, W2(t, u)) }
+
+fn nested(text, t) { json.parse(text, List(W(t))) }
+
+fn main() {
+  println(one("[]", Int))
+  println(two("[]", Int, Int))
+  println(nested("[]", Int))
+}

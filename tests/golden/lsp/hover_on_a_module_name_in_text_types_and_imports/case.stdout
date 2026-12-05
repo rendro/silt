@@ -132,7 +132,7 @@ Fn(a) -> String
 ---
 
 ```
-json.stringify(value: a) -> String where a: Encode
+json.stringify(value: a) -> String where a: json.Encode
 ```
 
 Serializes a value to a compact JSON string. Each kind of value is

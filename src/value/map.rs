@@ -32,8 +32,8 @@ use std::cmp::Ordering;
 use std::iter::Peekable;
 use std::sync::{Arc, OnceLock};
 
+use imbl::OrdMap;
 use imbl::shared_ptr::DefaultSharedPtr;
-use imbl::{OrdMap, OrdSet};
 
 use super::Value;
 use super::deep::Kept;
@@ -57,66 +57,142 @@ use super::deep::Kept;
 /// BTreeMap took; with 32 it takes 1,696 B, and one of 32 2,656 B.
 pub(super) const FLAT_MOST: usize = 32;
 
-/// A map.
-#[derive(Clone, Default)]
-pub struct Map(Arc<Kept<Entries>>);
+/// A map: its entries, each a key and its value, in the order of the
+/// keys.
+pub(crate) type Map = Sorted<(Value, Value)>;
 
-/// A set.
-#[derive(Clone, Default)]
-pub struct Set(Arc<Kept<Members>>);
+/// A set: its members, in their order.
+pub(crate) type Set = Sorted<Value>;
 
-/// The entries of a map as they are kept.
-pub(crate) enum Entries {
+/// What a map or a set keeps in the order of its keys: an entry of a
+/// map, a key and its value, or a member of a set, which is its own key.
+pub trait Keyed: Clone + 'static {
+    /// What a tree keeps beside the key: the value of an entry; nothing
+    /// beside a member.
+    type Beside: Clone + 'static;
+    /// What [`Sorted::iter`] hands out of each: an entry's key and value,
+    /// a member.
+    type Shown<'a>;
+    /// Whether one given for a key that is there takes the place of the
+    /// one there: an entry does, with its value; a set keeps the member
+    /// it has.
+    const REPLACES: bool;
+    fn key(&self) -> &Value;
+    fn beside(&self) -> &Self::Beside;
+    fn set_beside(&mut self, beside: Self::Beside);
+    fn split(self) -> (Value, Self::Beside);
+    fn join(key: Value, beside: Self::Beside) -> Self;
+    fn shown<'a>(key: &'a Value, beside: &'a Self::Beside) -> Self::Shown<'a>;
+}
+
+impl Keyed for (Value, Value) {
+    type Beside = Value;
+    type Shown<'a> = (&'a Value, &'a Value);
+    const REPLACES: bool = true;
+
+    #[inline]
+    fn key(&self) -> &Value {
+        &self.0
+    }
+
+    #[inline]
+    fn beside(&self) -> &Value {
+        &self.1
+    }
+
+    fn set_beside(&mut self, value: Value) {
+        self.1 = value;
+    }
+
+    #[inline]
+    fn split(self) -> (Value, Value) {
+        self
+    }
+
+    #[inline]
+    fn join(key: Value, value: Value) -> (Value, Value) {
+        (key, value)
+    }
+
+    #[inline]
+    fn shown<'a>(key: &'a Value, value: &'a Value) -> (&'a Value, &'a Value) {
+        (key, value)
+    }
+}
+
+impl Keyed for Value {
+    type Beside = ();
+    type Shown<'a> = &'a Value;
+    const REPLACES: bool = false;
+
+    #[inline]
+    fn key(&self) -> &Value {
+        self
+    }
+
+    #[inline]
+    fn beside(&self) -> &() {
+        &()
+    }
+
+    fn set_beside(&mut self, (): ()) {}
+
+    #[inline]
+    fn split(self) -> (Value, ()) {
+        (self, ())
+    }
+
+    #[inline]
+    fn join(member: Value, (): ()) -> Value {
+        member
+    }
+
+    #[inline]
+    fn shown<'a>(member: &'a Value, _: &'a ()) -> &'a Value {
+        member
+    }
+}
+
+/// A map or a set: what it keeps, in the order of the keys.
+pub struct Sorted<E: Keyed>(Arc<Kept<Stored<E>>>);
+
+/// The entries of a map, or the members of a set, as they are kept.
+pub(crate) enum Stored<E: Keyed> {
     /// Side by side, in key order: at most [`FLAT_MOST`].
-    Flat(Box<[(Value, Value)]>),
-    /// Side by side, in key order, more than [`FLAT_MOST`]: a map made
-    /// in one go, or merged of two small ones; and the tree its first
-    /// change made of them.
+    Flat(Box<[E]>),
+    /// Side by side, in key order, more than [`FLAT_MOST`]: made in one
+    /// go, or of two small ones; and the tree its first change made of
+    /// them.
     Side {
-        entries: Box<[(Value, Value)]>,
-        tree: OnceLock<OrdMap<Value, Value>>,
+        items: Box<[E]>,
+        tree: OnceLock<OrdMap<Value, E::Beside>>,
     },
     /// In a tree: more than half of [`FLAT_MOST`].
-    Tree(OrdMap<Value, Value>),
+    Tree(OrdMap<Value, E::Beside>),
 }
 
-/// The members of a set as they are kept.
-pub(crate) enum Members {
-    /// Side by side, in order: at most [`FLAT_MOST`].
-    Flat(Box<[Value]>),
-    /// Side by side, in order, more than [`FLAT_MOST`]: a set made in
-    /// one go, or by an operation on two small ones; and the tree its
-    /// first change made of them.
-    Side {
-        members: Box<[Value]>,
-        tree: OnceLock<OrdSet<Value>>,
-    },
-    /// In a tree: more than half of [`FLAT_MOST`].
-    Tree(OrdSet<Value>),
-}
-
-impl Default for Entries {
-    fn default() -> Entries {
-        Entries::Flat(Box::default())
+impl<E: Keyed> Default for Stored<E> {
+    fn default() -> Stored<E> {
+        Stored::Flat(Box::default())
     }
 }
 
-impl Default for Members {
-    fn default() -> Members {
-        Members::Flat(Box::default())
+impl<E: Keyed> Clone for Sorted<E> {
+    fn clone(&self) -> Sorted<E> {
+        Sorted(Arc::clone(&self.0))
     }
 }
 
-/// Where `key` is among `entries`, or where it would go.
-#[inline]
-fn find(entries: &[(Value, Value)], key: &Value) -> Result<usize, usize> {
-    entries.binary_search_by(|(other, _)| other.cmp(key))
+impl<E: Keyed> Default for Sorted<E> {
+    fn default() -> Sorted<E> {
+        Sorted(Arc::default())
+    }
 }
 
-/// Where `value` is among `members`, or where it would go.
+/// Where the item of `key` is among `items`, or where it would go.
 #[inline]
-fn find_member(members: &[Value], value: &Value) -> Result<usize, usize> {
-    members.binary_search_by(|other| other.cmp(value))
+fn find<E: Keyed>(items: &[E], key: &Value) -> Result<usize, usize> {
+    items.binary_search_by(|item| item.key().cmp(key))
 }
 
 /// `items` with `item` at `at`, side by side.
@@ -138,75 +214,96 @@ fn without_at<T: Clone>(items: &[T], at: usize) -> Vec<T> {
     made
 }
 
-impl Map {
-    /// Whether the two maps are one: they share their entries.
-    pub fn shares(&self, other: &Map) -> bool {
+impl<E: Keyed> Sorted<E> {
+    /// Whether the two are one: they share what they keep.
+    pub fn shares(&self, other: &Sorted<E>) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    /// The map of no entries.
-    pub fn new() -> Map {
-        Map::default()
+    /// The map of no entries, or the set of no members.
+    pub fn new() -> Sorted<E> {
+        Sorted::default()
     }
 
-    fn of(entries: Entries) -> Map {
-        Map(Arc::new(Kept::from(entries)))
+    fn of(kept: Stored<E>) -> Sorted<E> {
+        Sorted(Arc::new(Kept::from(kept)))
     }
 
-    /// The map of `entries`, which are in key order, each key once,
-    /// made in one go.
-    fn of_sorted(entries: Vec<(Value, Value)>) -> Map {
-        copied(entries.len());
-        let entries = entries.into_boxed_slice();
-        match entries.len() <= FLAT_MOST {
-            true => Map::of(Entries::Flat(entries)),
-            false => Map::of(Entries::Side {
-                entries,
+    /// Of `items`, which are in key order, each key once, made in one
+    /// go.
+    fn of_sorted(items: Vec<E>) -> Sorted<E> {
+        copied(items.len());
+        let items = items.into_boxed_slice();
+        match items.len() <= FLAT_MOST {
+            true => Sorted::of(Stored::Flat(items)),
+            false => Sorted::of(Stored::Side {
+                items,
                 tree: OnceLock::new(),
             }),
         }
     }
 
-    /// The map of the entries of `tree`, kept side by side if it has
-    /// shrunk to half of [`FLAT_MOST`].
-    fn of_tree(tree: OrdMap<Value, Value>) -> Map {
-        if tree.len() > FLAT_MOST / 2 {
-            return Map::of(Entries::Tree(tree));
-        }
-        copied(tree.len());
-        let entries = tree.iter().map(|(key, value)| (key.clone(), value.clone()));
-        Map::of(Entries::Flat(entries.collect()))
+    /// Of `items`, in any order: of a key given twice, a map keeps
+    /// the entry given last, a set the member given first, as inserting
+    /// them in turn would.
+    fn of_unsorted(mut items: Vec<E>) -> Sorted<E> {
+        // (A stable sort keeps the items of one key in the order they
+        // were given.)
+        items.sort_by(|a, b| a.key().cmp(b.key()));
+        items.dedup_by(|later, earlier| match later.key().cmp(earlier.key()) {
+            Ordering::Equal => {
+                if E::REPLACES {
+                    std::mem::swap(later, earlier);
+                }
+                true
+            }
+            _ => false,
+        });
+        Sorted::of_sorted(items)
     }
 
-    fn entries(&self) -> &Entries {
+    /// Of the items of `tree`, kept side by side if it has shrunk to
+    /// half of [`FLAT_MOST`].
+    fn of_tree(tree: OrdMap<Value, E::Beside>) -> Sorted<E> {
+        if tree.len() > FLAT_MOST / 2 {
+            return Sorted::of(Stored::Tree(tree));
+        }
+        copied(tree.len());
+        let items = tree
+            .iter()
+            .map(|(key, beside)| E::join(key.clone(), beside.clone()));
+        Sorted::of(Stored::Flat(items.collect()))
+    }
+
+    fn kept(&self) -> &Stored<E> {
         &self.0
     }
 
-    /// The entries, if the map keeps them side by side.
-    fn side(&self) -> Option<&[(Value, Value)]> {
-        match self.entries() {
-            Entries::Flat(entries) | Entries::Side { entries, .. } => Some(entries),
-            Entries::Tree(_) => None,
+    /// The items, if they are kept side by side.
+    fn side(&self) -> Option<&[E]> {
+        match self.kept() {
+            Stored::Flat(items) | Stored::Side { items, .. } => Some(items),
+            Stored::Tree(_) => None,
         }
     }
 
-    /// The tree of a map that is not small: the one it keeps its
-    /// entries in, or, for a map made in one go, the one made of them
-    /// at its first change.
-    fn tree(&self) -> Option<&OrdMap<Value, Value>> {
-        match self.entries() {
-            Entries::Flat(_) => None,
-            Entries::Side { entries, tree } => Some(tree.get_or_init(|| {
-                copied(entries.len());
-                OrdMap::from_iter(entries.iter().cloned())
+    /// The tree of one that is not small: the one it keeps its items in,
+    /// or, for one made in one go, the one made of them at its first
+    /// change.
+    fn tree(&self) -> Option<&OrdMap<Value, E::Beside>> {
+        match self.kept() {
+            Stored::Flat(_) => None,
+            Stored::Side { items, tree } => Some(tree.get_or_init(|| {
+                copied(items.len());
+                items.iter().cloned().map(E::split).collect()
             })),
-            Entries::Tree(tree) => Some(tree),
+            Stored::Tree(tree) => Some(tree),
         }
     }
 
     pub fn len(&self) -> usize {
         match self.side() {
-            Some(entries) => entries.len(),
+            Some(items) => items.len(),
             None => self.tree().map_or(0, OrdMap::len),
         }
     }
@@ -215,6 +312,125 @@ impl Map {
         self.len() == 0
     }
 
+    /// What is kept beside `key`: the value of a map's key.
+    pub fn get(&self, key: &Value) -> Option<&E::Beside> {
+        match self.side() {
+            Some(items) => find(items, key).ok().map(|at| items[at].beside()),
+            None => self.tree().and_then(|tree| tree.get(key)),
+        }
+    }
+
+    /// The entries, each a key and its value, in the order of the keys;
+    /// the members in order.
+    pub fn iter(&self) -> Items<'_, E> {
+        Items(match self.kept() {
+            Stored::Flat(items) | Stored::Side { items, .. } => ItemsOf::Flat(items.iter()),
+            Stored::Tree(tree) => ItemsOf::Tree(tree.iter()),
+        })
+    }
+
+    /// Whether this is the one holder of what it keeps, and that is in a
+    /// tree: given away, it is changed in place (`Map::put`,
+    /// `Set::put`), where a change of one that is held elsewhere too
+    /// copies the path of the tree to the key.
+    pub(crate) fn held_alone_in_tree(&self) -> bool {
+        Arc::strong_count(&self.0) == 1 && matches!(self.kept(), Stored::Tree(_))
+    }
+
+    /// With `item`: of a key it has, a map's entry takes the item's
+    /// value and a set keeps its member.
+    fn with(&self, item: E) -> Sorted<E> {
+        match self.kept() {
+            Stored::Flat(items) => match find(items, item.key()) {
+                Ok(at) if E::REPLACES => {
+                    let mut made = items.to_vec();
+                    copied(made.len());
+                    made[at].set_beside(item.split().1);
+                    Sorted::of(Stored::Flat(made.into_boxed_slice()))
+                }
+                Ok(_) => self.clone(),
+                Err(at) if items.len() < FLAT_MOST => {
+                    Sorted::of(Stored::Flat(with_at(items, at, item).into_boxed_slice()))
+                }
+                Err(_) => {
+                    copied(items.len() + 1);
+                    let mut tree: OrdMap<Value, E::Beside> =
+                        items.iter().cloned().map(E::split).collect();
+                    let (key, beside) = item.split();
+                    tree.insert(key, beside);
+                    Sorted::of(Stored::Tree(tree))
+                }
+            },
+            Stored::Side { .. } | Stored::Tree(_) => {
+                if !E::REPLACES && self.get(item.key()).is_some() {
+                    return self.clone();
+                }
+                if let Stored::Tree(_) = self.kept() {
+                    shared_change();
+                }
+                let mut tree = self.tree().cloned().unwrap_or_default();
+                copied(1);
+                let (key, beside) = item.split();
+                tree.insert(key, beside);
+                Sorted::of(Stored::Tree(tree))
+            }
+        }
+    }
+
+    /// [`Sorted::with`] of one given away: when it is the one holder of
+    /// what it keeps, that is changed where it is, for nothing else
+    /// has it to see the change. Else it is left as it is and the change
+    /// is a new one. (`map.update`, `map.set` and `set.insert` change
+    /// so the map or set a fold hands from step to step: each change
+    /// copied the path of the tree to the key, a hundred entries and
+    /// more.)
+    fn put_item(mut self, item: E) -> Sorted<E> {
+        let Some(kept) = Arc::get_mut(&mut self.0) else {
+            return self.with(item);
+        };
+        match &mut **kept {
+            // (A member it has stays, as `with` keeps it.)
+            Stored::Tree(tree) => {
+                if E::REPLACES || !tree.contains_key(item.key()) {
+                    copied(1);
+                    let (key, beside) = item.split();
+                    tree.insert(key, beside);
+                }
+                self
+            }
+            Stored::Flat(items) if E::REPLACES => match find(items, item.key()) {
+                Ok(at) => {
+                    copied(1);
+                    items[at].set_beside(item.split().1);
+                    self
+                }
+                Err(_) => self.with(item),
+            },
+            Stored::Flat(_) | Stored::Side { .. } => self.with(item),
+        }
+    }
+
+    /// Without `key`.
+    pub fn remove(&self, key: &Value) -> Sorted<E> {
+        match self.kept() {
+            Stored::Flat(items) => match find(items, key) {
+                Ok(at) => Sorted::of(Stored::Flat(without_at(items, at).into_boxed_slice())),
+                Err(_) => self.clone(),
+            },
+            Stored::Side { .. } | Stored::Tree(_) => match self.get(key).is_some() {
+                true => {
+                    let mut tree = self.tree().cloned().unwrap_or_default();
+                    copied(1);
+                    tree.remove(key);
+                    Sorted::of_tree(tree)
+                }
+                false => self.clone(),
+            },
+        }
+    }
+}
+
+impl Map {
     /// The map of a literal: `items` are its keys and values, each key
     /// before its value; of a key given twice, the value given last.
     /// (Read in place: built through an iterator that moves each pair,
@@ -227,41 +443,8 @@ impl Map {
         Map::of_unsorted(entries.collect())
     }
 
-    /// The map of `entries`, in any order: of a key given twice, the
-    /// value given last.
-    fn of_unsorted(mut entries: Vec<(Value, Value)>) -> Map {
-        // (A stable sort keeps the entries of one key in the order they
-        // were given, and the last of them stays.)
-        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
-        entries.dedup_by(|later, earlier| match later.0.cmp(&earlier.0) {
-            Ordering::Equal => {
-                std::mem::swap(later, earlier);
-                true
-            }
-            _ => false,
-        });
-        Map::of_sorted(entries)
-    }
-
-    /// The value of `key`.
-    pub fn get(&self, key: &Value) -> Option<&Value> {
-        match self.side() {
-            Some(entries) => find(entries, key).ok().map(|at| &entries[at].1),
-            None => self.tree().and_then(|tree| tree.get(key)),
-        }
-    }
-
     pub fn contains_key(&self, key: &Value) -> bool {
         self.get(key).is_some()
-    }
-
-    /// The entries, each a key and its value, in the order of the keys.
-    pub fn iter(&self) -> MapIter<'_> {
-        MapIter(match (self.side(), self.entries()) {
-            (Some(entries), _) => MapIterOf::Flat(entries.iter()),
-            (None, Entries::Tree(tree)) => MapIterOf::Tree(tree.iter()),
-            (None, _) => MapIterOf::Flat([].iter()),
-        })
     }
 
     /// The keys in order.
@@ -277,91 +460,12 @@ impl Map {
     /// The map with `key` of the value `value`, whether it had the key
     /// or not.
     pub fn insert(&self, key: Value, value: Value) -> Map {
-        match self.entries() {
-            Entries::Flat(entries) => match find(entries, &key) {
-                Ok(at) => {
-                    let mut made = entries.to_vec();
-                    copied(made.len());
-                    made[at].1 = value;
-                    Map::of(Entries::Flat(made.into_boxed_slice()))
-                }
-                Err(at) if entries.len() < FLAT_MOST => {
-                    let made = with_at(entries, at, (key, value));
-                    Map::of(Entries::Flat(made.into_boxed_slice()))
-                }
-                Err(_) => {
-                    copied(entries.len() + 1);
-                    let mut tree = OrdMap::from_iter(entries.iter().cloned());
-                    tree.insert(key, value);
-                    Map::of(Entries::Tree(tree))
-                }
-            },
-            Entries::Side { .. } | Entries::Tree(_) => {
-                let mut tree = self.tree().cloned().unwrap_or_default();
-                copied(1);
-                tree.insert(key, value);
-                Map::of(Entries::Tree(tree))
-            }
-        }
+        self.with((key, value))
     }
 
-    /// Whether this is the one holder of the map's entries, and they are
-    /// in a tree: given away, the map is changed in place by
-    /// [`Map::put`], where a change of a map that is held elsewhere too
-    /// copies the path of the tree to the key.
-    pub(crate) fn held_alone_in_tree(&self) -> bool {
-        Arc::strong_count(&self.0) == 1 && matches!(self.entries(), Entries::Tree(_))
-    }
-
-    /// [`Map::insert`] of a map given away: when it is the one holder
-    /// of its entries, they are changed where they are, for no other
-    /// map and no value of a program has them to see the change. Else
-    /// the map is left as it is and the change is a new map, as with
-    /// `insert`. (`map.update` and `map.set` change so the map a fold
-    /// hands from step to step: each change copied the path of the tree
-    /// to the key, a hundred entries and more.)
-    pub(crate) fn put(mut self, key: Value, value: Value) -> Map {
-        let Some(entries) = Arc::get_mut(&mut self.0) else {
-            if let Entries::Tree(_) = self.entries() {
-                shared_change();
-            }
-            return self.insert(key, value);
-        };
-        match &mut **entries {
-            Entries::Tree(tree) => {
-                copied(1);
-                tree.insert(key, value);
-                self
-            }
-            Entries::Flat(flat) => match find(flat, &key) {
-                Ok(at) => {
-                    copied(1);
-                    flat[at].1 = value;
-                    self
-                }
-                Err(_) => self.insert(key, value),
-            },
-            Entries::Side { .. } => self.insert(key, value),
-        }
-    }
-
-    /// The map without `key`.
-    pub fn remove(&self, key: &Value) -> Map {
-        match self.entries() {
-            Entries::Flat(entries) => match find(entries, key) {
-                Ok(at) => Map::of(Entries::Flat(without_at(entries, at).into_boxed_slice())),
-                Err(_) => self.clone(),
-            },
-            Entries::Side { .. } | Entries::Tree(_) => match self.contains_key(key) {
-                true => {
-                    let mut tree = self.tree().cloned().unwrap_or_default();
-                    copied(1);
-                    tree.remove(key);
-                    Map::of_tree(tree)
-                }
-                false => self.clone(),
-            },
-        }
+    /// `Map::insert` of a map given away ([`Sorted::put_item`]).
+    pub(crate) fn put(self, key: Value, value: Value) -> Map {
+        self.put_item((key, value))
     }
 
     /// The entries of the map and those of `other`: of a key both have,
@@ -406,292 +510,23 @@ impl Map {
                 tree.insert(key.clone(), value.clone());
             }
         }
-        Map::of(Entries::Tree(tree))
-    }
-}
-
-/// Walk two sequences in the order of `key` side by side, each with no
-/// key twice: `each` gets an item of the first with the item of the
-/// second of its key, if any, and an item of either that the other has
-/// no item of the key of, in the order of the keys.
-fn side_by_side<A, I, J>(
-    first: I,
-    second: J,
-    key: impl Fn(&A) -> &Value,
-    mut each: impl FnMut(Option<A>, Option<A>),
-) where
-    I: Iterator<Item = A>,
-    J: Iterator<Item = A>,
-{
-    let (mut first, mut second): (Peekable<I>, Peekable<J>) = (first.peekable(), second.peekable());
-    loop {
-        let order = match (first.peek(), second.peek()) {
-            (Some(a), Some(b)) => key(a).cmp(key(b)),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => return,
-        };
-        match order {
-            Ordering::Less => each(first.next(), None),
-            Ordering::Greater => each(None, second.next()),
-            Ordering::Equal => each(first.next(), second.next()),
-        }
-    }
-}
-
-/// The map of the entries: of a key given twice, the value given last.
-impl FromIterator<(Value, Value)> for Map {
-    fn from_iter<I: IntoIterator<Item = (Value, Value)>>(entries: I) -> Map {
-        Map::of_unsorted(entries.into_iter().collect())
-    }
-}
-
-/// The entries of a map in the order of their keys ([`Map::iter`]).
-pub struct MapIter<'a>(MapIterOf<'a>);
-
-enum MapIterOf<'a> {
-    Flat(std::slice::Iter<'a, (Value, Value)>),
-    Tree(imbl::ordmap::Iter<'a, Value, Value, DefaultSharedPtr>),
-}
-
-impl<'a> Iterator for MapIter<'a> {
-    type Item = (&'a Value, &'a Value);
-
-    #[inline]
-    fn next(&mut self) -> Option<(&'a Value, &'a Value)> {
-        match &mut self.0 {
-            MapIterOf::Flat(entries) => entries.next().map(|(key, value)| (key, value)),
-            MapIterOf::Tree(entries) => entries.next(),
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        match &self.0 {
-            MapIterOf::Flat(entries) => entries.size_hint(),
-            MapIterOf::Tree(entries) => entries.size_hint(),
-        }
-    }
-}
-
-impl ExactSizeIterator for MapIter<'_> {}
-
-/// The entries of a map in the order of their keys, for as long as the
-/// iterator is kept: of a map kept side by side, each in turn; of one
-/// kept in a tree, the parts of the tree in turn, each copied when the
-/// iterator comes to it. Nothing is copied when the iterator is made.
-pub struct MapIntoIter(MapIntoIterOf);
-
-enum MapIntoIterOf {
-    Flat { map: Map, at: usize },
-    Tree(imbl::ordmap::ConsumingIter<Value, Value, DefaultSharedPtr>),
-}
-
-impl Iterator for MapIntoIter {
-    type Item = (Value, Value);
-
-    fn next(&mut self) -> Option<(Value, Value)> {
-        match &mut self.0 {
-            MapIntoIterOf::Flat { map, at } => {
-                let entries = map.side()?;
-                let entry = entries.get(*at)?.clone();
-                *at += 1;
-                Some(entry)
-            }
-            MapIntoIterOf::Tree(entries) => entries.next(),
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        match &self.0 {
-            MapIntoIterOf::Flat { map, at } => {
-                let left = map.len() - at;
-                (left, Some(left))
-            }
-            MapIntoIterOf::Tree(entries) => entries.size_hint(),
-        }
-    }
-}
-
-impl IntoIterator for Map {
-    type Item = (Value, Value);
-    type IntoIter = MapIntoIter;
-
-    fn into_iter(self) -> MapIntoIter {
-        MapIntoIter(match self.entries() {
-            Entries::Tree(tree) => MapIntoIterOf::Tree(tree.clone().into_iter()),
-            _ => MapIntoIterOf::Flat { map: self, at: 0 },
-        })
+        Map::of(Stored::Tree(tree))
     }
 }
 
 impl Set {
-    /// Whether the two sets are one: they share their members.
-    pub fn shares(&self, other: &Set) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-
-    /// The set of no members.
-    pub fn new() -> Set {
-        Set::default()
-    }
-
-    fn of(members: Members) -> Set {
-        Set(Arc::new(Kept::from(members)))
-    }
-
-    /// The set of `members`, which are in order, each once, made in
-    /// one go.
-    fn of_sorted(members: Vec<Value>) -> Set {
-        copied(members.len());
-        let members = members.into_boxed_slice();
-        match members.len() <= FLAT_MOST {
-            true => Set::of(Members::Flat(members)),
-            false => Set::of(Members::Side {
-                members,
-                tree: OnceLock::new(),
-            }),
-        }
-    }
-
-    /// The set of the members of `tree`, kept side by side if it has
-    /// shrunk to half of [`FLAT_MOST`].
-    fn of_tree(tree: OrdSet<Value>) -> Set {
-        if tree.len() > FLAT_MOST / 2 {
-            return Set::of(Members::Tree(tree));
-        }
-        copied(tree.len());
-        Set::of(Members::Flat(tree.iter().cloned().collect()))
-    }
-
-    fn members(&self) -> &Members {
-        &self.0
-    }
-
-    /// The members, if the set keeps them side by side.
-    fn side(&self) -> Option<&[Value]> {
-        match self.members() {
-            Members::Flat(members) | Members::Side { members, .. } => Some(members),
-            Members::Tree(_) => None,
-        }
-    }
-
-    /// The tree of a set that is not small: the one it keeps its
-    /// members in, or, for a set made in one go, the one made of them
-    /// at its first change.
-    fn tree(&self) -> Option<&OrdSet<Value>> {
-        match self.members() {
-            Members::Flat(_) => None,
-            Members::Side { members, tree } => Some(tree.get_or_init(|| {
-                copied(members.len());
-                OrdSet::from_iter(members.iter().cloned())
-            })),
-            Members::Tree(tree) => Some(tree),
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        match self.side() {
-            Some(members) => members.len(),
-            None => self.tree().map_or(0, OrdSet::len),
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
     pub fn contains(&self, value: &Value) -> bool {
-        match self.side() {
-            Some(members) => find_member(members, value).is_ok(),
-            None => self.tree().is_some_and(|tree| tree.contains(value)),
-        }
-    }
-
-    /// The members in order.
-    pub fn iter(&self) -> SetIter<'_> {
-        SetIter(match (self.side(), self.members()) {
-            (Some(members), _) => SetIterOf::Flat(members.iter()),
-            (None, Members::Tree(tree)) => SetIterOf::Tree(tree.iter()),
-            (None, _) => SetIterOf::Flat([].iter()),
-        })
-    }
-
-    /// Whether this is the one holder of the set's members, and they
-    /// are in a tree: given away, the set is changed in place by
-    /// [`Set::put`], where a change of a set that is held elsewhere too
-    /// copies the path of the tree to the member.
-    pub(crate) fn held_alone_in_tree(&self) -> bool {
-        Arc::strong_count(&self.0) == 1 && matches!(self.members(), Members::Tree(_))
-    }
-
-    /// [`Set::insert`] of a set given away: when it is the one holder
-    /// of its members, they are changed where they are, as
-    /// [`Map::put`] changes a map's entries. Else the set is left as it
-    /// is and the change is a new set, as with `insert`.
-    pub(crate) fn put(mut self, value: Value) -> Set {
-        let Some(members) = Arc::get_mut(&mut self.0) else {
-            return self.insert(value);
-        };
-        match &mut **members {
-            // (A member it has stays, as `insert` keeps it.)
-            Members::Tree(tree) => {
-                if !tree.contains(&value) {
-                    copied(1);
-                    tree.insert(value);
-                }
-                self
-            }
-            Members::Flat(_) | Members::Side { .. } => self.insert(value),
-        }
+        self.get(value).is_some()
     }
 
     /// The set with `value` a member, whether it was or not.
     pub fn insert(&self, value: Value) -> Set {
-        match self.members() {
-            Members::Flat(members) => match find_member(members, &value) {
-                Ok(_) => self.clone(),
-                Err(at) if members.len() < FLAT_MOST => Set::of(Members::Flat(
-                    with_at(members, at, value).into_boxed_slice(),
-                )),
-                Err(_) => {
-                    copied(members.len() + 1);
-                    let mut tree = OrdSet::from_iter(members.iter().cloned());
-                    tree.insert(value);
-                    Set::of(Members::Tree(tree))
-                }
-            },
-            Members::Side { .. } | Members::Tree(_) => match self.contains(&value) {
-                true => self.clone(),
-                false => {
-                    if let Members::Tree(_) = self.members() {
-                        shared_change();
-                    }
-                    let mut tree = self.tree().cloned().unwrap_or_default();
-                    copied(1);
-                    tree.insert(value);
-                    Set::of(Members::Tree(tree))
-                }
-            },
-        }
+        self.with(value)
     }
 
-    /// The set without `value`.
-    pub fn remove(&self, value: &Value) -> Set {
-        match self.members() {
-            Members::Flat(members) => match find_member(members, value) {
-                Ok(at) => Set::of(Members::Flat(without_at(members, at).into_boxed_slice())),
-                Err(_) => self.clone(),
-            },
-            Members::Side { .. } | Members::Tree(_) => match self.contains(value) {
-                true => {
-                    let mut tree = self.tree().cloned().unwrap_or_default();
-                    copied(1);
-                    tree.remove(value);
-                    Set::of_tree(tree)
-                }
-                false => self.clone(),
-            },
-        }
+    /// `Set::insert` of a set given away ([`Sorted::put_item`]).
+    pub(crate) fn put(self, value: Value) -> Set {
+        self.put_item(value)
     }
 
     /// The set and `other`, the larger first.
@@ -727,16 +562,16 @@ impl Set {
             );
             return Set::of_sorted(made);
         };
-        let mut made: Option<OrdSet<Value>> = None;
+        let mut made: Option<OrdMap<Value, ()>> = None;
         for member in smaller.iter() {
-            if !tree.contains(member) {
+            if !tree.contains_key(member) {
                 copied(1);
                 made.get_or_insert_with(|| tree.clone())
-                    .insert(member.clone());
+                    .insert(member.clone(), ());
             }
         }
         match made {
-            Some(tree) => Set::of(Members::Tree(tree)),
+            Some(tree) => Set::of(Stored::Tree(tree)),
             None => larger.clone(),
         }
     }
@@ -767,9 +602,9 @@ impl Set {
                 };
             }
         };
-        let mut made: Option<OrdSet<Value>> = None;
+        let mut made: Option<OrdMap<Value, ()>> = None;
         for member in other.iter() {
-            if tree.contains(member) {
+            if tree.contains_key(member) {
                 copied(1);
                 made.get_or_insert_with(|| tree.clone()).remove(member);
             }
@@ -808,7 +643,7 @@ impl Set {
         for member in smaller.iter() {
             copied(1);
             if tree.remove(member).is_none() {
-                tree.insert(member.clone());
+                tree.insert(member.clone(), ());
             }
         }
         Set::of_tree(tree)
@@ -820,103 +655,133 @@ impl Set {
     }
 }
 
-impl FromIterator<Value> for Set {
-    fn from_iter<I: IntoIterator<Item = Value>>(members: I) -> Set {
-        let mut members: Vec<Value> = members.into_iter().collect();
-        members.sort();
-        members.dedup_by(|later, earlier| Value::cmp(later, earlier) == Ordering::Equal);
-        Set::of_sorted(members)
+/// Walk two sequences in the order of `key` side by side, each with no
+/// key twice: `each` gets an item of the first with the item of the
+/// second of its key, if any, and an item of either that the other has
+/// no item of the key of, in the order of the keys.
+fn side_by_side<A, I, J>(
+    first: I,
+    second: J,
+    key: impl Fn(&A) -> &Value,
+    mut each: impl FnMut(Option<A>, Option<A>),
+) where
+    I: Iterator<Item = A>,
+    J: Iterator<Item = A>,
+{
+    let (mut first, mut second): (Peekable<I>, Peekable<J>) = (first.peekable(), second.peekable());
+    loop {
+        let order = match (first.peek(), second.peek()) {
+            (Some(a), Some(b)) => key(a).cmp(key(b)),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => return,
+        };
+        match order {
+            Ordering::Less => each(first.next(), None),
+            Ordering::Greater => each(None, second.next()),
+            Ordering::Equal => each(first.next(), second.next()),
+        }
     }
 }
 
-/// The members of a set in order ([`Set::iter`]).
-pub struct SetIter<'a>(SetIterOf<'a>);
-
-enum SetIterOf<'a> {
-    Flat(std::slice::Iter<'a, Value>),
-    Tree(imbl::ordset::Iter<'a, Value, DefaultSharedPtr>),
+/// Of the items: of a key given twice, a map's entry given last, a set's
+/// member given first ([`Sorted::of_unsorted`]).
+impl<E: Keyed> FromIterator<E> for Sorted<E> {
+    fn from_iter<I: IntoIterator<Item = E>>(items: I) -> Sorted<E> {
+        Sorted::of_unsorted(items.into_iter().collect())
+    }
 }
 
-impl<'a> Iterator for SetIter<'a> {
-    type Item = &'a Value;
+/// The entries of a map in the order of their keys, the members of a
+/// set in order ([`Sorted::iter`]).
+pub struct Items<'a, E: Keyed>(ItemsOf<'a, E>);
+
+enum ItemsOf<'a, E: Keyed> {
+    Flat(std::slice::Iter<'a, E>),
+    Tree(imbl::ordmap::Iter<'a, Value, E::Beside, DefaultSharedPtr>),
+}
+
+impl<'a, E: Keyed> Iterator for Items<'a, E> {
+    type Item = E::Shown<'a>;
 
     #[inline]
-    fn next(&mut self) -> Option<&'a Value> {
+    fn next(&mut self) -> Option<E::Shown<'a>> {
         match &mut self.0 {
-            SetIterOf::Flat(members) => members.next(),
-            SetIterOf::Tree(members) => members.next(),
+            ItemsOf::Flat(items) => items.next().map(|item| E::shown(item.key(), item.beside())),
+            ItemsOf::Tree(items) => items.next().map(|(key, beside)| E::shown(key, beside)),
         }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         match &self.0 {
-            SetIterOf::Flat(members) => members.size_hint(),
-            SetIterOf::Tree(members) => members.size_hint(),
+            ItemsOf::Flat(items) => items.size_hint(),
+            ItemsOf::Tree(items) => items.size_hint(),
         }
     }
 }
 
-impl ExactSizeIterator for SetIter<'_> {}
+impl<E: Keyed> ExactSizeIterator for Items<'_, E> {}
 
-/// The members of a set in order, for as long as the iterator is kept:
-/// as the entries of a map are ([`MapIntoIter`]).
-pub struct SetIntoIter(SetIntoIterOf);
+/// The entries of a map in the order of their keys, the members of a
+/// set in order, for as long as the iterator is kept: of one kept side
+/// by side, each in turn; of one kept in a tree, the parts of the tree
+/// in turn, each copied when the iterator comes to it. Nothing is
+/// copied when the iterator is made.
+pub struct IntoItems<E: Keyed>(IntoItemsOf<E>);
 
-enum SetIntoIterOf {
-    Flat { set: Set, at: usize },
-    Tree(imbl::ordset::ConsumingIter<Value, DefaultSharedPtr>),
+enum IntoItemsOf<E: Keyed> {
+    Flat { of: Sorted<E>, at: usize },
+    Tree(imbl::ordmap::ConsumingIter<Value, E::Beside, DefaultSharedPtr>),
 }
 
-impl Iterator for SetIntoIter {
-    type Item = Value;
+impl<E: Keyed> Iterator for IntoItems<E> {
+    type Item = E;
 
-    fn next(&mut self) -> Option<Value> {
+    fn next(&mut self) -> Option<E> {
         match &mut self.0 {
-            SetIntoIterOf::Flat { set, at } => {
-                let members = set.side()?;
-                let member = members.get(*at)?.clone();
+            IntoItemsOf::Flat { of, at } => {
+                let item = of.side()?.get(*at)?.clone();
                 *at += 1;
-                Some(member)
+                Some(item)
             }
-            SetIntoIterOf::Tree(members) => members.next(),
+            IntoItemsOf::Tree(items) => items.next().map(|(key, beside)| E::join(key, beside)),
         }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         match &self.0 {
-            SetIntoIterOf::Flat { set, at } => {
-                let left = set.len() - at;
+            IntoItemsOf::Flat { of, at } => {
+                let left = of.len() - at;
                 (left, Some(left))
             }
-            SetIntoIterOf::Tree(members) => members.size_hint(),
+            IntoItemsOf::Tree(items) => items.size_hint(),
         }
     }
 }
 
-impl IntoIterator for Set {
-    type Item = Value;
-    type IntoIter = SetIntoIter;
+impl<E: Keyed> IntoIterator for Sorted<E> {
+    type Item = E;
+    type IntoIter = IntoItems<E>;
 
-    fn into_iter(self) -> SetIntoIter {
-        SetIntoIter(match self.members() {
-            Members::Tree(tree) => SetIntoIterOf::Tree(tree.clone().into_iter()),
-            _ => SetIntoIterOf::Flat { set: self, at: 0 },
+    fn into_iter(self) -> IntoItems<E> {
+        IntoItems(match self.kept() {
+            Stored::Tree(tree) => IntoItemsOf::Tree(tree.clone().into_iter()),
+            _ => IntoItemsOf::Flat { of: self, at: 0 },
         })
     }
 }
 
-/// Count a [`Map::put`] of a map in a tree that another holder
-/// shares, or an insert into a set's tree that copies it.
+/// Count a change of a map or a set in a tree that another holder
+/// shares: it copies the tree's path to the key.
 #[inline]
 fn shared_change() {
     #[cfg(test)]
     shares::SHARED.set(shares::SHARED.get() + 1);
 }
 
-/// How many [`Map::put`]s found their map in a tree held elsewhere
-/// too, and how many inserts into a set copied its tree: each copied
-/// the path of the tree to the key. What the tests of folds and
-/// functions that hand a map or a set on count.
+/// How many changes of maps and sets found them in a tree held
+/// elsewhere too: each copied the path of the tree to the key. What
+/// the tests of folds and functions that hand a map or a set on count.
 #[cfg(test)]
 pub(super) mod shares {
     use std::cell::Cell;
@@ -925,7 +790,7 @@ pub(super) mod shares {
         pub(super) static SHARED: Cell<u64> = const { Cell::new(0) };
     }
 
-    /// The puts of shared maps on this thread so far.
+    /// The changes of shared maps and sets on this thread so far.
     pub(crate) fn count() -> u64 {
         SHARED.get()
     }
@@ -964,52 +829,27 @@ pub mod copies {
 }
 
 #[cfg(test)]
-impl Map {
-    /// The map of `entries`, in key order, each key once, kept as
-    /// `kind` says however many there are: `"flat"`, `"side"` (as one
-    /// made in one go) or `"tree"`.
-    pub(super) fn stored(entries: Vec<(Value, Value)>, kind: &str) -> Map {
+impl<E: Keyed> Sorted<E> {
+    /// Of `items`, in key order, each key once, kept as `kind` says
+    /// however many there are: `"flat"`, `"side"` (as one made in one go) or
+    /// `"tree"`.
+    pub(super) fn stored(items: Vec<E>, kind: &str) -> Sorted<E> {
         match kind {
-            "flat" => Map::of(Entries::Flat(entries.into_boxed_slice())),
-            "side" => Map::of(Entries::Side {
-                entries: entries.into_boxed_slice(),
+            "flat" => Sorted::of(Stored::Flat(items.into_boxed_slice())),
+            "side" => Sorted::of(Stored::Side {
+                items: items.into_boxed_slice(),
                 tree: OnceLock::new(),
             }),
-            _ => Map::of(Entries::Tree(OrdMap::from_iter(entries))),
+            _ => Sorted::of(Stored::Tree(items.into_iter().map(E::split).collect())),
         }
     }
 
-    /// How the map keeps its entries: `"flat"`, `"side"` or `"tree"`.
+    /// How it keeps its items: `"flat"`, `"side"` or `"tree"`.
     pub(super) fn kept_as(&self) -> &'static str {
-        match self.entries() {
-            Entries::Flat(_) => "flat",
-            Entries::Side { .. } => "side",
-            Entries::Tree(_) => "tree",
-        }
-    }
-}
-
-#[cfg(test)]
-impl Set {
-    /// The set of `members`, in order, each once, kept as `kind` says
-    /// ([`Map::stored`]).
-    pub(super) fn stored(members: Vec<Value>, kind: &str) -> Set {
-        match kind {
-            "flat" => Set::of(Members::Flat(members.into_boxed_slice())),
-            "side" => Set::of(Members::Side {
-                members: members.into_boxed_slice(),
-                tree: OnceLock::new(),
-            }),
-            _ => Set::of(Members::Tree(OrdSet::from_iter(members))),
-        }
-    }
-
-    /// How the set keeps its members ([`Map::kept_as`]).
-    pub(super) fn kept_as(&self) -> &'static str {
-        match self.members() {
-            Members::Flat(_) => "flat",
-            Members::Side { .. } => "side",
-            Members::Tree(_) => "tree",
+        match self.kept() {
+            Stored::Flat(_) => "flat",
+            Stored::Side { .. } => "side",
+            Stored::Tree(_) => "tree",
         }
     }
 }

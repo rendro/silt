@@ -18,11 +18,11 @@ communication between the tasks that the calls of `task` run.
 | `fold_until` | `(Channel(a), b, Fn(b, a) -> Step(b)) -> b` | Fold the messages until a step gives `Stop` or the channel closes; leaves the channel open |
 | `new` | `(Int) -> Channel(a)` | Create a channel (0 = rendezvous, N = buffered) |
 | `receive` | `(Channel(a)) -> Option(a)` | Blocking receive: `None` once the channel is closed and empty |
-| `receive_timeout` | `(Channel(a), Duration) -> ChannelResult(a)` | Receive, waiting no longer than a duration |
-| `select` | `(List(ChannelOp(a))) -> Selected(a)` | Wait on multiple channels (each op is `Recv(ch)` or `Send(ch, v)`) |
+| `receive_timeout` | `(Channel(a), time.Duration) -> channel.ChannelResult(a)` | Receive, waiting no longer than a duration |
+| `select` | `(List(channel.ChannelOp(a))) -> channel.Selected(a)` | Wait on multiple channels (each op is `Recv(ch)` or `Send(ch, v)`) |
 | `send` | `(Channel(a), a) -> ()` | Blocking send |
-| `timeout` | `(Duration) -> Channel(a)` | Create a channel that closes after a duration |
-| `try_receive` | `(Channel(a)) -> ChannelResult(a)` | Non-blocking receive |
+| `timeout` | `(time.Duration) -> Channel(a)` | Create a channel that closes after a duration |
+| `try_receive` | `(Channel(a)) -> channel.ChannelResult(a)` | Non-blocking receive |
 | `try_send` | `(Channel(a), a) -> Bool` | Non-blocking send |
 
 
@@ -210,7 +210,7 @@ fn main() {
 ## `channel.receive_timeout`
 
 ```
-channel.receive_timeout(ch: Channel(a), dur: Duration) -> ChannelResult(a)
+channel.receive_timeout(ch: Channel(a), dur: time.Duration) -> channel.ChannelResult(a)
 ```
 
 Blocking receive that waits no longer than `dur`. Returns:
@@ -256,7 +256,7 @@ fn main() {
 ## `channel.select`
 
 ```
-channel.select(ops: List(ChannelOp(a))) -> Selected(a)
+channel.select(ops: List(channel.ChannelOp(a))) -> channel.Selected(a)
 ```
 
 Waits until one of the operations in `ops` can make progress. Every element
@@ -376,7 +376,7 @@ fn main() {
 ## `channel.timeout`
 
 ```
-channel.timeout(dur: Duration) -> Channel(a)
+channel.timeout(dur: time.Duration) -> Channel(a)
 ```
 
 Creates a channel that automatically closes after the given `Duration`. The
@@ -404,7 +404,7 @@ fn main() {
 ## `channel.try_receive`
 
 ```
-channel.try_receive(ch: Channel(a)) -> ChannelResult(a)
+channel.try_receive(ch: Channel(a)) -> channel.ChannelResult(a)
 ```
 
 Non-blocking receive. Returns `Message(value)` if a value is immediately
@@ -463,10 +463,10 @@ run in parallel, and communicate through channels. See
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `background` | `(List(Fn() -> ()), Fn() -> a) -> a` | Run helper functions while the body runs, stop them when it returns, and give its value |
-| `deadline` | `(Duration, Fn() -> a) -> Option(a)` | Run a function, and end it when the duration has passed: Some of its value, or None |
+| `deadline` | `(time.Duration, Fn() -> a) -> Option(a)` | Run a function, and end it when the duration has passed: Some of its value, or None |
 | `each` | `(Channel(a), Int, Fn(a) -> ()) -> ()` | Call a function on each value of a channel, at most at_once calls at a time, until the channel is closed and empty |
 | `first_ok` | `(List(Fn() -> Result(a, e))) -> Result(a, List(e))` | Run functions at the same time, give the first Ok and stop the others, or every Err in order |
-| `guard` | `(Fn() -> a) -> Result(a, RuntimeError)` | Run a function, and give a runtime error it raises as an `Err` |
+| `guard` | `(Fn() -> a) -> Result(a, task.RuntimeError)` | Run a function, and give a runtime error it raises as an `Err` |
 | `join` | `(List(Fn() -> ())) -> ()` | Run functions at the same time, and return when all of them have returned |
 | `map` | `(List(a), Int, Fn(a) -> b) -> List(b)` | Call a function on each item of a list, at most at_once calls at a time, and give the values in the list's order |
 
@@ -820,7 +820,7 @@ stop message), and let a `task.join` wait for it.
 ## `task.deadline`
 
 ```
-task.deadline(limit: Duration, work: Fn() -> a) -> Option(a)
+task.deadline(limit: time.Duration, work: Fn() -> a) -> Option(a)
 ```
 
 Runs `work` and gives `Some` of what it returns, or `None` if `work`
@@ -955,7 +955,7 @@ gives an `Option` for each item, in the order of `xs`.
 ## `task.guard`
 
 ```
-task.guard(work: Fn() -> a) -> Result(a, RuntimeError)
+task.guard(work: Fn() -> a) -> Result(a, task.RuntimeError)
 ```
 
 Runs `work` and gives `Ok` of what it returns, or `Err(e)` if a runtime

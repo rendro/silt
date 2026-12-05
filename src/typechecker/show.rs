@@ -1,6 +1,19 @@
 use super::*;
 use crate::builtins::registry::decoding::{SHORT_TYPE, Shortens, shown_short};
 
+/// The unknown type names a module gets a guess for (`type_guess`): a
+/// module of hundreds of unknown types is being written or was made by a
+/// program, and each guess reads every type.
+const TYPE_GUESSES: usize = 50;
+
+/// The guess made for each unknown type name, with the number of types
+/// declared when it was made, and the types offered (`types_offered`)
+/// with the number of types declared when they were read.
+pub(super) type TypeGuesses = (
+    HashMap<String, (usize, Option<(bool, String)>)>,
+    Option<(usize, HashMap<String, String>)>,
+);
+
 /// A type of the checker as a message past a decoder's limit writes it
 /// short: a type of another module by the name the file gives it
 /// (`g.T`).
@@ -298,6 +311,12 @@ impl TypeChecker {
     /// variable it is a use of, for a message.
     fn name_constructors(&self, ty: &Type) -> Type {
         let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+        // (And a type variable the code names where it writes the type a
+        // refusal is about: `t` of `W(t)`, `shown_at`.)
+        let written = self.shown_at.get().map(|at| self.written_names(at));
+        for (var, name) in written.into_iter().flatten() {
+            mapping.insert(var, Type::Rigid(RigidId { var, name }));
+        }
         collect_app_heads(ty, &mut |v| {
             if let Some(name) = self.tables.constructor_names.get(&v) {
                 mapping.insert(
@@ -850,13 +869,8 @@ impl TypeChecker {
         applied: bool,
         res: Option<crate::defs::Res>,
     ) -> String {
-        let same = |t: &str| crate::text::folded(t) == crate::text::folded(name);
-        let meant = (module.is_none() && (applied || name.chars().count() > 1))
-            .then(|| {
-                let offered = self.types_offered();
-                let meant = super::suggest::suggest_similar(name, offered.keys())?;
-                Some((same(&meant), offered.get(&meant)?.clone()))
-            })
+        let meant = (module.is_none())
+            .then(|| self.type_guess(name, applied))
             .flatten();
         let written = Qualifier::written(module, intern(name));
         match meant {
@@ -915,6 +929,38 @@ impl TypeChecker {
         Some(format!("`{name}` is a variant of `{enum_name}`"))
     }
 
+    /// The type closest to the unknown type `name` (`suggest_similar`)
+    /// as this module can write it (`types_offered`), and whether it is
+    /// the name but for case and `_`. A one-letter name not applied gets
+    /// none: `a`, `e`, `t` are the usual type variables. Each guess reads
+    /// every type: a module gets guesses for at most `TYPE_GUESSES` names,
+    /// each name's guess and the types offered are kept while no type is
+    /// declared.
+    pub(super) fn type_guess(&self, name: &str, applied: bool) -> Option<(bool, String)> {
+        if !applied && name.chars().count() < 2 {
+            return None;
+        }
+        let mut guesses = self.type_guesses.borrow_mut();
+        let (made, offered) = &mut *guesses;
+        let types =
+            self.tables.records.len() + self.tables.enums.len() + self.tables.type_aliases.len();
+        match made.get(name) {
+            Some((known, guess)) if *known == types => return guess.clone(),
+            None if made.len() == TYPE_GUESSES => return None,
+            _ => {}
+        }
+        if offered.as_ref().is_none_or(|(known, _)| *known != types) {
+            *offered = Some((types, self.types_offered()));
+        }
+        let offered = &offered.as_ref()?.1;
+        let guess = super::suggest::suggest_similar(name, offered.keys()).and_then(|meant| {
+            let same = crate::text::folded(&meant) == crate::text::folded(name);
+            Some((same, offered.get(&meant)?.clone()))
+        });
+        made.insert(name.to_string(), (types, guess.clone()));
+        guess
+    }
+
     /// The types a "did you mean" may offer, by name, each as this
     /// module can write it: bare for the module's own and the prelude's,
     /// as an import here puts it in reach (`regex.Regex` under `import
@@ -923,7 +969,7 @@ impl TypeChecker {
     /// name the first of those, in that order. Not a type no import
     /// written here reaches, a type another module keeps private, nor
     /// `Fn` and `Tuple`, which name a type only in an impl's header. One
-    /// pass over the session's types: a guess made for each unknown type.
+    /// pass over the session's types.
     fn types_offered(&self) -> HashMap<String, String> {
         let builtin = (crate::types::builtins::BUILTIN_TYPES.iter()).filter_map(|t| {
             let id = crate::defs::builtin_type_id(t.name)?;

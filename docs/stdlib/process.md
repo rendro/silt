@@ -17,7 +17,7 @@ which the call that ran the task raises) or a `main` that returns `Err`.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `exit` | `(Int) -> Never` | End the program with an exit code |
-| `stop_signals` | `() -> Channel(Signal)` | A channel that the first SIGINT or SIGTERM is sent into, instead of ending the process |
+| `stop_signals` | `() -> Channel(process.Signal)` | A channel that the first SIGINT or SIGTERM is sent into, instead of ending the process |
 
 
 ## `process.exit`
@@ -81,7 +81,7 @@ code, and the host's process goes on (see [Embedding](../ffi.md)).
 ## `process.stop_signals`
 
 ```
-process.stop_signals() -> Channel(Signal)
+process.stop_signals() -> Channel(process.Signal)
 ```
 
 Returns a channel that the next stop signal is sent into, instead of the

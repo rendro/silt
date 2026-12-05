@@ -30,9 +30,9 @@ elements when they are printed or walked.
 | `contains` | `(Bytes, Bytes) -> Bool` | True if `needle` appears in `b` |
 | `empty` | `() -> Bytes` | Zero-length byte sequence |
 | `ends_with` | `(Bytes, Bytes) -> Bool` | True if `b` ends with `suffix` |
-| `from_base64` | `(String) -> Result(Bytes, BytesError)` | Decode base64 string |
-| `from_hex` | `(String) -> Result(Bytes, BytesError)` | Decode hex string (case-insensitive) |
-| `from_list` | `(List(Int)) -> Result(Bytes, BytesError)` | Build from a list of byte values (0..=255) |
+| `from_base64` | `(String) -> Result(Bytes, bytes.BytesError)` | Decode base64 string |
+| `from_hex` | `(String) -> Result(Bytes, bytes.BytesError)` | Decode hex string (case-insensitive) |
+| `from_list` | `(List(Int)) -> Result(Bytes, bytes.BytesError)` | Build from a list of byte values (0..=255) |
 | `from_string` | `(String) -> Bytes` | UTF-8 encode a string |
 | `get` | `(Bytes, Int) -> Option(Int)` | The byte at index, or None |
 | `index_of` | `(Bytes, Bytes) -> Option(Int)` | First offset at which `needle` appears |
@@ -44,7 +44,7 @@ elements when they are printed or walked.
 | `to_base64` | `(Bytes) -> String` | Encode as base64 |
 | `to_hex` | `(Bytes) -> String` | Encode as lowercase hex |
 | `to_list` | `(Bytes) -> List(Int)` | Materialize as a list of byte values |
-| `to_string` | `(Bytes) -> Result(String, BytesError)` | UTF-8 decode (errors on invalid UTF-8) |
+| `to_string` | `(Bytes) -> Result(String, bytes.BytesError)` | UTF-8 decode (errors on invalid UTF-8) |
 | `to_string_lossy` | `(Bytes) -> String` | UTF-8 decode, each invalid sequence as U+FFFD |
 
 ## `bytes.concat`
@@ -143,7 +143,7 @@ fn main() {
 ## `bytes.from_base64`
 
 ```
-bytes.from_base64(s: String) -> Result(Bytes, BytesError)
+bytes.from_base64(s: String) -> Result(Bytes, bytes.BytesError)
 ```
 
 Decodes base64 text (the standard alphabet, with its `=` padding). Malformed text, or text without its padding, is `Err(InvalidBase64(msg))`.
@@ -165,7 +165,7 @@ fn main() {
 ## `bytes.from_hex`
 
 ```
-bytes.from_hex(s: String) -> Result(Bytes, BytesError)
+bytes.from_hex(s: String) -> Result(Bytes, bytes.BytesError)
 ```
 
 Decodes hex text, two digits a byte, in either case. An odd number of digits, or a character that is no hex digit, is `Err(InvalidHex(msg))`.
@@ -187,7 +187,7 @@ fn main() {
 ## `bytes.from_list`
 
 ```
-bytes.from_list(xs: List(Int)) -> Result(Bytes, BytesError)
+bytes.from_list(xs: List(Int)) -> Result(Bytes, bytes.BytesError)
 ```
 
 `Bytes` from a list of byte values. An element below 0 or above 255 is `Err(ByteOutOfRange(value))`.
@@ -408,7 +408,7 @@ fn main() {
 ## `bytes.to_string`
 
 ```
-bytes.to_string(b: Bytes) -> Result(String, BytesError)
+bytes.to_string(b: Bytes) -> Result(String, bytes.BytesError)
 ```
 
 Decodes `b` as UTF-8. Bytes that are no UTF-8 are `Err(InvalidUtf8(offset))`, with the offset of the first bad byte.

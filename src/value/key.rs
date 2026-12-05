@@ -34,7 +34,7 @@ use std::ops::ControlFlow::{self, Break, Continue};
 use std::sync::Arc;
 
 use super::list;
-use super::{List, MapIter, SetIter, Value};
+use super::{Items, List, Value};
 use crate::typeinfo::TypeInfo;
 
 // ── A value's head and its parts ───────────────────────────────────
@@ -276,9 +276,9 @@ enum Parts<'a, const N: usize> {
     /// The entries of maps in key order, the keys of an entry and then
     /// its values: the entries left, and the values of the keys last
     /// given.
-    Entries([Box<MapIter<'a>>; N], Option<[&'a Value; N]>),
+    Entries([Box<Items<'a, (Value, Value)>>; N], Option<[&'a Value; N]>),
     /// The members of sets, in order.
-    Members([Box<SetIter<'a>>; N]),
+    Members([Box<Items<'a, Value>>; N]),
 }
 
 impl<'a, const N: usize> Parts<'a, N> {

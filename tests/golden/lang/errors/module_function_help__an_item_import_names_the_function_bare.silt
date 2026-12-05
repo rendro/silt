@@ -1,0 +1,10 @@
+-- exit: 1
+-- The help for a module function after a value writes the function as
+-- this module names it: bare where the module imports it by item.
+-- stderr-contains: help: `length` is a function of module `list`: call it as `length(xs)`
+-- stderr-not-contains: list.length
+import list.{ length }
+fn main() {
+  let xs = [1, 2]
+  println(xs.length())
+}

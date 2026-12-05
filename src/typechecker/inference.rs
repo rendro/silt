@@ -123,6 +123,24 @@ pub(super) fn uncallable_builtin_written(
     }
 }
 
+/// The names written alone for type variables among the types `e`
+/// writes, with their variables: `t` of `W(t)`, `List((t, u))`.
+fn written_vars(e: &Expr, out: &mut Vec<(TyVar, Symbol)>) {
+    match &e.kind {
+        ExprKind::Call(_, parts) | ExprKind::Tuple(parts) => {
+            parts.iter().for_each(|part| written_vars(part, out))
+        }
+        ExprKind::Ident(name) => {
+            if let Some(Type::Generic(_, args)) = &e.ty
+                && let [Type::Var(v)] = args.as_slice()
+            {
+                out.push((*v, *name));
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The call of the method `method`, of the type `method_ty`, on the type
 /// `on`, as a message writes it: `` `Int.empty()` ``, or with `..` for
 /// the method's parameters, `` `Int.make(..)` ``.
@@ -867,7 +885,7 @@ impl TypeChecker {
         span: Span,
     ) {
         if !self.carries_full_type(key)
-            || self.full_type_refused.contains(&span)
+            || self.refused.contains(&(span, Refused::InFull))
             || (self.undecided_decodes.iter()).any(|(at, _)| *at == span)
         {
             return;
@@ -884,7 +902,7 @@ impl TypeChecker {
         if names.is_empty() {
             return;
         }
-        self.full_type_refused.insert(span);
+        self.refused.insert((span, Refused::InFull));
         // (A variable of an impl's header has no `type a` parameter to
         // be given by.)
         let takeable: Vec<Symbol> = (names.iter().copied())
@@ -2590,14 +2608,12 @@ impl TypeChecker {
             .row(module, &resolve(field))
             .filter(|row| row.enabled)?;
         let rest = if row.params.len() > 1 { ", .." } else { "" };
-        // (As this module writes the module: `l.length` after `import
-        // list as l`.)
-        let written_module = (crate::defs::ModuleId::builtin(module))
-            .and_then(|id| self.module_spelled.get(&id))
-            .map_or_else(|| module.to_string(), |alias| resolve(*alias));
+        // (As this module writes the function: `l.length` after `import
+        // list as l`, `length` after `import list.{ length }`.)
+        let callee = self.written_member(crate::defs::ModuleId::builtin(module)?, &resolve(field));
         Some(format!(
             "`{field}` is a function of module `{module}`: call it as \
-             `{written_module}.{field}({written}{rest})`"
+             `{callee}({written}{rest})`"
         ))
     }
 
@@ -3429,6 +3445,9 @@ impl TypeChecker {
         }
         let ty = self.spell(arg, env)?;
         arg.ty = Some(Type::type_of(ty.clone()));
+        let mut names = Vec::new();
+        written_vars(arg, &mut names);
+        self.written_var_names.insert(arg.span, names);
         Some(ty)
     }
 

@@ -146,37 +146,24 @@ impl Row {
     /// The signature as a call site shows it, `fn string.trim(s: String)
     /// -> String`; with the module `""`, as the prelude's, `fn
     /// println(value: a) -> () where a: Display`; and where each
-    /// parameter is in it (byte offsets). `None` for a constant.
+    /// parameter is in it (byte offsets). Its module's names are written
+    /// with the module (`json.Value`, [`docs::signature`]). `None` for a
+    /// constant.
     #[cfg(any(feature = "lsp", feature = "repl", test, feature = "test-hooks"))]
     pub(crate) fn qualified_signature(&self, module: &str) -> Option<(String, Vec<[u32; 2]>)> {
-        let rest = self.signature.strip_prefix("fn ")?;
-        let label = match module {
-            "" => format!("fn {rest}"),
-            module => format!("fn {module}.{rest}"),
-        };
-        let open = label.find('(')?;
-        let mut ranges = Vec::new();
-        let (mut depth, mut start) = (0usize, open + 1);
-        for (at, c) in label.char_indices().skip(open) {
-            match c {
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        if !label[start..at].trim().is_empty() {
-                            ranges.push([start as u32, at as u32]);
-                        }
-                        break;
-                    }
-                }
-                ',' if depth == 1 => {
-                    ranges.push([start as u32, at as u32]);
-                    start = at + 2;
-                }
-                _ => {}
-            }
+        if self.is_constant() {
+            return None;
         }
-        Some((label, ranges))
+        let program = parse(&self.header());
+        let Some(Decl::Fn(f)) = program.decls.first() else {
+            return None;
+        };
+        let prefix = match module {
+            "" => "fn ".to_string(),
+            module => format!("fn {module}."),
+        };
+        let q = registry().module(self.module).map(docs::Qualify::of);
+        Some(docs::signature(&prefix, f, q.as_ref()))
     }
 
     /// The row's name as a program calls it: `list.map`; the bare name
