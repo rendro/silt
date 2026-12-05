@@ -21,10 +21,6 @@ use crate::types::canonical::canonicalize;
 /// JSON object or a TOML table are strings.
 const MAP_KEY: &str = "a decoded map's key type must be String";
 
-/// What a refusal of a type nested past the decoder's limits says of it
-/// (`Lack::Deep`).
-pub(super) const NESTED_TOO_DEEPLY: &str = "which is nested too deeply";
-
 /// The help of a refusal of a field whose type holds an Option in an
 /// Option.
 const OPTION_IN_OPTION_HELP: &str =
@@ -915,10 +911,8 @@ impl TypeChecker {
             let part = match &found.why {
                 Lack::Grows => "which grows with every level".to_string(),
                 Lack::Deep => format!(
-                    "{NESTED_TOO_DEEPLY}: a decoder reads type arguments {} levels deep \
-                     and {} types in all",
-                    super::decodable::ARGUMENT_DEPTH_LIMIT,
-                    super::shape::thousands(super::decodable::ARGUMENT_SIZE_LIMIT)
+                    "which is {}",
+                    crate::builtins::registry::decoding::nested_too_deeply()
                 ),
                 Lack::Part(part, map_key) => {
                     let part = if *part == found.field_type {

@@ -484,7 +484,7 @@ fn same(
 /// the same value or error, the impls called with the same parts in the
 /// same order.
 pub fn check_json_decoding(text: &[u8]) -> Result<(), String> {
-    use crate::builtins::decode::{Holes, Reader, seed};
+    use crate::builtins::decode::{self, Holes, Reader, seed};
     use crate::builtins::json;
     use crate::typeinfo::FieldType;
     thread_local! {
@@ -524,7 +524,7 @@ pub fn check_json_decoding(text: &[u8]) -> Result<(), String> {
                     let read =
                         read_decoding(only_finding, rt, written, &json::RULES, |r, parts| {
                             seed::json_value(r, expected, value, parts)
-                                .map_err(json::json_unknown_err)
+                                .map_err(|m| decode::other_err(&json::RULES, m))
                         });
                     same(name, "its json.Value", &first, &read, &shown)?;
                 }

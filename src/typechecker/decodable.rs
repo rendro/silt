@@ -11,9 +11,7 @@ use crate::types::canonical::canonicalize;
 
 // (The one set of limits every walk of a decoded type's fields uses,
 // the checker's and the run-time decoder's.)
-pub(crate) use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, INSTANCE_LIMIT, size_of, too_deep,
-};
+pub(crate) use crate::builtins::registry::decoding::{INSTANCE_LIMIT, size_of, too_deep};
 
 /// The instances a walk through the fields of a type is inside, the
 /// outermost first: each type with the size of its arguments.

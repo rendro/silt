@@ -15,7 +15,7 @@ use serde::de::{self, DeserializeSeed, SeqAccess, Visitor};
 use super::common::{ok, text_fits, text_within};
 use super::data::{self, Data, Format};
 use super::decode::{self, Decoder, Numbers, Rules};
-use super::registry::decoding::Family;
+use super::registry::decoding::{Family, shown_short};
 use super::typed::{self, Type, builtins, unsound};
 use crate::typeinfo::{FieldType, bv};
 use crate::value::Value;
@@ -458,7 +458,7 @@ fn field_columns(
             return Err(unsound(caller, "columns"));
         };
         if !fields.iter().any(|(name, _)| **name == **key) {
-            let ty = decode::shown_short(&vm.runtime, element);
+            let ty = shown_short(&*vm.runtime, element);
             return Err(VmError::new(format!(
                 "{caller}: the map names the field `{key}`, and {ty} has no field of that name"
             )));
