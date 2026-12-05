@@ -192,6 +192,12 @@ pub(crate) struct TypeChecker {
     /// The generic alias written alone each variable of `open_vars` is
     /// of (`L` of `id(L)`): what a decoder's refusal names.
     pub(super) open_var_names: HashMap<TyVar, Symbol>,
+    /// The names the code gives the type variables of a type it writes
+    /// as a type argument (`t` of `W(t)`), by the argument's place.
+    pub(super) written_var_names: HashMap<Span, Vec<(TyVar, Symbol)>>,
+    /// The place of the type argument whose refusal is being written: its
+    /// variables are shown by those names (`written_names`).
+    pub(super) shown_at: std::cell::Cell<Option<Span>>,
     /// The module's functions that can take a parameter for a type
     /// (every function but `main` and a REPL entry's): a use refused as
     /// needing its type in full outside one says that nothing decides

@@ -123,6 +123,24 @@ pub(super) fn uncallable_builtin_written(
     }
 }
 
+/// The names written alone for type variables among the types `e`
+/// writes, with their variables: `t` of `W(t)`, `List((t, u))`.
+fn written_vars(e: &Expr, out: &mut Vec<(TyVar, Symbol)>) {
+    match &e.kind {
+        ExprKind::Call(_, parts) | ExprKind::Tuple(parts) => {
+            parts.iter().for_each(|part| written_vars(part, out))
+        }
+        ExprKind::Ident(name) => {
+            if let Some(Type::Generic(_, args)) = &e.ty
+                && let [Type::Var(v)] = args.as_slice()
+            {
+                out.push((*v, *name));
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The call of the method `method`, of the type `method_ty`, on the type
 /// `on`, as a message writes it: `` `Int.empty()` ``, or with `..` for
 /// the method's parameters, `` `Int.make(..)` ``.
@@ -3429,6 +3447,9 @@ impl TypeChecker {
         }
         let ty = self.spell(arg, env)?;
         arg.ty = Some(Type::type_of(ty.clone()));
+        let mut names = Vec::new();
+        written_vars(arg, &mut names);
+        self.written_var_names.insert(arg.span, names);
         Some(ty)
     }
 

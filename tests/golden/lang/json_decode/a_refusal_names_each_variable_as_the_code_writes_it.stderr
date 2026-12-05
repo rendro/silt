@@ -1,0 +1,20 @@
+error[type]: `json.parse` cannot decode `W(t)`: field `s` has type `Set(Int)`, which has no decoder
+ --> a_refusal_names_each_variable_as_the_code_writes_it.silt:12:36
+    |
+ 12 | fn one(text, t) { json.parse(text, W(t)) }
+    |                                    ^^^^ `json.parse` cannot decode `W(t)`: field `s` has type `Set(Int)`, which has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `W2(t, u)`: field `s` has type `Set(Int)`, which has no decoder
+ --> a_refusal_names_each_variable_as_the_code_writes_it.silt:14:39
+    |
+ 14 | fn two(text, t, u) { json.parse(text, W2(t, u)) }
+    |                                       ^^^^^^^^ `json.parse` cannot decode `W2(t, u)`: field `s` has type `Set(Int)`, which has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `W(t)`: field `s` has type `Set(Int)`, which has no decoder
+ --> a_refusal_names_each_variable_as_the_code_writes_it.silt:16:39
+    |
+ 16 | fn nested(text, t) { json.parse(text, List(W(t))) }
+    |                                       ^^^^^^^^^^ `json.parse` cannot decode `W(t)`: field `s` has type `Set(Int)`, which has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

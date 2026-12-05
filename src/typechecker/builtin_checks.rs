@@ -35,25 +35,6 @@ pub(super) fn writes(builtin_name: &str) -> bool {
         .is_some_and(|row| row.writes.is_some())
 }
 
-/// `message` with each `_` that stands for a type in it (`W(_)`) as
-/// `name`.
-fn name_holes(message: &str, name: &str) -> String {
-    let chars: Vec<char> = message.chars().collect();
-    let mut out = String::with_capacity(message.len());
-    for (at, &c) in chars.iter().enumerate() {
-        let before = at.checked_sub(1).map(|i| chars[i]);
-        let after = chars.get(at + 1).copied();
-        let hole = c == '_'
-            && matches!(before, Some('(' | '`' | ' '))
-            && matches!(after, Some(')' | '`' | ','));
-        match hole {
-            true => out.push_str(name),
-            false => out.push(c),
-        }
-    }
-    out
-}
-
 /// `refusal`, a decoder's, in the words of a builtin that writes what
 /// the decoder reads back.
 fn as_written(mut refusal: Diagnostic) -> Diagnostic {
@@ -481,76 +462,28 @@ impl TypeChecker {
         span: Span,
         counted: &mut Counted,
     ) -> Option<Diagnostic> {
-        let mut refusal =
-            self.read_refusal(builtin_name, decoding, written, ty, owner, span, counted)?;
         // (A type variable of an unannotated function is shown by the
         // name the code gives it where the type is written: `W(t)`, not
         // `W(_)`.)
-        if let Some(name) = self.written_var_name(ty, span) {
-            refusal.message = name_holes(&refusal.message, &name);
-        }
+        let outer = self.shown_at.replace(Some(span));
+        let refusal = self.read_refusal(builtin_name, decoding, written, ty, owner, span, counted);
+        self.shown_at.set(outer);
+        let refusal = refusal?;
         Some(match writes(builtin_name) {
             true => as_written(refusal),
             false => refusal,
         })
     }
 
-    /// The name the code at `span` gives the one type variable of `ty`,
-    /// a type written there (`t` of `W(t)`, `Page(t, Int)`): none if `ty`
-    /// has another number of them, or the text is not written so.
-    fn written_var_name(&self, ty: &Type, span: Span) -> Option<String> {
-        fn find(ty: &Type, text: &str) -> Option<String> {
-            let text = text.trim();
-            match ty {
-                Type::Var(_) => (!text.is_empty()
-                    && text.chars().all(|c| c.is_alphanumeric() || c == '_'))
-                .then(|| text.to_string()),
-                Type::Generic(_, args) => find_in(args.iter().collect(), text, true),
-                Type::Container(Container::Tuple(parts)) => {
-                    find_in(parts.iter().collect(), text, false)
-                }
-                Type::Container(c) => find_in(c.parts().collect(), text, true),
-                _ => None,
-            }
-        }
-        // (The parts written inside the outer parentheses, after a name
-        // where `named`, apart by the commas at their level.)
-        fn find_in(parts: Vec<&Type>, text: &str, named: bool) -> Option<String> {
-            let open = text.find('(')?;
-            if !named && open != 0 {
-                return None;
-            }
-            let inner = text.get(open + 1..text.len().checked_sub(1)?)?;
-            if !text.ends_with(')') {
-                return None;
-            }
-            let mut written = Vec::new();
-            let (mut depth, mut from) = (0usize, 0usize);
-            for (at, c) in inner.char_indices() {
-                match c {
-                    '(' => depth += 1,
-                    ')' => depth = depth.checked_sub(1)?,
-                    ',' if depth == 0 => {
-                        written.push(&inner[from..at]);
-                        from = at + 1;
-                    }
-                    _ => {}
-                }
-            }
-            written.push(&inner[from..]);
-            if written.len() != parts.len() {
-                return None;
-            }
-            (parts.into_iter().zip(written))
-                .filter(|(part, _)| !free_vars_in(part).is_empty())
-                .find_map(|(part, text)| find(part, text))
-        }
-        let ty = self.apply(ty);
-        if free_vars_in(&ty).len() != 1 {
-            return None;
-        }
-        let text = self.source_text.as_deref()?;
-        find(&ty, text.get(span.start as usize..span.end as usize)?)
+    /// The names the code gives the type variables of the type it writes
+    /// at `span` (`t` of `W(t)`), by each variable as it stands now.
+    pub(super) fn written_names(&self, span: Span) -> HashMap<TyVar, Symbol> {
+        let names = self.written_var_names.get(&span).into_iter().flatten();
+        (names.filter_map(|(v, name)| match self.apply(&Type::Var(*v)) {
+            Type::Var(w) => Some((w, *name)),
+            _ => None,
+        }))
+        .collect()
     }
 
     /// [`Self::decode_refusal`] in a decoder's words.
@@ -877,7 +810,9 @@ impl TypeChecker {
             };
             // (A type with a variable of an unannotated function written in
             // it, `T0(t)`: shown whole, its variable by that name below.)
-            let type_name = match written.is_none() && self.written_var_name(ty, span).is_some() {
+            let names = self.written_names(span);
+            let named = (free_vars_in(&self.apply(ty)).iter()).any(|v| names.contains_key(v));
+            let type_name = match written.is_none() && named {
                 true => self.show_type(ty),
                 false => type_name,
             };
