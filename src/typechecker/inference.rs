@@ -3597,7 +3597,7 @@ impl TypeChecker {
     /// Report the type `ty`, given types where it takes another number
     /// of them, at `span`: the type is unknown.
     fn type_arguments_mismatch(&mut self, ty: TypeRef, span: Span) -> Type {
-        let message = self.type_arguments_message(&resolve(ty.name), ty);
+        let message = self.type_arguments_message(ty);
         self.error(Code::ArityMismatch, message, span);
         Type::Error
     }

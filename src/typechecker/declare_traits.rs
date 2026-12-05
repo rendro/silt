@@ -2005,10 +2005,9 @@ impl TypeChecker {
             && !ti.target_type_args.is_empty()
             && expected != ti.target_type_args.len()
         {
-            let shown = Qualifier::written(ti.target_module, ti.target_type);
             let message = match constructor {
-                true => self.constructor_arguments_message(&shown, written),
-                false => self.type_arguments_message(&shown, written),
+                true => self.constructor_arguments_message(written),
+                false => self.type_arguments_message(written),
             };
             let span = Span {
                 start: ti.target_type_span.start,
@@ -4086,8 +4085,7 @@ impl TypeChecker {
             if let Some(expected) = expected_arity
                 && expected != ti.target_type_args.len()
             {
-                let shown = Qualifier::written(ti.target_module, ti.target_type);
-                let message = self.type_arguments_message(&shown, written);
+                let message = self.type_arguments_message(written);
                 let span = Span {
                     start: ti.target_type_span.start,
                     ..ti.header_span
