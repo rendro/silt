@@ -1,0 +1,16 @@
+-- cmd: check
+-- exit: 0
+-- stderr-not-contains: error[
+type MyBox { w: Int }
+
+type Box { w: Int }
+
+fn f(x: MyBox) -> Int { x.w }
+
+fn h(x: Box) -> Int { x.w }
+
+fn k(x: String) -> String { x }
+
+fn main() {
+  println("{f(MyBox { w: 1 })} {h(Box { w: 2 })} {k("s")}")
+}

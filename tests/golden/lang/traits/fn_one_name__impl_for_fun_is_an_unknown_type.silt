@@ -2,6 +2,7 @@
 -- exit: 1
 -- stderr-contains: trait impl target 'Fun' is not a declared type
 -- stderr-contains: unknown type 'Fun'
+-- stderr-not-contains: did you mean
 -- `Fn` is the one name for the function type: `Fun` is no type at all,
 -- in the header of an impl or in a type.
 trait Show { fn show(self) -> String }

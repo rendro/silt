@@ -3,6 +3,7 @@ use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{self, Symbol};
 use crate::lexer::{Comment, CommentKind, Lexed, MAX_SYNTAX_ERRORS, Tok, Token};
 use crate::source::Span;
+use crate::text::folded;
 use std::collections::{HashMap, HashSet};
 
 type Result<T> = std::result::Result<T, Diagnostic>;
@@ -6509,15 +6510,6 @@ fn field_fix(field: &str, ty: Option<&str>) -> String {
         Some(ty) => format!("write `{field}: {ty}`"),
         None => format!("write `{field}`"),
     }
-}
-
-/// A name folded for a comparison that does not see case or `_`:
-/// `my_shape`, `MyShape` and `My_Shape` are one.
-fn folded(name: &str) -> String {
-    name.chars()
-        .filter(|c| *c != '_')
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 /// `name` with each of its `_`-separated parts capitalised and the `_`

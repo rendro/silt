@@ -685,9 +685,15 @@ impl TypeChecker {
 
     /// The name of `r` as the module being checked writes it, for a
     /// hint that spells code: a type of another module with the module
-    /// (`time.Date`); in a REPL cell the types of the earlier cells are
-    /// in scope by name.
+    /// (`time.Date`), by the name an import here binds it to (`Sq`,
+    /// `sh.Sq`); a prelude type bare unless another type has its name;
+    /// in a REPL cell the types of the earlier cells are in scope by name.
     pub(super) fn written_type(&self, r: TypeRef) -> String {
+        if let Some((_, None)) = crate::defs::builtin_types().get(r.id.0.0 as usize)
+            && !self.type_name_clashes(r)
+        {
+            return r.name.to_string();
+        }
         let qualified = self
             .qualified_type(r)
             .replace(crate::types::AFTER_ARGUMENTS, "");
@@ -729,6 +735,7 @@ impl TypeChecker {
     }
 
     /// The name of the trait `t` as the module being checked writes it:
+    /// by the name an import here binds it to (`Show`, `sh.Show`), else
     /// with its module where another module declares it (`m.Show`,
     /// `json.Encode`), a prelude trait by its name (`Display`); in a
     /// REPL cell the traits of the earlier cells are in scope by name.
@@ -868,42 +875,55 @@ impl TypeChecker {
         if !applied && name.chars().count() < 2 {
             return None;
         }
-        let matches = |candidate: &str| candidate != name && candidate.eq_ignore_ascii_case(name);
-        crate::types::builtins::BUILTIN_TYPES
-            .iter()
+        (self.type_names())
+            .filter(|candidate| candidate != name && candidate.eq_ignore_ascii_case(name))
+            .min()
+    }
+
+    /// The names of the types the session knows: the builtin ones, the
+    /// records, enums and aliases.
+    fn type_names(&self) -> impl Iterator<Item = String> + '_ {
+        (crate::types::builtins::BUILTIN_TYPES.iter())
             .map(|t| t.name.to_string())
             .chain(self.tables.records.keys().map(|t| resolve(t.name)))
             .chain(self.tables.enums.keys().map(|t| resolve(t.name)))
             .chain(self.tables.type_aliases.iter().map(|t| resolve(t.name)))
-            .filter(|candidate| matches(candidate))
-            .min()
     }
 
-    /// The "unknown type" error for `name` (resolved to `res`), with a
-    /// hint when it is a known type in the wrong case (see
-    /// `case_mismatched_type_name`), else what the name is where the
-    /// module sees it as something else (`what_the_name_is`).
+    /// The "unknown type" error for `name` (resolved to `res`): with
+    /// the type it is closest to (`suggest_similar`), told why where
+    /// that is the name but for case and `_`; else what the name is where
+    /// the module sees it as something else (`what_the_name_is`). A
+    /// one-letter name not applied gets no guess: `a`, `e`, `t` are the
+    /// usual type variables.
     pub(super) fn unknown_type_message(
         &self,
         (module, name): (Option<Qualifier>, &str),
         applied: bool,
         res: Option<crate::defs::Res>,
     ) -> String {
-        let hint = (module.is_none())
-            .then(|| self.case_mismatched_type_name(name, applied))
-            .flatten()
-            .and_then(|t| self.type_offered(&t));
+        let same = |t: &str| crate::text::folded(t) == crate::text::folded(name);
+        let meant = (module.is_none() && (applied || name.chars().count() > 1))
+            .then(|| {
+                let offered = self.types_offered();
+                let meant = super::suggest::suggest_similar(name, offered.keys())?;
+                Some((same(&meant), offered.get(&meant)?.clone()))
+            })
+            .flatten();
         let written = Qualifier::written(module, intern(name));
-        match hint {
-            Some(type_name) => format!(
+        match meant {
+            Some((true, type_name)) => format!(
                 "unknown type '{written}' — did you mean {type_name}? (type names are \
                  case-sensitive and start with a capital letter; a lowercase name in a \
                  type is a type variable)"
             ),
-            None => match self.what_the_name_is(res, (module, intern(name)), false) {
-                Some(is) => format!("unknown type '{written}': {is}"),
-                None => format!("unknown type '{written}'"),
-            },
+            _ if let Some(is) = self.what_the_name_is(res, (module, intern(name)), false) => {
+                format!("unknown type '{written}': {is}")
+            }
+            Some((false, type_name)) => {
+                format!("unknown type '{written}' — did you mean {type_name}?")
+            }
+            None => format!("unknown type '{written}'"),
         }
     }
 
@@ -947,30 +967,40 @@ impl TypeChecker {
         Some(format!("`{name}` is a variant of `{enum_name}`"))
     }
 
-    /// The type named `name` as this module can write it, for a "did
-    /// you mean": bare for the module's own and the prelude's, as an
-    /// import here puts it in reach (`regex.Regex` under `import regex`),
-    /// else with the import to add (`regex.Regex` (a type of module
-    /// `regex`, after `import regex`)). Of several types of that name the
-    /// first of those, in that order. None where no import written here
-    /// reaches any of them.
-    fn type_offered(&self, name: &str) -> Option<String> {
-        let builtin = crate::defs::builtin_type_id(name).map(|id| TypeRef {
-            id,
-            name: intern(name),
+    /// The types a "did you mean" may offer, by name, each as this
+    /// module can write it: bare for the module's own and the prelude's,
+    /// as an import here puts it in reach (`regex.Regex` under `import
+    /// regex`), else with the import to add (`regex.Regex` (a type of
+    /// module `regex`, after `import regex`)); of several types of one
+    /// name the first of those, in that order. Not a type no import
+    /// written here reaches, a type another module keeps private, nor
+    /// `Fn` and `Tuple`, which name a type only in an impl's header. One
+    /// pass over the session's types: a guess made for each unknown type.
+    fn types_offered(&self) -> HashMap<String, String> {
+        let builtin = (crate::types::builtins::BUILTIN_TYPES.iter()).filter_map(|t| {
+            let id = crate::defs::builtin_type_id(t.name)?;
+            Some(TypeRef {
+                id,
+                name: intern(t.name),
+            })
         });
         let declared = (self.tables.records.keys())
             .chain(self.tables.enums.keys())
             .chain(self.tables.type_aliases.iter())
-            .filter(|r| resolve(r.name) == name)
             .copied();
-        builtin
-            .into_iter()
-            .chain(declared)
-            .filter_map(|r| match self.module_of_type(r) {
+        let private =
+            |r: TypeRef| (self.def(r.id.0)).is_some_and(|def| def.vis == crate::defs::Vis::Private);
+        let mut offered: HashMap<String, (u8, String)> = HashMap::new();
+        for r in builtin.chain(declared) {
+            if super::typeexpr::impl_only_type_message(r).is_some() {
+                continue;
+            }
+            let name = resolve(r.name);
+            let shown = match self.module_of_type(r) {
                 None => Some((0, format!("`{name}`"))),
                 Some(module) if module == self.module => Some((0, format!("`{name}`"))),
-                Some(module) => match self.spelling_in_reach(module, name) {
+                Some(_) if private(r) => None,
+                Some(module) => match self.spelling_in_reach(module, &name) {
                     Some(written) => Some((1, format!("`{written}`"))),
                     None => self.import_path(module).map(|path| {
                         (
@@ -981,9 +1011,16 @@ impl TypeChecker {
                         )
                     }),
                 },
-            })
-            .min()
-            .map(|(_, shown)| shown)
+            };
+            if let Some(shown) = shown
+                && offered.get(&name).is_none_or(|known| shown < *known)
+            {
+                offered.insert(name, shown);
+            }
+        }
+        (offered.into_iter())
+            .map(|(name, (_, shown))| (name, shown))
+            .collect()
     }
 }
 

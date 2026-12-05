@@ -69,6 +69,15 @@ pub(crate) fn hide_url_userinfo_counting(msg: &str, looked: &mut usize) -> Strin
     out
 }
 
+/// `name` folded for a comparison that sees no case and no `_`:
+/// `my_shape`, `MyShape` and `My_Shape` are one.
+pub(crate) fn folded(name: &str) -> String {
+    (name.chars())
+        .filter(|c| *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Whether a reader cannot see the character `c` past the control
 /// characters, or cannot tell it from another, so that two texts that
 /// differ would look alike: such a character is written as an escape in

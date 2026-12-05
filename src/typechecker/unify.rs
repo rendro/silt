@@ -1006,7 +1006,7 @@ impl TypeChecker {
                 } else if a1.len() != a2.len() {
                     // (In the one form for a number of type arguments:
                     // the number the type takes.)
-                    let message = self.type_arguments_message(&self.spell_type(*n1), *n1);
+                    let message = self.type_arguments_message(*n1);
                     out.push(Fault::new(Code::ArityMismatch, message));
                 } else {
                     for (x, y) in a1.iter().zip(a2.iter()) {

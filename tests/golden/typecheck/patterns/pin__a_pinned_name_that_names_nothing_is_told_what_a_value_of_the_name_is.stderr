@@ -1,0 +1,27 @@
+error[type]: undefined variable 'nme' in pin pattern
+ --> pin__a_pinned_name_that_names_nothing_is_told_what_a_value_of_the_name_is.silt:7:5
+   |
+ 7 |     ^nme -> println("a")
+   |     ^^^^ undefined variable 'nme' in pin pattern
+  = help: did you mean `name`?
+
+error[type]: undefined variable 'null' in pin pattern
+ --> pin__a_pinned_name_that_names_nothing_is_told_what_a_value_of_the_name_is.silt:8:5
+   |
+ 8 |     ^null -> println("b")
+   |     ^^^^^ undefined variable 'null' in pin pattern
+  = help: silt has no null: a value that may be absent is an `Option`, `None` or `Some(x)`
+
+error[type]: undefined variable 'nil' in pin pattern
+ --> pin__a_pinned_name_that_names_nothing_is_told_what_a_value_of_the_name_is.silt:9:5
+   |
+ 9 |     ^nil -> println("c")
+   |     ^^^^ undefined variable 'nil' in pin pattern
+  = help: silt has no null: a value that may be absent is an `Option`, `None` or `Some(x)`
+
+error[type]: undefined variable 'self' in pin pattern
+ --> pin__a_pinned_name_that_names_nothing_is_told_what_a_value_of_the_name_is.silt:10:5
+    |
+ 10 |     ^self -> println("d")
+    |     ^^^^^ undefined variable 'self' in pin pattern
+  = help: `self` is bound only as the first parameter of a trait method; name the value as a parameter instead
