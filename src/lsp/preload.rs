@@ -94,7 +94,7 @@ pub(super) fn start(root: &Path) -> Preload {
     let root = root.to_path_buf();
     let walk = move || {
         let enter = |path: &Path| !should_skip_dir(path);
-        let wanted = |path: &Path| path.extension().and_then(|s| s.to_str()) == Some("silt");
+        let wanted = crate::file_discovery::is_silt_file;
         crate::file_discovery::walk_files(&root, &enter, &wanted, &mut |item| {
             hold_for_a_test();
             let item = match item {

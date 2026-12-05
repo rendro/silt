@@ -468,6 +468,37 @@ fn test_an_entry_file_name_must_be_a_module_name() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A file named `.silt` directly in `src/` is a silt file to the package
+/// check, as to every walk: it has no module name. FAILS on the base
+/// commit: the package check left it out and passed.
+#[test]
+fn test_a_file_named_dot_silt_in_src_is_checked_by_the_package_check() {
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("silt_test_tl21_{n}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("silt.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/main.silt"), "fn main() {\n  println(1)\n}\n").unwrap();
+    fs::write(dir.join("src/.silt"), "pub fn f() { 1 }\n").unwrap();
+    let output = silt_cmd()
+        .arg("check")
+        .current_dir(&dir)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("failed to run silt");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("the file `.silt` has no module name"),
+        "{stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A module file of `src/` named like a keyword is refused: `import
 /// match` cannot parse. FAILS on the base commit: `silt check` passed.
 #[test]
