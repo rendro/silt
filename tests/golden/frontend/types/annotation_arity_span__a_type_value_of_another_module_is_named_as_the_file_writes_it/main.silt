@@ -1,0 +1,24 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: main.silt:12:10
+-- stderr-contains: main.silt:17:25
+-- stderr-contains: `g.Box` takes 1 type argument here: write `g.Box(a)`
+-- stderr-not-contains: `Box` takes
+-- stderr-not-contains: write `Box(
+import geo as g
+import json
+
+fn ann() -> Int {
+  let b: g.Box(Int, Int) = g.Box { v: 1 }
+  1
+}
+
+fn val(s: String) {
+  let r = json.parse(s, g.Box(Int, Int))
+  println("{r}")
+}
+
+fn main() {
+  ann()
+  val("1")
+}

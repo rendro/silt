@@ -56,40 +56,16 @@ impl TyVarSupply {
     /// without deciding it: `[panic, { s -> 42 }]` is a list of
     /// `Fn(String) -> Int`, as with the closure `{ s -> panic(s) }`.
     fn without_never(&mut self, t: Type) -> Type {
-        fn holds_never(t: &Type) -> bool {
-            match t {
-                Type::Never => true,
-                Type::Fun(params, ret) => params.iter().any(holds_never) || holds_never(ret),
-                Type::Container(c) => c.parts().any(holds_never),
-                Type::App(k, v) => holds_never(k) || holds_never(v),
-                Type::Generic(_, parts) | Type::Con(_, parts) => parts.iter().any(holds_never),
-                _ => false,
-            }
-        }
-        if !holds_never(&t) {
+        if !t.any(&mut |t| matches!(t, Type::Never)) {
             return t;
         }
-        let each = |ts: &[Type], this: &mut Self| -> Vec<Type> {
-            ts.iter().map(|t| this.without_never(t.clone())).collect()
-        };
         match t {
             Type::Never => {
                 let v = self.fresh();
                 self.for_never.push(v);
                 Type::Var(v)
             }
-            Type::Fun(params, ret) => {
-                let params = each(&params, self);
-                Type::Fun(params, Box::new(self.without_never(*ret)))
-            }
-            Type::Container(c) => Type::Container(c.map_parts(|t| self.without_never(t.clone()))),
-            Type::App(head, arg) => {
-                let head = self.without_never(*head);
-                Type::applied(head, self.without_never(*arg))
-            }
-            Type::Generic(name, args) => Type::Generic(name, each(&args, self)),
-            Type::Con(head, rest) => Type::Con(head, each(&rest, self)),
-            other => other,
+            other => other.map_parts(|t| self.without_never(t.clone())),
         }
     }
 
@@ -272,23 +248,11 @@ impl TypeChecker {
                     ty.clone()
                 }
             }
-            Type::Fun(params, ret) => {
-                let params = params.iter().map(|p| self.apply(p)).collect();
-                let ret = Box::new(self.apply(ret));
-                Type::Fun(params, ret)
-            }
-            Type::Container(c) => Type::Container(c.map_parts(|t| self.apply(t))),
-            Type::Generic(name, args) => {
-                let args = args.iter().map(|a| self.apply(a)).collect();
-                Type::Generic(*name, args)
-            }
             Type::Rigid(r) if !self.rigid_alias.is_empty() => Type::Rigid(self.rigid_rep(*r)),
-            // A constructor variable applied, once the variable is a
-            // constructor, is the full type (`Option(_)` at `Int` is
-            // `Option(Int)`).
-            Type::App(head, arg) => Type::applied(self.apply(head), self.apply(arg)),
-            Type::Con(head, rest) => Type::Con(*head, rest.iter().map(|t| self.apply(t)).collect()),
-            _ => ty.clone(),
+            // (A constructor variable applied, once the variable is a
+            // constructor, is the full type: `Option(_)` at `Int` is
+            // `Option(Int)`.)
+            _ => ty.map_parts(|t| self.apply(t)),
         }
     }
 
@@ -1006,7 +970,7 @@ impl TypeChecker {
                 } else if a1.len() != a2.len() {
                     // (In the one form for a number of type arguments:
                     // the number the type takes.)
-                    let message = self.type_arguments_message(&self.spell_type(*n1), *n1);
+                    let message = self.type_arguments_message(*n1);
                     out.push(Fault::new(Code::ArityMismatch, message));
                 } else {
                     for (x, y) in a1.iter().zip(a2.iter()) {
@@ -1054,40 +1018,17 @@ impl TypeChecker {
 
 /// A rigid variable of `ty`, if it has one.
 pub(super) fn rigid_in(ty: &Type) -> Option<RigidId> {
-    match ty {
-        Type::Rigid(r) => Some(*r),
-        Type::Fun(params, ret) => params.iter().find_map(rigid_in).or_else(|| rigid_in(ret)),
-        Type::Container(c) => c.parts().find_map(rigid_in),
-        Type::Generic(_, args) => args.iter().find_map(rigid_in),
-        Type::App(head, arg) => rigid_in(head).or_else(|| rigid_in(arg)),
-        Type::Con(_, rest) => rest.iter().find_map(rigid_in),
-        Type::Int
-        | Type::Float
-        | Type::Bool
-        | Type::String
-        | Type::Unit
-        | Type::Var(_)
-        | Type::Error
-        | Type::Never => None,
-    }
+    let mut found = None;
+    ty.any(&mut |t| {
+        if let Type::Rigid(r) = t {
+            found = Some(*r);
+        }
+        found.is_some()
+    });
+    found
 }
 
 /// Check if a type variable occurs in a type (occurs check for unification).
 fn occurs_in(var: TyVar, ty: &Type) -> bool {
-    match ty {
-        Type::Var(v) => *v == var,
-        Type::Fun(params, ret) => params.iter().any(|p| occurs_in(var, p)) || occurs_in(var, ret),
-        Type::Container(c) => c.parts().any(|t| occurs_in(var, t)),
-        Type::Generic(_, args) => args.iter().any(|a| occurs_in(var, a)),
-        Type::App(head, arg) => occurs_in(var, head) || occurs_in(var, arg),
-        Type::Con(_, rest) => rest.iter().any(|t| occurs_in(var, t)),
-        Type::Int
-        | Type::Float
-        | Type::Bool
-        | Type::String
-        | Type::Unit
-        | Type::Rigid(_)
-        | Type::Error
-        | Type::Never => false,
-    }
+    ty.any(&mut |t| matches!(t, Type::Var(v) if *v == var))
 }

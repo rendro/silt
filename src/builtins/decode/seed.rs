@@ -44,7 +44,7 @@ use super::{
     invalid_time_message, parse_date, parse_datetime, parse_time, shown,
     unsupported_field_type_message, variant_field_message,
 };
-use crate::builtins::registry::decoding::Leaf;
+use crate::builtins::registry::decoding::{Family, Leaf};
 use crate::builtins::time::{make_date, make_datetime, make_time};
 use crate::builtins::{json, toml};
 use crate::typeinfo::{FieldType, Shape, Tag, TypeInfo, bv};
@@ -240,7 +240,6 @@ pub(crate) fn json_text(
         let cx = Cx {
             r,
             rules: &json::RULES,
-            format: Format::Json,
             digits: Digits::Text(json::Numerals::new(text, &at, finite.is_some())),
             marked: None,
             parts,
@@ -333,7 +332,6 @@ pub(crate) fn csv_rows<'de, D: de::Deserializer<'de>>(
     let cx = Cx {
         r,
         rules: &crate::builtins::csv::RULES,
-        format: Format::Csv,
         digits: Digits::Read,
         marked: None,
         parts,
@@ -368,7 +366,6 @@ pub(crate) fn json_value(
     let cx = Cx {
         r,
         rules: &json::RULES,
-        format: Format::Json,
         digits: Digits::Read,
         marked: None,
         parts,
@@ -510,7 +507,6 @@ pub(crate) fn toml_text(
     let cx = Cx {
         r,
         rules: &toml::RULES,
-        format: Format::Toml,
         digits: Digits::Read,
         marked: Some(marked),
         parts,
@@ -552,7 +548,6 @@ pub(crate) fn toml_text(
 struct Cx<'c> {
     r: &'c Reader<'c>,
     rules: &'static Rules,
-    format: Format,
     digits: Digits<'c>,
     /// The start of a TOML string that stands for a date or time
     /// literal.
@@ -596,48 +591,26 @@ enum Met {
     Given(Outcome),
 }
 
-/// The format of a document, where formats differ in what a decoder
-/// reads.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Format {
-    Json,
-    Toml,
-    /// The rows of a CSV text: every cell is text, read as the type of
-    /// its field ([`Seed::primitive`]), an empty one as `None` where the
-    /// field is an `Option`.
-    Csv,
-}
-
-impl Format {
+impl Rules {
     /// What the format calls the kind of `scalar` in a type mismatch.
-    fn kind(self, scalar: Scalar) -> &'static str {
-        match (self, scalar) {
-            (_, Scalar::Null) => "null",
-            (_, Scalar::Bool(_)) => "boolean",
-            (Format::Json, Scalar::Int(_) | Scalar::Float(_)) => "number",
-            (Format::Toml, Scalar::Int(_)) => "integer",
-            (Format::Toml, Scalar::Float(_)) => "float",
-            (Format::Csv, Scalar::Int(_) | Scalar::Float(_)) => "number",
-            (_, Scalar::String(_)) => "string",
-            (_, Scalar::Datetime(_)) => "datetime",
+    fn kind(&self, scalar: Scalar) -> &'static str {
+        match (scalar, &self.numbers) {
+            (Scalar::Null, _) => "null",
+            (Scalar::Bool(_), _) => "boolean",
+            (Scalar::Int(_) | Scalar::Float(_), Numbers::Values) => "number",
+            (Scalar::Int(_), Numbers::Kinds) => "integer",
+            (Scalar::Float(_), Numbers::Kinds) => "float",
+            (Scalar::String(_), _) => "string",
+            (Scalar::Datetime(_), _) => "datetime",
         }
     }
 
     /// What a float that is no finite number is, as a value of the
     /// format: of JSON, a number beyond `f64` (`1e400`).
-    fn non_finite(self) -> &'static str {
-        match self {
-            Format::Json => "a number out of Float's range",
-            Format::Toml | Format::Csv => "a non-finite float",
-        }
-    }
-
-    /// What the format calls the kind of a table (JSON's object).
-    fn table(self) -> &'static str {
-        match self {
-            Format::Json => "object",
-            Format::Toml => "table",
-            Format::Csv => "row",
+    fn non_finite(&self) -> &'static str {
+        match self.family {
+            Family::Json => "a number out of Float's range",
+            _ => "a non-finite float",
         }
     }
 }
@@ -754,7 +727,7 @@ enum Opened<'de> {
 /// (else the parser's error), and what follows is not read.
 fn open<'de, A: MapAccess<'de>>(cx: &Cx, map: &mut A) -> Result<Opened<'de>, A::Error> {
     let first = map.next_key_seed(Key)?;
-    if cx.format != Format::Toml || first.as_deref() != Some(DATETIME) {
+    if cx.rules.family != Family::Toml || first.as_deref() != Some(DATETIME) {
         return Ok(Opened::Table(first));
     }
     Ok(Opened::Datetime(map.next_value_seed(DatetimeText)?))
@@ -1013,13 +986,13 @@ impl<'s> Seed<'s> {
         }
         let rules = self.cx.rules;
         let at = self.at;
-        let kind = self.cx.format.kind(scalar);
+        let kind = self.cx.rules.kind(scalar);
         let mismatch = |expected: &'static str| Error::mismatch(expected, kind, at);
         Ok(match self.want() {
             Want::Option(_) if matches!(scalar, Scalar::Null) => Ok(Value::variant(bv::NONE, [])),
             // (An empty cell of a CSV row is `None`.)
             Want::Option(_)
-                if self.cx.format == Format::Csv && matches!(scalar, Scalar::String("")) =>
+                if self.cx.rules.family == Family::Csv && matches!(scalar, Scalar::String("")) =>
             {
                 Ok(Value::variant(bv::NONE, []))
             }
@@ -1049,7 +1022,7 @@ impl<'s> Seed<'s> {
         // A cell of a CSV row is text: an `Int`, a `Float` or a `Bool`
         // is read from it as `int.parse`, `float.parse` and the words
         // `true` and `false` read them.
-        if self.cx.format == Format::Csv
+        if self.cx.rules.family == Family::Csv
             && let Scalar::String(text) = scalar
         {
             let got = || match text {
@@ -1079,7 +1052,7 @@ impl<'s> Seed<'s> {
                 _ => {}
             }
         }
-        let kind = self.cx.format.kind(scalar);
+        let kind = self.cx.rules.kind(scalar);
         let mismatch = |expected: &'static str| Error::mismatch(expected, kind, at);
         match self.expected {
             // (A datetime literal is no string, as a float is no `Int`.)
@@ -1114,7 +1087,7 @@ impl<'s> Seed<'s> {
                 Scalar::Int(n) => Ok(Value::Float(Float::from(n))),
                 Scalar::Float(f) => match Float::new(f) {
                     Some(f) => Ok(Value::Float(f)),
-                    None => Err(Error::mismatch("Float", self.cx.format.non_finite(), at)
+                    None => Err(Error::mismatch("Float", self.cx.rules.non_finite(), at)
                         .at_offset(self.cx.digits.number_start())),
                 },
                 _ => Err(mismatch("Float")),
@@ -1274,8 +1247,7 @@ impl<'s> Seed<'s> {
             });
         }
         let at = self.at;
-        let mismatch =
-            |expected: &'static str| Error::mismatch(expected, self.cx.format.table(), at);
+        let mismatch = |expected: &'static str| Error::mismatch(expected, self.cx.rules.table, at);
         let failed = match self.want() {
             Want::Option(inner) => {
                 let some = self.of(inner, at).table(entries)?;
@@ -1610,7 +1582,7 @@ fn named(cx: &Cx, ty: &Arc<TypeInfo>, name: Option<&Content>, at: &At) -> Result
     let tag = Tag::named(ty, name).ok_or_else(|| no_variant(ty, name, &at_name))?;
     // (A variant without fields is its name, never a table.)
     match ty.variants()[tag.ordinal() as usize].fields.is_empty() {
-        true => Err(Error::mismatch("String", cx.format.table(), at)),
+        true => Err(Error::mismatch("String", cx.rules.table, at)),
         false => Ok(tag),
     }
 }
@@ -1660,7 +1632,7 @@ impl FieldsSeed<'_> {
     }
 
     fn scalar<E>(&self, scalar: Scalar) -> Result<Outcome, E> {
-        Ok(self.not(self.seed.cx.format.kind(scalar)))
+        Ok(self.not(self.seed.cx.rules.kind(scalar)))
     }
 }
 
@@ -1744,7 +1716,7 @@ impl<'de> Visitor<'de> for FieldsSeed<'_> {
             Opened::Table(first) => first,
         };
         Entries { first, map }.skip(self.seed.skip())?;
-        Ok(self.not(cx.format.table()))
+        Ok(self.not(cx.rules.table))
     }
 }
 
@@ -1932,7 +1904,7 @@ impl Only<'_> {
     }
 
     fn scalar<E>(&self, scalar: Scalar) -> Result<Outcome, E> {
-        self.not(self.seed.cx.format.kind(scalar))
+        self.not(self.seed.cx.rules.kind(scalar))
     }
 }
 
@@ -1986,7 +1958,7 @@ impl<'de> Visitor<'de> for Only<'_> {
             return self.seed.table(entries);
         }
         entries.skip(Skip(*cx))?;
-        self.not(cx.format.table())
+        self.not(cx.rules.table)
     }
 }
 
@@ -2117,8 +2089,8 @@ impl Content {
     fn kind(&self, cx: &Cx) -> &'static str {
         match self {
             Content::Array(_) => "array",
-            Content::Table(_) => cx.format.table(),
-            scalar => cx.format.kind(scalar.scalar(cx).expect("a scalar")),
+            Content::Table(_) => cx.rules.table,
+            scalar => cx.rules.kind(scalar.scalar(cx).expect("a scalar")),
         }
     }
 
@@ -2343,7 +2315,7 @@ impl JsonSeed<'_> {
             // first value may be the one at fault.)
             Scalar::Float(f) if !f.is_finite() => {
                 Err(
-                    Error::mismatch("json.Value", self.cx.format.non_finite(), self.at)
+                    Error::mismatch("json.Value", self.cx.rules.non_finite(), self.at)
                         .at_offset(self.cx.digits.number_start()),
                 )
             }

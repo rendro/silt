@@ -164,6 +164,98 @@ pub(crate) fn too_deep(args: &[crate::types::Type]) -> bool {
     too_large(args) || args.iter().any(|arg| depth_of(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
+/// What a refusal says of a type past [`ARGUMENT_DEPTH_LIMIT`] or
+/// [`ARGUMENT_SIZE_LIMIT`], after the type: the checker's and the run
+/// time's alike.
+pub(crate) fn nested_too_deeply() -> String {
+    format!(
+        "nested too deeply: a decoder reads type arguments {ARGUMENT_DEPTH_LIMIT} levels deep and \
+         {} types in all",
+        crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
+    )
+}
+
+/// How many characters a type written short takes at most
+/// ([`shown_short`]).
+pub(crate) const SHORT_TYPE: usize = 200;
+
+/// The types of one representation as [`shown_short`] writes them: the
+/// checker's (`Type`, a type by the name a message gives it) and the run
+/// time's (`FieldType`, a type by its name).
+pub(crate) trait Shortens {
+    type Type;
+    /// What tells one wrapper from another.
+    type Wrapper: PartialEq;
+    /// The wrapper `ty` is (a list, an option, a generic type at one
+    /// argument), with the one type it holds.
+    fn wrapper<'t>(&self, ty: &'t Self::Type) -> Option<(Self::Wrapper, &'t Self::Type)>;
+    /// The name of `wrapper` (`List`, `W`).
+    fn name(&self, wrapper: &Self::Wrapper) -> String;
+    /// What opens the parts of `ty` (`Map(`, `(`, `Pair(`) with them,
+    /// or `Err` of `ty` written, for a type that is written whole.
+    fn parts<'t>(&self, ty: &'t Self::Type) -> Result<(String, Vec<&'t Self::Type>), String>;
+}
+
+/// `ty` written short, for the message of a type past a decoder's limit:
+/// a run of three or more of one wrapper (`W(W(W(..)))`,
+/// `List(List(List(..)))`) as `W^3(..)`, and the text cut after
+/// [`SHORT_TYPE`] characters with `…`, so a type that doubles with every
+/// level makes no long message (nor a long walk to write it). The checker
+/// and the run time write a type so, each with its own names.
+pub(crate) fn shown_short<S: Shortens>(s: &S, ty: &S::Type) -> String {
+    fn write<S: Shortens>(s: &S, ty: &S::Type, out: &mut String) {
+        if out.len() > SHORT_TYPE {
+            return;
+        }
+        if let Some((wrapper, held)) = s.wrapper(ty) {
+            let (mut run, mut inner) = (1, held);
+            while let Some((next, deeper)) = s.wrapper(inner)
+                && next == wrapper
+            {
+                run += 1;
+                inner = deeper;
+            }
+            out.push_str(&s.name(&wrapper));
+            match run {
+                // (Too short a run to count: each written.)
+                1 | 2 => inner = held,
+                run => out.push_str(&format!("^{run}")),
+            }
+            out.push('(');
+            write(s, inner, out);
+            out.push(')');
+            return;
+        }
+        match s.parts(ty) {
+            Ok((open, parts)) => {
+                out.push_str(&open);
+                for (at, part) in parts.into_iter().enumerate() {
+                    if at > 0 {
+                        out.push_str(", ");
+                    }
+                    write(s, part, out);
+                    if out.len() > SHORT_TYPE {
+                        return;
+                    }
+                }
+                out.push(')');
+            }
+            Err(whole) => out.push_str(&whole),
+        }
+    }
+    let mut out = String::new();
+    write(s, ty, &mut out);
+    if out.len() > SHORT_TYPE {
+        let mut end = SHORT_TYPE;
+        while !out.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.truncate(end);
+        out.push('…');
+    }
+    out
+}
+
 /// What the compile error says of `json.Value` given to a family that
 /// does not decode it.
 pub(crate) const JSON_VALUE_ELSEWHERE: &str = "a type of the json decoders";

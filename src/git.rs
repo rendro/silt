@@ -173,8 +173,6 @@ impl fmt::Display for GitError {
     }
 }
 
-impl EscapedDisplay for GitError {}
-
 impl std::error::Error for GitError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -226,8 +224,6 @@ impl fmt::Display for InvalidGitUrl {
         write!(f, "invalid git URL `{}`: {}", self.url, self.reason)
     }
 }
-
-impl EscapedDisplay for InvalidGitUrl {}
 
 impl std::error::Error for InvalidGitUrl {}
 
@@ -395,10 +391,11 @@ impl InvalidGitUrl {
 /// rule, [`userinfo_place`], asks it whether a value is refused.)
 fn git_url_problem(url: &str) -> Option<String> {
     let local = is_local_git_url(url);
-    // A local form may hold what a directory's name holds, but for what a
-    // message escapes (the space it keeps).
+    // A local form may hold what a directory's name holds, but for a
+    // control character, white space other than the space, and an
+    // invisible or direction-control character.
     let is_forbidden: fn(char) -> bool = if local {
-        needs_escape
+        |c| c.is_control() || (c.is_whitespace() && c != ' ') || is_invisible_format_char(c)
     } else {
         is_forbidden_in_network_form
     };
@@ -759,11 +756,11 @@ fn check_url(url: &str) -> Result<(), GitError> {
 ///
 /// The rule is a deny list. Escaped are exactly:
 ///   - every control character;
-///   - every whitespace character ([`char::is_whitespace`]) other than
-///     the ordinary space (U+0020): the no-break and the other unusual
-///     spaces, and the line and paragraph separators;
-///   - every invisible or direction-control character (the list is at
-///     `is_invisible_format_char`).
+///   - every character a reader cannot see or tell from another
+///     ([`crate::text::invisible`]): the no-break and the other unusual
+///     spaces, the line and paragraph separators, every invisible or
+///     direction-control character, the private-use characters and the
+///     noncharacters.
 ///
 /// Everything else is shown as it is: letters and digits, punctuation,
 /// symbols and combining marks of any script. A directory named
@@ -774,7 +771,7 @@ fn check_url(url: &str) -> Result<(), GitError> {
 /// itself escaped, so escaping a text twice gives the same result as
 /// escaping it once.
 pub(crate) fn needs_escape(c: char) -> bool {
-    c.is_control() || (c.is_whitespace() && c != ' ') || is_invisible_format_char(c)
+    c.is_control() || crate::text::invisible(c, true)
 }
 
 /// The bytes of the git URL `url` that hold its user and password: the
@@ -1201,12 +1198,6 @@ impl<'a, 'b> EscapingWriter<'a, 'b> {
     pub(crate) fn line_break(&mut self) -> fmt::Result {
         self.out.write_char('\n')
     }
-
-    /// Write an error that escapes its own message, keeping the line
-    /// breaks that message makes.
-    pub(crate) fn nested(&mut self, inner: &dyn EscapedDisplay) -> fmt::Result {
-        fmt::Display::fmt(inner, &mut *self.out)
-    }
 }
 
 impl fmt::Write for EscapingWriter<'_, '_> {
@@ -1233,11 +1224,6 @@ impl fmt::Write for EscapingWriter<'_, '_> {
         Ok(())
     }
 }
-
-/// Marks an error type whose `Display` impl writes its whole message
-/// through an [`EscapingWriter`]. Only such a type can be handed to
-/// [`EscapingWriter::nested`].
-pub(crate) trait EscapedDisplay: fmt::Display {}
 
 // ── Cache path resolution ──────────────────────────────────────────────
 
@@ -1534,13 +1520,6 @@ fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
         .find(|order| *order != Ordering::Equal)
         .unwrap_or_else(|| ra.len().cmp(&rb.len()))
         .then_with(|| a.cmp(b))
-}
-
-/// Cheap reachability check: `git ls-remote -- <url> HEAD`. Used by
-/// `silt add --git` to fail fast on bad URLs / private-repo-no-auth.
-pub fn verify_reachable(url: &str) -> Result<(), GitError> {
-    check_url(url)?;
-    run_git(&["ls-remote", "--", url, "HEAD"]).map(|_| ())
 }
 
 /// Returns true if `s` is a plausibly-shaped commit SHA: a 7-64
@@ -3415,10 +3394,14 @@ mod tests {
         assert_eq!(escape_for_display("a\u{a0}b"), "a\\u{a0}b");
         assert_eq!(escape_for_display("a\u{2028}b"), "a\\u{2028}b");
         assert_eq!(escape_for_display("a\u{2029}b"), "a\\u{2029}b");
+        // A private-use character and a noncharacter, which a reader
+        // cannot know, as a string shows them. FAIL before: shown as they
+        // are.
         let shown_as_escapes = invisible_format_chars()
             .into_iter()
             .chain(ONCE_MISSED_INVISIBLE)
-            .chain(UNUSUAL_SPACES);
+            .chain(UNUSUAL_SPACES)
+            .chain(['\u{e000}', '\u{f0000}', '\u{fdd0}', '\u{fffe}']);
         for c in shown_as_escapes {
             assert!(needs_escape(c), "U+{:04X} must be escaped", c as u32);
             let escaped = escape_for_display(&format!("a{c}b"));
@@ -3435,11 +3418,11 @@ mod tests {
         for c in ' '..='~' {
             assert!(!needs_escape(c), "{c:?} must not be escaped");
         }
-        // Punctuation and symbols outside ASCII, a combining mark, a
-        // private-use character and the replacement character.
+        // Punctuation and symbols outside ASCII, a combining mark and the
+        // replacement character.
         let visible = NON_ASCII_PUNCTUATION
             .into_iter()
-            .chain(['\u{301}', '\u{e000}', '\u{fffd}']);
+            .chain(['\u{301}', '\u{fffd}']);
         for c in visible {
             assert!(!needs_escape(c), "U+{:04X} must not be escaped", c as u32);
         }
@@ -3465,10 +3448,9 @@ mod tests {
     }
 
     #[test]
-    fn a_url_that_passes_holds_nothing_the_display_rule_escapes() {
+    fn a_network_url_that_passes_holds_nothing_the_display_rule_escapes() {
         for c in '\0'..=char::MAX {
-            // The network rule is the local rule (what is shown as an
-            // escape) and more.
+            // The network rule refuses all the display rule escapes.
             if needs_escape(c) {
                 assert!(is_forbidden_in_network_form(c), "U+{:04X}", c as u32);
             }
@@ -3479,6 +3461,10 @@ mod tests {
         for c in NON_ASCII_PUNCTUATION.into_iter().chain(['\u{301}']) {
             assert!(is_forbidden_in_network_form(c) && !needs_escape(c));
         }
+        // A local form holds what a directory's name holds, a private-use
+        // character too, which a message shows as an escape.
+        assert!(validate_git_url("./r\u{e000}.git").is_ok());
+        assert!(validate_git_url("./r\u{3164}.git").is_err());
     }
 
     #[test]
@@ -3505,29 +3491,13 @@ mod tests {
         }
     }
 
-    impl EscapedDisplay for TwoLines {}
-
-    /// An error that wraps a [`TwoLines`].
-    struct Wrapper(TwoLines);
-
-    impl fmt::Display for Wrapper {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            let mut f = EscapingWriter::new(f);
-            write!(f, "wrapper\u{1b}: ")?;
-            f.nested(&self.0)
-        }
-    }
-
     #[test]
     fn escaping_writer_escapes_everything_but_its_own_line_breaks() {
-        let rendered = Wrapper(TwoLines("x\ny\u{202e}")).to_string();
-        assert_eq!(
-            rendered,
-            "wrapper\\u{1b}: first: x\\ny\\u{202e}\nsecond: x\\ny\\u{202e}"
-        );
+        let rendered = TwoLines("x\ny\u{202e}").to_string();
+        assert_eq!(rendered, "first: x\\ny\\u{202e}\nsecond: x\\ny\\u{202e}");
         // The same error shown with `{}` inside another message, which
         // is written through the writer, has its line break escaped
-        // too: only `nested` keeps it.
+        // too.
         struct Inline(TwoLines);
         impl fmt::Display for Inline {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -3653,9 +3623,6 @@ mod tests {
         let errors = [
             resolve_ref(url, &GitRef::Branch("main".into()))
                 .expect_err("resolve_ref must refuse")
-                .to_string(),
-            verify_reachable(url)
-                .expect_err("verify_reachable must refuse")
                 .to_string(),
             fetch_to_cache(url, &"a".repeat(40))
                 .expect_err("fetch_to_cache must refuse")

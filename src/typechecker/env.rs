@@ -95,17 +95,4 @@ impl TypeEnv {
             .filter(move |name| seen.insert(**name))
             .flat_map(|name| self.locals[name].iter().map(|scheme| (*name, scheme)))
     }
-
-    /// Collect all in-scope names into `out`: the local ones, the
-    /// top-level scope's and its parents', each `Symbol` once. Used by
-    /// the "did you mean ...?" suggestion path so the type checker can
-    /// enumerate candidate names to match against a typo.
-    pub(super) fn collect_names(&self, out: &mut BTreeSet<Symbol>) {
-        for k in self.locals.keys().chain(self.bindings.keys()) {
-            out.insert(*k);
-        }
-        if let Some(ref parent) = self.parent {
-            parent.collect_names(out);
-        }
-    }
 }

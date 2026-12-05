@@ -2361,13 +2361,7 @@ fn grown_parts(grown: &[u8], held: &ViaNeed, handed: &ViaNeed) -> Rc<[u8]> {
 
 /// How many types `ty` is made of, itself included.
 fn type_size(ty: &Type) -> usize {
-    1 + match ty {
-        Type::Generic(_, parts) | Type::Con(_, parts) => parts.iter().map(type_size).sum(),
-        Type::Fun(params, ret) => params.iter().map(type_size).sum::<usize>() + type_size(ret),
-        Type::Container(c) => c.parts().map(type_size).sum(),
-        Type::App(head, arg) => type_size(head) + type_size(arg),
-        _ => 0,
-    }
+    1 + ty.parts().map(type_size).sum::<usize>()
 }
 
 /// The parts of a method's type: its parameters and its result.
@@ -2382,14 +2376,9 @@ fn parts(ty: &Type) -> Vec<Type> {
 /// deepest part for another.
 fn type_depth(ty: &Type) -> usize {
     1 + match ty {
-        Type::Fun(params, ret) => (params.iter().chain([&**ret]))
-            .map(type_depth)
-            .max()
-            .unwrap_or(0),
-        Type::Container(c) => c.parts().map(type_depth).max().unwrap_or(0),
-        Type::Generic(_, args) => args.iter().map(type_depth).max().unwrap_or(0),
-        Type::App(head, arg) => type_depth(head).max(type_depth(arg)),
-        _ => 0,
+        // (A type constructor's arguments are not counted.)
+        Type::Con(..) => 0,
+        _ => ty.parts().map(type_depth).max().unwrap_or(0),
     }
 }
 
@@ -2407,23 +2396,13 @@ fn same_head(a: &Type, b: &Type) -> bool {
 
 /// Whether `part` is `ty` or a type `ty` is made of.
 fn part_of(part: &Type, ty: &Type) -> bool {
-    part == ty
-        || match ty {
-            Type::Generic(_, parts) | Type::Con(_, parts) => parts.iter().any(|t| part_of(part, t)),
-            Type::Fun(params, ret) => params.iter().any(|t| part_of(part, t)) || part_of(part, ret),
-            Type::Container(c) => c.parts().any(|t| part_of(part, t)),
-            Type::App(head, arg) => part_of(part, head) || part_of(part, arg),
-            _ => false,
-        }
+    ty.any(&mut |t| t == part)
 }
 
 /// Whether `a` and `b` have one shape: equal, with their type variables
 /// renamed one to one.
 fn same_shape(a: &[&Type], b: &[&Type]) -> bool {
     fn walk(a: &Type, b: &Type, names: &mut Vec<(TyVar, TyVar)>) -> bool {
-        let all = |xs: &[Type], ys: &[Type], names: &mut Vec<(TyVar, TyVar)>| {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| walk(x, y, names))
-        };
         match (a, b) {
             (Type::Var(x), Type::Var(y)) => match names.iter().find(|(p, q)| p == x || q == y) {
                 Some((p, q)) => p == x && q == y,
@@ -2432,15 +2411,10 @@ fn same_shape(a: &[&Type], b: &[&Type]) -> bool {
                     true
                 }
             },
-            (Type::Generic(x, xs), Type::Generic(y, ys)) => x == y && all(xs, ys, names),
-            (Type::Fun(xs, x), Type::Fun(ys, y)) => all(xs, ys, names) && walk(x, y, names),
-            // (Two kinds of container, or tuples of two lengths, are no
-            // one shape.)
-            (Type::Container(x), Type::Container(y)) => match x.zip_parts(y) {
+            (x, y) => match x.zip_parts(y) {
                 Some(mut pairs) => pairs.all(|(x, y)| walk(x, y, names)),
-                None => false,
+                None => x == y,
             },
-            (x, y) => x == y,
         }
     }
     let mut names = Vec::new();

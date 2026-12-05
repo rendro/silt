@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: unknown type 'Secrte'
+-- stderr-contains: unknown type 'SECRET'
+-- stderr-contains: unknown type 'Opn' — did you mean `geo.Open`?
+-- stderr-not-contains: Secret`
+import geo
+
+fn f(x: Secrte) -> Int { 1 }
+
+fn g(x: SECRET) -> Int { 1 }
+
+fn h(x: Opn) -> Int { 1 }
+
+fn main() {
+  println("x")
+}

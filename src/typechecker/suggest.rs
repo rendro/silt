@@ -7,7 +7,7 @@
 //! threshold policy so call sites stay one-line; the distance is
 //! [`crate::text::levenshtein`], which the command line's hint uses too.
 
-use crate::text::levenshtein;
+use crate::text::{folded, levenshtein};
 
 /// Return the closest candidate to `typo` from `candidates`, or `None`
 /// if no candidate is close enough.
@@ -36,12 +36,6 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let folded = |name: &str| -> String {
-        (name.chars())
-            .filter(|c| *c != '_')
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
     let typo_folded = folded(typo);
     let mut best: Option<(usize, String)> = None;
     let mut same: Option<String> = None;

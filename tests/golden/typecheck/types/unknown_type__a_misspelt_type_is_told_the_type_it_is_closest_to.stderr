@@ -1,0 +1,23 @@
+error[type]: unknown type 'Mybox' — did you mean `MyBox`? (type names are case-sensitive and start with a capital letter; a lowercase name in a type is a type variable)
+ --> unknown_type__a_misspelt_type_is_told_the_type_it_is_closest_to.silt:7:9
+   |
+ 7 | fn f(x: Mybox) -> Int { 1 }
+   |         ^^^^^ here
+
+error[type]: unknown type 'My_box' — did you mean `MyBox`? (type names are case-sensitive and start with a capital letter; a lowercase name in a type is a type variable)
+ --> unknown_type__a_misspelt_type_is_told_the_type_it_is_closest_to.silt:9:9
+   |
+ 9 | fn g(x: My_box) -> Int { 1 }
+   |         ^^^^^^ here
+
+error[type]: unknown type 'Boxx' — did you mean `Box`?
+ --> unknown_type__a_misspelt_type_is_told_the_type_it_is_closest_to.silt:11:9
+    |
+ 11 | fn h(x: Boxx) -> Int { 1 }
+    |         ^^^^ unknown type 'Boxx' — did you mean `Box`?
+
+error[type]: unknown type 'Strng' — did you mean `String`?
+ --> unknown_type__a_misspelt_type_is_told_the_type_it_is_closest_to.silt:13:9
+    |
+ 13 | fn k(x: Strng) -> Int { 1 }
+    |         ^^^^^ unknown type 'Strng' — did you mean `String`?

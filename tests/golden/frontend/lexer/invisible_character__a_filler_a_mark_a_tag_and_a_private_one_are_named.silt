@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- A character a reader cannot see is named by its code point, whatever
+-- its kind: a Hangul filler (a letter to Unicode), the Arabic letter
+-- mark, a tag character and a private-use character.
+fn main() {
+  let a = 1ㅤ
+  let b = 2؜
+  let c = 3󠀁
+  let d = 4
+  println(a + b + c + d)
+}

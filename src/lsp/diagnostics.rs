@@ -191,7 +191,7 @@ pub(super) fn indexed_document(path: PathBuf, text: Arc<str>) -> Document {
     let mut sources = SourceMap::new();
     let file = sources.add(SourceName::Path(path.clone()), text.clone());
     let (program, _) = parse_text(file, &text);
-    let definitions = build_definitions(&program, None, &RecordFields::new());
+    let definitions = build_definitions(&program, None);
     let (locals, pattern_names) =
         collect_local_bindings(&program, &text, None, &RecordFields::new(), None);
     Document {
@@ -242,7 +242,7 @@ impl Server {
     /// later.
     pub(super) fn update_document(&mut self, uri: Uri, text: String) {
         let path = uri_to_path(&uri);
-        if !path.starts_with(UNSAVED) && path.extension().is_none_or(|ext| ext != "silt") {
+        if !path.starts_with(UNSAVED) && !crate::file_discovery::is_silt_file(&path) {
             return;
         }
         let source = SourceFile::new(SourceName::Overlay(path.clone()), text.into());
@@ -298,7 +298,7 @@ impl Server {
                 continue;
             }
             let path = uri_to_path(&change.uri);
-            let is_silt = path.extension().is_some_and(|ext| ext == "silt");
+            let is_silt = crate::file_discovery::is_silt_file(&path);
             match std::fs::read_to_string(&path) {
                 Ok(text) if is_silt && change.typ != lsp_types::FileChangeType::DELETED => {
                     self.documents
@@ -390,8 +390,21 @@ impl Server {
                 texts.push((doc.path.clone(), doc.source.text.clone()));
             }
         }
-        self.projects.retain(|dir, _| by_project.contains_key(dir));
         let disk_events = std::mem::take(&mut self.disk_events);
+        // A project with no open document keeps the session a query made
+        // for its files (`check_unopened`), so the next query does not
+        // check them again, until a file it read changes or was edited
+        // (or closed) in the editor.
+        let edited: Vec<&PathBuf> = (pending.iter())
+            .filter_map(|uri| Some(&self.documents.get(uri)?.path))
+            .collect();
+        self.projects.retain(|dir, project| {
+            by_project.contains_key(dir)
+                || !(project.is_stale(dir)
+                    || !project.changed_files().is_empty()
+                    || (disk_events.iter().chain(edited.iter().copied()))
+                        .any(|path| project.has_module(path)))
+        });
         let open_keys: HashSet<PathBuf> = self
             .documents
             .values()
@@ -544,7 +557,7 @@ impl Server {
             Some(checked) => {
                 let records = project.session.tables().record_fields();
                 doc.definitions = super::definitions::with_signatures(
-                    build_definitions(&checked.ast, Some(&checked.top_level), &records),
+                    build_definitions(&checked.ast, Some(&checked.top_level)),
                     &project.session,
                     module.id,
                 );
@@ -770,6 +783,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A file named `.silt` is a silt file to the server as to every walk:
+    /// opened, it is analysed (it has no module name); changed on disk
+    /// once closed, it is indexed again, not dropped. FAIL before: it was
+    /// never analysed, and its first change dropped it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_named_dot_silt_is_analysed_and_kept() {
+        let dir = std::env::temp_dir().join(format!("silt_lsp_dot_silt_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".silt"), "fn main() { 1 }\n").unwrap();
+        let uri = Uri::from_str(&format!("file://{}/.silt", dir.display())).unwrap();
+        let (connection, _client) = Connection::memory();
+        let mut server = Server::new(connection);
+        server.update_document(uri.clone(), "fn main() { 1 }\n".to_string());
+        server.analyse_pending();
+        let found = server
+            .published
+            .get(&uri)
+            .expect("diagnostics are published");
+        assert!(
+            found
+                .iter()
+                .any(|d| d.message.contains("has no module name")),
+            "{found:?}"
+        );
+        server.close_document(uri.clone());
+        let typ = lsp_types::FileChangeType::CHANGED;
+        server.files_changed_on_disk(vec![lsp_types::FileEvent::new(uri.clone(), typ)]);
+        assert!(server.documents.contains_key(&uri));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A panic inside the analysis must not leave the previous text in the
     /// store, must not escape, and must not stop later analyses.
     #[test]
@@ -852,5 +897,61 @@ mod tests {
         }
         server.analyse_pending();
         assert_eq!(published_uris(&client), sorted);
+    }
+
+    /// The session a query made for a workspace file that no document
+    /// has open (here, to find the impls of a trait) is kept across an
+    /// analysis: an edit of another file does not make the next query
+    /// check that file again. Editing the file itself drops it.
+    #[test]
+    fn an_edit_elsewhere_keeps_the_session_of_an_unopened_file() {
+        let dir = std::env::temp_dir().join(format!("silt_lsp_kept_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let dir = crate::source::canonical_path(&dir);
+        let (main, lib) = (
+            dir.join("a").join("main.silt"),
+            dir.join("b").join("lib.silt"),
+        );
+        let lib_text = "pub trait Sz {\n  fn sz(self) -> Int\n}\n\ntrait Sz for Int {\n  fn sz(self) -> Int { 1 }\n}\n";
+        std::fs::write(&main, "fn main() {\n  println(1)\n}\n").unwrap();
+        std::fs::write(&lib, lib_text).unwrap();
+        let (connection, _client) = Connection::memory();
+        let mut server = Server::new(connection);
+        let lib_uri = super::super::path_to_file_uri(&lib).unwrap();
+        (server.documents).insert(
+            lib_uri.clone(),
+            indexed_document(lib.clone(), lib_text.into()),
+        );
+        let main_uri = super::super::path_to_file_uri(&main).unwrap();
+        server.update_document(
+            main_uri.clone(),
+            "fn main() {\n  println(1)\n}\n".to_string(),
+        );
+        server.analyse_pending();
+        server.impls_of(&[]);
+        let lib_dir = super::super::project::project_dir(&lib);
+        let checked = |server: &Server| {
+            server.projects.get(&lib_dir).is_some_and(|project| {
+                let module = project.session.graph().module_at(&lib);
+                module.is_some_and(|id| project.session.module_analysis(id).is_some())
+            })
+        };
+        assert!(checked(&server), "the query checks the unopened file");
+        server.update_document(main_uri, "fn main() {\n  println(2)\n}\n".to_string());
+        server.analyse_pending();
+        assert!(
+            checked(&server),
+            "an edit of another file keeps its session"
+        );
+        server.update_document(lib_uri, format!("{lib_text}\n"));
+        server.analyse_pending();
+        let fresh = &server.projects[&lib_dir].session;
+        assert!(
+            fresh.graph().module_at(&lib).is_some(),
+            "opened, it is analysed"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

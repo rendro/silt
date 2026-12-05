@@ -691,6 +691,58 @@ impl TypeChecker {
         }
     }
 
+    /// The impl of `tr` for `head` that gives the type `ours` (with
+    /// the trait arguments `ours_args`) the trait at `args`: the one a
+    /// use reaches (`impl_reached`); of several that could be it, the
+    /// one that is it at every type `ours` stands for (`Get(a) for
+    /// Box(a)` for `Get(a)` of `Box(a)`, beside `Get(String) for
+    /// Box(Int)`); else the type's one impl.
+    pub(super) fn impl_for_use(
+        &self,
+        (tr, head): (TraitKey, TypeRef),
+        ours: Option<&Type>,
+        ours_args: &[Type],
+        args: &[Type],
+    ) -> Option<ImplKey> {
+        (self.impl_reached(tr, head, ours, args))
+            .or_else(|| {
+                let ours = ours?;
+                (self.tables.impl_args_of(tr, head).iter())
+                    .map(|at| (tr, head, *at))
+                    .find(|key| {
+                        let written = (self.tables.impl_trait_args.get(key))
+                            .cloned()
+                            .unwrap_or_default();
+                        written.len() == args.len()
+                            && self.super_args_hold(*key, ours, ours_args, args, &written)
+                    })
+            })
+            .or_else(|| self.tables.one_impl(tr, head))
+    }
+
+    /// The variables of the impl `key` as a use at the type `ty` and the
+    /// trait arguments `args` gives them: its type matched with `ty`,
+    /// then each trait argument it writes with the asked one (a variable
+    /// only its trait arguments have, `r` of `Conv(r) for Box(a)`, is
+    /// what the use asks).
+    pub(super) fn impl_vars_at(
+        &self,
+        key: ImplKey,
+        ty: &Type,
+        args: &[Type],
+    ) -> HashMap<TyVar, Type> {
+        let mut mapping = HashMap::new();
+        if let Some(impl_ty) = self.tables.impl_self_types.get(&key) {
+            super::builtin_needs::match_type(impl_ty, ty, &free_vars_in(impl_ty), &mut mapping);
+        }
+        for (written, asked) in
+            (self.tables.impl_trait_args.get(&key).into_iter().flatten()).zip(args)
+        {
+            super::builtin_needs::match_type(written, asked, &free_vars_in(written), &mut mapping);
+        }
+        mapping
+    }
+
     /// Whether a trait argument of a use is a type variable nothing has
     /// decided yet.
     pub(super) fn trait_args_open(&self, args: &[Type]) -> bool {
@@ -1454,9 +1506,12 @@ impl TypeChecker {
     pub(super) fn type_args_of(&self, ty: &Type) -> Vec<Type> {
         let ty = crate::types::canonical::canonicalize(&self.tables.resolver, ty);
         match &ty {
-            Type::Generic(_, args) => args.clone(),
-            // A container's are its parts: the element, the key and the
-            // value, a tuple's elements.
+            // (Not an application's.)
+            Type::App(..) => Vec::new(),
+            // A named type's are its arguments; a container's are its
+            // parts: the element, the key and the value, a tuple's
+            // elements; a type constructor's those after the first,
+            // which it fixes (`String` of `Result(_, String)`).
             // Tuple-/Fn-shaped alias impls (`type P2 = (Int, Int)`;
             // `type IntOp = Fn(Int) -> Int`) register under the synthetic
             // heads `"Tuple"`/`"Fn"` with the expanded structural self
@@ -1470,16 +1525,7 @@ impl TypeChecker {
             // self type is refused by the caller; the impl for every
             // tuple (`trait T for Tuple`) has a variable for its self
             // type and no positional args at all.
-            Type::Container(c) => c.parts().cloned().collect(),
-            // A type constructor's: those after the first, which it
-            // fixes (`String` of `Result(_, String)`).
-            Type::Con(_, rest) => rest.clone(),
-            Type::Fun(params, ret) => {
-                let mut args = params.clone();
-                args.push((**ret).clone());
-                args
-            }
-            _ => Vec::new(),
+            ty => ty.parts().cloned().collect(),
         }
     }
 
@@ -2307,8 +2353,10 @@ impl TypeChecker {
     /// checker), its trait arguments and type as the module's names
     /// resolve, kept by the trait and the type's head (`head` where the
     /// checker knows it): a use the impl would be for owes no error of
-    /// its own (`refused_covers`). What does not resolve (`_`, an
-    /// argument too many) is any type.
+    /// its own (`refused_covers`). What does not resolve (`_`) is any
+    /// type; of another number of trait arguments than the trait's
+    /// parameters, the header's go as far as the parameters, the rest any
+    /// type.
     pub(super) fn refuse_header(
         &mut self,
         tr: TraitKey,
@@ -2320,9 +2368,13 @@ impl TypeChecker {
         // (The header's variables are one in its trait arguments and its
         // type.)
         let mut vars = HashMap::new();
-        let args: Vec<Type> = (trait_args.iter())
+        let mut args: Vec<Type> = (trait_args.iter())
             .map(|arg| self.resolve_type_expr(arg, &mut vars))
             .collect();
+        if let Some(info) = self.tables.traits.get(&tr) {
+            let params = info.params.len();
+            args.resize_with(params, || self.fresh_var());
+        }
         let ty = self.resolve_type_expr(target, &mut vars);
         self.errors.truncate(reported);
         let Some(head) = head.or_else(|| self.type_name_for_impl(&ty)) else {
@@ -2851,27 +2903,10 @@ impl TypeChecker {
                     true
                 }
             },
-            (Type::Container(x), Type::Container(y)) => match x.zip_parts(y) {
+            _ => match ob.zip_parts(im) {
                 Some(mut pairs) => pairs.all(|(x, y)| Self::impl_arg_matches_canon(x, y, bindings)),
                 None => Self::trait_arg_compatible_canon(ob, im),
             },
-            (Type::Fun(p1, r1), Type::Fun(p2, r2)) => {
-                p1.len() == p2.len()
-                    && p1
-                        .iter()
-                        .zip(p2.iter())
-                        .all(|(x, y)| Self::impl_arg_matches_canon(x, y, bindings))
-                    && Self::impl_arg_matches_canon(r1, r2, bindings)
-            }
-            (Type::Generic(n1, a1), Type::Generic(n2, a2)) => {
-                n1 == n2
-                    && a1.len() == a2.len()
-                    && a1
-                        .iter()
-                        .zip(a2.iter())
-                        .all(|(x, y)| Self::impl_arg_matches_canon(x, y, bindings))
-            }
-            _ => Self::trait_arg_compatible_canon(ob, im),
         }
     }
 
@@ -2897,25 +2932,8 @@ impl TypeChecker {
             | (Type::Bool, Type::Bool)
             | (Type::String, Type::String)
             | (Type::Unit, Type::Unit) => true,
-            (Type::Container(x), Type::Container(y)) => match x.zip_parts(y) {
-                Some(mut pairs) => pairs.all(|(x, y)| Self::trait_arg_compatible_canon(x, y)),
-                None => false,
-            },
-            (Type::Fun(p1, r1), Type::Fun(p2, r2)) => {
-                p1.len() == p2.len()
-                    && p1
-                        .iter()
-                        .zip(p2.iter())
-                        .all(|(x, y)| Self::trait_arg_compatible_canon(x, y))
-                    && Self::trait_arg_compatible_canon(r1, r2)
-            }
-            (Type::Generic(n1, a1), Type::Generic(n2, a2)) => {
-                n1 == n2
-                    && a1.len() == a2.len()
-                    && a1
-                        .iter()
-                        .zip(a2.iter())
-                        .all(|(x, y)| Self::trait_arg_compatible_canon(x, y))
+            (a, b) if let Some(mut pairs) = a.zip_parts(b) => {
+                pairs.all(|(x, y)| Self::trait_arg_compatible_canon(x, y))
             }
             // `Never` is uninhabited; only equal to itself. Symmetry arm
             // for completeness — entry-point `canonicalize` doesn't
@@ -3199,9 +3217,6 @@ fn probe_unify(a: &Type, b: &Type, subst: &mut HashMap<TyVar, Type>) -> bool {
     };
     let (ra, rb) = (resolve(a, subst), resolve(b, subst));
     let (a, b) = (ra.as_ref().unwrap_or(a), rb.as_ref().unwrap_or(b));
-    let all = |xs: &[Type], ys: &[Type], subst: &mut HashMap<TyVar, Type>| {
-        xs.len() == ys.len() && (xs.iter().zip(ys)).all(|(x, y)| probe_unify(x, y, subst))
-    };
     match (a, b) {
         (Type::Error, _) | (_, Type::Error) => true,
         (Type::Var(x), Type::Var(y)) if x == y => true,
@@ -3213,13 +3228,10 @@ fn probe_unify(a: &Type, b: &Type, subst: &mut HashMap<TyVar, Type>) -> bool {
             true
         }
         (Type::Rigid(x), Type::Rigid(y)) => x.var == y.var,
-        (Type::Container(x), Type::Container(y)) => match x.zip_parts(y) {
+        _ => match a.zip_parts(b) {
             Some(mut pairs) => pairs.all(|(x, y)| probe_unify(x, y, subst)),
             None => a == b,
         },
-        (Type::Fun(xs, x), Type::Fun(ys, y)) => all(xs, ys, subst) && probe_unify(x, y, subst),
-        (Type::Generic(x, xs), Type::Generic(y, ys)) => x == y && all(xs, ys, subst),
-        _ => a == b,
     }
 }
 
@@ -3236,9 +3248,6 @@ fn occurs(v: TyVar, ty: &Type, subst: &HashMap<TyVar, Type>) -> bool {
 /// each variable of the pattern for one type, consistently; a variable of
 /// the use only for a variable of the pattern.
 pub(super) fn match_one_way(pattern: &Type, ty: &Type, mapping: &mut HashMap<TyVar, Type>) -> bool {
-    let all = |xs: &[Type], ys: &[Type], mapping: &mut HashMap<TyVar, Type>| {
-        xs.len() == ys.len() && (xs.iter().zip(ys)).all(|(x, y)| match_one_way(x, y, mapping))
-    };
     match (pattern, ty) {
         (Type::Var(v), _) => match mapping.get(v) {
             Some(bound) => bound == ty,
@@ -3249,15 +3258,10 @@ pub(super) fn match_one_way(pattern: &Type, ty: &Type, mapping: &mut HashMap<TyV
         },
         (_, Type::Var(_)) => false,
         (Type::Error, _) | (_, Type::Error) => true,
-        (Type::Container(x), Type::Container(y)) => match x.zip_parts(y) {
+        _ => match pattern.zip_parts(ty) {
             Some(mut pairs) => pairs.all(|(x, y)| match_one_way(x, y, mapping)),
             None => pattern == ty,
         },
-        (Type::Fun(xs, x), Type::Fun(ys, y)) => {
-            all(xs, ys, mapping) && match_one_way(x, y, mapping)
-        }
-        (Type::Generic(x, xs), Type::Generic(y, ys)) => x == y && all(xs, ys, mapping),
-        _ => pattern == ty,
     }
 }
 

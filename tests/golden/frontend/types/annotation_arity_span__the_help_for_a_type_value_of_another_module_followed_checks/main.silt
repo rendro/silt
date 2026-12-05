@@ -1,0 +1,16 @@
+-- cmd: check
+-- exit: 0
+-- stderr-not-contains: error[
+import geo as g
+import json
+
+fn val(s: String) {
+  match json.parse(s, g.Box(Int)) {
+    Ok(b) -> println("{b.v}")
+    Err(e) -> println("{e}")
+  }
+}
+
+fn main() {
+  val("1")
+}

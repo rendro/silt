@@ -406,7 +406,7 @@ fn collect_silt_files(
         }
         if kind.is_dir() {
             collect_silt_files(pkg_root, &path, out)?;
-        } else if path.extension().and_then(|s| s.to_str()) == Some("silt") {
+        } else if crate::file_discovery::is_silt_file(&path) {
             let hash = file_hash(&fs::read(&path)?);
             // Use forward slashes for stable hashing across platforms.
             // Otherwise checksums computed on Windows wouldn't match
@@ -1163,6 +1163,19 @@ mod tests {
         let h_a = checksum_path_source(&dir.join("a")).unwrap();
         let h_b = checksum_path_source(&dir.join("b")).unwrap();
         assert_eq!(h_a, h_b, "checksums should match: {h_a} vs {h_b}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A file named `.silt` is a silt file to every walk, the checksum's
+    /// too. FAIL before: left out (it has no extension).
+    #[test]
+    fn checksum_covers_a_file_named_dot_silt() {
+        let dir = std::env::temp_dir().join(format!("silt_lockfile_dot_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        let before = checksum_path_source(&dir).unwrap();
+        fs::write(dir.join("src/.silt"), b"pub fn g() { 2 }\n").unwrap();
+        assert_ne!(before, checksum_path_source(&dir).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 

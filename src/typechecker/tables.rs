@@ -1027,20 +1027,7 @@ struct Judged {
 /// Whether the type `ty` leaves a type variable open.
 #[cfg(feature = "repl")]
 fn leaves_open(ty: &Type) -> bool {
-    match ty {
-        Type::Var(_) | Type::Rigid(_) => true,
-        Type::Container(c) => c.parts().any(leaves_open),
-        Type::Generic(_, args) | Type::Con(_, args) => args.iter().any(leaves_open),
-        Type::Fun(params, ret) => params.iter().any(leaves_open) || leaves_open(ret),
-        Type::App(head, arg) => leaves_open(head) || leaves_open(arg),
-        Type::Int
-        | Type::Float
-        | Type::Bool
-        | Type::String
-        | Type::Unit
-        | Type::Error
-        | Type::Never => false,
-    }
+    ty.any(&mut |t| matches!(t, Type::Var(_) | Type::Rigid(_)))
 }
 
 /// Whether a type variable counts as able to hold a function, in

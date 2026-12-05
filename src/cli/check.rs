@@ -197,20 +197,23 @@ pub(crate) fn package_files() -> Result<Option<PackageFiles>, ()> {
 
 /// [`package_files`] for the package that the directory `dir` is in.
 pub(crate) fn package_files_in(dir: &Path) -> Result<Option<PackageFiles>, ()> {
-    let Some(entry) = resolve_package_entry_point_in(dir, EntryPointKind::AllowLib)? else {
-        return Ok(None);
-    };
+    let entry = resolve_package_entry_point_in(dir, EntryPointKind::AllowLib)?;
+    Ok(entry.map(|entry| files_of_package(&entry)))
+}
+
+/// The files `silt check` checks of the package whose entry file is
+/// `entry` (`<root>/src/main.silt` or `lib.silt`).
+pub(crate) fn files_of_package(entry: &Path) -> PackageFiles {
     let root = entry
         .parent()
         .and_then(Path::parent)
         .unwrap_or(Path::new("."));
     let tests = package_test_files(root);
-    let modules = package_modules(root, &entry, &tests);
-    Ok(Some(PackageFiles {
+    PackageFiles {
         entry: entry.to_string_lossy().into_owned(),
-        modules,
+        modules: package_modules(root, entry, &tests),
         tests,
-    }))
+    }
 }
 
 /// The files a session has read, by their canonical paths. The session
@@ -267,7 +270,7 @@ fn package_modules(root: &Path, entry: &Path, tests: &[String]) -> Vec<String> {
     let mut files: Vec<String> = dir
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "silt") && p.is_file())
+        .filter(|p| crate::file_discovery::is_silt_file(p) && p.is_file())
         .map(unicode_path)
         .collect();
     let below = find_silt_files(&src).into_iter().filter(|file| {

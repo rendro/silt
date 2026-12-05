@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use crate::file_discovery::files_under;
+use crate::file_discovery::{files_under, is_silt_file};
 
 use crate::session::{Config, LockPolicy, ProjectSetup, Session};
 use crate::source::FileId;
@@ -73,9 +73,8 @@ pub(crate) const FILE_OR_DIRECTORY: &str = "a .silt file or a directory";
 /// holds no `.silt` file either is not named).
 pub(crate) fn refuse_empty_walk(command: &str, dir: &Path, shown: &str) -> ! {
     let enter = |path: &Path| !crate::file_discovery::should_skip_dir(path);
-    let silt_file = |path: &Path| path.to_string_lossy().ends_with(".silt");
     let packages = packages_below(dir, &|package| {
-        !files_under(package, &enter, &silt_file).is_empty()
+        !files_under(package, &enter, &is_silt_file).is_empty()
     });
     let verb = if command == "fmt" { "format" } else { command };
     let shown = crate::git::escape_for_display(shown);
@@ -116,8 +115,7 @@ pub(crate) fn packages_below(dir: &Path, holds: &dyn Fn(&Path) -> bool) -> Vec<S
 /// Recursively find all .silt files in a directory, as `silt fmt` does:
 /// in the directories [`enters_package_dir`] lets the walk into.
 pub(crate) fn find_silt_files(dir: &Path) -> Vec<String> {
-    let wanted = |path: &Path| path.to_string_lossy().ends_with(".silt");
-    let names = files_under(dir, &enters_package_dir, &wanted).into_iter();
+    let names = files_under(dir, &enters_package_dir, &is_silt_file).into_iter();
     let mut results: Vec<String> = names.map(unicode_path).collect();
     // (Name by name, `a/b.silt` before `a-b.silt`, on every system: the
     // order the diagnostics of the files are printed in, `PrintKey`.)
@@ -149,7 +147,7 @@ pub(crate) fn unicode_path(path: std::path::PathBuf) -> String {
 /// not into one that holds a `silt.toml` of its own: another package (a
 /// path dependency kept inside this one), whose files are its own.
 /// `silt fmt`, `silt test` and `silt check` walk alike.
-fn enters_package_dir(path: &Path) -> bool {
+pub(crate) fn enters_package_dir(path: &Path) -> bool {
     !crate::file_discovery::should_skip_dir(path) && !path.join("silt.toml").is_file()
 }
 

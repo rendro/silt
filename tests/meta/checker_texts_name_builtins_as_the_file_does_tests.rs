@@ -63,9 +63,12 @@ fn files() -> Vec<PathBuf> {
 
 /// The string literals of `text` outside comments, each with the byte it
 /// starts at: `"..."` with its escapes, `r"..."` and `r#"..."#`. Character
-/// literals are passed over.
+/// literals are passed over. The text is UTF-8: the reader steps over a
+/// whole character (`…`), never into one.
 fn literals(text: &str) -> Vec<(usize, String)> {
     let bytes = text.as_bytes();
+    // (The bytes of the character at `at`.)
+    let width = |at: usize| text[at..].chars().next().map_or(1, char::len_utf8);
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
@@ -77,11 +80,12 @@ fn literals(text: &str) -> Vec<(usize, String)> {
             i = text[i..].find("*/").map_or(bytes.len(), |n| i + n + 2);
             continue;
         }
-        // A character literal: 'x', '\n', '"'.
+        // A character literal: 'x', '…', '\n', '"'.
         if bytes[i] == b'\'' {
             let quote_after = |k: usize| bytes.get(i + k) == Some(&b'\'');
-            if quote_after(2) {
-                i += 3;
+            let one = width(i + 1);
+            if i + 1 < bytes.len() && quote_after(1 + one) {
+                i += 2 + one;
                 continue;
             }
             if bytes.get(i + 1) == Some(&b'\\') && quote_after(3) {
@@ -112,7 +116,7 @@ fn literals(text: &str) -> Vec<(usize, String)> {
             i = j + 1;
             continue;
         }
-        i += 1;
+        i += width(i);
     }
     out
 }
@@ -253,4 +257,9 @@ fn the_reader_finds_a_written_name_and_passes_over_a_name_alone() {
     let text = "let a = \"use `list.map`\"; // \"list.find\" in a comment\nlet c = '\"';";
     let found: Vec<String> = literals(text).into_iter().map(|(_, l)| l).collect();
     assert_eq!(found, ["use `list.map`"]);
+    // (A character of more than one byte, outside a literal and in one.)
+    let text =
+        "let e = '…'; let s = \"cut at 200 …\"; let é = 1; // …\nlet t = \"use `list.map`\"; ";
+    let found: Vec<String> = literals(text).into_iter().map(|(_, l)| l).collect();
+    assert_eq!(found, ["cut at 200 …", "use `list.map`"]);
 }

@@ -842,9 +842,6 @@ pub(crate) struct TypeChecker {
     /// Of those, the ones imported by item, with the module each was
     /// imported from (`names::ModuleScope::refused_imports`).
     pub(super) refused_imports: HashMap<Symbol, crate::defs::ModuleId>,
-    /// The places of the bounds reported as naming no trait
-    /// (`unknown_bound`): each is reported once.
-    pub(super) reported_bounds: std::collections::HashSet<Span>,
     /// The variants the module names bare, by name, each with its enum
     /// (`names::bare_variants`).
     pub(super) bare_variants: HashMap<Symbol, crate::defs::TypeId>,
@@ -1576,7 +1573,7 @@ impl TypeChecker {
         // the module is declared.
         for decl in &program.decls {
             if let Decl::Trait(t) = decl {
-                self.check_supertrait_arity(t);
+                self.check_trait_arity(t);
             }
         }
 
@@ -1695,18 +1692,6 @@ impl TypeChecker {
                     {
                         self.frame_owner = Some(unused::FrameOwner::TopLevel(f.name));
                         self.check_body(f, sig, env);
-                    } else if self.signatures_only {
-                        // (A host function has no body to check its
-                        // bounds with: a bound that names no trait is
-                        // reported here.)
-                        for wc in &f.where_clauses {
-                            let known = self
-                                .named_trait(wc.trait_res, wc.trait_name)
-                                .is_some_and(|t| self.tables.traits.contains_key(&t));
-                            if !known && wc.trait_res != Some(crate::defs::Res::Error) {
-                                self.unknown_bound(wc);
-                            }
-                        }
                     }
                 }
                 (

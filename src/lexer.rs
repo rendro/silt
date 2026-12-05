@@ -1464,8 +1464,9 @@ impl Lexer {
             // A letter or digit outside ASCII, at the start of a name or
             // inside one (`café` ends at the `f`). The letters and digits
             // that follow it are of the same word: one error, and the
-            // same word written again is the same mistake.
-            _ if ch.is_alphanumeric() => {
+            // same word written again is the same mistake. (A filler that
+            // counts as a letter shows nothing: it is named below.)
+            _ if ch.is_alphanumeric() && !crate::text::invisible(ch, true) => {
                 let span = self.since(start);
                 let word = |c: char| c.is_alphanumeric() || c == '_';
                 // The ASCII part of the word, which is the name token in
@@ -1564,9 +1565,9 @@ impl Lexer {
                         format!("unexpected character: '{}'", ch.escape_default())
                     }
                     // A space that is not ASCII's, a zero-width
-                    // character: quoted, it would show as nothing or
-                    // as a space. Its code point names it.
-                    _ if is_invisible(ch) => {
+                    // character, a filler: quoted, it would show as
+                    // nothing or as a space. Its code point names it.
+                    _ if crate::text::invisible(ch, true) => {
                         format!("unexpected character: U+{:04X} (invisible)", ch as u32)
                     }
                     _ => format!("unexpected character: '{ch}'"),
@@ -1599,21 +1600,6 @@ impl Lexer {
 /// U+2069).
 fn is_direction_control(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-}
-
-/// Whether `c` shows as nothing or as white space: the spaces outside
-/// ASCII, the zero-width and directional marks, the variation
-/// selectors.
-fn is_invisible(c: char) -> bool {
-    c.is_whitespace()
-        || matches!(
-            c,
-            '\u{00AD}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}'
-                | '\u{FE00}'..='\u{FE0F}'
-        )
 }
 
 /// Whether `c` is no part of silt in any place outside a string or a
@@ -1765,44 +1751,13 @@ fn may_need_escape(bytes: &[u8]) -> bool {
     })
 }
 
-/// Whether the character `c` past ASCII is written as `\u{..}` in a
-/// quoted string, so that two strings that differ look different: a C1
-/// control; a character that shows nothing or turns the text around
-/// (the format characters, the line and paragraph separators, the
-/// fillers of [`crate::git::is_invisible_format_char`]); a space other
-/// than ASCII's (U+00A0, U+1680, U+2000 to U+200A, U+202F, U+205F,
-/// U+3000), which looks like one; a private-use character or a
-/// noncharacter, which a reader cannot know. A
-/// variation selector and the combining grapheme joiner change the
-/// character before them, so they are escaped only where there is none
-/// (`first`), as Rust's `escape_debug` does.
-fn escaped_in_quotes(c: char, first: bool) -> bool {
-    let attached = matches!(c, '\u{034F}' | '\u{180B}'..='\u{180D}' | '\u{FE00}'..='\u{FE0F}')
-        || matches!(c, '\u{E0100}'..='\u{E01EF}');
-    if attached {
-        return first;
-    }
-    let code = c as u32;
-    c.is_control()
-        || crate::git::is_invisible_format_char(c)
-        || matches!(c, '\u{2028}' | '\u{2029}')
-        || matches!(
-            c,
-            '\u{00A0}' | '\u{1680}' | '\u{2000}'
-                ..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-        )
-        || matches!(code, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
-        || matches!(code, 0xFDD0..=0xFDEF)
-        || code & 0xFFFE == 0xFFFE
-}
-
 /// Whether `escape_into` writes the character `c` (the first of its
 /// text when `first`) as an escape for what it is, `\n` or `\u{..}`:
 /// a control character (C0 with the tab, DEL, C1), or one a reader
-/// cannot see or tell from another (`escaped_in_quotes`). Text with
-/// such a character is never copied into a message as it stands.
+/// cannot see or tell from another ([`crate::text::invisible`]). Text
+/// with such a character is never copied into a message as it stands.
 pub(crate) fn written_as_escape(c: char, first: bool) -> bool {
-    c.is_ascii_control() || (!c.is_ascii() && escaped_in_quotes(c, first))
+    c.is_control() || crate::text::invisible(c, first)
 }
 
 /// Write the text `s` as a string literal writes it between its quotes
@@ -1810,7 +1765,7 @@ pub(crate) fn written_as_escape(c: char, first: bool) -> bool {
 /// a `{` (which opens an interpolation) are escaped, `\n`, `\r`, `\t`
 /// and `\0` are written so, and any other control character, and any
 /// character a reader cannot see or tell from another
-/// (`escaped_in_quotes`), as `\u{..}`. A string shown inside a
+/// ([`crate::text::invisible`]), as `\u{..}`. A string shown inside a
 /// structure (`["a", "b, c"]`) and a string token in a message are
 /// written by it. Nothing is allocated: a text none of whose bytes can
 /// need an escape is one write, and any other is written as the slices
