@@ -70,8 +70,9 @@ fn clear_screen_seq_for(no_color: Option<&std::ffi::OsStr>, terminal: bool) -> &
 
 /// The files of a program and what each held: a hash of its text, or
 /// `None` for a file that cannot be read (a missing module). For a
-/// command whose entries are discovered in directories (`silt test`), the
-/// directories and the entries found there.
+/// command whose entries are discovered in directories (`silt check` and
+/// `silt test` of a directory), the directories and the entries found
+/// there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct WatchSet {
     files: BTreeMap<PathBuf, Option<u64>>,
@@ -362,9 +363,9 @@ impl Runner for ChildRunner {
 pub(crate) struct Target {
     /// The entry files of the programs, found again before each run.
     pub entries: Box<dyn Fn() -> Vec<PathBuf>>,
-    /// The directories the entries are discovered in, for `silt test`
-    /// given directories or no path: a test file created or removed
-    /// there is a change.
+    /// The directories the entries are discovered in, for `silt check`
+    /// and `silt test` of a directory or of no path: a `.silt` file
+    /// created or removed there is a change when the entries are others.
     pub discovery: Vec<PathBuf>,
     /// The lockfile policy of the command.
     pub lock: LockPolicy,

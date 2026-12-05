@@ -207,11 +207,19 @@ fn handle_watch(args: &[String]) {
         process::exit(1);
     }
 
-    // `silt test` finds its test files in each directory given, or in
-    // the working directory when no path is given.
+    // `check` and `test` find their files in each directory given (a
+    // package or another directory); with no path, `test` in the working
+    // directory and `check` in its package. A file created or removed
+    // there is a change when the files found are others.
     let discovery: Vec<PathBuf> = match (sub, all.is_empty()) {
         ("test", true) => vec![cwd],
-        ("test", false) => (all.iter())
+        ("check", true) => find_project_root(&cwd)
+            .ok()
+            .flatten()
+            .map(|(root, _)| root)
+            .into_iter()
+            .collect(),
+        ("check" | "test", false) => (all.iter())
             .filter(|path| Path::new(path).is_dir())
             .map(PathBuf::from)
             .collect(),

@@ -800,7 +800,7 @@ fn test_add_git_unreachable_url_errors() {
     );
 }
 
-/// Real repo, nonexistent branch. `verify_reachable` succeeds; the
+/// Real repo, nonexistent branch: the repository is reached, and the
 /// failure surfaces from `resolve_ref`.
 #[test]
 fn test_add_git_nonexistent_branch_errors() {

@@ -579,6 +579,62 @@ fn watch_check_of_a_package_reruns_on_its_test_files_and_other_modules() {
     );
 }
 
+/// `silt check` of a package finds its test files and programs when it
+/// starts, so `silt check --watch` reruns when one is created. FAILS on
+/// the base: the files found at the start were all that was watched.
+#[test]
+fn watch_check_of_a_package_reruns_on_a_new_test_file_and_program() {
+    let dir = TempDir::new("checknew");
+    package_with(
+        dir.path(),
+        &[
+            ("src/main.silt", "fn main() {\n  println(\"ok\")\n}\n"),
+            ("tests/a_test.silt", "fn test_a() {\n  test_v1\n}\n"),
+        ],
+    );
+    let proc = WatchProc::spawn_with(&["check", "-w", "--format", "json"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("test_v1")
+    });
+
+    let test = dir.path().join("tests").join("b_test.silt");
+    fs::write(&test, "fn test_b() {\n  new_test_v1\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after a test file was created",
+        Duration::from_secs(10),
+        |snap| snap.contains("new_test_v1"),
+    );
+    let program = dir.path().join("src").join("other.silt");
+    fs::write(&program, "fn main() {\n  new_program_v1\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after a program was created",
+        Duration::from_secs(10),
+        |snap| snap.contains("new_program_v1"),
+    );
+}
+
+/// `silt check` of a directory that is no package checks the `.silt`
+/// files under it, so `silt check --watch` of it reruns when one is
+/// created. FAILS on the base.
+#[test]
+fn watch_check_of_a_directory_reruns_on_a_new_file() {
+    let dir = TempDir::new("checkdir");
+    let files = dir.path().join("files");
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("a.silt"), "fn main() {\n  file_a_v1\n}\n").unwrap();
+    let proc = WatchProc::spawn_with(&["check", "-w", "--format", "json", "files"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("file_a_v1")
+    });
+
+    fs::write(files.join("b.silt"), "fn main() {\n  file_b_v1\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after a file was created",
+        Duration::from_secs(10),
+        |snap| snap.contains("file_b_v1"),
+    );
+}
+
 /// `silt test` checks its package first, the modules main does not
 /// import too, so `silt test --watch` reruns when one changes. FAILS on
 /// the base: only the analysis of `src/main.silt` and of the test files
