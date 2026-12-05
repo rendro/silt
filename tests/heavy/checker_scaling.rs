@@ -1286,17 +1286,18 @@ fn a_default_wrapping_its_type_in_32_records_costs_what_the_function_does() {
     default_costs_what_the_function_does("wrap32", |default| self_calls_wrapping(32, default));
 }
 
-/// A module of `n` record types and 30 annotations that each name one of
-/// them misspelt (`Tpye7` for `Type7`): each is refused with a guess.
-fn misspelt_types(n: usize) -> String {
+/// A module of `n` record types and `typos` annotations that each name
+/// one of them misspelt (`Tpye7` for `Type7`): each is refused, with a
+/// guess as far as the module gets them.
+fn misspelt_types(n: usize, typos: usize) -> String {
     let mut source = String::new();
     for i in 0..n {
         source.push_str(&format!("type Type{i} {{ v: Int }}\n"));
     }
-    for j in 0..30 {
+    for j in 0..typos {
         source.push_str(&format!(
             "fn f{j}(x: Tpye{}) -> Int {{ 1 }}\n",
-            j * (n / 30)
+            j * (n / typos)
         ));
     }
     source.push_str("fn main() { println(1) }\n");
@@ -1314,8 +1315,8 @@ fn four_times_the_types_take_about_four_times_as_long_to_guess_an_unknown_one_am
     let (small, large) = (1_000, 4_000);
     let measured = refused_grows_within(
         "misspelt_types",
-        misspelt_types(small),
-        misspelt_types(large),
+        misspelt_types(small, 30),
+        misspelt_types(large, 30),
         8.0,
     );
     if let Err(over) = measured {
@@ -1323,6 +1324,31 @@ fn four_times_the_types_take_about_four_times_as_long_to_guess_an_unknown_one_am
             "`silt check` of {large} types with 30 misspelt annotations took more than eight \
              times as long as with {small} types in each of three measurements ({}): the guess \
              of an unknown type looks at every type for every type",
+            shown(&over)
+        );
+    }
+}
+
+/// Twenty times the misspelt annotations among 2,000 types take at most
+/// five times as long to check: a module gets 50 guesses, each of which
+/// reads every type (release build: 2.3 times; 13 times with a guess for
+/// each, as before). With a guess for each, 20,000 types and 300 misspelt
+/// annotations took 24.9 s in a release build (1.4 s without the
+/// guesses).
+#[test]
+fn twenty_times_the_unknown_types_take_little_longer_to_guess_among_many_types() {
+    let (few, many) = (30, 600);
+    let measured = refused_grows_within(
+        "misspelt_many",
+        misspelt_types(2_000, few),
+        misspelt_types(2_000, many),
+        5.0,
+    );
+    if let Err(over) = measured {
+        panic!(
+            "`silt check` of 2,000 types with {many} misspelt annotations took more than five \
+             times as long as with {few} in each of three measurements ({}): each unknown type \
+             gets a guess that reads every type",
             shown(&over)
         );
     }
