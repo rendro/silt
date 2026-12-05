@@ -54,9 +54,9 @@ fn read(bytes: &[u8], piece: usize) -> (Vec<Request>, Option<u16>) {
                 // Every request takes bytes: the reading ends.
                 assert!(requests.len() <= bytes.len());
             }
-            Next::Refused(refused) => {
-                assert!((400..500).contains(&refused.status));
-                return (requests, Some(refused.status));
+            Next::Refused(status) => {
+                assert!((400..500).contains(&status));
+                return (requests, Some(status));
             }
             Next::End => return (requests, None),
             Next::Broken(e) => panic!("a reader of bytes in memory broke: {e}"),

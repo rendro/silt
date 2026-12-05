@@ -201,18 +201,6 @@ pub struct Request {
     pub http10: bool,
 }
 
-/// Why a request is not served: the status to answer with, and a word
-/// for the response body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Refused {
-    pub status: u16,
-    pub why: &'static str,
-}
-
-const fn refused(status: u16, why: &'static str) -> Refused {
-    Refused { status, why }
-}
-
 /// What a connection gives next.
 #[derive(Debug)]
 pub enum Next {
@@ -220,8 +208,9 @@ pub enum Next {
     /// The peer closed the connection, between requests or in the
     /// middle of one: there is nobody to answer.
     End,
-    /// The request is refused: answer with the status, then close.
-    Refused(Refused),
+    /// The request is refused: answer with this status (its reason
+    /// phrase as the body), then close.
+    Refused(u16),
     /// Reading failed. (Only the fuzz target fuzz_http_request reads
     /// the error, in its failure message.)
     Broken(#[cfg_attr(not(feature = "test-hooks"), allow(dead_code))] io::Error),
@@ -343,7 +332,7 @@ impl<R: Read> Reader<R> {
         let hosts = hosts.filter(|(name, _)| name.eq_ignore_ascii_case("host"));
         let hosts = hosts.count();
         if hosts > 1 || (hosts == 0 && head.minor >= 1) {
-            return Err(Next::Refused(refused(400, "Bad Request")));
+            return Err(Next::Refused(400));
         }
         let waits = expects_continue(&head)?;
         let mut announce = |reader: &Self| {
@@ -412,7 +401,7 @@ impl<R: Read> Reader<R> {
     /// a head that comes byte by byte costs what one that comes whole
     /// does.
     fn head(&mut self) -> Step<Head> {
-        let bad = || Next::Refused(refused(400, "Bad Request"));
+        let bad = || Next::Refused(400);
         // One empty line before the request line is passed over:
         // clients have sent one after a body.
         let mut passed_over = false;
@@ -456,7 +445,7 @@ impl<R: Read> Reader<R> {
                 let length = match request.parse(&self.buf) {
                     Ok(httparse::Status::Complete(length)) => length,
                     Err(httparse::Error::TooManyHeaders) => {
-                        return Err(Next::Refused(refused(431, "Too Many Headers")));
+                        return Err(Next::Refused(HEAD_TOO_LARGE));
                     }
                     // (An empty line ends a head: none is partial.)
                     Ok(httparse::Status::Partial) | Err(_) => return Err(bad()),
@@ -531,7 +520,7 @@ impl<R: Read> Reader<R> {
     }
 
     /// A line of at most `limit` bytes, without its CRLF.
-    fn line(&mut self, limit: usize, too_long: Refused) -> Step<Vec<u8>> {
+    fn line(&mut self, limit: usize, too_long: u16) -> Step<Vec<u8>> {
         loop {
             if let Some(end) = self.buf.iter().position(|byte| *byte == b'\n') {
                 // The line, its CR, and the LF at `end`.
@@ -616,10 +605,10 @@ impl<R: Read> Reader<R> {
     }
 }
 
-const HEAD_TOO_LARGE: Refused = refused(431, "Request Header Fields Too Large");
-const BODY_TOO_LARGE: Refused = refused(413, "Payload Too Large");
-const BAD_CHUNKS: Refused = refused(400, "Bad Request");
-const NO_ROOM: Refused = refused(503, "Service Unavailable");
+const HEAD_TOO_LARGE: u16 = 431;
+const BODY_TOO_LARGE: u16 = 413;
+const BAD_CHUNKS: u16 = 400;
+const NO_ROOM: u16 = 503;
 
 struct Head {
     method: String,
@@ -637,7 +626,7 @@ enum Framing {
 }
 
 fn framing(head: &Head) -> Step<Framing> {
-    let bad = || Next::Refused(refused(400, "Bad Request"));
+    let bad = || Next::Refused(400);
     let of = |wanted: &str| -> Vec<&str> {
         head.headers
             .iter()
@@ -682,7 +671,7 @@ fn expects_continue(head: &Head) -> Step<bool> {
         return Ok(false);
     };
     if !expected.trim().eq_ignore_ascii_case("100-continue") || expects.next().is_some() {
-        return Err(Next::Refused(refused(417, "Expectation Failed")));
+        return Err(Next::Refused(417));
     }
     // HTTP/1.0 knows no `100 Continue`.
     Ok(head.minor >= 1)
@@ -891,9 +880,9 @@ mod tests {
     fn refusal(bytes: &[u8]) -> u16 {
         for piece in [1, 2, 5, 4096] {
             match read_all(bytes, piece) {
-                (requests, Next::Refused(refused), _) if requests.is_empty() => {
+                (requests, Next::Refused(status), _) if requests.is_empty() => {
                     if piece == 4096 {
-                        return refused.status;
+                        return status;
                     }
                 }
                 other => panic!("expected a refusal, got {other:?}"),
@@ -970,10 +959,7 @@ mod tests {
         ] {
             let mut reader = Reader::new(Once(Some(begins.to_vec())));
             let next = reader.next(&mut |_| Ok(()));
-            assert!(
-                matches!(next, Next::Refused(Refused { status: 400, .. })),
-                "{begins:?}: {next:?}"
-            );
+            assert!(matches!(next, Next::Refused(400)), "{begins:?}: {next:?}");
         }
         // A method of the longest length is one.
         let longest = format!("{} / HTTP/1.1\r\nHost: x\r\n\r\n", "M".repeat(METHOD_MAX));
@@ -1011,10 +997,7 @@ mod tests {
         );
         // A refusal is there as soon as it is certain.
         reader.feed(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n");
-        assert!(matches!(
-            reader.buffered(),
-            Some(Next::Refused(Refused { status: 400, .. }))
-        ));
+        assert!(matches!(reader.buffered(), Some(Next::Refused(400))));
         // A client that waits to be told is not served from here: the
         // answer to it is written by who reads the connection.
         let mut reader = Reader::new(Never);
@@ -1051,7 +1034,7 @@ mod tests {
         let endless = chunks(CHUNK_FRAMING_MAX / 5 + 1);
         assert!(matches!(
             read_all(&endless, 64 * 1024),
-            (requests, Next::Refused(Refused { status: 400, .. }), _) if requests.is_empty()
+            (requests, Next::Refused(400), _) if requests.is_empty()
         ));
         // A few bytes of body, and extensions as long as a line may be.
         let mut padded = head.to_vec();
@@ -1061,7 +1044,7 @@ mod tests {
         }
         assert!(matches!(
             read_all(&padded, 64 * 1024),
-            (requests, Next::Refused(Refused { status: 400, .. }), _) if requests.is_empty()
+            (requests, Next::Refused(400), _) if requests.is_empty()
         ));
     }
 
@@ -1094,7 +1077,7 @@ mod tests {
             announced = true;
             Ok(())
         });
-        assert!(matches!(next, Next::Refused(Refused { status: 503, .. })));
+        assert!(matches!(next, Next::Refused(503)));
         // The client was not told to send it.
         assert!(!announced);
 
@@ -1104,7 +1087,7 @@ mod tests {
         assert!(matches!(next, Next::Request(request) if request.body == b"abcdefg"));
         assert_eq!(*asked.lock().unwrap(), [3, 4]);
         let next = reader(chunked, 6).next(&mut |_| Ok(()));
-        assert!(matches!(next, Next::Refused(Refused { status: 503, .. })));
+        assert!(matches!(next, Next::Refused(503)));
         // A request without a body asks for nothing.
         let next = reader(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n", 0).next(&mut |_| Ok(()));
         assert!(matches!(next, Next::Request(_)));
@@ -1153,7 +1136,7 @@ mod tests {
         assert!(matches!(next, Next::Request(request) if request.body == b"hello"));
         assert_eq!(*asked.lock().unwrap(), [2, 1, 2]);
         let next = reader(&[head, b"l", b"lo"], 4).next(&mut |_| Ok(()));
-        assert!(matches!(next, Next::Refused(Refused { status: 503, .. })));
+        assert!(matches!(next, Next::Refused(503)));
         assert_eq!(*asked.lock().unwrap(), [2, 1, 2]);
         // A chunk the same way, and the bytes beyond a body are not its.
         let head: &[u8] = b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
@@ -1368,7 +1351,7 @@ mod tests {
         }
         assert!(matches!(
             read_all(&chunks, 64 * 1024),
-            (requests, Next::Refused(Refused { status: 413, .. }), _) if requests.is_empty()
+            (requests, Next::Refused(413), _) if requests.is_empty()
         ));
         // A body of exactly the limit is taken.
         let mut exact = format!("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: {BODY_MAX}\r\n\r\n")
@@ -1522,7 +1505,7 @@ mod tests {
     fn the_fuzz_seeds_read_the_same_however_they_arrive() {
         let seeds = concat!(env!("CARGO_MANIFEST_DIR"), "/fuzz/corpus/fuzz_http_request");
         let ended = |last: Next| match last {
-            Next::Refused(refused) => Some(refused.status),
+            Next::Refused(status) => Some(status),
             Next::End => None,
             other => panic!("{other:?}"),
         };

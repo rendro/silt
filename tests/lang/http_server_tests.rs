@@ -698,6 +698,7 @@ fn a_request_beyond_a_limit_is_refused() {
         assert_eq!(response.status, status);
         assert_eq!(response.header("Connection"), Some("close"));
         assert_eq!(client.rest(), b"");
+        response.body
     };
 
     // The head.
@@ -708,7 +709,9 @@ fn a_request_beyond_a_limit_is_refused() {
         request
     };
     assert_eq!(server.ask(&head(HEAD_MAX - 100)).status, 200);
-    refused(&head(HEAD_MAX), 431);
+    // Its body is the phrase of its status, too many headers' as well.
+    let large = "Request Header Fields Too Large";
+    assert_eq!(refused(&head(HEAD_MAX), 431), large);
     // One that never ends is refused when it is too long, not read on.
     refused(&vec![b'A'; HEAD_MAX + 1][..], 400);
     let mut endless = b"GET / HTTP/1.1\r\nHost: x\r\n".to_vec();
@@ -725,7 +728,7 @@ fn a_request_beyond_a_limit_is_refused() {
         request
     };
     assert_eq!(server.ask(&headers(HEADERS_MAX)).status, 200);
-    refused(&headers(HEADERS_MAX + 1), 431);
+    assert_eq!(refused(&headers(HEADERS_MAX + 1), 431), large);
 
     // The body, by its declared length: refused before a byte of it
     // is sent.
