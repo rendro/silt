@@ -704,18 +704,24 @@ impl Session {
             (self.graph).import_edges(std::iter::once(entry).chain(hosts.iter().copied())),
         );
         for id in hosts {
-            if !self.analyses.contains_key(&id) {
-                let analysis = self.check(id, &ordering, &edges);
+            if !self.analyses.contains_key(&id)
+                && let Some(analysis) = self.check(id, &ordering, &edges, false)
+            {
                 self.analyses.insert(id, analysis);
             }
         }
         for &id in &ordering.modules {
             let module = self.graph.module(id);
-            if self.analyses.contains_key(&id) || (id != entry && module.failed()) {
+            // (An imported module that failed is not checked; one with
+            // impls refused at their header is resolved for their helps.)
+            let failed = id != entry && module.failed();
+            let refused = (module.ast.as_ref()).is_some_and(|ast| !ast.refused_impls.is_empty());
+            if self.analyses.contains_key(&id) || (failed && !refused) {
                 continue;
             }
-            let analysis = self.check(id, &ordering, &edges);
-            self.analyses.insert(id, analysis);
+            if let Some(analysis) = self.check(id, &ordering, &edges, failed) {
+                self.analyses.insert(id, analysis);
+            }
         }
         Analysis {
             diagnostics: self.collect_diagnostics(entry, &ordering),
@@ -725,13 +731,16 @@ impl Session {
     }
 
     /// Check module `id`, whose imports are checked already, except those
-    /// that failed or that close a cycle: those are poisoned.
+    /// that failed or that close a cycle: those are poisoned. A module that
+    /// `failed` is only resolved, for the helps of its refused impls, and
+    /// has no analysis.
     fn check(
         &mut self,
         id: ModuleId,
         ordering: &Ordering,
         edges: &std::sync::Arc<HashMap<ModuleId, Vec<ModuleId>>>,
-    ) -> ModuleAnalysis {
+        failed: bool,
+    ) -> Option<ModuleAnalysis> {
         let module = self.graph.module(id);
         let mut ast = module.ast.clone().unwrap_or_default();
         let mut imported: HashMap<Symbol, Imported<'_>> = HashMap::new();
@@ -822,6 +831,13 @@ impl Session {
                 importable: &importable,
             },
         );
+        // The help of an impl refused at its header names the trait the
+        // module has (the resolver's), which its parse could not know.
+        if failed {
+            self.graph.set_refused_helps(id, &ast.refused_impls);
+            Arc::make_mut(&mut self.defs).clear_module(id);
+            return None;
+        }
         let cell = kind == ModuleKind::Cell;
         let reach = (!cell).then(|| typechecker::Reach::new(id, edges.clone()));
         let cells = match cell {
@@ -905,6 +921,7 @@ impl Session {
             &resolution.hidden_modules,
             &mut check.diagnostics,
         );
+        self.graph.set_refused_helps(id, &ast.refused_impls);
         // Of a text that is cut short only the lexer's error is
         // reported: the declarations behind the cut are missing, and
         // every use of one would be an error of its own. The warnings
@@ -992,7 +1009,7 @@ impl Session {
         };
         let diagnostics =
             without_unused_doubled_imports(&self.graph.module(id).problems, diagnostics);
-        ModuleAnalysis {
+        Some(ModuleAnalysis {
             ast: Arc::new(ast),
             scope: resolution.scope,
             top_level: check.top_level,
@@ -1001,7 +1018,7 @@ impl Session {
             entry_display: check.entry_display,
             module_names: check.module_names,
             builtin_bindings: check.builtin_bindings,
-        }
+        })
     }
 
     /// The diagnostics of the analysis of `entry`, in the order of

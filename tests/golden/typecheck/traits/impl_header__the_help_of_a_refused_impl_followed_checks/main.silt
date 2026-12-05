@@ -1,0 +1,24 @@
+-- cmd: run
+-- The helps of impl_header__a_refused_impl_s_help_names_the_trait_a_module_has,
+-- followed: the program checks and runs.
+import geo
+import geo.{ MyShape }
+
+type Box { w: Int }
+
+trait MyShape for Box {
+  fn area(self) -> Int {
+    self.w
+  }
+}
+
+trait geo.Sizedthing for Box {
+  fn size(self) -> Int {
+    1
+  }
+}
+
+fn main() {
+  println(MyShape.area(Box { w: 2 }))
+  println(geo.Sizedthing.size(Box { w: 2 }))
+}

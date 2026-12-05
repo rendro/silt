@@ -473,11 +473,10 @@ pub(crate) fn resolve_module(
     // refusal is its error (`Program::refused_impls`).
     let reported = resolver.diagnostics.len();
     for refused in &mut program.refused_impls {
-        // (A trait of another module, `geo.my_shape`: the module's trait
-        // of that name but for case and `_`, if it has one such.)
-        if let Some(module) = refused.trait_module
-            && let Some(name) = resolver.trait_spelled_in(module.name, refused.trait_name)
-        {
+        // (The trait the module has, or of another module that module
+        // exports, `geo.my_shape`, of that name but for case and `_`, if
+        // it has one such: the session writes it in the refusal's help.)
+        if let Some(name) = resolver.trait_spelled(refused.trait_module, refused.trait_name) {
             refused.trait_name = name;
         }
         refused.trait_res = resolver.trait_name(
@@ -1974,23 +1973,31 @@ impl Resolver<'_> {
         }
     }
 
-    /// The trait the module bound to `module` exports whose name is
-    /// `name` but for case and `_` (`MyShape` of `My_shape`), if it
-    /// exports one such.
-    fn trait_spelled_in(&self, module: Symbol, name: Symbol) -> Option<Symbol> {
+    /// The trait whose name is `name` but for case and `_` (`MyShape`
+    /// of `My_shape`), if there is one such and its name starts with a
+    /// capital (a help can write it): of the module's own and imported
+    /// names, or of the exports of the module bound to `module`.
+    fn trait_spelled(&self, module: Option<Qualifier>, name: Symbol) -> Option<Symbol> {
         let folded = |name: Symbol| crate::text::folded(&resolve(name));
-        let Some(Binding::Module(id)) = self.scope.values.get(&module) else {
-            return None;
+        let types = match module {
+            None => &self.scope.types,
+            Some(module) => {
+                let Some(Binding::Module(id)) = self.scope.values.get(&module.name) else {
+                    return None;
+                };
+                &self.module_exports(*id)?.types
+            }
         };
-        let exports = self.module_exports(*id)?;
         let wanted = folded(name);
-        let found: Vec<Symbol> = (exports.types.iter())
+        let found: Vec<Symbol> = (types.iter())
             .filter(|(_, binding)| {
                 matches!(binding, Binding::Def(def)
                     if matches!(self.defs.get(*def).kind, DefKind::Trait(_)))
             })
             .map(|(spelled, _)| *spelled)
-            .filter(|spelled| folded(*spelled) == wanted)
+            .filter(|spelled| {
+                resolve(*spelled).starts_with(char::is_uppercase) && folded(*spelled) == wanted
+            })
             .collect();
         match found.as_slice() {
             [one] => Some(*one),

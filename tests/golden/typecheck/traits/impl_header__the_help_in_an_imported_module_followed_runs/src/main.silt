@@ -1,0 +1,7 @@
+-- The help of impl_header__a_refused_impl_in_an_imported_module_names_the_trait_it_has,
+-- followed: the package runs.
+import geo
+
+fn main() {
+  println(geo.MyShape.area(geo.Box { w: 2 }))
+}

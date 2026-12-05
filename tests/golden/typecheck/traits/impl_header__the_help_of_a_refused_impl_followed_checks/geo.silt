@@ -1,0 +1,7 @@
+pub trait MyShape {
+  fn area(self) -> Int
+}
+
+pub trait Sizedthing {
+  fn size(self) -> Int
+}

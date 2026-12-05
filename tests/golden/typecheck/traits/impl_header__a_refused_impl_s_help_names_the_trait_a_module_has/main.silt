@@ -1,0 +1,31 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: write `trait MyShape for Box`
+-- stderr-contains: help: write `trait geo.Sizedthing for Box`
+-- stderr-not-contains: does not implement trait
+-- The help of a refused impl header writes the trait the module has
+-- under the name but for case and `_`: one it imports by item
+-- (`MyShape` of `my_shape`), and of another module the trait that
+-- module exports (`geo.Sizedthing` of `geo.sized_thing`, which the
+-- naming rule alone would write `geo.SizedThing`).
+import geo
+import geo.{ MyShape }
+
+type Box { w: Int }
+
+trait my_shape for Box {
+  fn area(self) -> Int {
+    self.w
+  }
+}
+
+trait geo.sized_thing for Box {
+  fn size(self) -> Int {
+    1
+  }
+}
+
+fn main() {
+  println(MyShape.area(Box { w: 2 }))
+  println(geo.Sizedthing.size(Box { w: 2 }))
+}

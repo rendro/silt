@@ -2478,11 +2478,16 @@ impl TypeChecker {
         }
         let Some(written) = self.named_type(ti.target_res, ti.target_type) else {
             let name_str = resolve(ti.target_type);
-            self.error(
-                Code::UnknownType,
-                format!("trait impl target '{name_str}' is not a declared type"),
-                ti.span,
-            );
+            let message = format!("trait impl target '{name_str}' is not a declared type");
+            // (A type variable is no misspelt type.)
+            let meant = (name_str.starts_with(char::is_uppercase))
+                .then(|| self.type_guess(&name_str, !ti.target_type_args.is_empty()))
+                .flatten();
+            let message = match meant {
+                Some((_, meant)) => format!("{message} — did you mean {meant}?"),
+                None => message,
+            };
+            self.error(Code::UnknownType, message, ti.span);
             if name_str.starts_with(char::is_lowercase)
                 && let Some(tr) = self.impl_trait(ti)
             {

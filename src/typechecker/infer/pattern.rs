@@ -70,10 +70,10 @@ struct PatternCx {
     alternatives: Option<Vec<Pat>>,
 }
 
-/// The names `pattern` pins.
-fn pinned_names(pattern: &Pattern, out: &mut Vec<Symbol>) {
+/// The names `pattern` pins, with what the resolver found each names.
+fn pinned_names(pattern: &Pattern, out: &mut Vec<(Symbol, Option<crate::defs::Res>)>) {
     if let PatternKind::Pin(name) = &pattern.kind {
-        out.push(*name);
+        out.push((*name, pattern.res));
     }
     pattern.for_each_child(|sub| pinned_names(sub, out));
 }
@@ -116,11 +116,15 @@ impl TypeChecker {
         // pinned names are looked up before the pattern binds any.
         let mut pinned = Vec::new();
         pinned_names(pattern, &mut pinned);
+        // (As a name in an expression: `^length` after `import list.{
+        // length }`.)
         let pins = pinned
             .into_iter()
-            .map(|name| {
-                let ty = env.lookup(name).cloned().map(|s| self.instantiate(&s));
-                (name, ty)
+            .map(|(name, res)| {
+                let scheme = self
+                    .def_scheme(res, env)
+                    .or_else(|| env.lookup(name).cloned());
+                (name, scheme.map(|s| self.instantiate_def(&s, res)))
             })
             .collect();
         let mut top = &*pattern;

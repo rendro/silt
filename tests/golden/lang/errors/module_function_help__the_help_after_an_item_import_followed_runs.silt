@@ -1,0 +1,7 @@
+-- The help of module_function_help__an_item_import_names_the_function_bare,
+-- followed.
+import list.{ length }
+fn main() {
+  let xs = [1, 2]
+  println(length(xs))
+}
