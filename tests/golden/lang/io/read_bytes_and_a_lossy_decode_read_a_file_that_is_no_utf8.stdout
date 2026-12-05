@@ -1,5 +1,5 @@
 Ok(())
-Err(invalid data: bad.log)
+Err(invalid input: bad.log is not UTF-8 at byte 7)
 true
 ok
 bad �� here
