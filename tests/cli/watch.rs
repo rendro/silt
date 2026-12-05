@@ -613,6 +613,35 @@ fn watch_check_of_a_package_reruns_on_a_new_test_file_and_program() {
     );
 }
 
+/// A `tests/` made after `silt check --watch` of a package started is
+/// found: a test file written in it later is checked.
+#[test]
+fn watch_check_of_a_package_finds_a_tests_directory_made_later() {
+    let dir = TempDir::new("checktestsdir");
+    package_with(
+        dir.path(),
+        &[("src/main.silt", "fn main() {\n  main_v1\n}\n")],
+    );
+    let proc = WatchProc::spawn_with(&["check", "-w", "--format", "json"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("main_v1")
+    });
+
+    let tests = dir.path().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    thread::sleep(Duration::from_millis(1500));
+    fs::write(
+        tests.join("a_test.silt"),
+        "fn test_a() {\n  late_test_v1\n}\n",
+    )
+    .unwrap();
+    proc.wait_until(
+        "rerun after a test file was written in the new tests/",
+        Duration::from_secs(10),
+        |snap| snap.contains("late_test_v1"),
+    );
+}
+
 /// `silt check` of a directory that is no package checks the `.silt`
 /// files under it, so `silt check --watch` of it reruns when one is
 /// created. FAILS on the base.

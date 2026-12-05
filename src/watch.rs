@@ -9,8 +9,9 @@
 //! is still running, then runs the command again, so a program that
 //! never ends (a server) is reloaded too.
 //!
-//! For `silt test` over a directory, the directory is watched with its
-//! subdirectories too: a test file created or removed there is a change.
+//! For `silt check` and `silt test` of a directory, the directories the
+//! command finds its files in are watched too (`discovery_of`): a file
+//! created or removed there is a change when the files found are others.
 //!
 //! A change is a change of content: an event for a watched file whose
 //! text is what it was when the command last started is ignored, and so
@@ -71,12 +72,38 @@ fn clear_screen_seq_for(no_color: Option<&std::ffi::OsStr>, terminal: bool) -> &
 /// The files of a program and what each held: a hash of its text, or
 /// `None` for a file that cannot be read (a missing module). For a
 /// command whose entries are discovered in directories (`silt check` and
-/// `silt test` of a directory), the directories and the entries found
-/// there.
+/// `silt test` of a directory), what was found there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct WatchSet {
     files: BTreeMap<PathBuf, Option<u64>>,
-    discovery: Option<(Vec<PathBuf>, BTreeSet<PathBuf>)>,
+    discovery: Option<Discovered>,
+}
+
+/// The directories entries are discovered in, each with whether its
+/// subdirectories are looked in too, whether each was there, and the
+/// entries found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Discovered {
+    dirs: Vec<(PathBuf, bool)>,
+    present: Vec<bool>,
+    entries: BTreeSet<PathBuf>,
+}
+
+/// The directories `silt check` and `silt test` find the files of the
+/// directory `dir` in, each with whether its subdirectories are looked
+/// in too: for a package, its `src/` and `tests/` with theirs and its
+/// own directory without (a test file beside `silt.toml`, a `tests/`
+/// made later), so a build or other tree beside them costs no watch;
+/// for another directory, the directory with its subdirectories.
+pub(crate) fn discovery_of(dir: &Path) -> Vec<(PathBuf, bool)> {
+    match dir.join("silt.toml").is_file() {
+        true => vec![
+            (dir.join("src"), true),
+            (dir.join("tests"), true),
+            (dir.to_path_buf(), false),
+        ],
+        false => vec![(dir.to_path_buf(), true)],
+    }
 }
 
 impl WatchSet {
@@ -94,15 +121,22 @@ impl WatchSet {
         }
     }
 
-    /// The set, with `entries` discovered in the directories `dirs`: a
-    /// `.silt` file created or removed under one is looked at, and when
-    /// the entries found there are no longer `entries`, that is a change.
+    /// The set, with `entries` discovered in the directories `dirs` (each
+    /// with whether its subdirectories are looked in too): a `.silt` file
+    /// created or removed in one is looked at, and when the entries found
+    /// there are no longer `entries`, that is a change; so is one of the
+    /// directories made or removed.
     pub(crate) fn discovered_in(
         mut self,
-        dirs: Vec<PathBuf>,
+        dirs: Vec<(PathBuf, bool)>,
         entries: BTreeSet<PathBuf>,
     ) -> WatchSet {
-        self.discovery = Some((dirs, entries));
+        let present = dirs.iter().map(|(dir, _)| dir.is_dir()).collect();
+        self.discovery = Some(Discovered {
+            dirs,
+            present,
+            entries,
+        });
         self
     }
 
@@ -153,46 +187,56 @@ impl WatchSet {
     }
 
     /// Whether an event for `path` is to be looked at: a file of the set,
-    /// or a `.silt` file under a discovery directory.
+    /// a `.silt` file in a discovery directory, or a discovery directory.
     pub(crate) fn concerns(&self, path: &Path) -> bool {
+        let silt = path.extension().is_some_and(|ext| ext == "silt");
         self.files.contains_key(path)
-            || self.discovery.as_ref().is_some_and(|(dirs, _)| {
-                dirs.iter().any(|dir| path.starts_with(dir))
-                    && path.extension().is_some_and(|ext| ext == "silt")
+            || self.discovery.as_ref().is_some_and(|found| {
+                found.dirs.iter().any(|(dir, recursive)| {
+                    let within = match recursive {
+                        true => path.starts_with(dir),
+                        false => path.parent() == Some(dir.as_path()),
+                    };
+                    (within && silt) || path == dir
+                })
             })
     }
 
     /// Whether a file of the set holds something else now than it did,
-    /// or the entries discovered now (`entries()`) are others.
+    /// a discovery directory was made or removed, or the entries
+    /// discovered now (`entries()`) are others.
     pub(crate) fn changed(&self, entries: impl FnOnce() -> BTreeSet<PathBuf>) -> bool {
         self.files
             .iter()
             .any(|(path, content)| content_hash(path) != *content)
-            || self
-                .discovery
-                .as_ref()
-                .is_some_and(|(_, found)| entries() != *found)
+            || self.discovery.as_ref().is_some_and(|found| {
+                let present = found.dirs.iter().map(|(dir, _)| dir.is_dir());
+                !present.eq(found.present.iter().copied()) || entries() != found.entries
+            })
     }
 
     /// The directories to watch, and whether each is watched with its
     /// subdirectories: the directories the files are in (so a file that
     /// an editor replaces, or that does not exist yet, is seen), and the
-    /// discovery directories with their subdirectories.
+    /// discovery directories, with their subdirectories where they are
+    /// looked in.
     fn watches(&self) -> BTreeSet<(PathBuf, bool)> {
-        let discovery: &[PathBuf] = self.discovery.as_ref().map_or(&[], |(dirs, _)| dirs);
-        let mut watches: BTreeSet<(PathBuf, bool)> = self
-            .files
-            .keys()
-            .filter_map(|p| p.parent())
-            .filter(|dir| !discovery.iter().any(|d| dir.starts_with(d)))
-            .map(|dir| (dir.to_path_buf(), false))
+        let dirs: &[(PathBuf, bool)] = self.discovery.as_ref().map_or(&[], |found| &found.dirs);
+        // (A directory under one watched with its subdirectories is
+        // watched with it.)
+        let covered = |dir: &Path, by_other: bool| {
+            dirs.iter()
+                .any(|(d, recursive)| *recursive && dir.starts_with(d) && !(by_other && d == dir))
+        };
+        let parents = self.files.keys().filter_map(|p| p.parent());
+        let watches: BTreeSet<(PathBuf, bool)> = (parents.map(|dir| (dir, false)))
+            .chain(
+                dirs.iter()
+                    .map(|(dir, recursive)| (dir.as_path(), *recursive)),
+            )
+            .filter(|(dir, recursive)| !covered(dir, *recursive))
+            .map(|(dir, recursive)| (dir.to_path_buf(), recursive))
             .collect();
-        // (A directory under another is watched with it.)
-        for dir in discovery {
-            if !discovery.iter().any(|d| d != dir && dir.starts_with(d)) {
-                watches.insert((dir.clone(), true));
-            }
-        }
         watches
     }
 }
@@ -364,9 +408,11 @@ pub(crate) struct Target {
     /// The entry files of the programs, found again before each run.
     pub entries: Box<dyn Fn() -> Vec<PathBuf>>,
     /// The directories the entries are discovered in, for `silt check`
-    /// and `silt test` of a directory or of no path: a `.silt` file
-    /// created or removed there is a change when the entries are others.
-    pub discovery: Vec<PathBuf>,
+    /// and `silt test` of a directory or of no path, each with whether
+    /// its subdirectories are looked in too (`discovery_of`): a `.silt`
+    /// file created or removed there is a change when the entries are
+    /// others.
+    pub discovery: Vec<(PathBuf, bool)>,
     /// The lockfile policy of the command.
     pub lock: LockPolicy,
 }
@@ -383,7 +429,9 @@ impl Target {
         let set = WatchSet::for_entries(&entries.iter().cloned().collect::<Vec<_>>(), self.lock);
         match self.discovery.is_empty() {
             false => set.discovered_in(
-                self.discovery.iter().map(|d| absolute(d)).collect(),
+                (self.discovery.iter())
+                    .map(|(dir, recursive)| (absolute(dir), *recursive))
+                    .collect(),
                 entries,
             ),
             true => set,
@@ -439,30 +487,33 @@ pub(crate) fn watch_and_rerun(target: Target, args: &[String]) {
             for (dir, _) in watched.difference(&watches) {
                 let _ = watcher.unwatch(dir);
             }
-            let mut watching = watched.intersection(&watches).count();
+            watched.retain(|watch| watches.contains(watch));
+            // A directory that does not exist (that of a missing module, a
+            // `tests/` not made yet) cannot be watched now: it is tried
+            // again after the next run.
             let mut last_error = None;
-            for (dir, recursive) in watches.difference(&watched) {
-                let mode = if *recursive {
+            for (dir, recursive) in watches {
+                if watched.contains(&(dir.clone(), recursive)) {
+                    continue;
+                }
+                let mode = if recursive {
                     RecursiveMode::Recursive
                 } else {
                     RecursiveMode::NonRecursive
                 };
-                match watcher.watch(dir, mode) {
-                    Ok(()) => watching += 1,
+                match watcher.watch(&dir, mode) {
+                    Ok(()) => _ = watched.insert((dir, recursive)),
                     Err(e) => last_error = Some(e),
                 }
             }
-            // A directory that does not exist (that of a missing module)
-            // cannot be watched, but with nothing watched at all the
-            // watcher would never wake.
-            if first && watching == 0 {
+            // With nothing watched at all the watcher would never wake.
+            if first && watched.is_empty() {
                 match last_error {
                     Some(e) => watcher_failed(&e),
                     None => watcher_failed(&"there is no file to watch"),
                 }
             }
             first = false;
-            watched = watches;
         },
         &mut runner,
         SETTLE,
@@ -832,7 +883,7 @@ mod tests {
     /// The set of a `silt test` over `dir`: its test files, discovered.
     fn test_set(dir: &Path) -> WatchSet {
         let entries = test_files(dir);
-        WatchSet::of(entries.clone()).discovered_in(vec![dir.to_path_buf()], entries)
+        WatchSet::of(entries.clone()).discovered_in(vec![(dir.to_path_buf(), true)], entries)
     }
 
     #[test]
@@ -897,6 +948,38 @@ mod tests {
         let watches = test_set(&temp_dir()).watches();
         assert_eq!(watches.len(), 1);
         assert!(watches.iter().all(|(_, recursive)| *recursive));
+    }
+
+    /// A package's files are found in its `src/` and `tests/` and beside
+    /// its `silt.toml`: a large tree beside them (a `target/`) is not
+    /// watched, so it costs no OS watch. FAILS on a watch of the whole
+    /// package directory.
+    #[test]
+    fn a_tree_beside_a_package_s_files_is_not_watched() {
+        let dir = temp_dir();
+        std::fs::write(dir.join("silt.toml"), "[package]\nname = \"app\"\n").unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src").join("main.silt"), "fn main() { 1 }\n").unwrap();
+        for n in 0..200 {
+            std::fs::create_dir_all(dir.join("target").join(format!("d{n}"))).unwrap();
+        }
+        let files = [dir.join("silt.toml"), dir.join("src").join("main.silt")];
+        let entries = BTreeSet::from([dir.join("src").join("main.silt")]);
+        let set = WatchSet::of(files).discovered_in(discovery_of(&dir), entries);
+        let expected = BTreeSet::from([
+            (dir.clone(), false),
+            (dir.join("src"), true),
+            (dir.join("tests"), true),
+        ]);
+        assert_eq!(set.watches(), expected);
+        // A `.silt` file under the tree is not looked at; one in `tests/`,
+        // beside `silt.toml`, and a `tests/` made later are.
+        assert!(!set.concerns(&dir.join("target").join("d1").join("x.silt")));
+        assert!(set.concerns(&dir.join("tests").join("deep").join("b_test.silt")));
+        assert!(set.concerns(&dir.join("a_test.silt")));
+        assert!(set.concerns(&dir.join("tests")));
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        assert!(set.changed(|| BTreeSet::from([dir.join("src").join("main.silt")])));
     }
 
     #[test]
