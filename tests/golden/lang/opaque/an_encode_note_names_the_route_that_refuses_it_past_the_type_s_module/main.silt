@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+-- A function of another module that hands the opaque type both to a
+-- function of the type's own module and to the encoder (or decoder) is
+-- refused for the second route: the note names it, whichever comes
+-- first in the body, not the route through the type's own module.
+import bridge
+import mail
+
+fn main() {
+  println(bridge.enc(mail.make()))
+  println(bridge.dec("\{}", mail.Email))
+}

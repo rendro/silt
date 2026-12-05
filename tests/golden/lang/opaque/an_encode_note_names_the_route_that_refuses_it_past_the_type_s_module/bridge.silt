@@ -1,0 +1,28 @@
+import json
+import mail
+
+pub fn both(x: a) -> String where a: json.Encode {
+  let one = mail.save(x)
+  let two = json.stringify(x)
+  "{one}{two}"
+}
+
+pub fn mixed(s: String, type t) -> Bool where t: json.Decode {
+  let one = match mail.load(s, t) {
+    Ok(_) -> true
+    Err(_) -> false
+  }
+  let two = match json.parse(s, t) {
+    Ok(_) -> true
+    Err(_) -> false
+  }
+  one && two
+}
+
+pub fn enc(x: a) -> String where a: json.Encode {
+  both(x)
+}
+
+pub fn dec(s: String, type t) -> Bool where t: json.Decode {
+  mixed(s, t)
+}
