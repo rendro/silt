@@ -499,15 +499,12 @@ fn text(caller: &str, data: Result<Data, VmError>, pretty: bool) -> Result<Value
         Ok(data) => data,
         Err(e) => return Ok(toml_unknown_err(e.message)),
     };
-    let least = least_len(&data);
-    if least > crate::value::MAX_TEXT_LEN {
-        return Err(super::common::too_long_text(caller, least));
-    }
+    super::common::text_fits(caller, least_len(&data))?;
     match toml_text(&data, pretty) {
-        Ok(s) if s.len() > crate::value::MAX_TEXT_LEN => {
-            Err(super::common::too_long_text(caller, s.len()))
+        Ok(s) => {
+            let s = super::common::text_within(caller, s)?;
+            Ok(Value::variant(bv::OK, [Value::string(s)]))
         }
-        Ok(s) => Ok(Value::variant(bv::OK, [Value::string(s)])),
         Err(e) => Ok(toml_unknown_err(format!("{caller}: {e}"))),
     }
 }

@@ -44,7 +44,7 @@ use std::sync::{Arc, Weak};
 
 use parking_lot::Mutex;
 
-use super::collections::{Kind, fits};
+use super::collections::{Kind, capacity, fits};
 use super::common::{READ_AT_ONCE, ok};
 use super::io::{io_result_err, path_err, write_err};
 #[cfg(feature = "tcp")]
@@ -2239,7 +2239,7 @@ builtins! {
 
     fn buffered(vm, ch: Chan, n: i64) -> Result<Step, VmError> {
         let in_ch = ch.clone();
-        let n = usize::try_from(n).unwrap_or(0);
+        let n = capacity("stream.buffered", n)?;
         // It holds `n` values that nobody asked for; for a reader that
         // drains it, as many as any stage, or `n` if that is more.
         let output = Output {

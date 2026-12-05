@@ -1,0 +1,14 @@
+-- exit: 1
+-- stdout-contains: 10000000
+-- stderr-contains: error[runtime]
+-- stderr-contains: string.left: result would exceed maximum string size (10000001 bytes > 10000000 limit)
+-- The spaces count in bytes with the text they fill: a line of ten
+-- million bytes is the longest.
+import string
+
+fn main() {
+  let wide = string.repeat("é", 5000000)
+  println(string.byte_length(string.right(wide, 5000000)))
+  let _ = string.left(wide, 5000001)
+  println("not reached")
+}
