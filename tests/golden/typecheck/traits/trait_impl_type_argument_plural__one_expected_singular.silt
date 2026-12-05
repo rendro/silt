@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: trait 'Cast' expects 1 type argument, got 0 in impl for 'Int'
+-- stderr-contains: `Cast` takes 1 type argument here: write `Cast(to)`
 trait Cast(to) {
   fn cast(self) -> to
 }

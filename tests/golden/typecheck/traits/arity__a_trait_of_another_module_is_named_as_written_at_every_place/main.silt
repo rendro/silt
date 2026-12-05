@@ -1,0 +1,42 @@
+-- cmd: check
+-- exit: 1
+-- A trait of another module given another number of type arguments is
+-- named as the program writes it, with its module, at an impl's header,
+-- an impl's where clause, a function's and a trait method's bound and a
+-- supertrait; the help, followed, checks (the case beside this one).
+-- stderr-contains: `geo.PubT` takes 1 type argument here: write `geo.PubT(t)`
+-- stderr-contains: main.silt:24:1
+-- stderr-contains: main.silt:28:1
+-- stderr-contains: main.silt:32:1
+-- stderr-contains: main.silt:35:3
+-- stderr-contains: main.silt:38:16
+-- stderr-not-contains: `PubT` takes
+-- stderr-not-contains: expects 1 type argument
+import geo
+
+pub trait Sh {
+  fn sh(self) -> Int
+}
+
+type Mine { v: Int }
+type Wrap(a) { v: a }
+
+trait geo.PubT for Mine {
+  fn pp(self) -> Int { 1 }
+}
+
+trait Sh for Wrap(a) where a: geo.PubT(Int, Int) {
+  fn sh(self) -> Int { 1 }
+}
+
+fn f(x: a) -> Int where a: geo.PubT { 1 }
+
+trait Q {
+  fn q(self, x: a) -> Int where a: geo.PubT(Int, Int)
+}
+
+trait Sub: geo.PubT {
+  fn sub(self) -> Int
+}
+
+fn main() {}
