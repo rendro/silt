@@ -545,6 +545,10 @@ pub(crate) struct Tables {
     /// `let`, a variant's constructor, a type written as a value. (A
     /// builtin's is the builtin scope's.)
     pub(super) schemes: Table<HashMap<crate::defs::DefId, Scheme>, crate::defs::DefId>,
+    /// The signature of each function of a checked module, as an editor
+    /// and `:doc` write it (`TypeChecker::written_signature`). (Its
+    /// scheme is a row of `schemes`, which forgets it with the module.)
+    pub(super) signatures: HashMap<crate::defs::DefId, super::Signature>,
     /// The `Number` bounds of a top-level function or `let` that pass no
     /// dictionary, by the variable its scheme writes (`raw_var`): its
     /// body only does arithmetic at that variable, which the VM does by
@@ -712,6 +716,13 @@ impl Tables {
             Some(def) => builtin_scheme(&def),
             None => self.schemes.get(&id).cloned(),
         }
+    }
+
+    /// The signature of the function `id` (`fn ident(x: a) -> a`), as the
+    /// check of its module wrote it.
+    #[cfg(any(feature = "lsp", feature = "repl"))]
+    pub(crate) fn signature_of(&self, id: crate::defs::DefId) -> Option<&super::Signature> {
+        self.signatures.get(&id)
     }
 
     /// Whether a value of the type `ty` can hold a function: a function
@@ -994,6 +1005,7 @@ impl Tables {
         }
         for id in rows.schemes {
             self.schemes.remove(&id);
+            self.signatures.remove(&id);
             self.silent_numbers.remove(&id);
             self.statement_units.remove(&id);
         }

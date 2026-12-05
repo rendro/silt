@@ -160,15 +160,6 @@ pub(super) struct Cells {
     /// is committed: they are the session's then. If it is not (it
     /// failed when it ran), its definitions are taken back.
     compiled: Option<Globals>,
-    /// The global slots of the definitions that the code of each
-    /// top-level function and `let` the session binds now names, by its
-    /// name: what a function's body names, what the closures of a
-    /// `let`'s initializer name (the rest of it ran once). See
-    /// [`Cells::users_of`].
-    uses: HashMap<Symbol, HashSet<u16>>,
-    /// The same of each method of an impl and default method of a trait
-    /// of the committed cells, by its name (`Int.n`, `N.n`).
-    method_uses: Vec<(String, HashSet<u16>)>,
     /// What a call of a global slot of the committed cells runs, by
     /// the slot, as its cell's check left it: the recursion check of a
     /// later cell reads it (`Cells::earlier_nodes`). Each top-level
@@ -402,65 +393,6 @@ impl Cells {
                 own,
             },
         );
-    }
-
-    /// Note what the code of the declarations `own` of a cell that is
-    /// committed names (`uses`, `method_uses`): it binds `names`, and
-    /// its statements are the function `wrapper`, which ran.
-    fn note_uses(&mut self, own: &[Decl], names: &[Symbol], wrapper: Symbol, lets: &LetFns) {
-        for name in names {
-            self.uses.remove(name);
-        }
-        for decl in own {
-            match decl {
-                Decl::Fn(f) if f.name == wrapper => {}
-                Decl::Fn(f) => {
-                    let slots = self.slots_named(&f.body, false);
-                    self.uses.insert(f.name, slots);
-                }
-                Decl::Let { pattern, value, .. } => self.note_let_uses(pattern, value, lets),
-                Decl::TraitImpl(ti) => {
-                    for m in &ti.methods {
-                        let slots = self.slots_named(&m.body, false);
-                        let name = format!("{}.{}", ti.target_type, m.name);
-                        self.method_uses.push((name, slots));
-                    }
-                }
-                Decl::Trait(t) => {
-                    for m in t.methods.iter().filter(|m| !m.is_signature_only) {
-                        let slots = self.slots_named(&m.body, false);
-                        self.method_uses
-                            .push((format!("{}.{}", t.name, m.name), slots));
-                    }
-                }
-                Decl::Type(_) | Decl::Import(..) => {}
-            }
-        }
-    }
-
-    /// Note what the closures of the initializer `value` of a `let`
-    /// that binds `pattern` name, for each name it binds: of a tuple
-    /// written as one (`let (a, b) = ({ -> h() }, 1)`), what its own
-    /// part names; of any other part, what all of it names.
-    fn note_let_uses(&mut self, pattern: &ast::Pattern, value: &ast::Expr, lets: &LetFns) {
-        if let (ast::PatternKind::Tuple(parts), ast::ExprKind::Tuple(values)) =
-            (&pattern.kind, &value.kind)
-            && parts.len() == values.len()
-        {
-            for (part, value) in parts.iter().zip(values) {
-                self.note_let_uses(part, value, lets);
-            }
-            return;
-        }
-        let slots = self.slots_named(value, true);
-        pattern.for_each_binder(&mut |name, span, _| {
-            // (A value that holds no function, `let total = list.fold(xs,
-            // 0) { ... }`, calls nothing of its closures again.)
-            match lets.holds_fn(name, span) {
-                false => self.uses.insert(name, HashSet::new()),
-                true => self.uses.insert(name, slots.clone()),
-            };
-        });
     }
 
     /// The global slots of the definitions `body` names; with
@@ -923,17 +855,38 @@ impl Cells {
     /// What names the definition of the global slot `slot` of what the
     /// session binds now, but what a cell binds again (`replaced`): its
     /// functions and the `let`s whose closures name it, by name, then
-    /// the methods of its impls and traits.
+    /// the methods of its impls and traits, in the order the cells wrote
+    /// them. Read from the nodes (`nodes`, `methods`): what a function's
+    /// body names, what the closures of a `let`'s initializer name (the
+    /// rest of it ran once). A `let` of a name (`let h = g`) is what it
+    /// names, no user of its own.
     pub(super) fn users_of(&self, slot: u16, replaced: &HashSet<Symbol>) -> Vec<(String, bool)> {
-        let mut users: Vec<(String, bool)> = (self.uses.iter())
-            .filter(|(name, slots)| !replaced.contains(*name) && slots.contains(&slot))
-            .map(|(name, _)| (resolve(*name), true))
+        let names_it = |node: &EarlierNode| {
+            let slots = match &node.body {
+                NodeBody::Fn(f) => self.slots_named(&f.body, false),
+                NodeBody::Closure(e) | NodeBody::Value(e, _) => self.slots_named(e, true),
+            };
+            slots.contains(&slot)
+        };
+        // (Of a name bound again, the node of what binds it now.)
+        let mut users: Vec<(String, bool)> = (self.nodes.values())
+            .filter(|node| {
+                !replaced.contains(&node.name)
+                    && (self.scope.get(&node.name)).is_some_and(|binder| binder.span == node.span)
+                    && names_it(node)
+            })
+            .map(|node| (resolve(node.name), true))
             .collect();
         users.sort();
+        users.dedup();
+        let mut methods: Vec<&EarlierNode> = (self.methods.values().flatten())
+            .map(|(_, node)| &**node)
+            .collect();
+        methods.sort_by_key(|node| (node.n, node.span.start));
         users.extend(
-            (self.method_uses.iter())
-                .filter(|(_, slots)| slots.contains(&slot))
-                .map(|(name, _)| (name.clone(), false)),
+            (methods.into_iter())
+                .filter(|node| names_it(node))
+                .map(|node| (resolve(node.name), false)),
         );
         users
     }
@@ -1035,7 +988,6 @@ impl Cells {
         if let Some(globals) = self.compiled.take() {
             self.globals = globals;
         }
-        let names: Vec<Symbol> = info.own.iter().map(|(name, ..)| *name).collect();
         let wrapper = intern(&info.wrapper());
         let n = info.n;
         let lets = LetFns {
@@ -1045,7 +997,6 @@ impl Cells {
             is_fn: tables.is_fn,
             impl_type: tables.impl_type,
         };
-        self.note_uses(own, &names, wrapper, &lets);
         self.note_nodes(n, own, wrapper, &lets);
         self.installed.extend(
             modules
@@ -1088,12 +1039,6 @@ impl LetFns<'_> {
             let def = self.defs.get(*def);
             matches!(def.kind, DefKind::Let) && def.span == span
         })
-    }
-
-    /// Whether the `let` that binds `name` at `span` can hold a
-    /// function (one not found can).
-    fn holds_fn(&self, name: Symbol, span: Span) -> bool {
-        self.def(name, span).is_none_or(|def| (self.holds)(def))
     }
 }
 
