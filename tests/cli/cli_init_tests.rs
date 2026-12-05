@@ -130,6 +130,43 @@ fn test_init_sanitizes_dirname() {
     );
 }
 
+/// A directory name gives the package name only when no letter of it is
+/// lost: a leading digit gets a `_`, `+` and `.` become `_`. FAIL
+/// before: `café` gave `caf_` and `a@b` gave `a_b`; now refused, with
+/// nothing written, and the directory renamed as the message says works.
+#[test]
+fn test_init_takes_a_directory_name_only_when_no_letter_is_lost() {
+    for (dirname, name) in [("2Fast+x.y", "_2fast_x_y"), ("cafe", "cafe")] {
+        let dir = temp_dir_named(dirname);
+        let out = silt_cmd().arg("init").current_dir(&dir).output().unwrap();
+        assert!(out.status.success(), "{dirname}: {out:?}");
+        let manifest = read(&dir.join("silt.toml"));
+        assert!(
+            manifest.contains(&format!("name = \"{name}\"")),
+            "{manifest}"
+        );
+    }
+    for dirname in ["café", "a@b"] {
+        let dir = temp_dir_named(dirname);
+        let out = silt_cmd().arg("init").current_dir(&dir).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{dirname}: {stderr}");
+        assert!(stderr.contains("cannot derive a package name"), "{stderr}");
+        assert!(
+            stderr.contains("a package name is made of a-z, 0-9 and `_`"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("rename the directory to such a name"),
+            "{stderr}"
+        );
+        assert!(
+            fs::read_dir(&dir).unwrap().next().is_none(),
+            "{dirname}: wrote files"
+        );
+    }
+}
+
 #[test]
 fn test_init_refuses_to_overwrite_manifest() {
     let dir = temp_dir_named("already_inited");

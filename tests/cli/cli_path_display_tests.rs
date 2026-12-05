@@ -141,7 +141,7 @@ fn a_typed_word_with_a_control_character_is_escaped() {
         (&["repl", "x\u{7}y"], "unexpected argument 'x\\u{7}y'"),
         (
             &["init", "x\u{202e}y"],
-            "make the directory, go into it and run silt init there",
+            "silt init in a directory 'x\\u{202e}y' would stop",
         ),
         (
             &["a\u{1b}cb.silt", "x\ty"],
@@ -202,7 +202,11 @@ fn a_suggested_command_holds_a_name_only_when_it_can_be_pasted() {
     let in_words = "make the directory, go into it and run silt init there";
     let said: [(&[&str], &str, &str); 5] = [
         (&["init", "my app"], in_words, "mkdir"),
-        (&["init", "x; rm -rf y"], in_words, "mkdir"),
+        (
+            &["init", "x; rm -rf y"],
+            "the directory's name gives no package name; make a directory with another name",
+            "mkdir",
+        ),
         (
             &["my file.silt"],
             "To run the file, give it to 'silt run'.",
@@ -253,6 +257,7 @@ fn the_test_file_note_names_the_path_only_when_it_can_be_pasted() {
     assert!(text.contains("run it with 'silt test' instead"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
 /// A module that is not found is named as the place line names a file:
 /// relative to the working directory, with `..` for a file above it.
 /// FAIL on the base: the note named it by its absolute path.

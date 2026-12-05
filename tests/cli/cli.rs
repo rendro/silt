@@ -392,7 +392,7 @@ fn test_an_entry_file_name_must_be_a_module_name() {
              not starting with a digit"
         )
     };
-    let cases: [(&str, String, Option<&str>); 7] = [
+    let cases: [(&str, String, Option<&str>); 8] = [
         (
             "match",
             "the module `match` cannot be imported: `match` is a keyword".to_string(),
@@ -420,7 +420,16 @@ fn test_an_entry_file_name_must_be_a_module_name() {
             invalid("a.test"),
             Some("rename `a.test.silt` to `a_test.silt`"),
         ),
-        ("2nd", invalid("2nd"), None),
+        (
+            "2nd",
+            invalid("2nd"),
+            Some("rename `2nd.silt` to `_2nd.silt`"),
+        ),
+        (
+            "a+b",
+            invalid("a+b"),
+            Some("rename `a+b.silt` to `a_b.silt`"),
+        ),
         (
             "string",
             "the module `string` cannot be imported: `import string` names the builtin \
@@ -456,15 +465,18 @@ fn test_an_entry_file_name_must_be_a_module_name() {
             }
         }
     }
-    // A module name runs.
+    // A module name runs, the name a help gives too.
     fs::write(dir.join("my_entry2.silt"), "fn main() {\n  println(1)\n}\n").unwrap();
-    let output = silt_cmd()
-        .arg("run")
-        .arg("my_entry2.silt")
-        .current_dir(&dir)
-        .output()
-        .expect("failed to run silt");
-    assert!(output.status.success(), "{output:?}");
+    fs::rename(dir.join("2nd.silt"), dir.join("_2nd.silt")).unwrap();
+    for file in ["my_entry2.silt", "_2nd.silt"] {
+        let output = silt_cmd()
+            .arg("run")
+            .arg(file)
+            .current_dir(&dir)
+            .output()
+            .expect("failed to run silt");
+        assert!(output.status.success(), "{output:?}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

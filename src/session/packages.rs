@@ -286,16 +286,19 @@ mod tests {
     use super::*;
 
     /// The help names a module name to rename the file to when there is
-    /// one: lowercase, with `-`, ` ` and `.` as `_`. A name with a
-    /// control character, a leading digit, a letter outside a-z, or whose
-    /// lowercase form is a builtin module's has no such help, and the
-    /// message shows the name by the display rule.
+    /// one: lowercase, with `-`, ` `, `.` and `+` as `_` and `_` before a
+    /// leading digit. A name with a control character, a letter outside
+    /// a-z, or whose lowercase form is a builtin module's or a keyword has
+    /// no such help, and the message shows the name by the display rule.
     #[test]
     fn the_rename_help_of_a_module_file_names_a_module_name() {
         let help = |name: &str| file_name_problem(name, FileId::default()).help.join("\n");
         assert_eq!(help("My-File"), "rename `My-File.silt` to `my_file.silt`");
         assert_eq!(help("a.test"), "rename `a.test.silt` to `a_test.silt`");
-        for name in ["t15_\u{1b}[2J\rName", "2nd", "Мир", "String", "Match"] {
+        // FAIL before: no help for these two.
+        assert_eq!(help("2nd"), "rename `2nd.silt` to `_2nd.silt`");
+        assert_eq!(help("a+b"), "rename `a+b.silt` to `a_b.silt`");
+        for name in ["t15_\u{1b}[2J\rName", "café", "Мир", "String", "Match"] {
             assert_eq!(help(name), "", "{name:?}");
         }
         let d = file_name_problem("t15_\u{1b}[2J\rName", FileId::default());
