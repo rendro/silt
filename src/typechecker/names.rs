@@ -1541,7 +1541,7 @@ pub(crate) fn type_vars_of(te: &TypeExpr, out: &mut Vec<Symbol>) {
     // (Each once, in the order first written: past a few, a set keeps a
     // signature of many of them from comparing each with all.)
     let mut written = Vec::new();
-    te.each_type_var(&mut |name, _| written.push(name));
+    te.each_type_var(&mut |name, _, _| written.push(name));
     if out.len() + written.len() <= 32 {
         for name in written {
             if !out.contains(&name) {

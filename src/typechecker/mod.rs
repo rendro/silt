@@ -561,10 +561,9 @@ pub(crate) struct TypeChecker {
     /// kind is its `TraitInfo::constructor` after.
     pub(super) constructor_traits: std::collections::HashSet<TraitKey>,
     /// While the type declaration of this name is resolved, its
-    /// parameters, or while an impl's target of this type is, its type
-    /// variables (`true`): they are types (`type parameter 'm' of
-    /// 'Wrapped' is written with a type argument`).
-    pub(super) declaring_type: Option<(Symbol, Vec<Symbol>, bool)>,
+    /// parameters: they are types (`type parameter 'm' of 'Wrapped' is
+    /// written with a type argument`).
+    pub(super) declaring_type: Option<(Symbol, Vec<Symbol>)>,
     /// While the target of a type alias is resolved: the aliases in its
     /// parts stay as written (`Option(A)` keeps `A`, not what `A`
     /// stands for), so that a cycle through them names each alias.

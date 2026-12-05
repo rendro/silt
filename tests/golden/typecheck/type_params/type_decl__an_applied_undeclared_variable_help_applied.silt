@@ -1,9 +1,22 @@
--- cmd: check
--- exit: 1
--- The help of `type Wrap { v: m(Int) }` applied: `m` is declared, and
--- is then a parameter written with a type argument.
-type Wrap(m) { v: m(Int) }
+-- exit: 0
+-- The helps of type_decl__an_applied_undeclared_variable_is_named_in_the_help
+-- followed (`type W2(n)`, `type W5(n)`, `type Wrap2(m)`,
+-- `type Wrap3(a, b)`), and `m(Int)` written as a type, as its error
+-- says: the program checks and runs.
+import option
+
+type Wrap2(m) { v: m }
+
+type Wrap3(a, b) { v: List(b) }
+
+type W2(n) { v: Fn(Option(Int)) -> n }
+
+type W5(n) = Fn(Option(Int)) -> n
 
 fn main() {
-  println("x")
+  let w = W2 { v: { x -> option.unwrap_or(x, 0) + 1 } }
+  let f: W5(Int) = w.v
+  let r = Wrap3 { v: ["b"] }
+  let s = Wrap2 { v: 2 }
+  println("{f(Some(5))} {r.v} {s.v}")
 }

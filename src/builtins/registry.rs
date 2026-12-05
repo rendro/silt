@@ -961,7 +961,7 @@ mod tests {
             ("Result.pure", "it is no Err: the error type of the use"),
         ];
         fn variables(ty: &TypeExpr, out: &mut Vec<String>) {
-            ty.each_type_var(&mut |name, _| out.push(resolve(name)));
+            ty.each_type_var(&mut |name, _, _| out.push(resolve(name)));
         }
         let registry = registry();
         let rows = registry

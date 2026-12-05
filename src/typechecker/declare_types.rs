@@ -8,14 +8,21 @@ pub(super) struct DeclVars {
     /// Each lowercase name its body writes where a type stands, in the
     /// order of its first use, with the place of that use.
     written: Vec<(Symbol, Span)>,
+    /// Each of them written with a type argument (`m(Int)`), with the
+    /// place of its first such use.
+    applied: Vec<(Symbol, Span)>,
 }
 
 impl DeclVars {
     fn of(td: &TypeDecl) -> Self {
-        let mut written: Vec<(Symbol, Span)> = Vec::new();
-        let mut write = |name: Symbol, span: Span| {
-            if !written.iter().any(|(seen, _)| *seen == name) {
-                written.push((name, span));
+        let (mut written, mut applied) = (Vec::new(), Vec::new());
+        let mut write = |name: Symbol, span: Span, is_applied: bool| {
+            let list: &mut Vec<(Symbol, Span)> = match is_applied {
+                true => &mut applied,
+                false => &mut written,
+            };
+            if !list.iter().any(|(seen, _)| *seen == name) {
+                list.push((name, span));
             }
         };
         match &td.body {
@@ -28,14 +35,20 @@ impl DeclVars {
         DeclVars {
             known: td.params.iter().copied().collect(),
             written,
+            applied,
         }
     }
 
-    /// Where `name` is first written in the body.
-    fn first_use(&self, name: Symbol) -> Option<usize> {
-        self.written
-            .iter()
-            .position(|(written, _)| *written == name)
+    /// Where `name` is reported: its first use with a type argument
+    /// (`true`), else its first use.
+    fn first_use(&self, name: Symbol) -> Option<(Span, bool)> {
+        let find = |list: &[(Symbol, Span)]| {
+            (list.iter()).find_map(|(written, at)| (*written == name).then_some(*at))
+        };
+        match find(&self.applied) {
+            Some(at) => Some((at, true)),
+            None => find(&self.written).map(|at| (at, false)),
+        }
     }
 }
 
@@ -351,9 +364,7 @@ impl TypeChecker {
                 true => checker.resolve_type_expr(te, param_vars),
                 false => checker.resolve_type_expr_inner(te, param_vars),
             };
-        let outer = self
-            .declaring_type
-            .replace((td.name, td.params.clone(), false));
+        let outer = self.declaring_type.replace((td.name, td.params.clone()));
         let ty = resolve_in(self, param_vars);
         self.declaring_type = outer;
         let mut undeclared: Vec<Symbol> = (param_vars.keys())
@@ -363,12 +374,19 @@ impl TypeChecker {
         if undeclared.is_empty() {
             return ty;
         }
-        undeclared.sort_by_key(|name| (vars.first_use(*name), resolve(*name)));
+        undeclared.sort_by_key(|name| {
+            (
+                vars.first_use(*name).map(|(at, _)| at.start),
+                resolve(*name),
+            )
+        });
         // The parameters the declaration needs, for the help: the
         // declared ones, then each variable of the body in the order of
-        // its first use.
+        // its first use, but one written with a type argument: a type's
+        // parameters are types.
         let declared = (td.params.iter().copied())
             .chain(vars.written.iter().map(|(name, _)| *name))
+            .filter(|name| !vars.applied.iter().any(|(applied, _)| applied == name))
             .filter(|name| {
                 self.case_mismatched_type_name(&resolve(*name), false)
                     .is_none()
@@ -386,20 +404,27 @@ impl TypeChecker {
         for name in undeclared {
             vars.known.insert(name);
             param_vars.insert(name, Type::Error);
-            let at = match vars.first_use(name) {
-                Some(index) => vars.written[index].1,
-                None => te.span,
-            };
             let text = resolve(name);
-            let diagnostic = Diagnostic::error(
-                Code::InvalidTypeDeclaration,
-                at,
-                format!("type variable '{text}' is not a parameter of '{}'", td.name),
-            )
-            .with_help(format!(
-                "declare it after the type's name: `type {}({declared})`",
-                td.name
-            ));
+            let diagnostic = match vars.first_use(name).unwrap_or((te.span, false)) {
+                (at, true) => Diagnostic::error(
+                    Code::KindMismatch,
+                    at,
+                    format!(
+                        "type variable '{text}' of '{}' is written with a type argument: the \
+                         parameters of a type are types",
+                        td.name
+                    ),
+                ),
+                (at, false) => Diagnostic::error(
+                    Code::InvalidTypeDeclaration,
+                    at,
+                    format!("type variable '{text}' is not a parameter of '{}'", td.name),
+                )
+                .with_help(format!(
+                    "declare it after the type's name: `type {}({declared})`",
+                    td.name
+                )),
+            };
             self.errors.push(diagnostic);
         }
         resolve_in(self, param_vars)

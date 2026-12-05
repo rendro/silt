@@ -1,12 +1,21 @@
 -- cmd: check
 -- exit: 1
--- A variable the declaration does not declare, written applied
--- (`m(Int)`), is named in the help like any other, and is reported once.
+-- A variable the declaration does not declare is named in the help, but
+-- one written applied (`m(Int)`) anywhere in it: a type's parameters
+-- are types, which is said once, where it is first applied.
 type Wrap { v: m(Int) }
 
 type Wrap2 { v: m }
 
 type Wrap3(a) { v: List(b) }
+
+type W2 { v: Fn(m(Int)) -> n }
+
+type W4 = m(Int)
+
+type W5 = Fn(m(Int)) -> n
+
+type W6 { a: m, b: m(Int), c: m(String) }
 
 fn main() {
   println("x")

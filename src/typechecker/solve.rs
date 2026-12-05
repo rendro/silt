@@ -2382,7 +2382,9 @@ impl TypeChecker {
                 }
             };
         }
-        if matches!(written, Type::Error)
+        // (A variable written applied, `m(Int)`, refuses the header it
+        // is in: it could be any type.)
+        if matches!(written, Type::Error | Type::App(..))
             || matches!(ty, Type::Var(_) | Type::Error)
             || written == ty
         {

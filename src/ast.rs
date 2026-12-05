@@ -435,10 +435,11 @@ impl TypeExpr {
         }
     }
 
-    /// Call `each` on every type variable this type writes, where it is
-    /// written, as often as it is: a lower-case bare name (`a`), or the
-    /// head of an applied variable (`m` of `m(Int)`).
-    pub(crate) fn each_type_var(&self, each: &mut impl FnMut(Symbol, Span)) {
+    /// Call `each` on every type variable this type writes, as often as
+    /// it is: a lower-case bare name (`a`), at its name, or the head of
+    /// an applied variable (`m` of `m(Int)`), at the applied type and
+    /// `true`.
+    pub(crate) fn each_type_var(&self, each: &mut impl FnMut(Symbol, Span, bool)) {
         let variable = |module: &Option<Qualifier>, name: Symbol| {
             module.is_none() && crate::intern::resolve(name).starts_with(char::is_lowercase)
         };
@@ -449,17 +450,14 @@ impl TypeExpr {
                 name_span,
             } => {
                 if variable(module, *name) {
-                    each(*name, *name_span);
+                    each(*name, *name_span, false);
                 }
             }
             TypeExprKind::Generic {
-                module,
-                name,
-                name_span,
-                args,
+                module, name, args, ..
             } => {
                 if variable(module, *name) {
-                    each(*name, *name_span);
+                    each(*name, self.span, true);
                 }
                 args.iter().for_each(|arg| arg.each_type_var(each));
             }

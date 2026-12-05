@@ -3236,7 +3236,7 @@ impl<'src> Parser<'src> {
             let mut seen: HashSet<Symbol> = HashSet::new();
             for arg in &target_type_args {
                 let mut binders = Vec::new();
-                arg.each_type_var(&mut |name, _| binders.push(name));
+                arg.each_type_var(&mut |name, _, _| binders.push(name));
                 for arg_sym in binders {
                     if !seen.insert(arg_sym) {
                         return Err(Diagnostic::error(
