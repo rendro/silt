@@ -191,7 +191,7 @@ pub(super) fn indexed_document(path: PathBuf, text: Arc<str>) -> Document {
     let mut sources = SourceMap::new();
     let file = sources.add(SourceName::Path(path.clone()), text.clone());
     let (program, _) = parse_text(file, &text);
-    let definitions = build_definitions(&program, None, &RecordFields::new());
+    let definitions = build_definitions(&program, None);
     let (locals, pattern_names) =
         collect_local_bindings(&program, &text, None, &RecordFields::new(), None);
     Document {
@@ -544,7 +544,7 @@ impl Server {
             Some(checked) => {
                 let records = project.session.tables().record_fields();
                 doc.definitions = super::definitions::with_signatures(
-                    build_definitions(&checked.ast, Some(&checked.top_level), &records),
+                    build_definitions(&checked.ast, Some(&checked.top_level)),
                     &project.session,
                     module.id,
                 );

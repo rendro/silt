@@ -17,7 +17,6 @@ use crate::types::{Type, TypeRef};
 
 use super::Server;
 use super::definitions::build_definitions;
-use super::fields::RecordFields;
 use super::local_bindings::nearest_local_binding_for;
 use super::project::path_key;
 use super::state::{DefInfo, Document};
@@ -313,11 +312,7 @@ impl Server {
         let (definitions, members) = match session.module_analysis(target) {
             Some(checked) => (
                 super::definitions::with_signatures(
-                    build_definitions(
-                        &checked.ast,
-                        Some(&checked.top_level),
-                        &session.tables().record_fields(),
-                    ),
+                    build_definitions(&checked.ast, Some(&checked.top_level)),
                     session,
                     target,
                 ),
@@ -325,7 +320,7 @@ impl Server {
             ),
             None => {
                 let ast = target_module.ast.as_ref()?;
-                let definitions = build_definitions(ast, None, &RecordFields::new());
+                let definitions = build_definitions(ast, None);
                 (definitions, Vec::new())
             }
         };
