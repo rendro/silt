@@ -266,20 +266,22 @@ impl FieldType {
     /// Whether the type `actual` is one the impl written for the type
     /// `self` stands for, `self` being a type argument of its type
     /// (`Int` of `trait json.Decode for Box(Int)`): each type parameter
-    /// of the impl (`Param`) stands for any type.
-    pub fn fits(&self, actual: &FieldType) -> bool {
-        match (self, actual) {
+    /// of the impl (`Param`) stands for any type. `actual` is a type,
+    /// or one a decoder's walk keeps by id ([`Fitted`]).
+    pub(crate) fn fits<'t, A: Fitted<'t>>(&self, actual: A) -> bool {
+        let all = |patterns: &[FieldType], actuals: Vec<A>| {
+            patterns.len() == actuals.len()
+                && (patterns.iter().zip(actuals)).all(|(pattern, actual)| pattern.fits(actual))
+        };
+        match (self, actual.shaped()) {
             (FieldType::Param(_), _) => true,
-            (FieldType::List(p), FieldType::List(a))
-            | (FieldType::Option(p), FieldType::Option(a))
-            | (FieldType::Map(p), FieldType::Map(a)) => p.fits(a),
-            (FieldType::Tuple(ps), FieldType::Tuple(as_)) => {
-                ps.len() == as_.len() && ps.iter().zip(as_).all(|(p, a)| p.fits(a))
-            }
-            (FieldType::Applied(p, ps), FieldType::Applied(a, as_)) => {
-                p == a && ps.len() == as_.len() && ps.iter().zip(as_).all(|(p, a)| p.fits(a))
-            }
-            (pattern, actual) => pattern == actual,
+            (FieldType::List(p), Shaped::List(a))
+            | (FieldType::Option(p), Shaped::Option(a))
+            | (FieldType::Map(p), Shaped::Map(a)) => p.fits(a),
+            (FieldType::Tuple(ps), Shaped::Tuple(actuals)) => all(ps, actuals),
+            (FieldType::Applied(p, ps), Shaped::Applied(a, actuals)) => *p == a && all(ps, actuals),
+            (pattern, Shaped::Whole(actual)) => *pattern == *actual,
+            _ => false,
         }
     }
 
@@ -356,6 +358,57 @@ impl FieldType {
             | FieldType::KeyedMap(_, t) => t.instances(out),
             FieldType::Tuple(ts) => ts.iter().for_each(|t| t.instances(out)),
             _ => {}
+        }
+    }
+}
+
+/// The type arguments an impl written for some instantiations of a type
+/// is fitted to (`FieldType::fits`): types, or the types a decoder's
+/// walk keeps by id.
+pub(crate) trait Arguments {
+    fn count(&self) -> usize;
+
+    /// Whether the argument at `i` is one `pattern` stands for.
+    fn fit(&self, i: usize, pattern: &FieldType) -> bool;
+}
+
+impl Arguments for &[FieldType] {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn fit(&self, i: usize, pattern: &FieldType) -> bool {
+        pattern.fits(&self[i])
+    }
+}
+
+/// A type as an impl's pattern is fitted to it (`FieldType::fits`): its
+/// outermost part, with the types in it.
+pub(crate) enum Shaped<'t, A> {
+    List(A),
+    Option(A),
+    Map(A),
+    Tuple(Vec<A>),
+    Applied(TypeId, Vec<A>),
+    /// Any other type, compared whole.
+    Whole(std::borrow::Cow<'t, FieldType>),
+}
+
+/// A type an impl's pattern is fitted to: a `FieldType`, or a type of a
+/// decoder's walk by its id.
+pub(crate) trait Fitted<'t>: Sized {
+    fn shaped(self) -> Shaped<'t, Self>;
+}
+
+impl<'t> Fitted<'t> for &'t FieldType {
+    fn shaped(self) -> Shaped<'t, Self> {
+        match self {
+            FieldType::List(t) => Shaped::List(t),
+            FieldType::Option(t) => Shaped::Option(t),
+            FieldType::Map(t) => Shaped::Map(t),
+            FieldType::Tuple(ts) => Shaped::Tuple(ts.iter().collect()),
+            FieldType::Applied(id, ts) => Shaped::Applied(*id, ts.iter().collect()),
+            other => Shaped::Whole(std::borrow::Cow::Borrowed(other)),
         }
     }
 }
