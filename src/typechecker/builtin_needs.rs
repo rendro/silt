@@ -2413,9 +2413,6 @@ fn part_of(part: &Type, ty: &Type) -> bool {
 /// renamed one to one.
 fn same_shape(a: &[&Type], b: &[&Type]) -> bool {
     fn walk(a: &Type, b: &Type, names: &mut Vec<(TyVar, TyVar)>) -> bool {
-        let all = |xs: &[Type], ys: &[Type], names: &mut Vec<(TyVar, TyVar)>| {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| walk(x, y, names))
-        };
         match (a, b) {
             (Type::Var(x), Type::Var(y)) => match names.iter().find(|(p, q)| p == x || q == y) {
                 Some((p, q)) => p == x && q == y,
@@ -2424,15 +2421,10 @@ fn same_shape(a: &[&Type], b: &[&Type]) -> bool {
                     true
                 }
             },
-            (Type::Generic(x, xs), Type::Generic(y, ys)) => x == y && all(xs, ys, names),
-            (Type::Fun(xs, x), Type::Fun(ys, y)) => all(xs, ys, names) && walk(x, y, names),
-            // (Two kinds of container, or tuples of two lengths, are no
-            // one shape.)
-            (Type::Container(x), Type::Container(y)) => match x.zip_parts(y) {
+            (x, y) => match x.zip_parts(y) {
                 Some(mut pairs) => pairs.all(|(x, y)| walk(x, y, names)),
-                None => false,
+                None => x == y,
             },
-            (x, y) => x == y,
         }
     }
     let mut names = Vec::new();

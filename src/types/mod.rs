@@ -627,6 +627,25 @@ impl Type {
         }
     }
 
+    /// The parts of `self` and of `other` side by side ([`Type::parts`])
+    /// when the two have one shape: functions of as many parameters,
+    /// containers of one kind (tuples of one length), one named type at
+    /// as many arguments. `None` for any other two; an application and a
+    /// type constructor each matcher takes apart itself.
+    #[inline]
+    pub(crate) fn zip_parts<'a>(
+        &'a self,
+        other: &'a Type,
+    ) -> Option<std::iter::Zip<Parts<'a>, Parts<'a>>> {
+        let alike = match (self, other) {
+            (Type::Container(x), Type::Container(y)) => return x.zip_parts(y),
+            (Type::Fun(xs, _), Type::Fun(ys, _)) => xs.len() == ys.len(),
+            (Type::Generic(x, xs), Type::Generic(y, ys)) => x == y && xs.len() == ys.len(),
+            _ => false,
+        };
+        alike.then(|| self.parts().zip(other.parts()))
+    }
+
     /// Whether `self` holds the type of what was already reported as an
     /// error (`Type::Error`, an unknown type's).
     pub fn holds_error(&self) -> bool {
@@ -1301,13 +1320,6 @@ pub(crate) fn map_refs(ty: &Type, f: &impl Fn(TypeRef) -> TypeRef) -> Type {
 /// variables, which `stands` then holds. (Where the two differ in
 /// more than that the answer is no: the caller takes it for unknown.)
 pub(crate) fn instance_of(general: &Type, at: &Type, stands: &mut HashMap<TyVar, Type>) -> bool {
-    let mut all = |general: &[Type], at: &[Type]| {
-        general.len() == at.len()
-            && general
-                .iter()
-                .zip(at)
-                .all(|(g, a)| instance_of(g, a, stands))
-    };
     match (general, at) {
         (Type::Var(v), _) => match stands.get(v) {
             Some(known) => known == at,
@@ -1316,21 +1328,19 @@ pub(crate) fn instance_of(general: &Type, at: &Type, stands: &mut HashMap<TyVar,
                 true
             }
         },
-        (Type::Fun(gp, gr), Type::Fun(ap, ar)) => {
-            all(gp, ap) && all(std::slice::from_ref(&**gr), std::slice::from_ref(&**ar))
-        }
-        // (Two containers of one kind, part by part; of two kinds, or
-        // tuples of two lengths, they are not equal.)
-        (Type::Container(g), Type::Container(a)) => match g.zip_parts(a) {
-            Some(mut pairs) => pairs.all(|(g, a)| instance_of(g, a, stands)),
-            None => general == at,
-        },
-        (Type::Generic(gn, g), Type::Generic(an, a)) => gn == an && all(g, a),
         (Type::App(gh, ga), Type::App(ah, aa)) => {
             instance_of(gh, ah, stands) && instance_of(ga, aa, stands)
         }
-        (Type::Con(gh, g), Type::Con(ah, a)) => gh == ah && all(g, a),
-        _ => general == at,
+        (Type::Con(gh, g), Type::Con(ah, a)) => {
+            gh == ah
+                && g.len() == a.len()
+                && g.iter().zip(a).all(|(g, a)| instance_of(g, a, stands))
+        }
+        // (Two of one shape part by part; else they are equal or not.)
+        _ => match general.zip_parts(at) {
+            Some(mut pairs) => pairs.all(|(g, a)| instance_of(g, a, stands)),
+            None => general == at,
+        },
     }
 }
 
@@ -1522,6 +1532,20 @@ mod tests {
             Type::Container(Container::List(Box::new(Type::Bool)))
         );
         assert_eq!(fun.map_parts(Clone::clone), fun);
+        // `zip_parts`: two of one shape side by side, else none.
+        let pairs = |a: &Type, b: &Type| a.zip_parts(b).map(|z| z.count());
+        let other = Type::Fun(vec![Type::Int, Type::Int], Box::new(Type::Unit));
+        assert_eq!(pairs(&fun, &other), Some(3));
+        assert_eq!(pairs(&fun, &Type::Fun(vec![], Box::new(Type::Unit))), None);
+        assert_eq!(
+            pairs(&ty, &Type::Generic(r, vec![Type::Int, Type::Int])),
+            Some(2)
+        );
+        assert_eq!(pairs(&ty, &Type::Generic(r, vec![Type::Int])), None);
+        let named = Type::Generic(TypeRef::test("Other"), vec![Type::Int, Type::Int]);
+        assert_eq!(pairs(&ty, &named), None);
+        assert_eq!(pairs(&app, &app), None);
+        assert_eq!(pairs(&con, &con), None);
     }
 
     // ── Regression: substitute_enum_params recurses into Map/Set ───────
