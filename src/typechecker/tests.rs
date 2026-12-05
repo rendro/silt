@@ -2287,10 +2287,11 @@ fn the_checker_and_the_run_time_count_a_decoded_type_alike() {
     for ty in &shapes {
         let field = (tc.tables.decoded_field_type(ty, &[], &mut Vec::new()))
             .unwrap_or_else(|part| panic!("no description of {part:?}"));
-        let (checked, run) = (std::slice::from_ref(ty), std::slice::from_ref(&field));
-        assert_eq!(size_of(checked), size_of(run), "size of {ty:?}");
-        assert_eq!(depth_of(ty), depth_of(&field), "depth of {ty:?}");
-        assert_eq!(too_deep(checked), too_deep(run), "limits of {ty:?}");
+        let checked = std::slice::from_ref(ty);
+        let (size, depth, past) = crate::builtins::decode::counted(&field);
+        assert_eq!(size_of(checked), size, "size of {ty:?}");
+        assert_eq!(depth_of(ty), depth, "depth of {ty:?}");
+        assert_eq!(too_deep(checked), past, "limits of {ty:?}");
     }
     assert!(shapes.iter().any(|ty| too_deep(std::slice::from_ref(ty))));
     for undescribed in [

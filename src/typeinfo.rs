@@ -175,7 +175,7 @@ impl TypeInfo {
 /// Both decoders must produce, for every variant, a value of exactly the
 /// described type or an error. `Unsupported` is a type no decoder exists
 /// for: decoding such a field is an error.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FieldType {
     Int,
     Float,

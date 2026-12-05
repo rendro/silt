@@ -1161,31 +1161,80 @@ fn variant_field_message(ty: &str, variant: &str, declared: &str) -> std::string
     )
 }
 
-/// Whether `field_type` names an enum type that no written impl decodes
-/// (not counting the fields of the record types it names).
-fn names_enum(rt: &Reader, field_type: &FieldType) -> bool {
-    match field_type {
-        FieldType::Enum(id) => !rt.written(*id, &[]),
-        FieldType::Applied(id, args) => {
-            !rt.written(*id, args) && rt.type_info(*id).is_some_and(|ty| decodable_enum(&ty))
+/// A type a walk for a field no decoder fills meets, its parts by their
+/// ids in the walk's [`Seen`]: each type once, so the walk gives an
+/// instance's fields its arguments without copying, comparing, hashing
+/// or counting those arguments again at every instance (a type at its
+/// arguments holds thousands of types where each level doubles them,
+/// and a decoded type thousands of instances), as the checker's walks
+/// meet types by their ids (`typechecker::arena`).
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Node {
+    /// A type that holds none: a leaf, a record or enum type without
+    /// parameters, a type parameter, a type without a decoder.
+    Leaf(FieldType),
+    List(u32),
+    Option(u32),
+    Map(u32),
+    KeyedMap(u16, u32),
+    Tuple(Box<[u32]>),
+    Applied(TypeId, Box<[u32]>),
+}
+
+/// A type of a [`Seen`] as [`Family::lacks`] reads it.
+#[derive(Clone, Copy)]
+struct Part<'a>(&'a Seen, u32);
+
+impl Decoded for Part<'_> {
+    fn kind(self) -> Kind {
+        match self.0.node(self.1) {
+            Node::Leaf(leaf) => leaf.kind(),
+            Node::List(_) => Kind::List,
+            Node::Option(_) => Kind::Option,
+            Node::Map(_) => Kind::Map,
+            Node::KeyedMap(..) => Kind::KeyedMap,
+            Node::Tuple(_) => Kind::Tuple,
+            Node::Applied(..) => Kind::Applied,
         }
-        FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => names_enum(rt, t),
-        FieldType::Tuple(ts) => ts.iter().any(|t| names_enum(rt, t)),
+    }
+
+    fn parts(self) -> Vec<Self> {
+        (self.0.parts(self.1).iter())
+            .map(|part| Part(self.0, *part))
+            .collect()
+    }
+}
+
+/// Whether the type `id` names an enum type that no written impl decodes
+/// (not counting the fields of the record types it names).
+fn names_enum(rt: &Reader, seen: &Seen, id: u32) -> bool {
+    match seen.node(id) {
+        Node::Leaf(FieldType::Enum(ty)) => !seen.written(rt, *ty, &[]),
+        Node::Applied(ty, args) => {
+            !seen.written(rt, *ty, args) && rt.type_info(*ty).is_some_and(|ty| decodable_enum(&ty))
+        }
+        Node::List(t) | Node::Option(t) | Node::Map(t) => names_enum(rt, seen, *t),
+        Node::Tuple(ts) => ts.iter().any(|t| names_enum(rt, seen, *t)),
         _ => false,
     }
 }
 
-/// Whether `field_type`, not counting the fields of the record and enum
+/// Whether the type `id`, not counting the fields of the record and enum
 /// types it names, holds a part that `family` has no decoder for: it is
 /// a type no decoder has, or it holds a leaf the family does not decode,
 /// or an enum type where the family decodes none (one with a written
 /// impl is the impl's).
-fn lacks_here(rt: &Reader, family: Family, field_type: &FieldType) -> bool {
-    matches!(
-        field_type,
-        FieldType::Unsupported(_) | FieldType::Param(_) | FieldType::KeyedMap(..)
-    ) || family.lacks(field_type).is_some()
-        || (!family.decodes_enums() && names_enum(rt, field_type))
+fn lacks_here(rt: &Reader, family: Family, seen: &mut Seen, id: u32) -> bool {
+    if let Some(&known) = seen.lacks.get(&(id, family)) {
+        return known;
+    }
+    let found = matches!(
+        seen.node(id),
+        Node::Leaf(FieldType::Unsupported(_) | FieldType::Param(_)) | Node::KeyedMap(..)
+    ) || family.lacks(Part(seen, id)).is_some()
+        || (!family.decodes_enums() && names_enum(rt, seen, id));
+    seen.lacks.insert((id, family), found);
+    found
 }
 
 /// The types looked into by a walk for a field no decoder fills: each
@@ -1193,10 +1242,16 @@ fn lacks_here(rt: &Reader, family: Family, field_type: &FieldType) -> bool {
 /// the outermost first, each with the size of its arguments.
 #[derive(Default)]
 struct Seen {
-    /// (By their shape: a type may hold thousands, `INSTANCE_LIMIT`.)
-    looked: std::collections::HashMap<u64, Vec<(TypeId, Vec<FieldType>, Family)>>,
-    /// How many `looked` holds.
-    count: usize,
+    /// The types met, by their ids ([`Node`]).
+    nodes: Vec<Node>,
+    /// Of each type met: how many types it holds, itself too, up to one
+    /// past `ARGUMENT_SIZE_LIMIT`, and how deep it is, as
+    /// `decoding::Counted` counts them.
+    counts: Vec<(usize, usize)>,
+    index: std::collections::HashMap<Node, u32>,
+    /// Of each type met and family, [`lacks_here`].
+    lacks: std::collections::HashMap<(u32, Family), bool>,
+    looked: std::collections::HashSet<(TypeId, Box<[u32]>, Family)>,
     way: Vec<(TypeId, usize)>,
     /// Of each type met, whether its definition gives it ever larger
     /// type arguments (`type_grows`).
@@ -1210,78 +1265,144 @@ struct Seen {
 // wherever it comes from; the checker keeps them of a type written at a
 // decoder's call.)
 use crate::builtins::registry::decoding::{
-    INSTANCE_LIMIT, grows_at, grows_from, size_of, too_deep,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, Decoded, INSTANCE_LIMIT, Kind, grows_at, grows_from,
 };
 
 impl Seen {
-    /// The shape `field_type` for `family` is found by in
-    /// `Runtime::value_refusals`.
-    fn shape_of(field_type: &FieldType, family: Family) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        family.hash(&mut h);
-        Self::walk(field_type, &mut h);
-        h.finish()
+    /// The id of `ty`, with each type parameter in it the type at its
+    /// place in `args` where `args` are given: a field of a generic type
+    /// at those arguments (`FieldType::instantiated`).
+    fn at(&mut self, ty: &FieldType, args: &[u32]) -> u32 {
+        let node = match ty {
+            FieldType::Param(i) if let Some(arg) = args.get(usize::from(*i)) => return *arg,
+            FieldType::KeyedMap(i, t) if !args.is_empty() => {
+                let key = args.get(usize::from(*i)).map(|arg| self.node(*arg));
+                match key == Some(&Node::Leaf(FieldType::String)) {
+                    true => Node::Map(self.at(t, args)),
+                    false => Node::Leaf(FieldType::Unsupported(std::string::String::new())),
+                }
+            }
+            FieldType::KeyedMap(i, t) => Node::KeyedMap(*i, self.at(t, args)),
+            FieldType::List(t) => Node::List(self.at(t, args)),
+            FieldType::Option(t) => Node::Option(self.at(t, args)),
+            FieldType::Map(t) => Node::Map(self.at(t, args)),
+            FieldType::Tuple(ts) => Node::Tuple(ts.iter().map(|t| self.at(t, args)).collect()),
+            FieldType::Applied(id, ts) => {
+                Node::Applied(*id, ts.iter().map(|t| self.at(t, args)).collect())
+            }
+            leaf => Node::Leaf(leaf.clone()),
+        };
+        if let Some(&id) = self.index.get(&node) {
+            return id;
+        }
+        // (A map's key, a string, counts one: the node does not keep it.)
+        let key = usize::from(matches!(node, Node::Map(_) | Node::KeyedMap(..)));
+        let (mut size, mut depth) = (1 + key, 1);
+        for part in Self::parts_of(&node) {
+            let (of_size, of_depth) = self.counts[*part as usize];
+            size = (size + of_size).min(ARGUMENT_SIZE_LIMIT + 1);
+            depth = depth.max(1 + of_depth);
+        }
+        let id = self.nodes.len() as u32;
+        self.nodes.push(node.clone());
+        self.counts.push((size, depth));
+        self.index.insert(node, id);
+        id
     }
 
-    /// Hash `ty`'s shape into `h`.
-    fn walk(ty: &FieldType, h: &mut std::collections::hash_map::DefaultHasher) {
-        use std::hash::Hash;
-        let walk = Self::walk;
-        std::mem::discriminant(ty).hash(h);
-        match ty {
-            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => walk(t, h),
-            FieldType::KeyedMap(at, t) => {
-                at.hash(h);
-                walk(t, h)
+    fn node(&self, id: u32) -> &Node {
+        &self.nodes[id as usize]
+    }
+
+    /// The types `node` holds, a map's values last.
+    fn parts_of(node: &Node) -> &[u32] {
+        match node {
+            Node::Leaf(_) => &[],
+            Node::List(t) | Node::Option(t) | Node::Map(t) | Node::KeyedMap(_, t) => {
+                std::slice::from_ref(t)
             }
-            FieldType::Tuple(ts) => ts.iter().for_each(|t| walk(t, h)),
-            FieldType::Applied(id, ts) => {
-                id.hash(h);
-                ts.iter().for_each(|t| walk(t, h))
-            }
-            FieldType::Record(id) | FieldType::Enum(id) => id.hash(h),
-            FieldType::Param(at) => at.hash(h),
-            _ => {}
+            Node::Tuple(ts) | Node::Applied(_, ts) => ts,
         }
     }
 
-    /// The shape `id` at `args` for `family` is found by in `looked`.
-    fn shape(id: TypeId, args: &[FieldType], family: Family) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        id.hash(&mut h);
-        family.hash(&mut h);
-        args.iter().for_each(|arg| Self::walk(arg, &mut h));
-        h.finish()
+    fn parts(&self, id: u32) -> &[u32] {
+        Self::parts_of(self.node(id))
+    }
+
+    /// The type `id` is.
+    fn field(&self, id: u32) -> FieldType {
+        let one = |t: &u32| Box::new(self.field(*t));
+        let all = |ts: &[u32]| ts.iter().map(|t| self.field(*t)).collect();
+        match self.node(id) {
+            Node::Leaf(leaf) => leaf.clone(),
+            Node::List(t) => FieldType::List(one(t)),
+            Node::Option(t) => FieldType::Option(one(t)),
+            Node::Map(t) => FieldType::Map(one(t)),
+            Node::KeyedMap(i, t) => FieldType::KeyedMap(*i, one(t)),
+            Node::Tuple(ts) => FieldType::Tuple(all(ts)),
+            Node::Applied(ty, ts) => FieldType::Applied(*ty, all(ts)),
+        }
+    }
+
+    /// How many types `args` hold, up to one past `ARGUMENT_SIZE_LIMIT`
+    /// (`decoding::size_of`).
+    fn size_of(&self, args: &[u32]) -> usize {
+        (args.iter())
+            .map(|arg| self.counts[*arg as usize].0)
+            .fold(0, |all, size| (all + size).min(ARGUMENT_SIZE_LIMIT + 1))
+    }
+
+    /// Whether `args` are past the decoders' limits (`decoding::too_deep`).
+    fn too_deep(&self, args: &[u32]) -> bool {
+        self.size_of(args) > ARGUMENT_SIZE_LIMIT
+            || (args.iter()).any(|arg| self.counts[*arg as usize].1 > ARGUMENT_DEPTH_LIMIT)
+    }
+
+    /// Whether a written impl of `rt` decodes values of the type `ty` at
+    /// the type arguments `args`.
+    fn written(&self, rt: &Reader, ty: TypeId, args: &[u32]) -> bool {
+        rt.impls.is_some()
+            && rt.written(
+                ty,
+                &args.iter().map(|arg| self.field(*arg)).collect::<Vec<_>>(),
+            )
+    }
+
+    /// The record and enum types the type `id` names, each with the type
+    /// arguments it is given (`FieldType::instances`), added to `out`.
+    fn instances(&self, id: u32, out: &mut Vec<(TypeId, Box<[u32]>)>) {
+        match self.node(id) {
+            Node::Leaf(FieldType::Record(ty) | FieldType::Enum(ty)) => {
+                out.push((*ty, Box::new([])))
+            }
+            Node::Applied(ty, args) => out.push((*ty, args.clone())),
+            Node::Leaf(_) => {}
+            _ => (self.parts(id).iter()).for_each(|part| self.instances(*part, out)),
+        }
     }
 
     /// Whether `id` at `args` for `family` was looked into.
-    fn looked_at(&self, id: TypeId, args: &[FieldType], family: Family) -> bool {
-        (self
-            .looked
-            .get(&Self::shape(id, args, family))
-            .into_iter()
-            .flatten())
-        .any(|(i, a, f)| *i == id && a == args && *f == family)
+    fn looked_at(&self, id: TypeId, args: &[u32], family: Family) -> bool {
+        self.looked.contains(&(id, args.into(), family))
     }
+}
 
-    /// Add `id` at `args` for `family` to `looked`.
-    fn look_at(&mut self, id: TypeId, args: &[FieldType], family: Family) {
-        let bucket = self
-            .looked
-            .entry(Self::shape(id, args, family))
-            .or_default();
-        bucket.push((id, args.to_vec(), family));
-        self.count += 1;
-    }
+/// How many types `field_type` holds, itself too, up to one past
+/// `ARGUMENT_SIZE_LIMIT`, how deep it is, and whether it is past the
+/// decoders' limits, as a walk for a field no decoder fills counts them.
+#[cfg(test)]
+pub(crate) fn counted(field_type: &FieldType) -> (usize, usize, bool) {
+    let mut seen = Seen::default();
+    let id = seen.at(field_type, &[]);
+    let (size, depth) = seen.counts[id as usize];
+    (size, depth, seen.too_deep(&[id]))
 }
 
 /// Whether `id` at `args`, met on the way of `seen`, grows there
 /// (`decoding::grows_at`), `id` being a type whose definition gives
 /// itself ever larger arguments: the checker's rule, over its types.
-fn grows(rt: &Reader, seen: &mut Seen, id: TypeId, args: &[FieldType]) -> bool {
-    type_grows(rt, seen, id) && grows_at(&seen.way, id, size_of(args))
+fn grows(rt: &Reader, seen: &mut Seen, id: TypeId, args: &[u32]) -> bool {
+    type_grows(rt, seen, id) && grows_at(&seen.way, id, seen.size_of(args))
 }
 
 /// Whether the definition of the type `id` gives it ever larger type
@@ -1352,14 +1473,17 @@ fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
 fn lacking(
     rt: &Reader,
     family: Family,
-    field_type: &FieldType,
+    field_type: u32,
     seen: &mut Seen,
 ) -> Option<(Option<Place>, Lack)> {
-    if lacks_here(rt, family, field_type) {
-        return Some((None, Lack::Part(shown_short(&**rt, field_type))));
+    if lacks_here(rt, family, seen, field_type) {
+        return Some((
+            None,
+            Lack::Part(shown_short(&**rt, &seen.field(field_type))),
+        ));
     }
     let mut named = Vec::new();
-    field_type.instances(&mut named);
+    seen.instances(field_type, &mut named);
     for (id, args) in named {
         let Some(info) = rt.type_info(id) else {
             continue;
@@ -1372,23 +1496,25 @@ fn lacking(
         // that reached the decoder through a function, an impl or a
         // bound too, `Decoding::routed`.)
         let family_in = family.nested();
-        if !seen.way.is_empty() && !rt.written(id, args) {
+        if !seen.way.is_empty() && !seen.written(rt, id, &args) {
             // (Growth first, as the checker names it: past the depth,
             // a type that grows is so for growing.)
-            let limit = if seen.count >= INSTANCE_LIMIT && !seen.looked_at(id, args, family_in) {
-                Some(Limit::Many)
-            } else if !seen.constant && grows(rt, seen, id, args) {
-                Some(Limit::Grows)
-            } else if too_deep(args) {
-                Some(Limit::Deep)
-            } else {
-                None
-            };
+            let limit =
+                if seen.looked.len() >= INSTANCE_LIMIT && !seen.looked_at(id, &args, family_in) {
+                    Some(Limit::Many)
+                } else if !seen.constant && grows(rt, seen, id, &args) {
+                    Some(Limit::Grows)
+                } else if seen.too_deep(&args) {
+                    Some(Limit::Deep)
+                } else {
+                    None
+                };
             if let Some(limit) = limit {
-                return Some((None, Lack::Limit(shown_short(&**rt, field_type), limit)));
+                let shown = shown_short(&**rt, &seen.field(field_type));
+                return Some((None, Lack::Limit(shown, limit)));
             }
         }
-        if let Some((place, declared)) = lacking_in(rt, family.nested(), &info, args, seen) {
+        if let Some((place, declared)) = lacking_in(rt, family.nested(), &info, &args, seen) {
             return Some((Some(place), declared));
         }
     }
@@ -1403,16 +1529,16 @@ fn lacking_in(
     rt: &Reader,
     family: Family,
     ty: &TypeInfo,
-    args: &[FieldType],
+    args: &[u32],
     seen: &mut Seen,
 ) -> Option<(Place, Lack)> {
     // (However deep the decoded type itself is written, its fields are
     // looked into: `lacking` refuses what is too deep below it.)
-    if seen.looked_at(ty.id, args, family) || rt.written(ty.id, args) {
+    if seen.looked_at(ty.id, args, family) || seen.written(rt, ty.id, args) {
         return None;
     }
-    seen.look_at(ty.id, args, family);
-    seen.way.push((ty.id, size_of(args)));
+    seen.looked.insert((ty.id, args.into(), family));
+    seen.way.push((ty.id, seen.size_of(args)));
     let found = lacking_fields(rt, family, ty, args, seen);
     seen.way.pop();
     found
@@ -1424,7 +1550,7 @@ fn lacking_fields(
     rt: &Reader,
     family: Family,
     ty: &TypeInfo,
-    args: &[FieldType],
+    args: &[u32],
     seen: &mut Seen,
 ) -> Option<(Place, Lack)> {
     let fields: Vec<(Place, &FieldType)> = match &ty.shape {
@@ -1441,9 +1567,9 @@ fn lacking_fields(
     };
     let around = seen.constant;
     for (here, declared_type) in fields {
-        let field = declared_type.instantiated(args);
+        let field = seen.at(declared_type, args);
         seen.constant = !declared_type.has_param();
-        if let Some((place, declared)) = lacking(rt, family, &field, seen) {
+        if let Some((place, declared)) = lacking(rt, family, field, seen) {
             seen.constant = around;
             return Some((place.unwrap_or(here), declared));
         }
@@ -1462,20 +1588,24 @@ pub(crate) fn record_refusal(
     ty: &TypeInfo,
     args: &[FieldType],
 ) -> Option<std::string::String> {
+    let decide = || {
+        let mut seen = Seen::default();
+        let args: Vec<u32> = args.iter().map(|arg| seen.at(arg, &[])).collect();
+        lacking_in(rt, family, ty, &args, &mut seen)
+            .map(|(place, declared)| place.message(&declared))
+    };
     // (Walked once per type and family: see `Runtime::refusals`. With
     // the impls a program wrote, a type with one is not looked into,
     // which the cache does not say; nor does it say a generic type's
     // arguments.)
     if rt.impls.is_some() || !args.is_empty() {
-        return lacking_in(rt, family, ty, args, &mut Seen::default())
-            .map(|(place, declared)| place.message(&declared));
+        return decide();
     }
     let (at, of) = (ty.id.0.0 as usize, family as usize);
     if let Some(Some(found)) = rt.refusals.read().get(at).map(|known| &known[of]) {
         return found.clone();
     }
-    let found = lacking_in(rt, family, ty, &[], &mut Seen::default())
-        .map(|(place, declared)| place.message(&declared));
+    let found = decide();
     let mut refusals = rt.refusals.write();
     if refusals.len() <= at {
         refusals.resize(at + 1, Default::default());
@@ -1492,31 +1622,21 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
         Target::Record(ty) => record_refusal(rt, family, ty, &[]),
         Target::Value(FieldType::Enum(id)) => record_refusal(rt, family, &*rt.type_info(*id)?, &[]),
         Target::Value(field_type) => {
-            let decide = || {
-                let (place, declared) = lacking(rt, family, field_type, &mut Seen::default())?;
-                // (A type argument that is no record or enum is one the
-                // family decodes: `target` took it.)
-                place.map(|place| place.message(&declared))
-            };
             // (Walked once per type and family, and with or without the
             // impls the program wrote, which are its own until a program is
             // taken in anew: a generic type's walk looks into every
             // instance its fields hold, each at its arguments.)
-            let impls = rt.impls.is_some();
-            let shape = Seen::shape_of(field_type, family);
-            let known = (rt.value_refusals.read().get(&shape).into_iter().flatten())
-                .find(|(ty, f, with, _)| ty == field_type && *f == family && *with == impls)
-                .map(|(.., found)| found.clone());
-            if let Some(found) = known {
-                return found;
+            let key = (field_type.clone(), family, rt.impls.is_some());
+            if let Some(found) = rt.value_refusals.read().get(&key) {
+                return found.clone();
             }
-            let found = decide();
-            (rt.value_refusals.write().entry(shape).or_default()).push((
-                field_type.clone(),
-                family,
-                impls,
-                found.clone(),
-            ));
+            let mut seen = Seen::default();
+            let id = seen.at(field_type, &[]);
+            // (A type argument that is no record or enum is one the
+            // family decodes: `target` took it.)
+            let found = lacking(rt, family, id, &mut seen)
+                .and_then(|(place, declared)| Some(place?.message(&declared)));
+            rt.value_refusals.write().insert(key, found.clone());
             found
         }
     }
@@ -1524,11 +1644,10 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
 
 /// What the decoders decided of the types given to them that are no
 /// record or enum type without parameters (`Runtime::value_refusals`):
-/// by the type's shape (`Seen::shape_of`), each type with its family,
-/// whether the decoder had the impls the program wrote, and the message
-/// of the refusal, or `None`.
+/// of each type, with its family and whether the decoder had the impls
+/// the program wrote, the message of the refusal, or `None`.
 pub(crate) type KnownRefusals =
-    std::collections::HashMap<u64, Vec<(FieldType, Family, bool, Option<std::string::String>)>>;
+    std::collections::HashMap<(FieldType, Family, bool), Option<std::string::String>>;
 
 /// The error a decoder of the format of `rules` gives for `target`, if
 /// a field no decoder fills is in the type ([`refusal`]).
@@ -1541,7 +1660,9 @@ pub(crate) fn refused(rt: &Reader, rules: &Rules, target: &Target) -> Option<Val
 /// record and enum types it names too.
 #[cfg(feature = "postgres")]
 pub(crate) fn decodes(rt: &Reader, family: Family, field_type: &FieldType) -> bool {
-    lacking(rt, family, field_type, &mut Seen::default()).is_none()
+    let mut seen = Seen::default();
+    let id = seen.at(field_type, &[]);
+    lacking(rt, family, id, &mut seen).is_none()
 }
 /// The record type `id` a record field names, from the program's types.
 fn field_record_type(rt: &Runtime, caller: &str, id: TypeId) -> Result<Arc<TypeInfo>, VmError> {
@@ -2080,13 +2201,59 @@ mod tests {
             assert_eq!(refusal(rt, Family::Json, &target), first);
             assert_eq!(refusal(rt, Family::Toml, &target), first);
         }
-        let known = rt
-            .value_refusals
-            .read()
-            .values()
-            .map(Vec::len)
-            .sum::<usize>();
-        assert_eq!(known, 4);
+        assert_eq!(rt.value_refusals.read().len(), 4);
+    }
+
+    /// The walk for a field no decoder fills meets each type once, by
+    /// its id: at the decoders' bounds (2,047 instances, each at
+    /// arguments of 2,047 types, the type of the golden
+    /// `a_type_at_the_decoders_bounds_is_checked_in_a_moment`) it costs
+    /// about what it costs at arguments of 31 types, where giving every
+    /// instance its arguments afresh cost seconds.
+    #[test]
+    fn a_walk_at_the_decoders_bounds_costs_what_it_costs_at_small_arguments() {
+        use crate::defs::DefId;
+        use FieldType as F;
+        let vm = crate::vm::Vm::new(crate::vm::HostIo::process());
+        let rt = &Reader::new(&vm.runtime);
+        let boxed = |at: u32, name: &str| {
+            TypeInfo::new_record(TypeId(DefId(at)), name, vec![("v".into(), F::Param(0))])
+        };
+        let (l, r) = (boxed(9120, "L"), boxed(9121, "R"));
+        // (`T(k)(a) { l: T(k+1)(L(a)), r: T(k+1)(R(a)) }`, `T10(a) { v: a }`.)
+        let mut levels = vec![boxed(9110, "T10")];
+        for k in (0..10).rev() {
+            let next = levels.last().expect("a level").id;
+            let at = |w: TypeId| F::Applied(next, vec![F::Applied(w, vec![F::Param(0)])]);
+            let fields = vec![("l".into(), at(l.id)), ("r".into(), at(r.id))];
+            levels.push(TypeInfo::new_record(
+                TypeId(DefId(9100 + k)),
+                &format!("T{k}"),
+                fields,
+            ));
+        }
+        let top = levels.last().expect("a level").id;
+        for ty in [l, r].into_iter().chain(levels) {
+            rt.types.lock().insert(ty);
+        }
+        let doubled = |depth| (0..depth).fold(F::Int, |t, _| F::Tuple(vec![t.clone(), t]));
+        let cost = |depth| {
+            let target = Target::Value(F::Applied(top, vec![doubled(depth)]));
+            (0..3)
+                .map(|_| {
+                    rt.value_refusals.write().clear();
+                    let start = std::time::Instant::now();
+                    assert_eq!(refusal(rt, Family::Json, &target), None);
+                    start.elapsed()
+                })
+                .min()
+                .expect("three walks")
+        };
+        let (small, large) = (cost(4), cost(10));
+        assert!(
+            large < small * 4,
+            "{large:?} at arguments of 2,047 types, {small:?} at 31"
+        );
     }
 
     #[test]

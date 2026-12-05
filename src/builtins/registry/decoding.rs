@@ -109,84 +109,58 @@ pub(crate) fn grows_from<T: Copy>(
 /// though none grows and none is deep.
 pub(crate) const INSTANCE_LIMIT: usize = 4096;
 
-/// A type as the decoders' limits count it ([`ARGUMENT_SIZE_LIMIT`],
+/// How the decoders' limits count a type ([`ARGUMENT_SIZE_LIMIT`],
 /// [`ARGUMENT_DEPTH_LIMIT`], and the sizes [`GROWTH_LIMIT`] compares):
-/// the one rule the checker (over its types) and the run-time decoder
-/// (over the descriptions of fields) count by, so that the run time
-/// refuses every type the checker leaves to it. Each type counts one,
-/// with the types it holds: a list's, an option's, a tuple's parts, a
-/// generic type's arguments, and a map's key and value (`Map(String,
-/// Int)` is three).
-pub(crate) trait Counted: Sized {
-    /// Each type `self` holds: `Some` of one the representation keeps,
-    /// `None` of one it does not, which holds nothing (the `String` key
-    /// of a map, which the description of a field drops).
-    fn each_part(&self, part: &mut dyn FnMut(Option<&Self>));
-}
-
-impl Counted for crate::types::Type {
-    fn each_part(&self, part: &mut dyn FnMut(Option<&Self>)) {
-        use crate::types::Type;
-        match self {
-            Type::Generic(_, ts) => ts.iter().for_each(|t| part(Some(t))),
-            Type::Container(c) => c.parts().for_each(|t| part(Some(t))),
-            _ => {}
-        }
-    }
-}
-
-impl Counted for FieldType {
-    fn each_part(&self, part: &mut dyn FnMut(Option<&Self>)) {
-        match self {
-            FieldType::List(t) | FieldType::Option(t) => part(Some(t)),
-            // (The key: a string.)
-            FieldType::Map(t) | FieldType::KeyedMap(_, t) => {
-                part(None);
-                part(Some(t))
-            }
-            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
-                ts.iter().for_each(|t| part(Some(t)))
-            }
-            _ => {}
-        }
+/// each type counts one, with the types it holds: a list's, an option's,
+/// a tuple's parts, a generic type's arguments, and a map's key and value
+/// (`Map(String, Int)` is three). The checker's walks over interned
+/// types (`typechecker::arena`) and the run-time decoder's walk
+/// (`decode::Seen`, over the descriptions of fields, which drop a map's
+/// `String` key and count it) count each type by this rule from the
+/// counts of its parts, so that the run time refuses every type the
+/// checker leaves to it.
+fn each_part(ty: &crate::types::Type, part: &mut dyn FnMut(&crate::types::Type)) {
+    use crate::types::Type;
+    match ty {
+        Type::Generic(_, ts) => ts.iter().for_each(part),
+        Type::Container(c) => c.parts().for_each(part),
+        _ => {}
     }
 }
 
 /// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`]
 /// (the count ends there).
-pub(crate) fn size_of<T: Counted>(args: &[T]) -> usize {
-    fn count<T: Counted>(ty: Option<&T>, left: &mut usize) {
+pub(crate) fn size_of(args: &[crate::types::Type]) -> usize {
+    fn count(ty: &crate::types::Type, left: &mut usize) {
         if *left == 0 {
             return;
         }
         *left -= 1;
-        if let Some(ty) = ty {
-            ty.each_part(&mut |part| count(part, left));
-        }
+        each_part(ty, &mut |part| count(part, left));
     }
     let mut left = ARGUMENT_SIZE_LIMIT + 1;
-    args.iter().for_each(|arg| count(Some(arg), &mut left));
+    args.iter().for_each(|arg| count(arg, &mut left));
     ARGUMENT_SIZE_LIMIT + 1 - left
 }
 
 /// How deep `ty` is: 1 for a type that holds none, one more than the
 /// deepest it holds for another.
-pub(crate) fn depth_of<T: Counted>(ty: &T) -> usize {
+pub(crate) fn depth_of(ty: &crate::types::Type) -> usize {
     let mut deepest = 0;
-    ty.each_part(&mut |part| deepest = deepest.max(part.map_or(1, depth_of)));
+    each_part(ty, &mut |part| deepest = deepest.max(depth_of(part)));
     1 + deepest
 }
 
 /// Whether the type arguments `args` hold more types than
 /// [`ARGUMENT_SIZE_LIMIT`].
-pub(crate) fn too_large<T: Counted>(args: &[T]) -> bool {
+pub(crate) fn too_large(args: &[crate::types::Type]) -> bool {
     size_of(args) > ARGUMENT_SIZE_LIMIT
 }
 
 /// Whether the type arguments `args` are deeper than
 /// [`ARGUMENT_DEPTH_LIMIT`] or hold more types than
 /// [`ARGUMENT_SIZE_LIMIT`].
-pub(crate) fn too_deep<T: Counted>(args: &[T]) -> bool {
+pub(crate) fn too_deep(args: &[crate::types::Type]) -> bool {
     too_large(args) || args.iter().any(|arg| depth_of(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
