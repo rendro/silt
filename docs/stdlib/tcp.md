@@ -18,17 +18,17 @@ default features in your `Cargo.toml`.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `accept` | `(TcpListener) -> Result(TcpStream, TcpError)` | Wait for an incoming connection (cooperative I/O) |
-| `close` | `(TcpStream) -> ()` | Shut the connection down: operations in flight on it return, later ones give `Err(Closed)` |
-| `close_listener` | `(TcpListener) -> ()` | Stop listening: later connects are refused, a waiting accept gives `Err(Closed)`, `http.serve` on it answers what is in flight and returns |
-| `connect` | `(String) -> Result(TcpStream, TcpError)` | Open a TCP connection to `host:port` (cooperative I/O) |
-| `listen` | `(String) -> Result(TcpListener, TcpError)` | Bind a TCP listener to `host:port` |
-| `local_port` | `(TcpListener) -> Int` | The port the listener is bound to: the one the system chose for port `0` |
-| `peer_addr` | `(TcpStream) -> Result(String, TcpError)` | The address of the other end, as `ip:port` |
-| `read` | `(TcpStream, Int) -> Result(Bytes, TcpError)` | Read up to `max` bytes (cooperative) |
-| `read_exact` | `(TcpStream, Int) -> Result(Bytes, TcpError)` | Read exactly `n` bytes (cooperative; loops) |
-| `set_nodelay` | `(TcpStream, Bool) -> Result((), TcpError)` | Send small writes at once (`true`) instead of gathering them (Nagle's algorithm, the default) |
-| `write` | `(TcpStream, Bytes) -> Result((), TcpError)` | Write the entire buffer and flush (cooperative) |
+| `accept` | `(tcp.TcpListener) -> Result(tcp.TcpStream, tcp.TcpError)` | Wait for an incoming connection (cooperative I/O) |
+| `close` | `(tcp.TcpStream) -> ()` | Shut the connection down: operations in flight on it return, later ones give `Err(Closed)` |
+| `close_listener` | `(tcp.TcpListener) -> ()` | Stop listening: later connects are refused, a waiting accept gives `Err(Closed)`, `http.serve` on it answers what is in flight and returns |
+| `connect` | `(String) -> Result(tcp.TcpStream, tcp.TcpError)` | Open a TCP connection to `host:port` (cooperative I/O) |
+| `listen` | `(String) -> Result(tcp.TcpListener, tcp.TcpError)` | Bind a TCP listener to `host:port` |
+| `local_port` | `(tcp.TcpListener) -> Int` | The port the listener is bound to: the one the system chose for port `0` |
+| `peer_addr` | `(tcp.TcpStream) -> Result(String, tcp.TcpError)` | The address of the other end, as `ip:port` |
+| `read` | `(tcp.TcpStream, Int) -> Result(Bytes, tcp.TcpError)` | Read up to `max` bytes (cooperative) |
+| `read_exact` | `(tcp.TcpStream, Int) -> Result(Bytes, tcp.TcpError)` | Read exactly `n` bytes (cooperative; loops) |
+| `set_nodelay` | `(tcp.TcpStream, Bool) -> Result((), tcp.TcpError)` | Send small writes at once (`true`) instead of gathering them (Nagle's algorithm, the default) |
+| `write` | `(tcp.TcpStream, Bytes) -> Result((), tcp.TcpError)` | Write the entire buffer and flush (cooperative) |
 
 ## Errors
 
@@ -231,9 +231,9 @@ every build of silt has unless it is built without its default features.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `connect_tls` | `(String, String) -> Result(TcpStream, TcpError)` | Open a TCP connection then complete the TLS client handshake against `hostname` |
-| `tls_server` | `(TcpStream, Bytes, Bytes) -> Result(TcpStream, TcpError)` | Run the TLS server handshake on an accepted connection with the PEM cert chain + key; `conn` is taken (cooperative I/O) |
-| `tls_server_mtls` | `(TcpStream, Bytes, Bytes, Bytes) -> Result(TcpStream, TcpError)` | Like `tls_server`, but the client must present a cert chaining to the CA PEM bundle (mutual TLS) |
+| `connect_tls` | `(String, String) -> Result(tcp.TcpStream, tcp.TcpError)` | Open a TCP connection then complete the TLS client handshake against `hostname` |
+| `tls_server` | `(tcp.TcpStream, Bytes, Bytes) -> Result(tcp.TcpStream, tcp.TcpError)` | Run the TLS server handshake on an accepted connection with the PEM cert chain + key; `conn` is taken (cooperative I/O) |
+| `tls_server_mtls` | `(tcp.TcpStream, Bytes, Bytes, Bytes) -> Result(tcp.TcpStream, tcp.TcpError)` | Like `tls_server`, but the client must present a cert chaining to the CA PEM bundle (mutual TLS) |
 
 Returned `TcpStream` handles are interchangeable with plain TCP streams —
 `tcp.read`, `tcp.write`, and `tcp.close` work identically. Trust anchors
@@ -393,7 +393,7 @@ fn main() {
 ## `tcp.listen`
 
 ```
-tcp.listen(addr: String) -> Result(TcpListener, TcpError)
+tcp.listen(addr: String) -> Result(tcp.TcpListener, tcp.TcpError)
 ```
 
 Binds a listener to `addr` (`host:port`). Port `0` lets the system choose a free port, which `tcp.local_port` gives. An address that is taken or cannot be bound is `Err(Bind(msg))`.
@@ -413,7 +413,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.accept`
 
 ```
-tcp.accept(listener: TcpListener) -> Result(TcpStream, TcpError)
+tcp.accept(listener: tcp.TcpListener) -> Result(tcp.TcpStream, tcp.TcpError)
 ```
 
 Waits for the next connection to `listener` and gives it. The task waits; other tasks run. A closed listener gives `Err(Closed)`.
@@ -435,7 +435,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.connect`
 
 ```
-tcp.connect(addr: String) -> Result(TcpStream, TcpError)
+tcp.connect(addr: String) -> Result(tcp.TcpStream, tcp.TcpError)
 ```
 
 Opens a connection to `addr` (`host:port`). A connection that cannot be made is `Err(Connect(msg))`.
@@ -458,7 +458,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.read`
 
 ```
-tcp.read(stream: TcpStream, max: Int) -> Result(Bytes, TcpError)
+tcp.read(stream: tcp.TcpStream, max: Int) -> Result(Bytes, tcp.TcpError)
 ```
 
 Waits for data and gives what has come, at most `max` bytes. `Ok` of no bytes is the end: the other end has closed its side.
@@ -484,7 +484,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.read_exact`
 
 ```
-tcp.read_exact(stream: TcpStream, n: Int) -> Result(Bytes, TcpError)
+tcp.read_exact(stream: tcp.TcpStream, n: Int) -> Result(Bytes, tcp.TcpError)
 ```
 
 Waits until `n` bytes have come and gives them. A connection that ends before that is `Err(Closed)`.
@@ -506,7 +506,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.write`
 
 ```
-tcp.write(stream: TcpStream, data: Bytes) -> Result((), TcpError)
+tcp.write(stream: tcp.TcpStream, data: Bytes) -> Result((), tcp.TcpError)
 ```
 
 Writes all of `data` to the connection.
@@ -527,7 +527,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.close`
 
 ```
-tcp.close(stream: TcpStream) -> ()
+tcp.close(stream: tcp.TcpStream) -> ()
 ```
 
 Shuts the connection down. An operation in flight on it returns, and a later one gives `Err(Closed)`. See [Stream lifetime](#stream-lifetime).
@@ -548,7 +548,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.close_listener`
 
 ```
-tcp.close_listener(listener: TcpListener) -> ()
+tcp.close_listener(listener: tcp.TcpListener) -> ()
 ```
 
 Stops listening: a later connect is refused, an accept that waits gives `Err(Closed)`, and an `http.serve` on the listener answers what is in flight and returns. See [Listener lifetime](#listener-lifetime).
@@ -571,7 +571,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.local_port`
 
 ```
-tcp.local_port(listener: TcpListener) -> Int
+tcp.local_port(listener: tcp.TcpListener) -> Int
 ```
 
 The port `listener` is bound to: the one the system chose when the address asked for port `0`.
@@ -591,7 +591,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.peer_addr`
 
 ```
-tcp.peer_addr(stream: TcpStream) -> Result(String, TcpError)
+tcp.peer_addr(stream: tcp.TcpStream) -> Result(String, tcp.TcpError)
 ```
 
 The address of the other end of the connection, as `ip:port`: `127.0.0.1:53422`,
@@ -614,7 +614,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.set_nodelay`
 
 ```
-tcp.set_nodelay(stream: TcpStream, on: Bool) -> Result((), TcpError)
+tcp.set_nodelay(stream: tcp.TcpStream, on: Bool) -> Result((), tcp.TcpError)
 ```
 
 With `true`, a small write is sent at once instead of being held to gather more (Nagle's algorithm, which is on by default). For a protocol of small requests and answers.
@@ -636,7 +636,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.connect_tls`
 
 ```
-tcp.connect_tls(addr: String, hostname: String) -> Result(TcpStream, TcpError)
+tcp.connect_tls(addr: String, hostname: String) -> Result(tcp.TcpStream, tcp.TcpError)
 ```
 
 Opens a connection to `addr` and makes the TLS handshake as a client of `hostname`, whose certificate must be valid for it. A failed handshake is `Err(Tls(msg))`. See [TLS](#tls).
@@ -658,7 +658,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.tls_server`
 
 ```
-tcp.tls_server(conn: TcpStream, cert_pem: Bytes, key_pem: Bytes) -> Result(TcpStream, TcpError)
+tcp.tls_server(conn: tcp.TcpStream, cert_pem: Bytes, key_pem: Bytes) -> Result(tcp.TcpStream, tcp.TcpError)
 ```
 
 Makes the TLS handshake as a server on an accepted connection, with the certificate chain and the private key in PEM, and gives the encrypted connection; `conn` is taken by it. See [A TLS server](#a-tls-server).
@@ -684,7 +684,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `tcp.tls_server_mtls`
 
 ```
-tcp.tls_server_mtls(conn: TcpStream, cert_pem: Bytes, key_pem: Bytes, client_ca_pem: Bytes) -> Result(TcpStream, TcpError)
+tcp.tls_server_mtls(conn: tcp.TcpStream, cert_pem: Bytes, key_pem: Bytes, client_ca_pem: Bytes) -> Result(tcp.TcpStream, tcp.TcpError)
 ```
 
 As `tcp.tls_server`, and the client must show a certificate that chains to one of the CA certificates `client_ca_pem` holds (mutual TLS). See [Mutual TLS](#mutual-tls-mtls).

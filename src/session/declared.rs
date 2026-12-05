@@ -3,6 +3,7 @@
 //! hover show.
 
 use crate::ast::{Decl, TraitDecl};
+use crate::builtins::registry::docs::assemble;
 use crate::defs::DefId;
 
 use super::Session;
@@ -75,15 +76,6 @@ fn trait_signature(t: &TraitDecl, text: &str) -> String {
         indented(text, f.span.start, slice(f.span.start, end))
     });
     assemble(header, members)
-}
-
-/// The header and the members, one a line, in braces.
-pub(crate) fn assemble(header: &str, members: impl Iterator<Item = String>) -> String {
-    let members: Vec<String> = members.collect();
-    match members.is_empty() {
-        true => format!("{header} {{}}"),
-        false => format!("{header} {{\n{}\n}}", members.join("\n")),
-    }
 }
 
 /// `part`, which starts at byte `start` of `text`, as a member of the

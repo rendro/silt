@@ -98,26 +98,26 @@ many of them it keeps.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `captures` | `(String, Regex) -> Option(List(String))` | Capture groups from first match |
-| `captures_all` | `(String, Regex) -> List(List(String))` | Capture groups from all matches |
-| `captures_named` | `(String, Regex) -> Option(Map(String, String))` | Named capture groups from first match |
-| `compile` | `(String) -> Result(Regex, RegexError)` | Check a pattern and compile it, once |
+| `captures` | `(String, regex.Regex) -> Option(List(String))` | Capture groups from first match |
+| `captures_all` | `(String, regex.Regex) -> List(List(String))` | Capture groups from all matches |
+| `captures_named` | `(String, regex.Regex) -> Option(Map(String, String))` | Named capture groups from first match |
+| `compile` | `(String) -> Result(regex.Regex, regex.RegexError)` | Check a pattern and compile it, once |
 | `escape` | `(String) -> String` | The text as a pattern that matches it and nothing else |
-| `find` | `(String, Regex) -> Option(String)` | First match |
-| `find_all` | `(String, Regex) -> List(String)` | All matches |
-| `find_all_at` | `(String, Regex) -> List((Int, Int))` | Where each match is: (start, end) in characters |
-| `find_at` | `(String, Regex) -> Option((Int, Int))` | Where the first match is: (start, end) in characters |
-| `is_match` | `(String, Regex) -> Bool` | Test if pattern matches |
-| `replace` | `(String, Regex, String) -> String` | Replace all matches |
-| `replace_first` | `(String, Regex, String) -> String` | Replace first match |
-| `replace_with` | `(String, Regex, Fn(String) -> String) -> String` | Replace all with callback |
-| `split` | `(String, Regex) -> List(String)` | Split on pattern |
+| `find` | `(String, regex.Regex) -> Option(String)` | First match |
+| `find_all` | `(String, regex.Regex) -> List(String)` | All matches |
+| `find_all_at` | `(String, regex.Regex) -> List((Int, Int))` | Where each match is: (start, end) in characters |
+| `find_at` | `(String, regex.Regex) -> Option((Int, Int))` | Where the first match is: (start, end) in characters |
+| `is_match` | `(String, regex.Regex) -> Bool` | Test if pattern matches |
+| `replace` | `(String, regex.Regex, String) -> String` | Replace all matches |
+| `replace_first` | `(String, regex.Regex, String) -> String` | Replace first match |
+| `replace_with` | `(String, regex.Regex, Fn(String) -> String) -> String` | Replace all with callback |
+| `split` | `(String, regex.Regex) -> List(String)` | Split on pattern |
 
 
 ## `regex.captures`
 
 ```
-regex.captures(text: String, re: Regex) -> Option(List(String))
+regex.captures(text: String, re: regex.Regex) -> Option(List(String))
 ```
 
 Returns capture groups from the first match, or `None` if no match. The full
@@ -147,7 +147,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.captures_all`
 
 ```
-regex.captures_all(text: String, re: Regex) -> List(List(String))
+regex.captures_all(text: String, re: regex.Regex) -> List(List(String))
 ```
 
 Returns capture groups for every match. Each inner list has the full match at
@@ -170,7 +170,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.captures_named`
 
 ```
-regex.captures_named(text: String, re: Regex) -> Option(Map(String, String))
+regex.captures_named(text: String, re: regex.Regex) -> Option(Map(String, String))
 ```
 
 Returns a map of named capture groups from the first match. Named groups use
@@ -204,7 +204,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.compile`
 
 ```
-regex.compile(pattern: String) -> Result(Regex, RegexError)
+regex.compile(pattern: String) -> Result(regex.Regex, regex.RegexError)
 ```
 
 Checks the pattern and compiles it: `Ok` of the `Regex` that every other
@@ -255,7 +255,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.find`
 
 ```
-regex.find(text: String, re: Regex) -> Option(String)
+regex.find(text: String, re: regex.Regex) -> Option(String)
 ```
 
 The first match of `re` in `text`, or `None`.
@@ -275,7 +275,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.find_all`
 
 ```
-regex.find_all(text: String, re: Regex) -> List(String)
+regex.find_all(text: String, re: regex.Regex) -> List(String)
 ```
 
 Returns all non-overlapping matches as a list of strings.
@@ -294,7 +294,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.find_all_at`
 
 ```
-regex.find_all_at(text: String, re: Regex) -> List((Int, Int))
+regex.find_all_at(text: String, re: regex.Regex) -> List((Int, Int))
 ```
 
 Where each match of `re` in `text` is, in order, as `regex.find_at` gives
@@ -317,7 +317,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.find_at`
 
 ```
-regex.find_at(text: String, re: Regex) -> Option((Int, Int))
+regex.find_at(text: String, re: regex.Regex) -> Option((Int, Int))
 ```
 
 Where the first match of `re` in `text` is: `Some((start, end))`, or `None`.
@@ -350,7 +350,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.is_match`
 
 ```
-regex.is_match(text: String, re: Regex) -> Bool
+regex.is_match(text: String, re: regex.Regex) -> Bool
 ```
 
 Returns `true` if the pattern matches anywhere in the text.
@@ -370,7 +370,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.replace`
 
 ```
-regex.replace(text: String, re: Regex, replacement: String) -> String
+regex.replace(text: String, re: regex.Regex, replacement: String) -> String
 ```
 
 Replaces every match with the replacement string, as `string.replace`
@@ -397,7 +397,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.replace_first`
 
 ```
-regex.replace_first(text: String, re: Regex, replacement: String) -> String
+regex.replace_first(text: String, re: regex.Regex, replacement: String) -> String
 ```
 
 Replaces the first match only, with the replacement string, which reads
@@ -417,7 +417,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.replace_with`
 
 ```
-regex.replace_with(text: String, re: Regex, f: Fn(String) -> String) -> String
+regex.replace_with(text: String, re: regex.Regex, f: Fn(String) -> String) -> String
 ```
 
 Replaces all matches by calling `f` with each matched text. The callback must
@@ -444,7 +444,7 @@ fn main() -> Result((), regex.RegexError) {
 ## `regex.split`
 
 ```
-regex.split(text: String, re: Regex) -> List(String)
+regex.split(text: String, re: regex.Regex) -> List(String)
 ```
 
 Splits the text on every occurrence of the pattern. A match of nothing at

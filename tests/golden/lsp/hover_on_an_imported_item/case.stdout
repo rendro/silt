@@ -49,7 +49,7 @@ Fn(String, type a) -> Result(a, json.JsonError)
 ---
 
 ```
-json.parse(s: String, type a) -> Result(a, JsonError) where a: Decode
+json.parse(s: String, type a) -> Result(a, json.JsonError) where a: json.Decode
 ```
 
 Parses a JSON string into a value of type `a`. The type is passed as a `type`

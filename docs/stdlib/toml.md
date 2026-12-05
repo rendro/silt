@@ -12,12 +12,12 @@ Parse TOML documents into typed silt values and serialize values to TOML.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `parse` | `(String, type a) -> Result(a, TomlError) where a: json.Decode` | Parse a TOML document (top-level table) into a record, an enum that has a variant with fields, a `json.Value` or a type with a `json.Decode` impl |
-| `parse_list` | `(String, type a) -> Result(List(a), TomlError) where a: json.Decode` | Parse the one array of a document (such as a `[[items]]` section) into a list |
-| `parse_map` | `(String, type a) -> Result(Map(String, a), TomlError) where a: json.Decode` | Parse a top-level table into a map |
-| `parse_with` | `(String, Map(String, String), type a) -> Result(a, TomlError) where a: json.Decode` | As `toml.parse`, each field the map names (by its path, `a.b`) read from the key the map gives for it |
-| `pretty` | `(a) -> Result(String, TomlError) where a: json.Encode` | Pretty-print a value as TOML |
-| `stringify` | `(a) -> Result(String, TomlError) where a: json.Encode` | Serialize a value as TOML |
+| `parse` | `(String, type a) -> Result(a, toml.TomlError) where a: json.Decode` | Parse a TOML document (top-level table) into a record, an enum that has a variant with fields, a `json.Value` or a type with a `json.Decode` impl |
+| `parse_list` | `(String, type a) -> Result(List(a), toml.TomlError) where a: json.Decode` | Parse the one array of a document (such as a `[[items]]` section) into a list |
+| `parse_map` | `(String, type a) -> Result(Map(String, a), toml.TomlError) where a: json.Decode` | Parse a top-level table into a map |
+| `parse_with` | `(String, Map(String, String), type a) -> Result(a, toml.TomlError) where a: json.Decode` | As `toml.parse`, each field the map names (by its path, `a.b`) read from the key the map gives for it |
+| `pretty` | `(a) -> Result(String, toml.TomlError) where a: json.Encode` | Pretty-print a value as TOML |
+| `stringify` | `(a) -> Result(String, toml.TomlError) where a: json.Encode` | Serialize a value as TOML |
 
 ## Errors
 
@@ -271,7 +271,7 @@ that silt itself does not read back.
 ## `toml.parse`
 
 ```
-toml.parse(s: String, type a) -> Result(a, TomlError) where a: json.Decode
+toml.parse(s: String, type a) -> Result(a, toml.TomlError) where a: json.Decode
 ```
 
 Parses a TOML document into a value of type `a`: a record, an enum that has
@@ -352,7 +352,7 @@ fn main() {
 ## `toml.parse_with`
 
 ```
-toml.parse_with(s: String, keys: Map(String, String), type a) -> Result(a, TomlError) where a: json.Decode
+toml.parse_with(s: String, keys: Map(String, String), type a) -> Result(a, toml.TomlError) where a: json.Decode
 ```
 
 Parses a TOML document as `toml.parse` does, but each field that `keys`
@@ -395,7 +395,7 @@ fn main() {
 ## `toml.parse_list`
 
 ```
-toml.parse_list(s: String, type a) -> Result(List(a), TomlError) where a: json.Decode
+toml.parse_list(s: String, type a) -> Result(List(a), toml.TomlError) where a: json.Decode
 ```
 
 TOML's spec requires the top level of every document to be a table, so there is
@@ -432,7 +432,7 @@ top-level key works, `xs = [1, 2, 3]` for `toml.parse_list(text, Int)` too.
 ## `toml.parse_map`
 
 ```
-toml.parse_map(s: String, type a) -> Result(Map(String, a), TomlError) where a: json.Decode
+toml.parse_map(s: String, type a) -> Result(Map(String, a), toml.TomlError) where a: json.Decode
 ```
 
 Parses a top-level TOML table into a `Map(String, v)`. The type is passed as
@@ -456,7 +456,7 @@ fn main() {
 ## `toml.pretty`
 
 ```
-toml.pretty(value: a) -> Result(String, TomlError) where a: json.Encode
+toml.pretty(value: a) -> Result(String, toml.TomlError) where a: json.Encode
 ```
 
 Serialises a silt record or map to a multi-line, human-friendly TOML document.
@@ -511,7 +511,7 @@ fn main() {
 ## `toml.stringify`
 
 ```
-toml.stringify(value: a) -> Result(String, TomlError) where a: json.Encode
+toml.stringify(value: a) -> Result(String, toml.TomlError) where a: json.Encode
 ```
 
 Serialises a silt record, map or variant with fields to a TOML document. Like `toml.pretty`, the

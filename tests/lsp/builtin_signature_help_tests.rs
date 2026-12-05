@@ -82,16 +82,16 @@ fn parameters_are_offsets_only_for_a_client_that_reads_them() {
     );
     client.shutdown();
     let signature = &resp["result"]["signatures"][0];
-    assert_eq!(signature["parameters"][0]["label"], json!([12, 28]));
+    assert_eq!(signature["parameters"][0]["label"], json!([12, 33]));
     assert_eq!(
         parameters(signature),
-        ["instant: Instant", "duration: Duration"]
+        ["instant: time.Instant", "duration: time.Duration"]
     );
 
     let plain = signature_help("time_add_plain", source, 2, 23);
     assert_eq!(
         plain["signatures"][0]["parameters"][0]["label"],
-        "instant: Instant"
+        "instant: time.Instant"
     );
 }
 
@@ -104,11 +104,11 @@ fn a_time_function_shows_its_parameter_names() {
     let signature = &help["signatures"][0];
     assert_eq!(
         signature["label"],
-        "fn time.add(instant: Instant, duration: Duration) -> Instant"
+        "fn time.add(instant: time.Instant, duration: time.Duration) -> time.Instant"
     );
     assert_eq!(
         parameters(signature),
-        ["instant: Instant", "duration: Duration"]
+        ["instant: time.Instant", "duration: time.Duration"]
     );
     assert_eq!(signature["activeParameter"], 1);
     assert!(
@@ -124,7 +124,7 @@ fn a_function_of_no_parameters_has_none_to_mark() {
     let source = "import time\nfn main() {\n  time.now()\n}\n";
     let help = signature_help("time_now", source, 2, 11);
     let signature = &help["signatures"][0];
-    assert_eq!(signature["label"], "fn time.now() -> Instant");
+    assert_eq!(signature["label"], "fn time.now() -> time.Instant");
     assert_eq!(parameters(signature), Vec::<String>::new());
 }
 
@@ -135,7 +135,7 @@ fn a_type_parameter_and_a_where_bound_are_shown_as_written() {
     let signature = &help["signatures"][0];
     assert_eq!(
         signature["label"],
-        "fn json.parse(s: String, type a) -> Result(a, JsonError) where a: Decode"
+        "fn json.parse(s: String, type a) -> Result(a, json.JsonError) where a: json.Decode"
     );
     assert_eq!(parameters(signature), ["s: String", "type a"]);
     let help = signature_help("map_get", source, 4, 10);
