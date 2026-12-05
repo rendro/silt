@@ -12,13 +12,13 @@ use rustyline::validate::Validator;
 use rustyline::{Context, Editor, Helper};
 
 use crate::builtins::registry::docs::signature_block;
-use crate::defs::{DefTable, ModuleId};
+use crate::defs::ModuleId;
 use crate::diagnostic::{Diagnostic, Located, SourceView, render_human};
 use crate::intern;
 use crate::lexer::Lexer;
 use crate::session::{Config, Entry, LockPolicy, ProjectSetup, Session};
 use crate::source::{FileId, SourceMap, SourceName, Span};
-use crate::typechecker::names::{Binding, Exports, ModuleScope};
+use crate::typechecker::names::Binding;
 use crate::types::{Pred, Scheme, Type, substitute_vars};
 use crate::value::Value;
 use crate::vm::Vm;
@@ -1020,7 +1020,7 @@ impl Repl {
 
     /// The names `<Tab>` offers now: those of [`builtin_names`], and
     /// every name the next input sees of the inputs that ran (see
-    /// [`scope_completion_names`]). An input that did not run to its
+    /// `ModuleScope::completion_names`). An input that did not run to its
     /// end adds none and takes none away.
     /// What <Tab> offers for the word that ends at `pos` in `line`: where
     /// the word starts, and the names that start with it (none for no
@@ -1050,11 +1050,10 @@ impl Repl {
         let mut names = builtin_names();
         let session = &self.session;
         if let Some(analysis) = self.committed.and_then(|id| session.module_analysis(id)) {
-            names.extend(scope_completion_names(
-                &analysis.scope,
-                session.defs(),
-                |id| session.module_analysis(id).map(|a| &a.scope.exports),
-            ));
+            let scope = analysis.scope.completion_names(session.defs(), |id| {
+                session.module_analysis(id).map(|a| &a.scope.exports)
+            });
+            names.extend(scope.into_iter().map(|(name, _)| name));
         }
         names.sort();
         names.dedup();
@@ -1157,7 +1156,7 @@ fn report_task_failures(repl: &Repl) {
 
 /// The names `<Tab>` offers before any input: the REPL's commands, the
 /// keywords and the prelude's names. A builtin module's members are
-/// offered once it is imported (see [`scope_completion_names`]).
+/// offered once it is imported (see `ModuleScope::completion_names`).
 pub fn builtin_names() -> Vec<String> {
     let mut names: Vec<String> = vec![":quit", ":q", ":help", ":h", ":type", ":doc"]
         .into_iter()
@@ -1179,66 +1178,6 @@ pub fn builtin_names() -> Vec<String> {
         .chain(scopes.prelude.types.keys())
     {
         names.push(intern::resolve(*name));
-    }
-    names.sort();
-    names.dedup();
-    names
-}
-
-/// The names an input sees after it ran, as the session's scope of the
-/// input binds them: what it and the earlier inputs declared, the items
-/// they imported, and for each module bound by an import (`import list`,
-/// `import list as l`) its members, `l.map`, and for each enum its
-/// variants, `C.Red`, `time.Weekday.Monday`. A variant name that is ambiguous for the next input
-/// (the input's own `type D { Red }` beside an earlier `type C { Red }`)
-/// and a name of a module that failed to load are left out.
-pub fn scope_completion_names<'a>(
-    scope: &ModuleScope,
-    defs: &DefTable,
-    exports_of: impl Fn(ModuleId) -> Option<&'a Exports>,
-) -> Vec<String> {
-    let (_, builtin_scopes) = crate::typechecker::names::builtins();
-    let mut names = Vec::new();
-    for (name, binding) in scope
-        .values
-        .iter()
-        .chain(&scope.types)
-        .chain(scope.implied())
-    {
-        match binding {
-            Binding::Def(_)
-                if matches!(scope.exports.values.get(name), Some(Binding::Ambiguous(_))) => {}
-            Binding::Def(id) => {
-                names.push(intern::resolve(*name));
-                for v in defs.variants(*id) {
-                    names.push(format!("{name}.{}", defs.get(*v).name));
-                }
-            }
-            Binding::Module(id) => {
-                names.push(intern::resolve(*name));
-                let exports = if id.is_builtin() {
-                    builtin_scopes.modules.get(id)
-                } else {
-                    exports_of(*id)
-                };
-                for member in exports
-                    .into_iter()
-                    .flat_map(|e| e.values.keys().chain(e.types.keys()))
-                {
-                    names.push(format!("{name}.{member}"));
-                }
-                // An enum of the module offers its variants:
-                // `time.Weekday.Monday`.
-                for (ty, binding) in exports.into_iter().flat_map(|e| &e.types) {
-                    if let Binding::Def(ty_id) = binding {
-                        for v in defs.variants(*ty_id) {
-                            names.push(format!("{name}.{ty}.{}", defs.get(*v).name));
-                        }
-                    }
-                }
-            }
-            Binding::Ambiguous(_) | Binding::Poisoned => {}
-        }
     }
     names.sort();
     names.dedup();

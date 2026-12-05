@@ -54,6 +54,7 @@ use crate::types::{Pred, Scheme, TyVar, Type, free_vars_in, substitute_vars};
 
 use crate::defs::{DefId, DefKind, DefTable, ModuleId, Res, TraitId, TypeId};
 use crate::program::cell_name;
+use crate::typechecker::shape::{EarlierNode, NodeBody};
 
 /// What a top-level name of a cell is.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -179,47 +180,6 @@ pub(super) struct Cells {
     /// calls one through its trait ran its body (`note_let_node`), as
     /// a file's initialisation order follows impls.
     methods: HashMap<(TraitId, Symbol), Vec<(Option<TypeId>, Arc<EarlierNode>)>>,
-}
-
-/// A function or closure of a committed cell that a call of its global
-/// slot runs.
-#[derive(Clone)]
-pub(super) struct EarlierNode {
-    /// The number of the cell that binds it.
-    pub(crate) n: usize,
-    /// The name it is bound to and where.
-    pub(crate) name: Symbol,
-    pub(crate) span: Span,
-    pub(crate) body: NodeBody,
-    /// Of a value (`let g = id(f2)`, `let a = Some(f2)`): what each name
-    /// of its initialiser ran when its cell did, which the value holds
-    /// still when the name is defined again (as an alias holds it).
-    pub(crate) made_of: Vec<(DefId, Arc<EarlierNode>)>,
-    /// Of a value: each function or closure that the functions and
-    /// closures its initialiser ran named then (`f2` in the body of
-    /// `mk2`, of `let g = mk2()`), with where and in what it was
-    /// named. The value can hold one, also once it is defined again.
-    pub(crate) reaches: Vec<(Span, Symbol, Arc<EarlierNode>)>,
-    /// Of a value: its type is no function (`let a = Some(id(f2))`, a
-    /// record, a list): what it holds is said of it, not to call it.
-    pub(crate) data: bool,
-    /// A method of an impl or a default method of a trait, which no
-    /// slot runs: a value whose initialiser called it through its trait
-    /// holds what it named (`Cells::methods`).
-    pub(crate) method: bool,
-}
-
-/// What an [`EarlierNode`] runs.
-#[derive(Clone)]
-pub(super) enum NodeBody {
-    Fn(Arc<ast::FnDecl>),
-    /// The closure (an `ExprKind::Lambda`).
-    Closure(Arc<ast::Expr>),
-    /// The value of a `let` with a closure in it: only its closures run
-    /// again. With whether its initialiser ran code (it is no plain
-    /// value: `id({ ... })`, not `R { run: { ... } }`), as a file's
-    /// initialisation order reads it.
-    Value(Arc<ast::Expr>, bool),
 }
 
 #[cfg(test)]

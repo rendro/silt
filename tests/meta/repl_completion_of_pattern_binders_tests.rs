@@ -1,7 +1,7 @@
 //! Round-101 GAP lock: binders introduced by every binding-capable
 //! pattern form of a top-level `let` reach REPL tab completion. The REPL
 //! offers the names of the session's scope of an input
-//! (`repl::scope_completion_names`), which the resolver builds from the
+//! (`ModuleScope::completion_names`), which the resolver builds from the
 //! patterns' binders; these tests read it for a program of one `let`.
 
 #![cfg(feature = "repl")]
@@ -13,7 +13,8 @@ fn completion_names(src: &str) -> Vec<String> {
     session.analyze(file);
     let module = session.module_of(file);
     let analysis = session.module_analysis(module).expect("analysed");
-    silt::testing::repl::scope_completion_names(&analysis.scope, session.defs(), |_| None)
+    let names = analysis.scope.completion_names(session.defs(), |_| None);
+    names.into_iter().map(|(name, _)| name).collect()
 }
 
 fn assert_names(src: &str, expected: &[&str]) {

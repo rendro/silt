@@ -581,7 +581,13 @@ impl Session {
     }
 
     /// The definitions the session's modules and the builtins declare.
-    #[cfg(any(feature = "lsp", feature = "repl", test, feature = "test-hooks"))]
+    #[cfg(any(
+        feature = "lsp",
+        feature = "repl",
+        feature = "playground",
+        test,
+        feature = "test-hooks"
+    ))]
     pub(crate) fn defs(&self) -> &DefTable {
         &self.defs
     }
@@ -1430,78 +1436,13 @@ impl Session {
             }
             i += 1;
         }
-        let stale: std::collections::HashSet<*const cells::EarlierNode> = (earlier.iter())
-            .filter(|(_, slots)| slots.is_empty())
-            .map(|(node, _)| Arc::as_ptr(node))
-            .collect();
-        let mut texts = HashMap::new();
-        let mut nodes = Vec::new();
-        let mut index: HashMap<*const cells::EarlierNode, usize> = HashMap::new();
-        for (node, slots) in &earlier {
-            let (deep, params, body, value, ran) = match &node.body {
-                cells::NodeBody::Fn(f) => (f.deep, &f.params[..], &f.body, false, false),
-                cells::NodeBody::Closure(e) => match &e.kind {
-                    ast::ExprKind::Lambda { params, body } => {
-                        (None, &params[..], &**body, false, false)
-                    }
-                    _ => continue,
-                },
-                cells::NodeBody::Value(e, ran) => (None, &[][..], &**e, true, *ran),
-            };
-            // (An alias's function is written in another cell; what a
-            // value holds of a function its initialiser ran is named in
-            // that function's.)
-            let reached = node.reaches.iter().map(|(span, ..)| span.file);
-            let files: Vec<crate::source::FileId> = ([node.span.file, body.span.file].into_iter())
-                .chain(reached)
-                .collect();
-            if !(files.iter()).all(|file| match self.sources.get(*file) {
-                Some(source) => {
-                    texts.insert(*file, &*source.text);
-                    true
-                }
-                None => false,
-            }) {
-                continue;
-            }
-            index.insert(Arc::as_ptr(node), nodes.len());
-            let node = typechecker::shape::EarlierNode {
-                entry: node.n,
-                made_of: Vec::new(),
-                reaches: Vec::new(),
-                data: node.data,
-                method: node.method,
-                name: node.name,
-                name_span: node.span,
-                deep,
-                params,
-                body,
-                value,
-                ran,
-            };
-            nodes.push((node, slots.clone()));
-        }
-        for (node, _) in &earlier {
-            let Some(&at) = index.get(&Arc::as_ptr(node)) else {
-                continue;
-            };
-            nodes[at].0.made_of = (node.made_of.iter())
-                .filter_map(|(def, made)| Some((*def, *index.get(&Arc::as_ptr(made))?)))
-                .collect();
-            // (Of what the functions it ran named, a version that a slot
-            // still runs is reached through them.)
-            nodes[at].0.reaches = (node.reaches.iter())
-                .filter(|(_, _, reached)| stale.contains(&Arc::as_ptr(reached)))
-                .filter_map(|(span, via, reached)| {
-                    Some((*span, *via, *index.get(&Arc::as_ptr(reached))?))
-                })
-                .collect();
-        }
         let slot_of = |def: crate::defs::DefId| self.cells.globals.def(def);
+        let text_of =
+            |file: crate::source::FileId| self.sources.get(file).map(|source| &*source.text);
         let earlier = typechecker::shape::Earlier {
             file: self.graph.module(id).file,
-            nodes,
-            texts,
+            nodes: &earlier,
+            text_of: &text_of,
             slot_of: &slot_of,
             takes,
             elements,

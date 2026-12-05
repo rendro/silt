@@ -24,10 +24,11 @@
 //! every program. It runs on a module that type-checked.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use super::order::{is_ring, strong_parts};
 use crate::ast::*;
-use crate::defs::{DefKind, DefTable, Res};
+use crate::defs::{DefId, DefKind, DefTable, Res};
 use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{Symbol, resolve};
 use crate::source::{FileId, Span};
@@ -128,14 +129,15 @@ pub(crate) struct Earlier<'a> {
     /// What the global slots of the earlier entries run (their
     /// functions, and closures their top-level `let`s bind), but the
     /// slots the entry's functions take, each with its slots (a `let` of
-    /// a name shares the node it names).
-    pub(crate) nodes: Vec<(EarlierNode<'a>, Vec<u16>)>,
-    /// The texts of the earlier entries, by file.
-    pub(crate) texts: HashMap<FileId, &'a str>,
+    /// a name shares the node it names); then each node no slot runs any
+    /// more that one of them was made of or reaches, with no slot.
+    pub(crate) nodes: &'a [(Arc<EarlierNode>, Vec<u16>)],
+    /// The text of a file of an earlier entry.
+    pub(crate) text_of: &'a dyn Fn(FileId) -> Option<&'a str>,
     /// The entry's own file.
     pub(crate) file: Option<FileId>,
     /// The global slot of a definition of an earlier entry.
-    pub(crate) slot_of: &'a dyn Fn(crate::defs::DefId) -> Option<u16>,
+    pub(crate) slot_of: &'a dyn Fn(DefId) -> Option<u16>,
     /// The slots the entry's functions take, by name.
     pub(crate) takes: HashMap<Symbol, u16>,
     /// The global slots of the earlier entries' `let`s of an element
@@ -144,39 +146,47 @@ pub(crate) struct Earlier<'a> {
     pub(crate) elements: HashMap<u16, usize>,
 }
 
-/// A function or closure of an earlier REPL entry, as a node of a later
-/// entry's check.
-#[cfg(feature = "repl")]
-pub(crate) struct EarlierNode<'a> {
-    /// The number of the entry that binds it.
-    pub(crate) entry: usize,
-    /// Of a value: the node (an index of
-    /// `Earlier::nodes`) that each definition its initialiser names ran
-    /// when its entry did.
-    pub(crate) made_of: Vec<(crate::defs::DefId, usize)>,
-    /// Of a value: the nodes that the functions its initialiser ran
-    /// named then and that no slot runs any more (`f2` in the body of
-    /// `mk2`, of `let g = mk2()`, once `f2` is defined again), each with
-    /// where and in what it was named: the value can hold one.
-    pub(crate) reaches: Vec<(Span, Symbol, usize)>,
-    /// Of a value: its type is no function (`let a = Some(id(f2))`).
-    pub(crate) data: bool,
-    /// A method of an impl or a default method of a trait, which a
-    /// value's initialiser called through its trait (`let g =
-    /// Mk.mk(3)`): the value reaches it by that call.
-    pub(crate) method: bool,
+/// A function or closure of a committed REPL entry that a call of its
+/// global slot runs, as the entries keep it (`Cells::nodes`) and a later
+/// entry's check reads it.
+#[derive(Clone)]
+#[cfg_attr(not(feature = "repl"), allow(dead_code))]
+pub(crate) struct EarlierNode {
+    /// The number of the cell that binds it.
+    pub(crate) n: usize,
     /// The name it is bound to and where.
     pub(crate) name: Symbol,
-    pub(crate) name_span: Span,
-    pub(crate) deep: Option<Span>,
-    pub(crate) params: &'a [Param],
-    pub(crate) body: &'a Expr,
-    /// The value of a `let` (`params` empty): its own calls ran when
-    /// its entry ran, so only the calls in its closures count.
-    pub(crate) value: bool,
-    /// Of a `value`: its initialiser ran code (it is no plain value), so
-    /// what it holds is a closure that the code it is handed to can call.
-    pub(crate) ran: bool,
+    pub(crate) span: Span,
+    pub(crate) body: NodeBody,
+    /// Of a value (`let g = id(f2)`, `let a = Some(f2)`): what each name
+    /// of its initialiser ran when its cell did, which the value holds
+    /// still when the name is defined again (as an alias holds it).
+    pub(crate) made_of: Vec<(DefId, Arc<EarlierNode>)>,
+    /// Of a value: each function or closure that the functions and
+    /// closures its initialiser ran named then (`f2` in the body of
+    /// `mk2`, of `let g = mk2()`), with where and in what it was
+    /// named. The value can hold one, also once it is defined again.
+    pub(crate) reaches: Vec<(Span, Symbol, Arc<EarlierNode>)>,
+    /// Of a value: its type is no function (`let a = Some(id(f2))`, a
+    /// record, a list): what it holds is said of it, not to call it.
+    pub(crate) data: bool,
+    /// A method of an impl or a default method of a trait, which no
+    /// slot runs: a value whose initialiser called it through its trait
+    /// holds what it named (`Cells::methods`).
+    pub(crate) method: bool,
+}
+
+/// What an [`EarlierNode`] runs.
+#[derive(Clone)]
+pub(crate) enum NodeBody {
+    Fn(Arc<FnDecl>),
+    /// The closure (an `ExprKind::Lambda`).
+    Closure(Arc<Expr>),
+    /// The value of a `let` with a closure in it: only its closures run
+    /// again. With whether its initialiser ran code (it is no plain
+    /// value: `id({ ... })`, not `R { run: { ... } }`), as a file's
+    /// initialisation order reads it.
+    Value(Arc<Expr>, bool),
 }
 
 /// Check the REPL entry `program` as `check` does, with the functions
@@ -192,41 +202,76 @@ pub(crate) fn check_entry<'a>(
 ) -> Shape {
     let mut walk = Walk::new(program, Some(text), Some(defs));
     walk.slot_of = Some(earlier.slot_of);
-    walk.earlier_texts = earlier.texts.clone();
     walk.file = earlier.file;
     walk.earlier_elements = earlier.elements.clone();
-    let first = walk.nodes.len();
-    for (i, (f, _)) in earlier.nodes.iter().enumerate() {
-        for (def, made) in &f.made_of {
-            walk.made_of.insert((first + i, *def), first + made);
-        }
-        if !f.reaches.is_empty() {
-            let reaches = (f.reaches.iter())
-                .map(|&(span, via, to)| (span, via, first + to))
-                .collect();
-            walk.reaches.insert(first + i, reaches);
-        }
-    }
-    for (f, slots) in &earlier.nodes {
+    let mut index: HashMap<*const EarlierNode, usize> = HashMap::new();
+    let stale: HashSet<*const EarlierNode> = (earlier.nodes.iter())
+        .filter(|(_, slots)| slots.is_empty())
+        .map(|(node, _)| Arc::as_ptr(node))
+        .collect();
+    for (node, slots) in earlier.nodes {
+        let (deep, params, body, value, ran) = match &node.body {
+            NodeBody::Fn(f) => (f.deep, &f.params[..], &f.body, false, false),
+            NodeBody::Closure(e) => match &e.kind {
+                ExprKind::Lambda { params, body } => (None, &params[..], &**body, false, false),
+                _ => continue,
+            },
+            NodeBody::Value(e, ran) => (None, &[][..], &**e, true, *ran),
+        };
+        // (An alias's function is written in another entry; what a value
+        // holds of a function its initialiser ran is named in that
+        // function's.)
+        let reached = node.reaches.iter().map(|(span, ..)| span.file);
+        let files: Vec<FileId> = ([node.span.file, body.span.file].into_iter())
+            .chain(reached)
+            .collect();
+        let Some(texts) = (files.iter())
+            .map(|file| Some((*file, (earlier.text_of)(*file)?)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        walk.earlier_texts.extend(texts);
+        let n = walk.nodes.len();
+        index.insert(Arc::as_ptr(node), n);
         for slot in slots {
-            walk.slot_node.insert(*slot, walk.nodes.len());
+            walk.slot_node.insert(*slot, n);
         }
-        walk.entry_of.insert(walk.nodes.len(), f.entry);
-        if f.method {
-            walk.methods.insert(walk.nodes.len());
+        walk.entry_of.insert(n, node.n);
+        if node.method {
+            walk.methods.insert(n);
         }
         walk.nodes.push(Node {
-            name: f.name,
-            name_span: f.name_span,
-            deep: f.deep,
+            name: node.name,
+            name_span: node.span,
+            deep,
             top: true,
-            value: f.value,
-            params: f.params,
-            body: f.body,
+            value,
+            params,
+            body,
             earlier: true,
-            ran: f.ran,
-            data: f.data,
+            ran,
+            data: node.data,
         });
+    }
+    for (node, _) in earlier.nodes {
+        let Some(&n) = index.get(&Arc::as_ptr(node)) else {
+            continue;
+        };
+        for (def, made) in &node.made_of {
+            if let Some(&made) = index.get(&Arc::as_ptr(made)) {
+                walk.made_of.insert((n, *def), made);
+            }
+        }
+        // (Of what the functions it ran named, a version that a slot
+        // still runs is reached through them.)
+        let reaches: Vec<_> = (node.reaches.iter())
+            .filter(|(_, _, to)| stale.contains(&Arc::as_ptr(to)))
+            .filter_map(|(span, via, to)| Some((*span, *via, *index.get(&Arc::as_ptr(to))?)))
+            .collect();
+        if !reaches.is_empty() {
+            walk.reaches.insert(n, reaches);
+        }
     }
     for (name, slot) in &earlier.takes {
         if let Some(&n) = walk.top.get(name) {
