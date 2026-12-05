@@ -160,8 +160,8 @@ pub(crate) struct TypeChecker {
     /// trait, known before the impls are registered: such a type has
     /// the trait by that impl, not by its structure.
     pub(super) written: std::collections::HashSet<(TraitKey, TypeRef)>,
-    /// The (place, type) pairs a missing trait is reported for.
-    pub(super) lacking: std::collections::HashSet<(Span, String)>,
+    /// What each place was refused for, said once there.
+    pub(super) refused: std::collections::HashSet<(Span, Refused)>,
     /// The place of each decoder's refusal: a missing trait of what the
     /// call that refused returns is no error of its own
     /// (`drop_errors_of_refused_calls`).
@@ -192,6 +192,12 @@ pub(crate) struct TypeChecker {
     /// The generic alias written alone each variable of `open_vars` is
     /// of (`L` of `id(L)`): what a decoder's refusal names.
     pub(super) open_var_names: HashMap<TyVar, Symbol>,
+    /// The names the code gives the type variables of a type it writes
+    /// as a type argument (`t` of `W(t)`), by the argument's place.
+    pub(super) written_var_names: HashMap<Span, Vec<(TyVar, Symbol)>>,
+    /// The place of the type argument whose refusal is being written: its
+    /// variables are shown by those names (`written_names`).
+    pub(super) shown_at: std::cell::Cell<Option<Span>>,
     /// The module's functions that can take a parameter for a type
     /// (every function but `main` and a REPL entry's): a use refused as
     /// needing its type in full outside one says that nothing decides
@@ -392,10 +398,6 @@ pub(crate) struct TypeChecker {
     /// gave up on, and the places refused for it.
     pub(super) leaf_given_up: Vec<(TraitKey, Type, Type)>,
     pub(super) gave_up_spans: Vec<Span>,
-    /// The places a check of what a trait method asks was refused at, by
-    /// the builtin and the head of the type: one refusal of a check at
-    /// one place of types of one head (`apply_via`).
-    pub(super) via_refused: Vec<(Symbol, Span, Option<TypeRef>)>,
     pub(super) via_cache:
         HashMap<(TyVar, Option<Symbol>), std::rc::Rc<Vec<builtin_needs::ViaNeed>>>,
     /// The `wanted` goals of decoders whose type was unknown when they
@@ -600,8 +602,6 @@ pub(crate) struct TypeChecker {
     /// The type variables of `type a` parameters: they have a value
     /// where the code runs.
     pub(super) valued_vars: std::collections::HashSet<TyVar>,
-    /// The places refused by `refuse_type_without_value`, once each.
-    pub(super) full_type_refused: std::collections::HashSet<Span>,
     /// Each refusal of a use as needing its type in full, by its place
     /// and message (`in_full`), as `settle_in_full_refusals` reads it.
     pub(super) in_full: std::cell::RefCell<HashMap<(Span, String), InFull>>,
@@ -2695,6 +2695,20 @@ pub(crate) struct InFull {
     pub(super) head: Option<String>,
     /// Of a letter `Self`: the type with `t` written for it, `R(t)`.
     pub(super) self_as_t: Option<String>,
+}
+
+/// What a place was refused for, said once there (`TypeChecker::refused`):
+/// a builtin's argument, a missing trait, `json.Decode` (each of the type
+/// shown), an opaque type's encoding or decoding (by its message), a use
+/// needing its type in full, a check a trait method asks (`apply_via`).
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum Refused {
+    Argument(String),
+    Trait(String),
+    Decode(String),
+    Opaque(String),
+    InFull,
+    Via(Symbol, Option<TypeRef>),
 }
 
 /// A function that can take a parameter for a type, as

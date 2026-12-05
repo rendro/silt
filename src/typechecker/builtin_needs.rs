@@ -698,7 +698,7 @@ impl TypeChecker {
                 }
                 let mut added = false;
                 // (One refusal of a check at one place of types of one head,
-                // `via_refused`: of a method calling itself at types that
+                // `Refused::Via`: of a method calling itself at types that
                 // grow, the shallowest.)
                 let mut order: Vec<&Leaf> = leaves.iter().collect();
                 order.sort_by_key(|leaf| match leaf {
@@ -720,21 +720,19 @@ impl TypeChecker {
                             Type::Var(_) | Type::Error | Type::Never => {}
                             ty => match placing {
                                 Some(placing) => {
-                                    let at = (
-                                        check.builtin(),
-                                        self.placed_at(&ty, *param, placing).0.span,
-                                        self.type_name_for_impl(&ty),
-                                    );
-                                    if self.via_refused.contains(&at) {
+                                    let span = self.placed_at(&ty, *param, placing).0.span;
+                                    let head = self.type_name_for_impl(&ty);
+                                    let at = (span, Refused::Via(check.builtin(), head));
+                                    if self.refused.contains(&at) {
                                         continue;
                                     }
-                                    let errors = (self.errors.len(), self.lacking.len());
+                                    let errors = (self.errors.len(), self.refused.len());
                                     let path = Path::links(path.as_ref());
                                     self.check_placed(*check, &ty, *param, placing, (link, &path));
                                     // (Refused, also where the error of the place
                                     // said it already.)
-                                    if (self.errors.len(), self.lacking.len()) != errors {
-                                        self.via_refused.push(at);
+                                    if (self.errors.len(), self.refused.len()) != errors {
+                                        self.refused.insert(at);
                                     }
                                 }
                                 // (What the parts of a type made of the body's
@@ -796,12 +794,12 @@ impl TypeChecker {
         };
         let before = count(self);
         let errors = self.errors.len();
-        let lacking = self.lacking.clone();
+        let refused = self.refused.clone();
         let body = std::mem::replace(&mut self.body_owner, in_body);
         self.check_builtin_argument(check, ty, (passer, &[]), owners, origin);
         self.body_owner = body;
         self.errors.truncate(errors);
-        self.lacking = lacking;
+        self.refused = refused;
         if count(self) == before {
             return false;
         }
@@ -2132,7 +2130,7 @@ impl TypeChecker {
         let span = use_.origin.span;
         // (One error for one place: a bound the caller lacks there, `c` not
         // known to implement `json.Decode`, says it first.)
-        if !self.lacking.insert(self.refused_argument(span, &part))
+        if !self.refused.insert(self.refused_argument(span, &part))
             || (self.errors.iter()).any(|e| e.span == span && e.is_error())
         {
             return;
