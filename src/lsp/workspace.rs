@@ -363,7 +363,8 @@ impl Server {
                         Some(&checked.top_level),
                         &session.tables().record_fields(),
                     ),
-                    &checked.signatures,
+                    session,
+                    def.module,
                 )
                 .remove(name)
             })

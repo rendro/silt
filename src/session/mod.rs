@@ -306,7 +306,7 @@ impl Session {
     /// file imports it by item or declares it, by the file's name for its
     /// module (`d.Area` under `import da as d`, `j.Encode`), described where
     /// no import here can reach it; a prelude trait bare.
-    #[cfg(any(feature = "lsp", feature = "repl"))]
+    #[cfg(feature = "lsp")]
     pub(crate) fn written_trait_name(&self, here: ModuleId, t: crate::types::TraitKey) -> String {
         let Some(analysis) = self.analyses.get(&here) else {
             return t.name.to_string();
@@ -590,7 +590,7 @@ impl Session {
 
     /// What the checks of the session's modules found: every type,
     /// trait, impl and method, and the scheme of each definition.
-    #[cfg(any(feature = "lsp", all(test, feature = "repl")))]
+    #[cfg(any(feature = "lsp", feature = "repl"))]
     pub(crate) fn tables(&self) -> &Tables {
         &self.tables
     }
@@ -998,7 +998,6 @@ impl Session {
             ast: Arc::new(ast),
             scope: resolution.scope,
             top_level: check.top_level,
-            signatures: check.signatures,
             let_order: check.let_order,
             diagnostics,
             entry_display: check.entry_display,
