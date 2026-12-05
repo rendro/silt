@@ -1,0 +1,8 @@
+-- The guess of trait_impl_undeclared_target__a_misspelt_target_is_told_the_type_it_is_closest_to,
+-- followed.
+type Circle { r: Int }
+trait Show { fn show(self) -> String }
+trait Show for Circle { fn show(self) -> String { "c" } }
+fn main() {
+  println(Show.show(Circle { r: 1 }))
+}

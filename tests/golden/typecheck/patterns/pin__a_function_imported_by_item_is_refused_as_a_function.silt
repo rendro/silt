@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: the pin '^length' requires a comparable type, got 'Fn(
+-- stderr-not-contains: undefined variable
+-- A pin of a function the module imports by item is told what a pin of
+-- the module's own function is: a function is not compared.
+import list.{ length }
+
+fn main() {
+  let f = length
+  match f {
+    ^length -> println("same")
+    _ -> println("other")
+  }
+}

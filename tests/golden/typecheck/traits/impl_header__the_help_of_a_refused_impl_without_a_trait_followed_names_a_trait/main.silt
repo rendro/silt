@@ -1,0 +1,21 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: trait 'My_shape' is not declared
+-- stderr-not-contains: is a type
+-- The help of `trait my_shape for Box` beside an imported type
+-- `MyShape` (impl_header__a_refused_impl_s_help_names_no_type_of_the_spelling),
+-- followed: the module has no such trait, and that is what is said.
+import geo.{ MyShape }
+
+type Box { w: Int }
+
+trait My_shape for Box {
+  fn area(self) -> Int {
+    self.w
+  }
+}
+
+fn main() {
+  let s = MyShape { w: 1 }
+  println("{s.w}")
+}

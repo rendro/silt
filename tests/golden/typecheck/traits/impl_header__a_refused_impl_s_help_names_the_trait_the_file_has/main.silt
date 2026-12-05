@@ -10,9 +10,9 @@
 -- `_` (`MyShape` of `my_shape`, declared after the impl or before it),
 -- and the uses of that trait for the type are not reported again. With
 -- no such trait, the help writes the name with a capital. Of another
--- module's trait (`geo.my_area`), the help writes the name as the naming
--- rule does (`geo.MyArea`), and the module's trait of that name but for
--- case and `_` is the one whose uses are not reported again.
+-- module's trait (`geo.my_area`), the help writes the module's trait of
+-- that name but for case and `_` (`geo.MyArea`), whose uses are not
+-- reported again.
 import geo
 
 type Box { w: Int }

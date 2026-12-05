@@ -1,0 +1,15 @@
+-- A pin of a name the module imports by item compares with the value
+-- the name has, as the name does in an expression.
+import math.{ pi }
+
+fn which(x: Float) -> String {
+  match x {
+    ^pi -> "pi"
+    _ -> "other"
+  }
+}
+
+fn main() {
+  println(which(3.141592653589793))
+  println(which(1.0))
+}
