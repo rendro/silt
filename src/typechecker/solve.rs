@@ -691,6 +691,58 @@ impl TypeChecker {
         }
     }
 
+    /// The impl of `tr` for `head` that gives the type `ours` (with
+    /// the trait arguments `ours_args`) the trait at `args`: the one a
+    /// use reaches (`impl_reached`); of several that could be it, the
+    /// one that is it at every type `ours` stands for (`Get(a) for
+    /// Box(a)` for `Get(a)` of `Box(a)`, beside `Get(String) for
+    /// Box(Int)`); else the type's one impl.
+    pub(super) fn impl_for_use(
+        &self,
+        (tr, head): (TraitKey, TypeRef),
+        ours: Option<&Type>,
+        ours_args: &[Type],
+        args: &[Type],
+    ) -> Option<ImplKey> {
+        (self.impl_reached(tr, head, ours, args))
+            .or_else(|| {
+                let ours = ours?;
+                (self.tables.impl_args_of(tr, head).iter())
+                    .map(|at| (tr, head, *at))
+                    .find(|key| {
+                        let written = (self.tables.impl_trait_args.get(key))
+                            .cloned()
+                            .unwrap_or_default();
+                        written.len() == args.len()
+                            && self.super_args_hold(*key, ours, ours_args, args, &written)
+                    })
+            })
+            .or_else(|| self.tables.one_impl(tr, head))
+    }
+
+    /// The variables of the impl `key` as a use at the type `ty` and the
+    /// trait arguments `args` gives them: its type matched with `ty`,
+    /// then each trait argument it writes with the asked one (a variable
+    /// only its trait arguments have, `r` of `Conv(r) for Box(a)`, is
+    /// what the use asks).
+    pub(super) fn impl_vars_at(
+        &self,
+        key: ImplKey,
+        ty: &Type,
+        args: &[Type],
+    ) -> HashMap<TyVar, Type> {
+        let mut mapping = HashMap::new();
+        if let Some(impl_ty) = self.tables.impl_self_types.get(&key) {
+            super::builtin_needs::match_type(impl_ty, ty, &free_vars_in(impl_ty), &mut mapping);
+        }
+        for (written, asked) in
+            (self.tables.impl_trait_args.get(&key).into_iter().flatten()).zip(args)
+        {
+            super::builtin_needs::match_type(written, asked, &free_vars_in(written), &mut mapping);
+        }
+        mapping
+    }
+
     /// Whether a trait argument of a use is a type variable nothing has
     /// decided yet.
     pub(super) fn trait_args_open(&self, args: &[Type]) -> bool {
@@ -2307,8 +2359,10 @@ impl TypeChecker {
     /// checker), its trait arguments and type as the module's names
     /// resolve, kept by the trait and the type's head (`head` where the
     /// checker knows it): a use the impl would be for owes no error of
-    /// its own (`refused_covers`). What does not resolve (`_`, an
-    /// argument too many) is any type.
+    /// its own (`refused_covers`). What does not resolve (`_`) is any
+    /// type; of another number of trait arguments than the trait's
+    /// parameters, the header's go as far as the parameters, the rest any
+    /// type.
     pub(super) fn refuse_header(
         &mut self,
         tr: TraitKey,
@@ -2320,9 +2374,13 @@ impl TypeChecker {
         // (The header's variables are one in its trait arguments and its
         // type.)
         let mut vars = HashMap::new();
-        let args: Vec<Type> = (trait_args.iter())
+        let mut args: Vec<Type> = (trait_args.iter())
             .map(|arg| self.resolve_type_expr(arg, &mut vars))
             .collect();
+        if let Some(info) = self.tables.traits.get(&tr) {
+            let params = info.params.len();
+            args.resize_with(params, || self.fresh_var());
+        }
         let ty = self.resolve_type_expr(target, &mut vars);
         self.errors.truncate(reported);
         let Some(head) = head.or_else(|| self.type_name_for_impl(&ty)) else {

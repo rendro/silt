@@ -1,0 +1,39 @@
+-- cmd: run
+-- exit: 0
+-- stdout-contains: 1 2 3
+-- The program of
+-- impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form
+-- with each help followed (`Conv` takes 1 type argument here: write
+-- `Conv(t)`), its parameter given a type: it checks and runs.
+trait Conv(t) {
+  fn conv(self) -> t
+}
+
+type Box { w: Int }
+type Crate { w: Int }
+
+trait Conv(Int) for Box {
+  fn conv(self) -> Int { 1 }
+}
+
+trait Conv(Int) for Crate {
+  fn conv(self) -> Int { 2 }
+}
+
+fn f(x: a) -> Int where a: Conv(Int) {
+  Conv.conv(x) + 1
+}
+
+trait Sub: Conv(Int) {
+  fn sub(self) -> Int
+}
+
+trait Sub for Box {
+  fn sub(self) -> Int { 0 }
+}
+
+fn main() {
+  let i: Int = Conv.conv(Box { w: 1 })
+  let j: Int = Conv.conv(Crate { w: 1 })
+  println("{i} {j} {f(Crate { w: 1 }) + Sub.sub(Box { w: 1 })}")
+}

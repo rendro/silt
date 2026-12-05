@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: expects 2 type argument
+-- stderr-contains: `TwoArgs` takes 2 type arguments here: write `TwoArgs(a, b)`
 trait TwoArgs(a, b) {
     fn noop(self)
 }
