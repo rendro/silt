@@ -280,7 +280,7 @@ impl RowType {
         impls: &Globals,
     ) -> Result<RowType, VmError> {
         if let Type::Named(info) = &ty
-            && let Some(slot) = impls.decoded(info.id, &<&[FieldType]>::default())
+            && let Some(slot) = impls.decoded(info.id, &[].as_slice())
         {
             return Ok(RowType::Decoded(slot, Value::Unit));
         }
