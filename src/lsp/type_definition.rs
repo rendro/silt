@@ -75,14 +75,9 @@ fn type_heads(ty: &Type) -> Vec<crate::defs::TypeId> {
             if let Some(head) = type_head(ty) {
                 heads.push(head);
             }
-            match ty {
-                Type::Generic(_, args) => next.extend(args),
-                Type::Container(c) => next.extend(c.parts()),
-                Type::Fun(params, ret) => {
-                    next.extend(params);
-                    next.push(&**ret);
-                }
-                _ => {}
+            // (Not the parts of an application or a type constructor.)
+            if !matches!(ty, Type::App(..) | Type::Con(..)) {
+                next.extend(ty.parts());
             }
         }
         level = next;

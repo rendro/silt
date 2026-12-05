@@ -5635,38 +5635,21 @@ fn known_only_by_type(names: &[Symbol], takeable: &[Symbol]) -> (String, Option<
 
 /// The rigid type variables in `ty`, in order.
 pub(super) fn rigid_vars(ty: &Type) -> Vec<RigidId> {
-    fn walk(ty: &Type, out: &mut Vec<RigidId>) {
-        match ty {
-            Type::Rigid(r) if !out.contains(r) => out.push(*r),
-            Type::App(head, arg) => {
-                walk(head, out);
-                walk(arg, out);
-            }
-            Type::Fun(params, ret) => {
-                params.iter().for_each(|t| walk(t, out));
-                walk(ret, out);
-            }
-            Type::Container(c) => c.parts().for_each(|t| walk(t, out)),
-            Type::Generic(_, ts) | Type::Con(_, ts) => ts.iter().for_each(|t| walk(t, out)),
-            _ => {}
-        }
-    }
     let mut out = Vec::new();
-    walk(ty, &mut out);
+    ty.each(&mut |t| {
+        if let Type::Rigid(r) = t
+            && !out.contains(r)
+        {
+            out.push(*r);
+        }
+    });
     out
 }
 
 /// Whether `ty` has a type held as a value (`type Int`) in it, at any
 /// depth: `(1, [Int])` does.
 fn holds_held_type(ty: &Type) -> bool {
-    match ty {
-        Type::Generic(name, _) if name.is_builtin(crate::defs::TYPE_OF) => true,
-        Type::Generic(_, ts) | Type::Con(_, ts) => ts.iter().any(holds_held_type),
-        Type::Container(c) => c.parts().any(holds_held_type),
-        Type::Fun(params, ret) => params.iter().any(holds_held_type) || holds_held_type(ret),
-        Type::App(head, arg) => holds_held_type(head) || holds_held_type(arg),
-        _ => false,
-    }
+    ty.any(&mut |t| matches!(t, Type::Generic(name, _) if name.is_builtin(crate::defs::TYPE_OF)))
 }
 
 /// `ty` with each type held as a value in its arguments (`type Int`)
