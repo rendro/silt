@@ -205,24 +205,18 @@ pub(super) fn modules_named_like_builtins(
         let Ok(entries) = std::fs::read_dir(src) else {
             continue;
         };
-        let mut paths: Vec<PathBuf> = entries
+        let mut paths: Vec<(PathBuf, String)> = entries
             .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| {
-                p.extension().is_some_and(|ext| ext == "silt")
-                    && p.file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .is_some_and(|stem| {
-                            crate::module::is_builtin_module(stem)
-                                || !crate::module::is_module_name(stem)
-                        })
+            .filter(|p| crate::file_discovery::is_silt_file(p))
+            .filter_map(|p| {
+                let name = p.file_name()?.to_str()?.strip_suffix(".silt")?.to_string();
+                let bad = crate::module::is_builtin_module(&name)
+                    || !crate::module::is_module_name(&name);
+                bad.then_some((p, name))
             })
             .collect();
         paths.sort();
-        for path in paths {
-            let name = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default();
+        for (path, name) in paths {
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             let file = sources.add(SourceName::Path(path.clone()), text.into());
             errors.push(file_name_problem(&name, file));
@@ -286,16 +280,19 @@ mod tests {
     use super::*;
 
     /// The help names a module name to rename the file to when there is
-    /// one: lowercase, with `-`, ` ` and `.` as `_`. A name with a
-    /// control character, a leading digit, a letter outside a-z, or whose
-    /// lowercase form is a builtin module's has no such help, and the
-    /// message shows the name by the display rule.
+    /// one: lowercase, with `-`, ` `, `.` and `+` as `_` and `_` before a
+    /// leading digit. A name with a control character, a letter outside
+    /// a-z, or whose lowercase form is a builtin module's or a keyword has
+    /// no such help, and the message shows the name by the display rule.
     #[test]
     fn the_rename_help_of_a_module_file_names_a_module_name() {
         let help = |name: &str| file_name_problem(name, FileId::default()).help.join("\n");
         assert_eq!(help("My-File"), "rename `My-File.silt` to `my_file.silt`");
         assert_eq!(help("a.test"), "rename `a.test.silt` to `a_test.silt`");
-        for name in ["t15_\u{1b}[2J\rName", "2nd", "Мир", "String", "Match"] {
+        // FAIL before: no help for these two.
+        assert_eq!(help("2nd"), "rename `2nd.silt` to `_2nd.silt`");
+        assert_eq!(help("a+b"), "rename `a+b.silt` to `a_b.silt`");
+        for name in ["t15_\u{1b}[2J\rName", "café", "Мир", "String", "Match"] {
             assert_eq!(help(name), "", "{name:?}");
         }
         let d = file_name_problem("t15_\u{1b}[2J\rName", FileId::default());

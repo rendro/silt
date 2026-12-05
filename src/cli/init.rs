@@ -155,11 +155,11 @@ fn entry_files(lib: bool) -> (&'static str, &'static str) {
 }
 
 /// The package name `silt init` gives a package in a directory named
-/// `dirname`, or why there is none: the name sanitized
-/// (`sanitize_package_name`) and accepted by the manifest's rule
+/// `dirname`, or why there is none: its silt name
+/// ([`crate::module::silt_name_of`]) accepted by the manifest's rule
 /// (`validate_package_name`: no stdlib module, no keyword).
 fn package_name_from(dirname: &str) -> Result<String, Obstacle> {
-    let name = sanitize_package_name(dirname).ok_or(Obstacle::NoName)?;
+    let name = crate::module::silt_name_of(dirname).ok_or(Obstacle::NoName)?;
     match crate::manifest::validate_package_name(&name) {
         Ok(()) => Ok(name),
         Err(why) => Err(Obstacle::Refused(why)),
@@ -180,40 +180,6 @@ fn init_checks(dir: &std::path::Path, lib: bool) -> Result<String, Obstacle> {
         }
     }
     package_name_from(dir.file_name().and_then(|n| n.to_str()).unwrap_or(""))
-}
-
-/// Sanitize a directory name into a valid silt identifier:
-/// - lowercase
-/// - replace any non-`[a-z0-9_]` character with `_`
-/// - prefix with `_` if the first character is a digit
-///
-/// Returns `None` if the result is empty (e.g. dirname was just punctuation
-/// that all collapsed to underscores trimmed away — empty/blank input).
-fn sanitize_package_name(dirname: &str) -> Option<String> {
-    let lowered = dirname.to_ascii_lowercase();
-    let mut out = String::with_capacity(lowered.len());
-    for ch in lowered.chars() {
-        if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' {
-            out.push(ch);
-        } else {
-            out.push('_');
-        }
-    }
-    // Reject if empty (dirname was empty to begin with).
-    if out.is_empty() {
-        return None;
-    }
-    // If the first character is a digit, prefix with underscore so the
-    // result still satisfies `[a-z_][a-z0-9_]*`.
-    if out
-        .chars()
-        .next()
-        .map(|c| c.is_ascii_digit())
-        .unwrap_or(false)
-    {
-        out.insert(0, '_');
-    }
-    Some(out)
 }
 
 /// Create the package: a library (`src/lib.silt`) when `lib`, a
@@ -251,10 +217,10 @@ fn init_project(lib: bool) {
                 crate::source::shown_path(&cwd)
             );
             eprintln!(
-                "                  the directory needs a name that contains at least one lowercase letter,"
+                "                  a package name is made of a-z, 0-9 and `_`; capitals are lowercased and"
             );
             eprintln!(
-                "                  digit, or underscore (or rename it to a valid silt identifier)."
+                "                  `-`, `.`, `+` and spaces become `_`: rename the directory to such a name."
             );
             process::exit(1);
         }
