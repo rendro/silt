@@ -3236,7 +3236,7 @@ impl<'src> Parser<'src> {
             let mut seen: HashSet<Symbol> = HashSet::new();
             for arg in &target_type_args {
                 let mut binders = Vec::new();
-                head_binders(arg, &mut binders);
+                arg.each_type_var(&mut |name, _, _| binders.push(name));
                 for arg_sym in binders {
                     if !seen.insert(arg_sym) {
                         return Err(Diagnostic::error(
@@ -6535,24 +6535,6 @@ fn capitalized(name: &str) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
-    }
-}
-
-/// The type variables an impl target's argument `te` writes, each where
-/// it stands (`_` binds nothing), into `out`.
-fn head_binders(te: &TypeExpr, out: &mut Vec<Symbol>) {
-    match &te.kind {
-        TypeExprKind::Named {
-            module: None, name, ..
-        } if intern::resolve(*name).starts_with(char::is_lowercase) => out.push(*name),
-        TypeExprKind::Generic { args, .. } | TypeExprKind::Tuple(args) => {
-            args.iter().for_each(|arg| head_binders(arg, out));
-        }
-        TypeExprKind::Function(params, ret) => {
-            params.iter().for_each(|param| head_binders(param, out));
-            head_binders(ret, out);
-        }
-        _ => {}
     }
 }
 

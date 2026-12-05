@@ -1,10 +1,12 @@
 -- cmd: check
 -- exit: 1
 -- verdict: same
--- stderr-contains: error[type]: private trait 'P' is a supertrait of public trait 'Q'
--- stderr-contains: error[type]: private type 'H' in the type of public trait 'Q'
--- stderr-contains: error[type]: private type 'H' in the type of public let 'pairs'
--- stderr-contains: error[type]: private type 'H' in the type of public fn 'f'
+-- stderr-contains: error[type]: private trait 'P' in public trait 'Q'
+-- stderr-contains: --> resolve__private_type_in_pub_trait_and_alias.silt:16:14
+-- stderr-contains: error[type]: private type 'H' in public trait 'Q'
+-- stderr-contains: --> resolve__private_type_in_pub_trait_and_alias.silt:16:32
+-- stderr-contains: error[type]: private type 'H' in public let 'pairs'
+-- stderr-contains: error[type]: private type 'H' in public fn 'f'
 -- A private type reaches an importer through a pub trait's method, a pub
 -- let's inferred type and a private alias that stands for it; a private
 -- trait, as the supertrait of a pub trait. Each is reported.

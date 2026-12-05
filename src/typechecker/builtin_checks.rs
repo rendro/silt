@@ -288,7 +288,7 @@ impl TypeChecker {
         // its function asks of the type it gives (`settle_builtin_needs`).
         if let Type::Rigid(r) = ty {
             let key = (self.rigid_rep_var(r.var), self.body_owner);
-            let need = unrouted(check.unwritten());
+            let need = rerouted(check.unwritten(), Decoding::unrouted);
             let needs = self.builtin_needs.entry(key).or_default();
             if needs.contains(&need) {
                 return;
@@ -320,7 +320,7 @@ impl TypeChecker {
         // is judged where it is given, the decoder's limits aside: those
         // the decoder keeps at run time, `Decoding::routed`.)
         let check = match passer {
-            Some(_) => routed(check),
+            Some(_) => rerouted(check, Decoding::routed),
             None => check,
         };
         if matches!(ty, Type::Var(_) | Type::Error | Type::Never) {
@@ -1513,8 +1513,13 @@ impl TypeChecker {
     }
 }
 
-/// `check` of a type that came on a route (`Decoding::routed`).
-pub(super) fn routed(check: crate::types::BuiltinCheck) -> crate::types::BuiltinCheck {
+/// `check` with its decoding put through `route`: `Decoding::routed`
+/// for a type that came on a route, `Decoding::unrouted` for what a
+/// variable's need asks, wherever its uses are.
+pub(super) fn rerouted(
+    check: crate::types::BuiltinCheck,
+    route: fn(Decoding) -> Decoding,
+) -> crate::types::BuiltinCheck {
     match check {
         crate::types::BuiltinCheck::Decodes {
             builtin,
@@ -1522,25 +1527,7 @@ pub(super) fn routed(check: crate::types::BuiltinCheck) -> crate::types::Builtin
             written,
         } => crate::types::BuiltinCheck::Decodes {
             builtin,
-            decoding: decoding.routed(),
-            written,
-        },
-        other => other,
-    }
-}
-
-/// `check` without whether its type came on a route
-/// (`Decoding::routed`): what a variable's need asks, wherever its uses
-/// are.
-pub(super) fn unrouted(check: crate::types::BuiltinCheck) -> crate::types::BuiltinCheck {
-    match check {
-        crate::types::BuiltinCheck::Decodes {
-            builtin,
-            decoding,
-            written,
-        } => crate::types::BuiltinCheck::Decodes {
-            builtin,
-            decoding: decoding.unrouted(),
+            decoding: route(decoding),
             written,
         },
         other => other,

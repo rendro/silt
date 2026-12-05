@@ -60,8 +60,11 @@ impl TypeChecker {
                 // for each type parameter and substitute them into field types.
                 // This prevents different instantiations from sharing the same
                 // template variables (e.g., Box { value: 42 } and Box { value: "hi" }).
-                let (instantiated_fields, type_args) =
-                    self.instantiate_record_fields(&rec_info, param_ids.as_deref());
+                let type_args: Vec<Type> = (param_ids.iter().flatten())
+                    .map(|_| self.fresh_var())
+                    .collect();
+                let instantiated_fields =
+                    self.instantiate_record_fields_with_args(rec_ty, &type_args);
                 // An alias's arguments (`BI { .. }` for `type BI = B(Int)`).
                 for (arg, fixed) in type_args.iter().zip(fixed.iter().flatten()) {
                     self.unify(arg, fixed, span);
