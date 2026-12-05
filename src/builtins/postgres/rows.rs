@@ -35,7 +35,8 @@ use postgres_protocol::types as wire;
 use tokio_postgres::types::{Format, FromSql, IsNull, Kind, ToSql, Type as PgType};
 
 use crate::builtins::data::Data;
-use crate::builtins::decode::{Hole, Holes, Reader};
+use crate::builtins::decode::Reader;
+use crate::builtins::decode::seed::{Found, Parts};
 use crate::builtins::registry::decoding::{Family, shown_short};
 use crate::builtins::time::{make_date, make_datetime, make_instant, make_time};
 use crate::builtins::typed::Type;
@@ -504,7 +505,7 @@ impl Plan {
         columns: &[tokio_postgres::Column],
     ) -> Result<Plan, Value> {
         let written = |id, args: &[FieldType]| impls.decoded(id, args);
-        let r = &Reader::with_impls(rt, &written, Holes::Collect(Vec::new()));
+        let r = &Reader::with_impls(rt, &written);
         let kind = match row {
             RowType::Value | RowType::Decoded(..) => {
                 let mut seen = std::collections::HashSet::new();
@@ -601,6 +602,7 @@ impl Plan {
             Err(e) => Err(super::other_error(format!("postgres: {e}"))),
         };
         let written = |id, args: &[FieldType]| self.impls.decoded(id, args);
+        let r = &Reader::with_impls(rt, &written);
         match &self.kind {
             PlanKind::Record { ty, fields } => {
                 let mut values = Vec::with_capacity(fields.len());
@@ -620,15 +622,14 @@ impl Plan {
                         Ok(raw) => raw,
                         Err(error) => return failed(values, cells, error),
                     };
-                    let r = Reader::with_impls(rt, &written, Holes::Collect(Vec::new()));
-                    let value = cell(&r, c, &c.col, field, raw);
-                    let holes = r.into_holes();
-                    if !holes.is_empty() {
+                    let mut documents = Documents::default();
+                    let value = cell(r, c, &c.col, field, raw, &mut documents);
+                    if documents.found.iter().any(|(found, _)| !found.is_empty()) {
                         cells.push(Deferred {
                             at,
                             fields: fields.clone(),
                             raw: raw.unwrap_or_default().to_vec(),
-                            holes,
+                            documents: documents.found,
                         });
                     }
                     match value {
@@ -650,10 +651,11 @@ impl Plan {
                 })
             }
             PlanKind::Value { columns, decoded } => {
-                let r = &Reader::with_impls(rt, &written, Holes::Collect(Vec::new()));
                 let mut entries = Vec::with_capacity(columns.len());
+                // (A json.Value holds no part an impl decodes.)
+                let (any, documents) = (&FieldType::JsonValue, &mut Documents::default());
                 for c in columns {
-                    let value = cell(r, c, &c.col, &FieldType::JsonValue, raw(c.column)?)
+                    let value = cell(r, c, &c.col, any, raw(c.column)?, documents)
                         .map_err(|m| type_mismatch(&c.name, &m.expected, &m.actual))?;
                     entries.push((Value::string(c.name.as_str()), value));
                 }
@@ -794,8 +796,22 @@ pub(super) struct Deferred {
     /// The cell as the server sent it, to be read again (never NULL: a
     /// NULL is no document).
     raw: Vec<u8>,
-    /// The parts, in the order the decoder came to them.
-    holes: Vec<Hole>,
+    /// The parts of each of its documents ([`Documents`]).
+    documents: Vec<(Vec<Found>, bool)>,
+}
+
+/// The readings of the documents of a cell (a `json` or `jsonb` cell
+/// has one, an array of them one per element), in order. The first
+/// reading finds the parts of a type with a written impl in each; the
+/// second puts in what the impls gave, each document's parts numbered
+/// as its first reading met them.
+#[derive(Default)]
+struct Documents {
+    /// The second reading's, one per document still to read.
+    supplying: std::vec::IntoIter<Parts>,
+    /// The parts each document read held, in the order the decoder came
+    /// to them, and whether its reading kept the variants' fields.
+    found: Vec<(Vec<Found>, bool)>,
 }
 
 impl Partial {
@@ -804,9 +820,10 @@ impl Partial {
     /// is given (which the row keeps no more); `None` past the last.
     fn call(&mut self, call: usize) -> Option<(u16, Value, Value)> {
         let hole = match self {
-            Partial::Record { cells, .. } => (cells.iter_mut())
-                .flat_map(|cell| cell.holes.iter_mut())
-                .nth(call)?,
+            Partial::Record { cells, .. } => {
+                let documents = cells.iter_mut().flat_map(|cell| &mut cell.documents);
+                &mut documents.flat_map(|(found, _)| found).nth(call)?.hole
+            }
             Partial::Decoded { slot, ty, json } => {
                 return (call == 0).then(|| {
                     let ty = std::mem::replace(ty, Value::Unit);
@@ -849,12 +866,20 @@ impl Partial {
             } => (ty, values, cells, error),
         };
         let written = |id, args: &[FieldType]| impls.decoded(id, args);
+        let r = &Reader::with_impls(rt, &written);
         let mut given = given.into_iter();
         for cell in cells {
-            let parts: Vec<_> = given.by_ref().take(cell.holes.len()).collect();
-            let r = Reader::with_impls(rt, &written, Holes::Supply(parts.into_iter()));
+            let supplying = cell.documents.iter().map(|(found, keep_fields)| {
+                let numbers: Vec<usize> = found.iter().map(|found| found.number).collect();
+                let given = given.by_ref().take(found.len()).collect();
+                Parts::supplying(&numbers, given, *keep_fields)
+            });
+            let mut documents = Documents {
+                supplying: supplying.collect::<Vec<_>>().into_iter(),
+                found: Vec::new(),
+            };
             let (field, c) = &cell.fields[cell.at];
-            let value = self::cell(&r, c, &c.col, field, Some(&cell.raw));
+            let value = self::cell(r, c, &c.col, field, Some(&cell.raw), &mut documents);
             let value = value.map_err(|m| type_mismatch(&c.name, &m.expected, &m.actual))?;
             if let Some(place) = values.get_mut(cell.at) {
                 *place = value;
@@ -956,17 +981,21 @@ impl Filling {
 
 /// The value of the type `field` that the JSON text `text` is, the
 /// document of a cell of the column `c` (`json` or `jsonb`, or an array
-/// of them), as json.parse decodes it: `null` is an `Option`'s `None`.
+/// of them), as json.parse decodes it: `null` is an `Option`'s `None`;
+/// read as the next of `documents`.
 fn of_document(
     rt: &Reader,
     c: &ColumnPlan,
     field: &FieldType,
     text: &[u8],
+    documents: &mut Documents,
 ) -> Result<Value, Mismatch> {
-    match json::decode_field(rt, text, field) {
-        Ok(decoded) => decoded.map_err(|why| Mismatch::new(rt, field, of_a_document(c, why))),
-        Err(_) => Err(malformed_document(rt, c, field)),
-    }
+    let parts = documents.supplying.next().unwrap_or_else(Parts::finding);
+    let Ok(decoded) = json::decode_field(rt, text, field, &parts) else {
+        return Err(malformed_document(rt, c, field));
+    };
+    documents.found.push(parts.into_found());
+    decoded.map_err(|why| Mismatch::new(rt, field, of_a_document(c, why)))
 }
 
 /// The mismatch of a cell of the column `c` whose document the server
@@ -998,14 +1027,16 @@ impl<'a> FromSql<'a> for Raw<'a> {
 // ── Cells ───────────────────────────────────────────────────────────
 
 /// The value of the type `field` that the cell `raw` of the column `c`
-/// is, which holds `col` (the column's own, or its elements'). The plan
-/// has checked that `col` fills `field`.
+/// is, which holds `col` (the column's own, or its elements'), its
+/// documents read as `documents` says. The plan has checked that `col`
+/// fills `field`.
 fn cell(
     rt: &Reader,
     c: &ColumnPlan,
     col: &Col,
     field: &FieldType,
     raw: Option<&[u8]>,
+    documents: &mut Documents,
 ) -> Result<Value, Mismatch> {
     use FieldType as F;
     let Some(raw) = raw else {
@@ -1021,9 +1052,11 @@ fn cell(
         // an `Option`'s `None`.
         (Col::Json | Col::Jsonb, _) => {
             let text = document(col, raw).map_err(|_| malformed_document(rt, c, field))?;
-            of_document(rt, c, field, text)?
+            of_document(rt, c, field, text, documents)?
         }
-        (_, F::Option(inner)) => Value::variant(bv::SOME, [cell(rt, c, col, inner, Some(raw))?]),
+        (_, F::Option(inner)) => {
+            Value::variant(bv::SOME, [cell(rt, c, col, inner, Some(raw), documents)?])
+        }
         (_, F::JsonValue) => dynamic(rt, c, col, raw)?,
         (Col::Bool, F::Bool) => Value::Bool(wire::bool_from_sql(raw).map_err(malformed)?),
         (Col::Int2, F::Int) => Value::Int(wire::int2_from_sql(raw).map_err(malformed)?.into()),
@@ -1065,8 +1098,7 @@ fn cell(
                 _ => None,
             });
             let levels = levels.filter(|t| matches!(t, F::List(_))).count();
-            let documents = matches!(**element, Col::Json | Col::Jsonb);
-            let fits = match documents {
+            let fits = match matches!(**element, Col::Json | Col::Jsonb) {
                 true => dimensions.len() <= levels,
                 false => dimensions.is_empty() || dimensions.len() == levels,
             };
@@ -1080,7 +1112,7 @@ fn cell(
             }
             let mut values = values.into_iter();
             nest(&dimensions, field, &mut values, &mut |field, raw| {
-                cell(rt, c, element, field, raw)
+                cell(rt, c, element, field, raw, documents)
             })
             .map_err(|m| match m {
                 Nested::Cell(m) => m,
@@ -1150,10 +1182,10 @@ fn dynamic(rt: &Runtime, c: &ColumnPlan, col: &Col, raw: &[u8]) -> Result<Value,
             let malformed = || Mismatch::new(rt, &field, of_a_document(c, MALFORMED.into()));
             let text = document(col, raw).map_err(|_| malformed())?;
             let none = |_, _: &[FieldType]| None;
-            let reader = Reader::with_impls(rt, &none, Holes::Collect(Vec::new()));
+            let reader = Reader::with_impls(rt, &none);
             // A document is a json.Value, save one with a number beyond
             // `Float`: that is the column's mismatch, as of a plain column.
-            json::decode_field(&reader, text, &FieldType::JsonValue)
+            json::decode_field(&reader, text, &FieldType::JsonValue, &Parts::finding())
                 .map_err(|_| malformed())?
                 .map_err(|why| Mismatch::new(rt, &field, of_a_document(c, why)))?
         }

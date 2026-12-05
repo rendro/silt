@@ -4,7 +4,6 @@
 //! text of a date and a time, and how a record type is looked up are
 //! decided here for every format.
 
-use std::cell::RefCell;
 use std::sync::{Arc, OnceLock};
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
@@ -932,35 +931,15 @@ pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
 // once the impls have given their values, building the value with them
 // in those places. The place of a part matters only to an impl's `Err`,
 // which the second reading meets there. A postgres row does the same
-// over its cells (`Holes`): the parts of all its cells are found, then
-// put in, cell after cell.
+// over the documents of its cells: the parts of all of them are found,
+// then put in, document after document.
 
 /// What a decoder reads with: the runtime, and the impls a program wrote
 /// for the types it decodes, if it honours them (json does).
 pub(crate) struct Reader<'a> {
     rt: &'a Runtime,
-    impls: Option<Impls<'a>>,
-}
-
-/// The `decode` impls a decoding honours, and what it does at a part of
-/// a type with one.
-struct Impls<'a> {
     /// The slot of the `decode` the program wrote for a type.
-    written: &'a dyn Fn(TypeId, &[FieldType]) -> Option<u16>,
-    #[cfg_attr(not(feature = "postgres"), allow(dead_code))]
-    holes: RefCell<Holes>,
-}
-
-/// What a postgres row's decoding does at a part of a cell of a type
-/// with a written impl (`seed::json_cell`).
-#[cfg_attr(not(feature = "postgres"), allow(dead_code))]
-pub(crate) enum Holes {
-    /// Keep the part, in the order the decoder comes to it.
-    Collect(Vec<Hole>),
-    /// Put there the next of what the impls gave: the value, or the
-    /// `JsonError` an impl returned, which is the decoder's error there
-    /// (the format's, with the part's path: `Rules::from_impl`).
-    Supply(std::vec::IntoIter<Result<Value, Value>>),
+    impls: Option<&'a dyn Fn(TypeId, &[FieldType]) -> Option<u16>>,
 }
 
 /// A part of a document of a type with a written `decode`.
@@ -989,37 +968,21 @@ impl<'a> Reader<'a> {
         Reader { rt, impls: None }
     }
 
-    /// A reader that honours the impls `written` says, doing `holes` at
-    /// a part of a type with one.
+    /// A reader that honours the impls `written` says.
     pub(crate) fn with_impls(
         rt: &'a Runtime,
         written: &'a dyn Fn(TypeId, &[FieldType]) -> Option<u16>,
-        holes: Holes,
     ) -> Reader<'a> {
         Reader {
             rt,
-            impls: Some(Impls {
-                written,
-                holes: RefCell::new(holes),
-            }),
+            impls: Some(written),
         }
     }
 
     /// Whether a written impl decodes values of the type `id` at the type
     /// arguments `args`.
     fn written(&self, id: TypeId, args: &[FieldType]) -> bool {
-        self.impls
-            .as_ref()
-            .is_some_and(|impls| (impls.written)(id, args).is_some())
-    }
-
-    /// The holes collected.
-    #[cfg(feature = "postgres")]
-    pub(crate) fn into_holes(self) -> Vec<Hole> {
-        match self.impls.map(|impls| impls.holes.into_inner()) {
-            Some(Holes::Collect(holes)) => holes,
-            _ => Vec::new(),
-        }
+        self.impls.and_then(|f| f(id, args)).is_some()
     }
 }
 
