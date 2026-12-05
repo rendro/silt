@@ -3014,40 +3014,6 @@ impl TypeChecker {
 
     /// `check_body`, with the body's `type a` parameters known.
     fn check_body_in(&mut self, f: &mut FnDecl, sig: &FnSig, env: &mut TypeEnv) {
-        // Validate where clauses
-        for wc in &f.where_clauses {
-            // A bound the resolver resolved to nothing: it reported why.
-            if wc.trait_res == Some(crate::defs::Res::Error) {
-                continue;
-            }
-            let trait_args = &wc.trait_args;
-            let Some(trait_name) = self
-                .named_trait(wc.trait_res, wc.trait_name)
-                .filter(|t| self.tables.traits.contains_key(t))
-            else {
-                self.unknown_bound(wc);
-                continue;
-            };
-            // A where-clause bound
-            // must supply exactly the trait's declared number of type
-            // arguments. Zero args on a parameterized trait
-            // (`trait Cast(to)` + `where a: Cast`) would leave the implied
-            // `to` unresolved; a nonzero length MISMATCH
-            // (`where a: Cast(Int, String)`) is worse — the
-            // parameterized-trait verification in
-            // `verify_trait_obligation` only runs its
-            // positional arg-compatibility zip when the bound's and
-            // the impl's arg lists have equal length, so a mismatched
-            // bound would degrade to a bare "implements Cast"
-            // check and match ANY `Cast(*)` impl. The arity check
-            // lives at the user-written syntax sites (here, plus the
-            // impl-level and method-level where-clause loops in
-            // `register_trait_impl`) because bare `&[]` is legitimate
-            // for supertrait sub-obligations inside
-            // `verify_trait_obligation` itself.
-            self.check_where_bound_arity(trait_name, trait_args.len(), f.span);
-        }
-
         let param_types = sig.params.clone();
         let ret_type = sig.ret.clone();
         for r in &sig.rigid {
@@ -3073,8 +3039,8 @@ impl TypeChecker {
         // Soundness: reject duplicate binding names across the whole fn
         // param list before we start defining them in the env. Without
         // this, `fn f(a: Int, a: Int)` typechecks and the second param
-        // silently shadows the first. See `check_fn_params_duplicate_bindings`.
-        self.check_fn_params_duplicate_bindings(&f.params);
+        // silently shadows the first. See `check_duplicate_bindings`.
+        self.check_duplicate_bindings(f.params.iter().map(|p| &p.pattern));
         env.push();
         for (i, param) in f.params.iter_mut().enumerate() {
             if let Some(ty) = param_types.get(i) {
@@ -3355,33 +3321,6 @@ impl TypeChecker {
     // What a record literal, record pattern or variant pattern names
     // (`util.Pt { x: 1 }`, `shapes.Circle(r)`), the resolver decided; the
     // helpers below turn its resolution into the checker's tables.
-
-    /// Instantiate a record's declared field types, substituting fresh
-    /// type variables for the record's type parameters (if any) so
-    /// distinct uses don't share template variables. Shared by the
-    /// record-literal and record-pattern paths.
-    pub(super) fn instantiate_record_fields(
-        &mut self,
-        rec_info: &RecordInfo,
-        param_var_ids: Option<&[TyVar]>,
-    ) -> (Vec<(Symbol, Type)>, Vec<Type>) {
-        if let Some(param_var_ids) = param_var_ids {
-            let args: Vec<Type> = param_var_ids.iter().map(|_| self.fresh_var()).collect();
-            let mapping: HashMap<TyVar, Type> = param_var_ids
-                .iter()
-                .copied()
-                .zip(args.iter().cloned())
-                .collect();
-            let fields = rec_info
-                .fields
-                .iter()
-                .map(|(n, t)| (*n, substitute_vars(t, &mapping)))
-                .collect();
-            (fields, args)
-        } else {
-            (rec_info.fields.clone(), Vec::new())
-        }
-    }
 
     /// Whether a name written as a constructor names a record type.
     pub(super) fn names_record(&self, res: Option<crate::defs::Res>, name: Symbol) -> bool {
@@ -5368,11 +5307,9 @@ impl TypeChecker {
                             self.passing_on = value.is_closure_literal().then_some(*name);
                             let scheme = self.generalize_let(&val_ty, &own);
                             self.passing_on = None;
-                            let bounds = self.trait_bounds(&scheme.preds);
+                            let (bounds, vars): (Vec<_>, Vec<_>) =
+                                self.bound_preds(&scheme.preds).into_iter().unzip();
                             if !bounds.is_empty() {
-                                let vars = (self.bound_preds(&scheme.preds).into_iter())
-                                    .map(|(_, raw)| raw)
-                                    .collect();
                                 self.ev.let_vars.insert(value_span, vars);
                                 self.ev.lets.insert(value_span, bounds);
                             }
@@ -5386,7 +5323,7 @@ impl TypeChecker {
                         // Soundness: reject duplicate binding names within
                         // the let pattern. `let (a, a) = (1, 2)` used to
                         // silently shadow the first `a`.
-                        self.check_pattern_duplicate_bindings(pattern);
+                        self.check_duplicate_bindings([&*pattern]);
                         // A `let` has no failure branch: the pattern
                         // must match every value of the bound type.
                         self.check_pattern(
@@ -5451,7 +5388,7 @@ impl TypeChecker {
                 //
                 // Soundness: reject duplicate binders before defining so
                 // `when let (a, a) = expr` doesn't silently shadow.
-                self.check_pattern_duplicate_bindings(pattern);
+                self.check_duplicate_bindings([&*pattern]);
                 self.check_pattern(pattern, &expr_ty, env, expr_span, PatternMode::Arm);
 
                 Type::Unit

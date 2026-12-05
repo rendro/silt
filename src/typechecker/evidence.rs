@@ -305,18 +305,8 @@ impl TypeChecker {
     }
 
     pub(super) fn trait_bounds(&self, preds: &[Pred]) -> Vec<BoundKey> {
-        preds
-            .iter()
-            .filter(|pred| passes_dictionary(pred))
-            .filter_map(|pred| match pred {
-                Pred::Trait {
-                    tr, args, subject, ..
-                } => {
-                    let var = self.bound_var(subject)?;
-                    Some((var, *tr, args.clone()))
-                }
-                _ => None,
-            })
+        (self.bound_preds(preds).into_iter())
+            .map(|(bound, _)| bound)
             .collect()
     }
 
@@ -575,40 +565,10 @@ impl TypeChecker {
         }
         // (The impl of the trait arguments: they are decided here, the
         // arguments of an impl's header.)
-        // (Of several that could be it, the one that is it at every type
-        // `ty` stands for: `Get(a) for Box(a)` for `Get(a)` of `Box(a)`,
-        // beside `Get(String) for Box(Int)`.)
-        let at = self.impl_reached(tr, head, Some(&ty), args).or_else(|| {
-            (self.tables.impl_args_of(tr, head).iter())
-                .map(|at| (tr, head, *at))
-                .find(|key| {
-                    let written = (self.tables.impl_trait_args.get(key))
-                        .cloned()
-                        .unwrap_or_default();
-                    written.len() == args.len()
-                        && self.super_args_hold(*key, &ty, args, args, &written)
-                })
-        });
-        let Some(key) = at.or_else(|| self.tables.one_impl(tr, head)) else {
+        let Some(key) = self.impl_for_use((tr, head), Some(&ty), args, args) else {
             return Evidence::Missing;
         };
-        let mut mapping: HashMap<TyVar, Type> = HashMap::new();
-        if let Some(impl_ty) = self.tables.impl_self_types.get(&key) {
-            super::builtin_needs::match_type(impl_ty, &ty, &free_vars_in(impl_ty), &mut mapping);
-        }
-        // (A variable of the impl's trait arguments that its type does not
-        // have, `r` of `Conv(r) for Box(a) where a: Conv(r)`, is what the
-        // use asks: its header's bounds are asked at it.)
-        if let Some(written) = self.tables.impl_trait_args.get(&key) {
-            for (written, asked) in written.iter().zip(args) {
-                super::builtin_needs::match_type(
-                    written,
-                    asked,
-                    &free_vars_in(written),
-                    &mut mapping,
-                );
-            }
-        }
+        let mapping = self.impl_vars_at(key, &ty, args);
         let subs = (self.tables.impl_preds.get(&key).into_iter().flatten())
             .filter(|pred| passes_dictionary(pred))
             .filter_map(|pred| match pred {

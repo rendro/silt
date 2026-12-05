@@ -2385,11 +2385,11 @@ enum Got {
     /// of its body among those the server holds.
     Request(Value, Reply, Held),
     /// A request of a method that the server does not know: it
-    /// answers itself, with a status and a word.
-    Answered(u16, &'static str, Reply),
-    /// A request that the server refuses, with a status and a word.
-    /// The connection ends with it.
-    Refused(u16, &'static str),
+    /// answers itself, with a status.
+    Answered(u16, Reply),
+    /// A request that the server refuses, with a status. The
+    /// connection ends with it.
+    Refused(u16),
     /// Nothing more: the client closed the connection, or it broke.
     End,
 }
@@ -2404,7 +2404,7 @@ impl Got {
     fn of(next: wire::Next, held: Held, peer: &str, local: &str) -> Got {
         let request = match next {
             wire::Next::Request(request) => request,
-            wire::Next::Refused(refused) => return Got::Refused(refused.status, refused.why),
+            wire::Next::Refused(status) => return Got::Refused(status),
             wire::Next::End | wire::Next::Broken(_) => return Got::End,
         };
         let reply = Reply {
@@ -2420,18 +2420,18 @@ impl Got {
             "DELETE" => bv::DELETE,
             "HEAD" => bv::HEAD,
             "OPTIONS" => bv::OPTIONS,
-            _ => return Got::Answered(405, wire::reason(405), reply),
+            _ => return Got::Answered(405, reply),
         };
         // `OPTIONS *` asks the server, not a resource: it answers itself,
         // with the methods it serves. No other request names `*`.
         if request.target == "*" {
             return match method == bv::OPTIONS {
-                true => Got::Answered(204, "", reply),
-                false => Got::Answered(400, wire::reason(400), reply),
+                true => Got::Answered(204, reply),
+                false => Got::Answered(400, reply),
             };
         }
         let Some(url) = request_url(&request.target, &request.headers, local) else {
-            return Got::Answered(400, wire::reason(400), reply);
+            return Got::Answered(400, reply);
         };
         // A header's name is in lower case, however the client wrote
         // it: a name is not case-sensitive, and a lookup has one
@@ -2585,9 +2585,9 @@ fn log_text(message: &str) -> String {
     message.replace('\r', "\\r").replace('\n', "\\n")
 }
 
-/// A response of the server's own: a status, and a word as its body (a
-/// `204` has none).
-fn plain_response(vm: &Vm, status: u16, why: &str, reply: Reply) -> Vec<u8> {
+/// A response of the server's own: a status, and its reason phrase as
+/// its body (a `204` has none).
+fn plain_response(vm: &Vm, status: u16, reply: Reply) -> Vec<u8> {
     let mut headers = Vec::new();
     if wire::has_body(status) {
         headers.push(("Content-Type".to_string(), TEXT.to_string()));
@@ -2598,7 +2598,8 @@ fn plain_response(vm: &Vm, status: u16, why: &str, reply: Reply) -> Vec<u8> {
         let allowed = "GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS";
         headers.push(("Allow".to_string(), allowed.to_string()));
     }
-    response_bytes(vm, status, &headers, why.as_bytes(), reply)
+    let body = wire::reason(status).as_bytes();
+    response_bytes(vm, status, &headers, body, reply)
 }
 
 /// The response that the handler returned, or 500 if what it returned
@@ -2640,16 +2641,9 @@ fn handler_response(vm: &Vm, returned: &Value, reply: Reply) -> Vec<u8> {
                 "http.serve: handler returned malformed Response: {}\n",
                 log_text(&e.message)
             ));
-            plain_response(vm, 500, wire::reason(500), reply)
+            plain_response(vm, 500, reply)
         }
     }
-}
-
-/// `addr` as a client's address is written: an IPv4 client of a
-/// dual-stack listener (`[::]`) by its IPv4 address (`127.0.0.1:5000`),
-/// not the IPv6 form the system gives it (`[::ffff:127.0.0.1]:5000`).
-fn canonical(addr: std::net::SocketAddr) -> std::net::SocketAddr {
-    std::net::SocketAddr::new(addr.ip().to_canonical(), addr.port())
 }
 
 /// What a connection that reads a request does when the server begins
@@ -2853,12 +2847,12 @@ impl Conn {
                 // And as many requests wait as may.
                 Admitted::Full => self.unavailable(vm, reply),
             },
-            Got::Answered(status, why, reply) => {
-                let bytes = plain_response(vm, status, why, reply);
+            Got::Answered(status, reply) => {
+                let bytes = plain_response(vm, status, reply);
                 self.send(vm, bytes, reply.then())
             }
-            Got::Refused(status, why) => {
-                let bytes = plain_response(vm, status, why, Reply::LAST);
+            Got::Refused(status) => {
+                let bytes = plain_response(vm, status, Reply::LAST);
                 self.send(vm, bytes, Then::Drain)
             }
             // Nothing more comes.
@@ -2883,7 +2877,7 @@ impl Conn {
 
     /// Answer 503: no handler for the request.
     fn unavailable(&mut self, vm: &mut Vm, reply: Reply) -> Go {
-        let bytes = plain_response(vm, 503, wire::reason(503), reply);
+        let bytes = plain_response(vm, 503, reply);
         self.send(vm, bytes, reply.then())
     }
 
@@ -3102,7 +3096,7 @@ impl Conn {
             opened: self.opened.take(),
             served: 0,
             state: ConnState::Answering {
-                bytes: plain_response(vm, 500, wire::reason(500), reply),
+                bytes: plain_response(vm, 500, reply),
                 then: reply.then(),
             },
             handed_on: false,
@@ -3208,7 +3202,7 @@ impl Conn {
                 Fired::Deadline => match in_body || self.begun.load(Ordering::SeqCst) {
                     false => Conn::END,
                     true => {
-                        let bytes = plain_response(vm, 408, wire::reason(408), Reply::LAST);
+                        let bytes = plain_response(vm, 408, Reply::LAST);
                         // The last word and the end of the writes are
                         // one turn: after the interim response, if the
                         // reader's thread is writing it, and with
@@ -3312,7 +3306,7 @@ impl crate::vm::Native for Conn {
                     _ => None,
                 };
                 let Some(e) = failure else {
-                    let bytes = plain_response(vm, 503, wire::reason(503), unavailable);
+                    let bytes = plain_response(vm, 503, unavailable);
                     let _ = self.stream.write_in_turn(&bytes);
                     return;
                 };
@@ -3333,7 +3327,7 @@ impl crate::vm::Native for Conn {
                     ));
                 }
                 if !self.go_on_in_a_new_task(vm, reply) && !self.handed_on {
-                    let bytes = plain_response(vm, 500, wire::reason(500), unavailable);
+                    let bytes = plain_response(vm, 500, unavailable);
                     let _ = self.stream.write_in_turn(&bytes);
                 }
             }
@@ -3342,7 +3336,7 @@ impl crate::vm::Native for Conn {
                 let _ = self.stream.write_in_turn(&bytes);
             }
             ConnState::Reading { in_body: true, .. } | ConnState::Queued { .. } => {
-                let bytes = plain_response(vm, 503, wire::reason(503), unavailable);
+                let bytes = plain_response(vm, 503, unavailable);
                 let _ = self.stream.write_in_turn(&bytes);
             }
             // Nothing is in flight: between requests, or the response
@@ -3428,11 +3422,11 @@ impl Serve {
         // (A connection whose address cannot be read, already reset by
         // its client, has an empty one: it reads nothing either.)
         let peer: Arc<str> = match stream.peer_addr() {
-            Ok(addr) => canonical(addr).to_string().into(),
+            Ok(addr) => super::tcp::canonical(addr).to_string().into(),
             Err(_) => "".into(),
         };
         let local: Arc<str> = match stream.local_addr() {
-            Ok(addr) => canonical(addr).to_string().into(),
+            Ok(addr) => super::tcp::canonical(addr).to_string().into(),
             Err(_) => "".into(),
         };
         child.push_native_frame(Box::new(Conn {
@@ -5120,16 +5114,6 @@ mod conns_max_tests {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
-
-    /// A client's address is written as itself: an IPv4 client of a
-    /// dual-stack listener by its IPv4 address.
-    #[test]
-    fn a_peer_s_address_is_its_canonical_form() {
-        let shown = |s: &str| canonical(s.parse().expect("an address")).to_string();
-        assert_eq!(shown("[::ffff:127.0.0.1]:5000"), "127.0.0.1:5000");
-        assert_eq!(shown("[::1]:5000"), "[::1]:5000");
-        assert_eq!(shown("10.0.0.2:80"), "10.0.0.2:80");
-    }
 
     /// When the server begins to drain, a connection that has nothing of
     /// a request ends, and one whose request has begun reads it on: in

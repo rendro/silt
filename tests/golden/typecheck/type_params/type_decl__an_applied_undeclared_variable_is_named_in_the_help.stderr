@@ -1,0 +1,57 @@
+error[type]: type variable 'm' of 'Wrap' is written with a type argument: the parameters of a type are types
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:6:16
+   |
+ 6 | type Wrap { v: m(Int) }
+   |                ^^^^^^ type variable 'm' of 'Wrap' is written with a type argument: the parameters of a type are types
+
+error[type]: type variable 'm' is not a parameter of 'Wrap2'
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:8:17
+   |
+ 8 | type Wrap2 { v: m }
+   |                 ^ type variable 'm' is not a parameter of 'Wrap2'
+  = help: declare it after the type's name: `type Wrap2(m)`
+
+error[type]: type variable 'b' is not a parameter of 'Wrap3'
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:10:25
+    |
+ 10 | type Wrap3(a) { v: List(b) }
+    |                         ^ type variable 'b' is not a parameter of 'Wrap3'
+  = help: declare it after the type's name: `type Wrap3(a, b)`
+
+error[type]: type variable 'm' of 'W2' is written with a type argument: the parameters of a type are types
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:12:17
+    |
+ 12 | type W2 { v: Fn(m(Int)) -> n }
+    |                 ^^^^^^ type variable 'm' of 'W2' is written with a type argument: the parameters of a type are types
+
+error[type]: type variable 'n' is not a parameter of 'W2'
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:12:28
+    |
+ 12 | type W2 { v: Fn(m(Int)) -> n }
+    |                            ^ type variable 'n' is not a parameter of 'W2'
+  = help: declare it after the type's name: `type W2(n)`
+
+error[type]: type variable 'm' of 'W4' is written with a type argument: the parameters of a type are types
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:14:11
+    |
+ 14 | type W4 = m(Int)
+    |           ^^^^^^ type variable 'm' of 'W4' is written with a type argument: the parameters of a type are types
+
+error[type]: type variable 'm' of 'W5' is written with a type argument: the parameters of a type are types
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:16:14
+    |
+ 16 | type W5 = Fn(m(Int)) -> n
+    |              ^^^^^^ type variable 'm' of 'W5' is written with a type argument: the parameters of a type are types
+
+error[type]: type variable 'n' is not a parameter of 'W5'
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:16:25
+    |
+ 16 | type W5 = Fn(m(Int)) -> n
+    |                         ^ type variable 'n' is not a parameter of 'W5'
+  = help: declare it after the type's name: `type W5(n)`
+
+error[type]: type variable 'm' of 'W6' is written with a type argument: the parameters of a type are types
+ --> type_decl__an_applied_undeclared_variable_is_named_in_the_help.silt:18:20
+    |
+ 18 | type W6 { a: m, b: m(Int), c: m(String) }
+    |                    ^^^^^^ type variable 'm' of 'W6' is written with a type argument: the parameters of a type are types

@@ -23,21 +23,32 @@ pub(crate) fn is_module_name(name: &str) -> bool {
     crate::manifest::is_silt_identifier(name) && !crate::manifest::is_reserved_keyword(name)
 }
 
-/// The module name to suggest for the file or import name `name`, which
-/// is not one: `name` in lowercase with `-`, ` ` and `.` turned into `_`.
-/// `None` when that is still no module name (a leading digit, a letter
-/// outside a-z, a keyword) or is a builtin module's, which no file can
-/// take.
-pub(crate) fn suggested_module_name(name: &str) -> Option<String> {
-    let suggestion: String = name
-        .to_lowercase()
+/// The silt name (`[a-z_][a-z0-9_]*`) that the file or directory name
+/// `text` stands for, when no letter of it is lost: the ASCII capitals
+/// lowercase, `-`, `.`, `+` and a space as `_`, and `_` before a
+/// leading digit (`My-App` is `my_app`, `2fast` is `_2fast`). `None`
+/// for any other character (`café`, `a@b`) and for the empty text. The
+/// one rule of the package name `silt init` gives and of the module name
+/// a misnamed module file or import is told to take.
+pub(crate) fn silt_name_of(text: &str) -> Option<String> {
+    let mut name: String = text
         .chars()
         .map(|c| match c {
-            '-' | ' ' | '.' => '_',
-            c => c,
+            '-' | '.' | '+' | ' ' => '_',
+            c => c.to_ascii_lowercase(),
         })
         .collect();
-    (is_module_name(&suggestion) && !is_builtin_module(&suggestion)).then_some(suggestion)
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        name.insert(0, '_');
+    }
+    crate::manifest::is_silt_identifier(&name).then_some(name)
+}
+
+/// The module name to suggest for the file or import name `name`, which
+/// is not one: its silt name ([`silt_name_of`]), unless that is a keyword
+/// or a builtin module's, which no file can take.
+pub(crate) fn suggested_module_name(name: &str) -> Option<String> {
+    silt_name_of(name).filter(|s| is_module_name(s) && !is_builtin_module(s))
 }
 
 /// Returns true if `name` is a builtin module (io, string, int, etc.).

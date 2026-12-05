@@ -533,12 +533,9 @@ src/http_wire.rs: pub headers
 src/http_wire.rs: pub http10
 src/http_wire.rs: pub keep_alive
 src/http_wire.rs: pub method
-src/http_wire.rs: pub status
 src/http_wire.rs: pub struct Reader
-src/http_wire.rs: pub struct Refused
 src/http_wire.rs: pub struct Request
 src/http_wire.rs: pub target
-src/http_wire.rs: pub why
 src/intern.rs: pub fn intern
 src/intern.rs: pub fn resolve
 src/intern.rs: pub struct Symbol

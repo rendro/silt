@@ -348,32 +348,18 @@ impl TypeChecker {
     /// into the outer conjunctive scope (all alternatives must bind the
     /// same set of vars — that invariant is enforced separately in the
     /// `Or` arm of `type_pattern_form`).
-    pub(in crate::typechecker) fn check_pattern_duplicate_bindings(&mut self, pattern: &Pattern) {
+    ///
+    /// A fn's parameter list is one such scope: all binders across every
+    /// param pattern must be unique (`fn f(a: Int, a: Int)`), so its
+    /// patterns are walked with one `seen`.
+    pub(in crate::typechecker) fn check_duplicate_bindings<'p>(
+        &mut self,
+        patterns: impl IntoIterator<Item = &'p Pattern>,
+    ) {
         let mut seen: HashMap<Symbol, Span> = HashMap::new();
         let mut dups: Vec<(Symbol, Span)> = Vec::new();
-        Self::collect_pattern_binders_into(pattern, &mut seen, &mut |name, dup_span| {
-            dups.push((name, dup_span));
-        });
-        for (name, dup_span) in dups {
-            self.error(
-                Code::DuplicateBinding,
-                format!("duplicate binding '{}' in pattern", resolve(name)),
-                dup_span,
-            );
-        }
-    }
-
-    /// Fn-parameter variant of `check_pattern_duplicate_bindings`. A fn's
-    /// parameter list is a single conjunctive scope — all binders across
-    /// every param pattern must be unique. `fn f(a: Int, a: Int)` is the
-    /// canonical repro: each `a` is its own pattern so the per-pattern
-    /// check can't see the collision, we must thread one `seen` across
-    /// the whole param list.
-    pub(in crate::typechecker) fn check_fn_params_duplicate_bindings(&mut self, params: &[Param]) {
-        let mut seen: HashMap<Symbol, Span> = HashMap::new();
-        let mut dups: Vec<(Symbol, Span)> = Vec::new();
-        for param in params {
-            Self::collect_pattern_binders_into(&param.pattern, &mut seen, &mut |name, dup_span| {
+        for pattern in patterns {
+            Self::collect_pattern_binders_into(pattern, &mut seen, &mut |name, dup_span| {
                 dups.push((name, dup_span));
             });
         }
@@ -388,7 +374,7 @@ impl TypeChecker {
 
     /// A field named twice in a record pattern (`Point { x: a, x: b }`)
     /// is an error, as in record literals and record type declarations.
-    /// The binder check (`check_pattern_duplicate_bindings`) catches
+    /// The binder check (`check_duplicate_bindings`) catches
     /// only the shorthand `{ x, x }`, which binds one name twice; the
     /// explicit-sub form binds distinct names (`a` and `b`). Walk
     /// `fields` once and emit one diagnostic per duplicate field name,
@@ -568,7 +554,7 @@ impl TypeChecker {
 
     /// `ty` with the variables at its head replaced by what they stand
     /// for; its parts are left as they are.
-    fn head<'t>(&'t self, mut ty: &'t Type) -> &'t Type {
+    pub(in crate::typechecker) fn head<'t>(&'t self, mut ty: &'t Type) -> &'t Type {
         while let Type::Var(v) = ty
             && let Some(Some(bound)) = self.tables.vars.subst.get(*v)
         {
@@ -716,9 +702,11 @@ impl TypeChecker {
                 // The record type the pattern names, with its fields in
                 // the order of the declaration.
                 let declared = self.named_record(res, *name, pattern_span, true).map(
-                    |(rec_ref, rec_info, param_ids, fixed)| {
-                        let (fields, args) =
-                            self.instantiate_record_fields(&rec_info, param_ids.as_deref());
+                    |(rec_ref, _, param_ids, fixed)| {
+                        let args: Vec<Type> = (param_ids.iter().flatten())
+                            .map(|_| self.fresh_var())
+                            .collect();
+                        let fields = self.instantiate_record_fields_with_args(rec_ref, &args);
                         // An alias's arguments (`BI { .. }` for `type BI = B(Int)`).
                         for (arg, fixed) in args.iter().zip(fixed.iter().flatten()) {
                             self.unify(arg, fixed, span);

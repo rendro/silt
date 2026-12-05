@@ -50,22 +50,6 @@ impl TypeChecker {
         }
     }
 
-    /// The trait of a trait definition. A builtin trait is known by its
-    /// id alone (see `def_type`).
-    pub(super) fn def_trait(&self, id: crate::defs::DefId) -> Option<TraitKey> {
-        if let Some((name, _)) = crate::defs::builtin_trait_of_id(id) {
-            return Some(TraitKey::builtin(name));
-        }
-        let def = self.def(id)?;
-        match def.kind {
-            crate::defs::DefKind::Trait(t) => Some(TraitKey {
-                id: t,
-                name: def.name,
-            }),
-            _ => None,
-        }
-    }
-
     /// The type a resolver slot names.
     pub(super) fn res_type(&self, res: Option<crate::defs::Res>) -> Option<TypeRef> {
         match res {
@@ -234,7 +218,7 @@ impl TypeChecker {
         name: Symbol,
     ) -> Option<TraitKey> {
         match res {
-            Some(crate::defs::Res::Def(id)) => self.def_trait(id),
+            Some(crate::defs::Res::Def(id)) => self.trait_key(id),
             Some(_) => None,
             None => self.own_traits.get(&name).copied().or_else(|| {
                 crate::defs::builtin_trait_id(&resolve(name)).map(|id| TraitKey { id, name })
@@ -387,6 +371,9 @@ impl TypeChecker {
                 self.tables.constructor_names.insert(var, name);
                 Type::Var(var)
             }
+            // (Reported already: a type declaration's variable that is
+            // not one of its parameters.)
+            Some(Type::Error) => return Type::Error,
             // Written without a type argument elsewhere: a signature's
             // own check says so (`check_signature_kinds`), an annotation
             // in its body here.

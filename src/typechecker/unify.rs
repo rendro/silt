@@ -260,11 +260,6 @@ impl TypeChecker {
         self.tables.vars.lower(ty, level);
     }
 
-    /// Allocate a fresh `TyVar` id without wrapping it in `Type::Var`.
-    pub(super) fn fresh_tyvar_id(&mut self) -> TyVar {
-        self.tables.vars.fresh()
-    }
-
     // ── Substitution / apply ────────────────────────────────────────
 
     /// Walk the substitution chain to find the most resolved type.
@@ -1050,15 +1045,10 @@ impl TypeChecker {
         }
     }
 
-    /// Helper: create a fresh type variable and return both the Type::Var and
-    /// its TyVar id.
+    /// A fresh type variable, as a type and as the variable.
     pub(super) fn fresh_tv(&mut self) -> (Type, TyVar) {
-        let t = self.fresh_var();
-        let v = match &t {
-            Type::Var(v) => *v,
-            _ => unreachable!(),
-        };
-        (t, v)
+        let v = self.tables.vars.fresh();
+        (Type::Var(v), v)
     }
 }
 

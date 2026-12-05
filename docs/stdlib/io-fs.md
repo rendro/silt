@@ -189,7 +189,9 @@ io.read_file(path: String) -> Result(String, IoError)
 ```
 
 Reads the entire contents of a file. Returns `Ok(contents)` on success or
-`Err(IoError)` on failure. When called from a task, the operation
+`Err(IoError)` on failure. A file that is not UTF-8 is `Err(InvalidInput(...))`
+with the byte where it stops being UTF-8, as for `io.read_stdin`; read it with
+`io.read_bytes` instead. When called from a task, the operation
 transparently yields to the scheduler while the file is being read.
 
 ```silt

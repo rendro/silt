@@ -1,0 +1,54 @@
+error[type]: private type 'Priv' in public fn 'f'
+ --> resolve__private_items_in_pub_declarations_where_written.silt:12:13
+    |
+ 12 | pub fn f(x: Priv) -> Int { 1 }
+    |             ^^^^ private type 'Priv' in public fn 'f'
+ ::: resolve__private_items_in_pub_declarations_where_written.silt:6:6
+   |
+ 6 | type Priv { w: Int }
+   |      ---- 'Priv' is declared without `pub`
+  = help: mark `Priv` `pub`, or drop the `pub` of 'f'
+
+error[type]: private type 'Priv' in public fn 'g'
+ --> resolve__private_items_in_pub_declarations_where_written.silt:14:8
+    |
+ 14 | pub fn g() { Priv { w: 1 } }
+    |        ^ private type 'Priv' in public fn 'g'
+ ::: resolve__private_items_in_pub_declarations_where_written.silt:6:6
+   |
+ 6 | type Priv { w: Int }
+   |      ---- 'Priv' is declared without `pub`
+  = help: mark `Priv` `pub`, or drop the `pub` of 'g'
+
+error[type]: private trait 'PrivT' in public trait 'Pub2'
+ --> resolve__private_items_in_pub_declarations_where_written.silt:16:17
+    |
+ 16 | pub trait Pub2: PrivT {
+    |                 ^^^^^ private trait 'PrivT' in public trait 'Pub2'
+ ::: resolve__private_items_in_pub_declarations_where_written.silt:8:7
+   |
+ 8 | trait PrivT {
+   |       ----- 'PrivT' is declared without `pub`
+  = help: mark `PrivT` `pub`, or drop the `pub` of 'Pub2'
+
+error[type]: private type 'Priv' in public trait 'Pub3'
+ --> resolve__private_items_in_pub_declarations_where_written.silt:21:17
+    |
+ 21 |   fn r(self, x: Priv) -> Int
+    |                 ^^^^ private type 'Priv' in public trait 'Pub3'
+ ::: resolve__private_items_in_pub_declarations_where_written.silt:6:6
+   |
+ 6 | type Priv { w: Int }
+   |      ---- 'Priv' is declared without `pub`
+  = help: mark `Priv` `pub`, or drop the `pub` of 'Pub3'
+
+error[type]: private type 'Priv' in public type 'Wrap'
+ --> resolve__private_items_in_pub_declarations_where_written.silt:24:20
+    |
+ 24 | pub type Wrap { v: Priv }
+    |                    ^^^^ private type 'Priv' in public type 'Wrap'
+ ::: resolve__private_items_in_pub_declarations_where_written.silt:6:6
+   |
+ 6 | type Priv { w: Int }
+   |      ---- 'Priv' is declared without `pub`
+  = help: mark `Priv` `pub`, or drop the `pub` of 'Wrap'

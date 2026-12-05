@@ -1,0 +1,21 @@
+-- cmd: check
+-- exit: 1
+-- A pub trait's method bound names a private trait: another module that
+-- implements the trait could not write the bound its method must meet.
+-- It is refused where the bound is written, as a pub fn's is.
+-- stderr-contains: error[type]: private trait 'PrivT' in public trait 'Pub6'
+-- stderr-contains: --> geo.silt:12:36
+import geo
+
+type Mine { m: Int }
+
+trait geo.Pub6 for Mine {
+  fn u(self, x: a) -> Int {
+    self.m
+  }
+}
+
+fn main() {
+  println("{geo.Pub6.u(geo.Box { n: 1 }, 5)}")
+  println("{geo.Pub6.u(Mine { m: 2 }, 5)}")
+}

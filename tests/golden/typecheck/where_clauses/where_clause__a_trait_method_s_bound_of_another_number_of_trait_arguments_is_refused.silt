@@ -1,0 +1,33 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: where_clause__a_trait_method_s_bound_of_another_number_of_trait_arguments_is_refused.silt:21:3
+-- stderr-contains: where_clause__a_trait_method_s_bound_of_another_number_of_trait_arguments_is_refused.silt:22:3
+-- stderr-contains: `Conv` takes 1 type argument here: write `Conv(t)`
+-- A bound of a trait method is judged where the trait is declared,
+-- with a body or without: of another number of trait arguments than the
+-- trait has parameters it is refused, as a function's is, and not read
+-- as a bare bound that any impl of the trait would meet.
+type Box(a) { v: a }
+
+trait Conv(t) {
+  fn conv(self) -> t
+}
+
+trait Conv(Int) for Int {
+  fn conv(self) -> Int { self }
+}
+
+trait Q {
+  fn q3(self, x: a) -> Int where a: Conv(Int, String)
+  fn q5(self, x: a) -> Int where a: Conv
+}
+
+trait Q for Box(a) {
+  fn q3(self, x: b) -> Int { 1 }
+  fn q5(self, x: b) -> Int { 2 }
+}
+
+fn main() {
+  println("{Q.q3(Box { v: 1 }, 5)}")
+  println("{Q.q5(Box { v: 1 }, 5)}")
+}

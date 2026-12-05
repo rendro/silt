@@ -1,9 +1,9 @@
 -- cmd: check
 -- exit: 1
 -- verdict: same
--- stderr-contains: error[type]: private type 'Id' in the signature of public fn 'make'
--- stderr-contains: error[type]: private trait 'Greet' in the signature of public fn 'hello'
--- stderr-contains: error[type]: private type 'Id' in the signature of public type 'Holder'
+-- stderr-contains: error[type]: private type 'Id' in public fn 'make'
+-- stderr-contains: error[type]: private trait 'Greet' in public fn 'hello'
+-- stderr-contains: error[type]: private type 'Id' in public type 'Holder'
 -- stderr-contains: --> lib.silt:3:24
 -- stderr-not-contains: private_use
 -- A public declaration may not name a private type or trait of its
