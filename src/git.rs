@@ -173,8 +173,6 @@ impl fmt::Display for GitError {
     }
 }
 
-impl EscapedDisplay for GitError {}
-
 impl std::error::Error for GitError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -226,8 +224,6 @@ impl fmt::Display for InvalidGitUrl {
         write!(f, "invalid git URL `{}`: {}", self.url, self.reason)
     }
 }
-
-impl EscapedDisplay for InvalidGitUrl {}
 
 impl std::error::Error for InvalidGitUrl {}
 
@@ -1202,12 +1198,6 @@ impl<'a, 'b> EscapingWriter<'a, 'b> {
     pub(crate) fn line_break(&mut self) -> fmt::Result {
         self.out.write_char('\n')
     }
-
-    /// Write an error that escapes its own message, keeping the line
-    /// breaks that message makes.
-    pub(crate) fn nested(&mut self, inner: &dyn EscapedDisplay) -> fmt::Result {
-        fmt::Display::fmt(inner, &mut *self.out)
-    }
 }
 
 impl fmt::Write for EscapingWriter<'_, '_> {
@@ -1234,11 +1224,6 @@ impl fmt::Write for EscapingWriter<'_, '_> {
         Ok(())
     }
 }
-
-/// Marks an error type whose `Display` impl writes its whole message
-/// through an [`EscapingWriter`]. Only such a type can be handed to
-/// [`EscapingWriter::nested`].
-pub(crate) trait EscapedDisplay: fmt::Display {}
 
 // ── Cache path resolution ──────────────────────────────────────────────
 
@@ -1535,13 +1520,6 @@ fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
         .find(|order| *order != Ordering::Equal)
         .unwrap_or_else(|| ra.len().cmp(&rb.len()))
         .then_with(|| a.cmp(b))
-}
-
-/// Cheap reachability check: `git ls-remote -- <url> HEAD`. Used by
-/// `silt add --git` to fail fast on bad URLs / private-repo-no-auth.
-pub fn verify_reachable(url: &str) -> Result<(), GitError> {
-    check_url(url)?;
-    run_git(&["ls-remote", "--", url, "HEAD"]).map(|_| ())
 }
 
 /// Returns true if `s` is a plausibly-shaped commit SHA: a 7-64
@@ -3513,29 +3491,13 @@ mod tests {
         }
     }
 
-    impl EscapedDisplay for TwoLines {}
-
-    /// An error that wraps a [`TwoLines`].
-    struct Wrapper(TwoLines);
-
-    impl fmt::Display for Wrapper {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            let mut f = EscapingWriter::new(f);
-            write!(f, "wrapper\u{1b}: ")?;
-            f.nested(&self.0)
-        }
-    }
-
     #[test]
     fn escaping_writer_escapes_everything_but_its_own_line_breaks() {
-        let rendered = Wrapper(TwoLines("x\ny\u{202e}")).to_string();
-        assert_eq!(
-            rendered,
-            "wrapper\\u{1b}: first: x\\ny\\u{202e}\nsecond: x\\ny\\u{202e}"
-        );
+        let rendered = TwoLines("x\ny\u{202e}").to_string();
+        assert_eq!(rendered, "first: x\\ny\\u{202e}\nsecond: x\\ny\\u{202e}");
         // The same error shown with `{}` inside another message, which
         // is written through the writer, has its line break escaped
-        // too: only `nested` keeps it.
+        // too.
         struct Inline(TwoLines);
         impl fmt::Display for Inline {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -3661,9 +3623,6 @@ mod tests {
         let errors = [
             resolve_ref(url, &GitRef::Branch("main".into()))
                 .expect_err("resolve_ref must refuse")
-                .to_string(),
-            verify_reachable(url)
-                .expect_err("verify_reachable must refuse")
                 .to_string(),
             fetch_to_cache(url, &"a".repeat(40))
                 .expect_err("fetch_to_cache must refuse")

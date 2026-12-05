@@ -525,7 +525,297 @@ fn watch_one_manifest_edit_reruns_once() {
     );
 }
 
-// ── 9. count_occurrences sanity check ──────────────────────────────
+// ── 9. `silt check --watch` of a package reruns on every file it checks ─
+
+/// A package with `src/main.silt`, a module `src/tool.silt` that main
+/// does not import, and a test file `tests/a_test.silt`, each written by
+/// `files`.
+fn package_with(dir: &Path, files: &[(&str, &str)]) {
+    fs::write(
+        dir.join("silt.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    for (path, text) in files {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+/// `silt check` of a package checks its test files and the modules main
+/// does not import, so `silt check --watch` reruns when one changes.
+/// FAILS on the base: only the files of `src/main.silt`'s analysis were
+/// watched.
+#[test]
+fn watch_check_of_a_package_reruns_on_its_test_files_and_other_modules() {
+    let dir = TempDir::new("checkpkg");
+    package_with(
+        dir.path(),
+        &[
+            ("src/main.silt", "fn main() {\n  println(\"ok\")\n}\n"),
+            ("src/tool.silt", "fn main() {\n  tool_v1\n}\n"),
+            ("tests/a_test.silt", "fn test_a() {\n  test_v1\n}\n"),
+        ],
+    );
+    let proc = WatchProc::spawn_with(&["check", "-w", "--format", "json"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("test_v1") && snap.contains("tool_v1")
+    });
+
+    let test = dir.path().join("tests").join("a_test.silt");
+    fs::write(&test, "fn test_a() {\n  test_v2\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after the test file changed",
+        Duration::from_secs(10),
+        |snap| snap.contains("test_v2"),
+    );
+    let tool = dir.path().join("src").join("tool.silt");
+    fs::write(&tool, "fn main() {\n  tool_v2\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after the module changed",
+        Duration::from_secs(10),
+        |snap| snap.contains("tool_v2"),
+    );
+}
+
+/// `silt check` of a package finds its test files and programs when it
+/// starts, so `silt check --watch` reruns when one is created. FAILS on
+/// the base: the files found at the start were all that was watched.
+#[test]
+fn watch_check_of_a_package_reruns_on_a_new_test_file_and_program() {
+    let dir = TempDir::new("checknew");
+    package_with(
+        dir.path(),
+        &[
+            ("src/main.silt", "fn main() {\n  println(\"ok\")\n}\n"),
+            ("tests/a_test.silt", "fn test_a() {\n  test_v1\n}\n"),
+        ],
+    );
+    let proc = WatchProc::spawn_with(&["check", "-w", "--format", "json"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("test_v1")
+    });
+
+    let test = dir.path().join("tests").join("b_test.silt");
+    fs::write(&test, "fn test_b() {\n  new_test_v1\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after a test file was created",
+        Duration::from_secs(10),
+        |snap| snap.contains("new_test_v1"),
+    );
+    let program = dir.path().join("src").join("other.silt");
+    fs::write(&program, "fn main() {\n  new_program_v1\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after a program was created",
+        Duration::from_secs(10),
+        |snap| snap.contains("new_program_v1"),
+    );
+}
+
+/// A `tests/` made after `silt check --watch` of a package started is
+/// found: a test file written in it later is checked.
+#[test]
+fn watch_check_of_a_package_finds_a_tests_directory_made_later() {
+    let dir = TempDir::new("checktestsdir");
+    package_with(
+        dir.path(),
+        &[("src/main.silt", "fn main() {\n  main_v1\n}\n")],
+    );
+    let proc = WatchProc::spawn_with(&["check", "-w", "--format", "json"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("main_v1")
+    });
+
+    let tests = dir.path().join("tests");
+    fs::create_dir_all(&tests).unwrap();
+    thread::sleep(Duration::from_millis(1500));
+    fs::write(
+        tests.join("a_test.silt"),
+        "fn test_a() {\n  late_test_v1\n}\n",
+    )
+    .unwrap();
+    proc.wait_until(
+        "rerun after a test file was written in the new tests/",
+        Duration::from_secs(10),
+        |snap| snap.contains("late_test_v1"),
+    );
+}
+
+/// `silt check` and `silt test` of a package read every test file the
+/// walk of the package finds, in `examples/` too: a test file written
+/// there, in a directory made after the watch started, is read. `main`
+/// is the program (beside a test file `tests/a_test.silt`), whose first
+/// run shows `first`; the new test file is `test`, whose run shows
+/// `marker`.
+fn reruns_on_a_test_file_made_in_examples(args: &[&str], runs: [&str; 4]) {
+    let [main, first, test, marker] = runs;
+    let dir = TempDir::new(&format!("examples_{}", args[0]));
+    package_with(
+        dir.path(),
+        &[
+            ("src/main.silt", main),
+            (
+                "tests/a_test.silt",
+                "fn test_a() {\n  println(\"first-test-ran\")\n}\n",
+            ),
+        ],
+    );
+    let proc = WatchProc::spawn_with(args, dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains(first)
+    });
+
+    let deep = dir.path().join("examples").join("deep");
+    fs::create_dir_all(&deep).unwrap();
+    thread::sleep(Duration::from_millis(1500));
+    fs::write(deep.join("x_test.silt"), test).unwrap();
+    proc.wait_until(
+        "rerun after a test file was written in examples/deep/",
+        Duration::from_secs(10),
+        |snap| snap.contains(marker),
+    );
+}
+
+#[test]
+fn watch_check_of_a_package_reruns_on_a_test_file_made_in_examples() {
+    reruns_on_a_test_file_made_in_examples(
+        &["check", "-w", "--format", "json"],
+        [
+            "fn main() {\n  main_v1\n}\n",
+            "main_v1",
+            "fn test_x() {\n  example_check_v1\n}\n",
+            "example_check_v1",
+        ],
+    );
+}
+
+#[test]
+fn watch_test_of_a_package_reruns_on_a_test_file_made_in_examples() {
+    reruns_on_a_test_file_made_in_examples(
+        &["test", "-w"],
+        [
+            "fn main() {\n  println(\"ok\")\n}\n",
+            "first-test-ran",
+            "fn test_x() {\n  println(\"example-test-ran\")\n}\n",
+            "example-test-ran",
+        ],
+    );
+}
+
+/// Directories the watcher cannot watch (here: ones it may not read) are
+/// said on stderr in one line, how many and the first, and the watch goes
+/// on.
+#[cfg(target_os = "linux")]
+#[test]
+fn watch_says_unwatchable_directories_in_one_line() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("unwatchable");
+    package_with(
+        dir.path(),
+        &[("src/main.silt", "fn main() {\n  println(\"ok\")\n}\n")],
+    );
+    let locked: Vec<PathBuf> = ["a", "b"]
+        .iter()
+        .map(|name| dir.path().join("examples").join(name))
+        .collect();
+    for path in &locked {
+        fs::create_dir_all(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    // (A user who may read anything, such as root, has nothing to see.)
+    let privileged = fs::read_dir(&locked[0]).is_ok();
+    let out = TempDir::new("unwatchable_err");
+    let err = out.path().join("stderr.txt");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_silt"))
+        .args(["check", "-w"])
+        .current_dir(dir.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(fs::File::create(&err).unwrap()))
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline
+        && !fs::read_to_string(&err).is_ok_and(|text| text.contains("Watching for changes"))
+    {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    for path in &locked {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    if privileged {
+        return;
+    }
+    let text = fs::read_to_string(&err).unwrap();
+    let lines: Vec<&str> = (text.lines())
+        .filter(|line| line.starts_with("watch error:"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    assert!(
+        lines[0].starts_with("watch error: cannot watch 2 directories (the first: "),
+        "{text}"
+    );
+    assert!(lines[0].contains("examples"), "{text}");
+}
+
+/// `silt check` of a directory that is no package checks the `.silt`
+/// files under it, so `silt check --watch` of it reruns when one is
+/// created. FAILS on the base.
+#[test]
+fn watch_check_of_a_directory_reruns_on_a_new_file() {
+    let dir = TempDir::new("checkdir");
+    let files = dir.path().join("files");
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("a.silt"), "fn main() {\n  file_a_v1\n}\n").unwrap();
+    let proc = WatchProc::spawn_with(&["check", "-w", "--format", "json", "files"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("file_a_v1")
+    });
+
+    fs::write(files.join("b.silt"), "fn main() {\n  file_b_v1\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after a file was created",
+        Duration::from_secs(10),
+        |snap| snap.contains("file_b_v1"),
+    );
+}
+
+/// `silt test` checks its package first, the modules main does not
+/// import too, so `silt test --watch` reruns when one changes. FAILS on
+/// the base: only the analysis of `src/main.silt` and of the test files
+/// was watched.
+#[test]
+fn watch_test_reruns_on_a_module_of_its_package() {
+    let dir = TempDir::new("testpkg");
+    package_with(
+        dir.path(),
+        &[
+            ("src/main.silt", "fn main() {\n  println(\"ok\")\n}\n"),
+            ("src/tool.silt", "pub fn one() {\n  1\n}\n"),
+            (
+                "tests/a_test.silt",
+                "fn test_a() {\n  println(\"package-test-ran\")\n}\n",
+            ),
+        ],
+    );
+    let proc = WatchProc::spawn_with(&["test", "-w"], dir.path());
+    proc.wait_until("first run", Duration::from_secs(10), |snap| {
+        snap.contains("package-test-ran")
+    });
+
+    let tool = dir.path().join("src").join("tool.silt");
+    fs::write(&tool, "pub fn one() {\n  2\n}\n").unwrap();
+    proc.wait_until(
+        "rerun after the module changed",
+        Duration::from_secs(10),
+        |snap| count_occurrences(snap, "package-test-ran") >= 2,
+    );
+}
+
+// ── 10. count_occurrences sanity check ──────────────────────────────
 
 #[test]
 fn count_occurrences_helper_is_correct() {
