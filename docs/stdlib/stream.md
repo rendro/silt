@@ -87,7 +87,9 @@ does not see what the stream has read but not given.
 `buffered(ch, n)` passes every value on. It is the one transform that
 takes values before they are asked for, whoever reads it, up to `n` of
 them, so the stages before it can run while its reader is still busy with
-an earlier value. `buffered(ch, 0)` reads nothing ahead.
+an earlier value. `buffered(ch, 0)` reads nothing ahead. An `n` that
+`channel.new` refuses as a capacity (below 0, or more values than a list
+may hold) is a runtime error.
 
 `enumerate(ch)` pairs each value with its index, counting from 0 as
 `list.enumerate` does: `(0, a)`, `(1, b)`, ...

@@ -1,73 +1,58 @@
 //! String builtin functions (`string.*`).
 
-use super::common::cut;
+use super::common::{cut, text_fits, text_within};
 use super::typed::{List, Text, builtins};
-use crate::value::{MAX_TEXT_LEN, Value};
+use crate::value::Value;
 use crate::vm::{Step, Vm, VmError};
 
-/// The one character `pad` is, for `string.<name>`.
+/// The one character `pad` is, for `name`.
 fn pad_char(name: &str, pad: &str) -> Result<char, VmError> {
     let mut chars = pad.chars();
     let Some(first) = chars.next() else {
         return Err(VmError::new(format!(
-            "string.{name}: pad must be a non-empty 1-character string, got \"\""
+            "{name}: pad must be a non-empty 1-character string, got \"\""
         )));
     };
     if chars.next().is_some() {
         let count = pad.chars().count();
         return Err(VmError::new(format!(
-            "string.{name}: pad must be a 1-character string, got {pad:?} ({count} characters)"
+            "{name}: pad must be a 1-character string, got {pad:?} ({count} characters)"
         )));
     }
     Ok(first)
 }
 
-/// The characters that pad `s` to `width`, for `string.<name>`: none
-/// if it is that wide already (a negative width is 0).
-fn padding(name: &str, s: &str, width: i64, pad: &str) -> Result<String, VmError> {
-    let pad = pad_char(name, pad)?;
-    fits_width(name, width)?;
-    Ok(fill(s, width, pad))
-}
-
-/// `text`, which `name` made, if it is no longer than a string may be.
-fn within(name: &str, text: String) -> Result<String, VmError> {
-    match text.len() > MAX_TEXT_LEN {
-        true => Err(super::common::too_long_text(name, text.len())),
-        false => Ok(text),
+/// `text` with `pad`s up to `width` characters, before it (`before`)
+/// or after it: none if it is that wide already (a negative width is
+/// 0). Refused for `name` when that is longer in bytes than a string
+/// may be.
+fn padded(name: &str, text: &str, width: i64, pad: char, before: bool) -> Result<String, VmError> {
+    let missing = cut(width).saturating_sub(text.chars().count());
+    let len = text.len() as u128 + missing as u128 * pad.len_utf8() as u128;
+    text_fits(name, len)?;
+    let mut out = String::with_capacity(len as usize);
+    if !before {
+        out.push_str(text);
     }
-}
-
-/// `width` is no wider than a string may be, for `string.<name>`.
-fn fits_width(name: &str, width: i64) -> Result<(), VmError> {
-    match width as i128 > MAX_TEXT_LEN as i128 {
-        true => Err(VmError::new(format!(
-            "string.{name}: width {width} exceeds maximum of {MAX_TEXT_LEN}"
-        ))),
-        false => Ok(()),
+    out.extend(std::iter::repeat_n(pad, missing));
+    if before {
+        out.push_str(text);
     }
-}
-
-/// The `pad`s that fill `s` up to `width` characters.
-fn fill(s: &str, width: i64, pad: char) -> String {
-    let missing = cut(width).saturating_sub(s.chars().count());
-    std::iter::repeat_n(pad, missing).collect()
+    Ok(out)
 }
 
 /// `string.left` and `string.right`: `x` as `Display` shows it, with
 /// spaces after it (`at_left`) or before it up to `width` characters.
 fn aligned(vm: &mut Vm, x: &Value, width: i64, at_left: bool) -> Result<Step, VmError> {
-    let (name, builtin) = match at_left {
-        true => ("left", "string.left"),
-        false => ("right", "string.right"),
+    let name = match at_left {
+        true => "string.left",
+        false => "string.right",
     };
-    fits_width(name, width)?;
-    vm.show_within(x, builtin, move |_, text| {
-        let spaces = fill(&text, width, ' ');
-        let line = match at_left {
-            true => text + &spaces,
-            false => spaces + &text,
-        };
+    // Each character is a byte at least: a wider line is refused before
+    // `x` is shown.
+    text_fits(name, cut(width))?;
+    vm.show_within(x, name, move |_, text| {
+        let line = padded(name, &text, width, ' ', !at_left)?;
         Ok(Step::Done(Value::string(line)))
     })
 }
@@ -199,12 +184,7 @@ builtins! {
                 s_len.saturating_sub(shrink)
             }
         };
-        if result_len > MAX_TEXT_LEN as u128 {
-            return Err(VmError::new(format!(
-                "string.replace: result would exceed maximum string size ({} bytes > {} limit)",
-                result_len, MAX_TEXT_LEN
-            )));
-        }
+        text_fits("string.replace", result_len)?;
         Ok(s.replace(from, to))
     }
 
@@ -219,12 +199,7 @@ builtins! {
                 result_len = result_len.saturating_add(s.len() as u128);
             }
         }
-        if result_len > MAX_TEXT_LEN as u128 {
-            return Err(VmError::new(format!(
-                "string.join: result would exceed maximum string size ({} bytes > {} limit)",
-                result_len, MAX_TEXT_LEN
-            )));
-        }
+        text_fits("string.join", result_len)?;
         let shown: Vec<String> = xs.iter().map(|item| item.to_string()).collect();
         Ok(shown.join(sep))
     }
@@ -242,11 +217,11 @@ builtins! {
     }
 
     fn to_upper(s: &str) -> Result<String, VmError> {
-        within("string.to_upper", s.to_uppercase())
+        text_within("string.to_upper", s.to_uppercase())
     }
 
     fn to_lower(s: &str) -> Result<String, VmError> {
-        within("string.to_lower", s.to_lowercase())
+        text_within("string.to_lower", s.to_lowercase())
     }
 
     fn starts_with(s: &str, prefix: &str) -> bool {
@@ -265,12 +240,7 @@ builtins! {
     fn repeat(s: &str, n: i64) -> Result<String, VmError> {
         let n = cut(n);
         let result_len = (n as u128) * (s.len() as u128);
-        if result_len > MAX_TEXT_LEN as u128 {
-            return Err(VmError::new(format!(
-                "string.repeat: result would exceed maximum string size ({} bytes > {} limit)",
-                result_len, MAX_TEXT_LEN
-            )));
-        }
+        text_fits("string.repeat", result_len)?;
         Ok(s.repeat(n))
     }
 
@@ -366,11 +336,13 @@ builtins! {
     }
 
     fn pad_left(s: &str, width: i64, pad: &str) -> Result<String, VmError> {
-        Ok(padding("pad_left", s, width, pad)? + s)
+        let pad = pad_char("string.pad_left", pad)?;
+        padded("string.pad_left", s, width, pad, true)
     }
 
     fn pad_right(s: &str, width: i64, pad: &str) -> Result<String, VmError> {
-        Ok(s.to_string() + &padding("pad_right", s, width, pad)?)
+        let pad = pad_char("string.pad_right", pad)?;
+        padded("string.pad_right", s, width, pad, false)
     }
 
     fn char_code(s: &str) -> Option<Value> {

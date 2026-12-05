@@ -21,8 +21,8 @@ use std::sync::Arc;
 
 use crate::runtime::handle::{TcpListenerHandle, TcpStreamHandle};
 use crate::runtime::sync::Channel;
-use crate::typeinfo::{FieldType, TypeInfo, bv};
-use crate::value::Value;
+use crate::typeinfo::{FieldType, TypeInfo};
+use crate::value::{IntoValue, Value};
 use crate::vm::{Step, Vm, VmError};
 
 /// What a typed call gives: what the body did, or `None` if the
@@ -52,52 +52,45 @@ impl<'a> Arg<'a> for &'a Value {
     }
 }
 
-impl<'a> Arg<'a> for i64 {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Int(n) => Some(*n),
-            _ => None,
+/// The [`Arg`]s that are the value of one variant: `i64 = Int(n) => *n`
+/// takes the `n` of a `Value::Int(n)`.
+macro_rules! arg {
+    ($($(#[$meta:meta])* $ty:ty = $variant:ident $fields:tt => $out:expr;)*) => {$(
+        $(#[$meta])*
+        impl<'a> Arg<'a> for $ty {
+            fn take(value: &'a Value) -> Option<Self> {
+                match value {
+                    Value::$variant $fields => Some($out),
+                    _ => None,
+                }
+            }
         }
-    }
+    )*};
 }
 
-impl<'a> Arg<'a> for f64 {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Float(f) => Some(f.get()),
-            _ => None,
-        }
-    }
-}
-
-/// A Float as it is, for a body that names the number in an error:
-/// the text of a [`Float`](crate::value::Float) is the one a program
-/// is shown.
-impl<'a> Arg<'a> for crate::value::Float {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Float(f) => Some(*f),
-            _ => None,
-        }
-    }
-}
-
-impl<'a> Arg<'a> for bool {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Bool(b) => Some(*b),
-            _ => None,
-        }
-    }
-}
-
-impl<'a> Arg<'a> for &'a str {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::String(s, _) => Some(s),
-            _ => None,
-        }
-    }
+arg! {
+    i64 = Int(n) => *n;
+    f64 = Float(f) => f.get();
+    /// A Float as it is, for a body that names the number in an error:
+    /// the text of a [`Float`](crate::value::Float) is the one a program
+    /// is shown.
+    crate::value::Float = Float(f) => *f;
+    bool = Bool(b) => *b;
+    &'a str = String(s, _) => s;
+    &'a Arc<Vec<u8>> = Bytes(bytes) => bytes;
+    &'a Arc<Channel> = Channel(channel) => channel;
+    &'a Arc<TcpStreamHandle> = TcpStream(stream) => stream;
+    &'a Arc<TcpListenerHandle> = TcpListener(listener) => listener;
+    &'a Arc<crate::value::Compiled> = Regex(re) => re;
+    &'a Arc<crate::url::Url> = Url(u) => u;
+    &'a crate::value::Map = Map(map) => map;
+    &'a crate::value::Set = Set(set) => set;
+    &'a crate::value::List = List(list) => list;
+    /// A dictionary: the hidden argument of a builtin bounded by a trait
+    /// whose impls are passed (`list.traverse`'s Applicative), which no
+    /// program writes. The builtin calls its methods with
+    /// [`Vm::call_dict_method`].
+    &'a crate::bytecode::dict::Dict = Dict(dict) => dict;
 }
 
 /// A `String` argument with its mark of being all ASCII
@@ -124,83 +117,31 @@ impl<'a> Arg<'a> for Text<'a> {
 /// A `Bytes` argument.
 pub(crate) type Bytes<'a> = &'a Arc<Vec<u8>>;
 
-/// A `Bytes`.
-impl<'a> Arg<'a> for &'a Arc<Vec<u8>> {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Bytes(bytes) => Some(bytes),
-            _ => None,
-        }
-    }
-}
-
 /// A `Channel` argument.
 pub(crate) type Chan<'a> = &'a Arc<Channel>;
-
-impl<'a> Arg<'a> for &'a Arc<Channel> {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Channel(channel) => Some(channel),
-            _ => None,
-        }
-    }
-}
 
 /// A `TcpStream` argument.
 #[cfg(feature = "tcp")]
 pub(crate) type TcpStream<'a> = &'a Arc<TcpStreamHandle>;
 
-impl<'a> Arg<'a> for &'a Arc<TcpStreamHandle> {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::TcpStream(stream) => Some(stream),
-            _ => None,
-        }
-    }
-}
-
 /// A `TcpListener` argument.
 #[cfg(feature = "tcp")]
 pub(crate) type TcpListener<'a> = &'a Arc<TcpListenerHandle>;
 
-impl<'a> Arg<'a> for &'a Arc<TcpListenerHandle> {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::TcpListener(listener) => Some(listener),
-            _ => None,
-        }
-    }
-}
-
 /// A `Regex` argument: a compiled pattern.
 pub(crate) type Regex<'a> = &'a Arc<crate::value::Compiled>;
 
-impl<'a> Arg<'a> for &'a Arc<crate::value::Compiled> {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Regex(re) => Some(re),
-            _ => None,
-        }
-    }
-}
-
 /// A `Url` argument.
 pub(crate) type Url<'a> = &'a Arc<crate::url::Url>;
-
-impl<'a> Arg<'a> for &'a Arc<crate::url::Url> {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Url(u) => Some(u),
-            _ => None,
-        }
-    }
-}
 
 /// A `Map` argument.
 pub(crate) type Map<'a> = &'a crate::value::Map;
 
 /// A `Set` argument.
 pub(crate) type Set<'a> = &'a crate::value::Set;
+
+/// A `List` argument.
+pub(crate) type List<'a> = &'a crate::value::List;
 
 /// The error of a body that finds, in what it was given for the
 /// parameter `param`, a value that the parameter's type does not have:
@@ -212,51 +153,6 @@ pub(crate) fn unsound(name: &str, param: &str) -> VmError {
     VmError::type_confusion(format!(
         "{name} was given, for {param}, a value that its signature does not allow"
     ))
-}
-
-/// A `Map`.
-impl<'a> Arg<'a> for &'a crate::value::Map {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Map(map) => Some(map),
-            _ => None,
-        }
-    }
-}
-
-/// A `Set`.
-impl<'a> Arg<'a> for &'a crate::value::Set {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Set(set) => Some(set),
-            _ => None,
-        }
-    }
-}
-
-/// A `List` argument.
-pub(crate) type List<'a> = &'a crate::value::List;
-
-impl<'a> Arg<'a> for &'a crate::value::List {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::List(list) => Some(list),
-            _ => None,
-        }
-    }
-}
-
-/// A dictionary: the hidden argument of a builtin bounded by a trait
-/// whose impls are passed (`list.traverse`'s Applicative), which no
-/// program writes. The builtin calls its methods with
-/// [`Vm::call_dict_method`].
-impl<'a> Arg<'a> for &'a crate::bytecode::dict::Dict {
-    fn take(value: &'a Value) -> Option<Self> {
-        match value {
-            Value::Dict(dict) => Some(dict),
-            _ => None,
-        }
-    }
 }
 
 /// A `type a` argument: one of the primitive types or a type applied to
@@ -291,12 +187,6 @@ pub(crate) trait Ret {
     fn ret(self) -> Result<Step, Box<VmError>>;
 }
 
-impl Ret for Value {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(self))
-    }
-}
-
 /// A body that goes on as a frame, or waits ([`Step`]).
 impl Ret for Step {
     fn ret(self) -> Result<Step, Box<VmError>> {
@@ -304,50 +194,20 @@ impl Ret for Step {
     }
 }
 
-impl Ret for () {
+/// What a host function may give as well ([`IntoValue`]): a value,
+/// `()`, a number, a string, a list, an `Option` of one. A float that
+/// is no `Float` (NaN, infinite) is a defect of silt here, not a value:
+/// every float a body computes from floats with an operation that cannot
+/// leave them is finite; one that can goes through
+/// `numeric::checked_float` and says what overflowed.
+impl<T: IntoValue> Ret for T {
     fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::Unit))
-    }
-}
-
-impl Ret for i64 {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::Int(self)))
-    }
-}
-
-impl Ret for bool {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::Bool(self)))
-    }
-}
-
-/// A `Float`: finite, as every float a body computes from floats with
-/// an operation that cannot leave them is; one that can goes through
-/// `numeric::checked_float` and says what overflowed. (A body that
-/// gave a number that is no `Float` all the same is a defect of silt,
-/// and an error here, not a value.)
-impl Ret for f64 {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        match crate::value::Float::new(self) {
-            Some(float) => Ok(Step::Done(Value::Float(float))),
-            None => Err(Box::new(VmError::type_confusion(format!(
-                "a builtin's result is no Float: {self}"
+        match self.into_value() {
+            Ok(value) => Ok(Step::Done(value)),
+            Err(why) => Err(Box::new(VmError::type_confusion(format!(
+                "a builtin's result is no value: {why}"
             )))),
         }
-    }
-}
-
-impl Ret for String {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::string(self)))
-    }
-}
-
-/// A `List`.
-impl Ret for Vec<Value> {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(Value::list(self)))
     }
 }
 
@@ -355,16 +215,6 @@ impl Ret for Vec<Value> {
 impl Ret for Vec<u8> {
     fn ret(self) -> Result<Step, Box<VmError>> {
         Ok(Step::Done(Value::Bytes(Arc::new(self))))
-    }
-}
-
-/// An `Option`: `Some(value)` or `None`.
-impl Ret for Option<Value> {
-    fn ret(self) -> Result<Step, Box<VmError>> {
-        Ok(Step::Done(match self {
-            Some(value) => Value::variant(bv::SOME, [value]),
-            None => Value::variant(bv::NONE, []),
-        }))
     }
 }
 

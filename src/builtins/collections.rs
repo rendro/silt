@@ -203,6 +203,8 @@ pub(crate) enum Kind {
     Map,
     /// A list that `stream.chunks` makes.
     Chunk,
+    /// The buffer of a channel.
+    Capacity,
 }
 
 /// Refuses a collection of `len` elements (entries, of a map) that
@@ -219,10 +221,23 @@ pub(crate) fn fits(name: &str, kind: Kind, len: usize) -> Result<(), VmError> {
         Kind::Set => ("set", "elements"),
         Kind::Map => ("map", "entries"),
         Kind::Chunk => ("chunk", "elements"),
+        Kind::Capacity => ("capacity", "elements"),
     };
     Err(VmError::new(format!(
         "{name}: {what} exceeds maximum size of {most} {of}"
     )))
+}
+
+/// The buffer of `n` values of a channel that `name` makes: a
+/// collection, so it holds no more than a list may.
+pub(crate) fn capacity(name: &str, n: i64) -> Result<usize, VmError> {
+    let Ok(n) = usize::try_from(n) else {
+        return Err(VmError::new(format!(
+            "{name} capacity must be a non-negative integer"
+        )));
+    };
+    fits(name, Kind::Capacity, n)?;
+    Ok(n)
 }
 
 #[cfg(not(test))]
