@@ -2116,12 +2116,7 @@ impl Resolver<'_> {
     /// `name` but for case and `_` (`MyShape` of `My_shape`), if it
     /// exports one such.
     fn trait_spelled_in(&self, module: Symbol, name: Symbol) -> Option<Symbol> {
-        let folded = |name: Symbol| -> String {
-            (resolve(name).chars())
-                .filter(|c| *c != '_')
-                .flat_map(char::to_lowercase)
-                .collect()
-        };
+        let folded = |name: Symbol| crate::text::folded(&resolve(name));
         let Some(Binding::Module(id)) = self.scope.values.get(&module) else {
             return None;
         };

@@ -68,6 +68,15 @@ pub(crate) fn hide_url_userinfo_counting(msg: &str, looked: &mut usize) -> Strin
     out
 }
 
+/// `name` folded for a comparison that sees no case and no `_`:
+/// `my_shape`, `MyShape` and `My_Shape` are one.
+pub(crate) fn folded(name: &str) -> String {
+    (name.chars())
+        .filter(|c| *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// The Levenshtein edit distance of `a` and `b`, by characters: the
 /// fewest insertions, removals and replacements that make one the
 /// other. O(n*m) time and O(m) extra space.

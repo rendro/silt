@@ -875,42 +875,52 @@ impl TypeChecker {
         if !applied && name.chars().count() < 2 {
             return None;
         }
-        let matches = |candidate: &str| candidate != name && candidate.eq_ignore_ascii_case(name);
-        crate::types::builtins::BUILTIN_TYPES
-            .iter()
+        (self.type_names())
+            .filter(|candidate| candidate != name && candidate.eq_ignore_ascii_case(name))
+            .min()
+    }
+
+    /// The names of the types the session knows: the builtin ones, the
+    /// records, enums and aliases.
+    fn type_names(&self) -> impl Iterator<Item = String> + '_ {
+        (crate::types::builtins::BUILTIN_TYPES.iter())
             .map(|t| t.name.to_string())
             .chain(self.tables.records.keys().map(|t| resolve(t.name)))
             .chain(self.tables.enums.keys().map(|t| resolve(t.name)))
             .chain(self.tables.type_aliases.iter().map(|t| resolve(t.name)))
-            .filter(|candidate| matches(candidate))
-            .min()
     }
 
-    /// The "unknown type" error for `name` (resolved to `res`), with a
-    /// hint when it is a known type in the wrong case (see
-    /// `case_mismatched_type_name`), else what the name is where the
-    /// module sees it as something else (`what_the_name_is`).
+    /// The "unknown type" error for `name` (resolved to `res`): with
+    /// the type it is closest to (`suggest_similar`), told why where
+    /// that is the name but for case and `_`; else what the name is where
+    /// the module sees it as something else (`what_the_name_is`). A
+    /// one-letter name not applied gets no guess: `a`, `e`, `t` are the
+    /// usual type variables.
     pub(super) fn unknown_type_message(
         &self,
         (module, name): (Option<Qualifier>, &str),
         applied: bool,
         res: Option<crate::defs::Res>,
     ) -> String {
-        let hint = (module.is_none())
-            .then(|| self.case_mismatched_type_name(name, applied))
+        let same = |t: &str| crate::text::folded(t) == crate::text::folded(name);
+        let meant = (module.is_none() && (applied || name.chars().count() > 1))
+            .then(|| super::suggest::suggest_similar(name, self.type_names()))
             .flatten()
-            .and_then(|t| self.type_offered(&t));
+            .and_then(|t| Some((same(&t), self.type_offered(&t)?)));
         let written = Qualifier::written(module, intern(name));
-        match hint {
-            Some(type_name) => format!(
+        match meant {
+            Some((true, type_name)) => format!(
                 "unknown type '{written}' — did you mean {type_name}? (type names are \
                  case-sensitive and start with a capital letter; a lowercase name in a \
                  type is a type variable)"
             ),
-            None => match self.what_the_name_is(res, (module, intern(name)), false) {
-                Some(is) => format!("unknown type '{written}': {is}"),
-                None => format!("unknown type '{written}'"),
-            },
+            _ if let Some(is) = self.what_the_name_is(res, (module, intern(name)), false) => {
+                format!("unknown type '{written}': {is}")
+            }
+            Some((false, type_name)) => {
+                format!("unknown type '{written}' — did you mean {type_name}?")
+            }
+            None => format!("unknown type '{written}'"),
         }
     }
 
