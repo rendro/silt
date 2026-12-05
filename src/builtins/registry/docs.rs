@@ -31,8 +31,8 @@ use std::sync::OnceLock;
 
 use super::{Module, Row, registry};
 use crate::ast::{
-    Decl, FnDecl, PatternKind, Qualifier, TraitDecl, TraitRef, TypeBody, TypeDecl, TypeExpr,
-    WhereClause,
+    Decl, FnDecl, ParamKind, PatternKind, Qualifier, TraitDecl, TraitRef, TypeBody, TypeDecl,
+    TypeExpr, WhereClause,
 };
 use crate::intern::{Symbol, resolve};
 
@@ -148,8 +148,11 @@ pub fn builtin_docs() -> &'static HashMap<String, String> {
                     true => row.feature,
                     false => module.feature,
                 };
-                let Some(feature) = feature else { continue };
-                let text = unbuilt_text(&name, row.signature, row.summary, feature);
+                let (Some(feature), Some((signature, _))) = (feature, row.qualified_signature(""))
+                else {
+                    continue;
+                };
+                let text = unbuilt_text(&name, &signature, row.summary, feature);
                 docs.insert(name, text);
             }
         }
@@ -644,53 +647,90 @@ pub(crate) fn type_declaration(td: &TypeDecl, q: Option<&Qualify>, block: bool) 
 }
 
 /// `header { members }`: on one line with `sep` between the members,
-/// or with `block` a member a line, a type's each ended by its comma.
+/// or with `block` a member a line ([`assemble`]), a type's each ended
+/// by its comma.
 fn braced(header: &str, members: Vec<String>, sep: char, block: bool) -> String {
-    match (members.is_empty(), block) {
-        (true, _) => format!("{header} {{}}"),
-        (false, false) => format!("{header} {{ {} }}", members.join(&format!("{sep} "))),
-        (false, true) => {
-            let end = if sep == ',' { "," } else { "" };
-            let lines: Vec<String> = members.iter().map(|m| format!("  {m}{end}")).collect();
-            format!("{header} {{\n{}\n}}", lines.join("\n"))
+    match block {
+        false if !members.is_empty() => {
+            format!("{header} {{ {} }}", members.join(&format!("{sep} ")))
         }
+        false => format!("{header} {{}}"),
+        true => {
+            let end = if sep == ',' { "," } else { "" };
+            assemble(header, members.into_iter().map(|m| format!("  {m}{end}")))
+        }
+    }
+}
+
+/// The header and the members, one a line, in braces: how hover shows
+/// a declaration, silt's own or a file's.
+pub(crate) fn assemble(header: &str, members: impl Iterator<Item = String>) -> String {
+    let members: Vec<String> = members.collect();
+    match members.is_empty() {
+        true => format!("{header} {{}}"),
+        false => format!("{header} {{\n{}\n}}", members.join("\n")),
     }
 }
 
 /// `fn name(params) -> ret where ...` of the method `f`.
 fn method(q: Option<&Qualify>, f: &FnDecl) -> String {
-    let params: Vec<String> = (f.params.iter())
-        .map(|p| {
-            let name = match &p.pattern.kind {
-                PatternKind::Ident(name) => resolve(*name),
-                _ => "_".to_string(),
-            };
-            match &p.ty {
-                Some(ty) => format!("{name}: {}", type_expr(q, ty)),
-                None => name,
-            }
-        })
-        .collect();
-    let mut out = format!("fn {}({})", f.name, params.join(", "));
-    if let Some(ret) = &f.return_type {
-        out.push_str(&format!(" -> {}", type_expr(q, ret)));
-    }
-    out.push_str(&where_clauses(q, &f.where_clauses));
-    out
+    signature("fn ", f, q).0
 }
 
-/// ` where a: Display` of the clauses `clauses`; nothing for none.
-pub(crate) fn where_clauses(q: Option<&Qualify>, clauses: &[WhereClause]) -> String {
-    if clauses.is_empty() {
-        return String::new();
+/// The signature of the function `f` after `prefix` (`fn `, `fn
+/// json.`): `fn json.stringify(value: a) -> String where a:
+/// json.Encode`, its names written as `q` says, and where each
+/// parameter is in it (byte offsets).
+pub(crate) fn signature(prefix: &str, f: &FnDecl, q: Option<&Qualify>) -> (String, Vec<[u32; 2]>) {
+    let mut label = format!("{prefix}{}(", f.name);
+    let mut params = Vec::new();
+    for (k, p) in f.params.iter().enumerate() {
+        if k > 0 {
+            label.push_str(", ");
+        }
+        let name = match &p.pattern.kind {
+            PatternKind::Ident(name) => resolve(*name),
+            _ => "_".to_string(),
+        };
+        let text = match (&p.kind, &p.ty) {
+            (ParamKind::Type, _) => format!("type {name}"),
+            (_, Some(ty)) => format!("{name}: {}", type_expr(q, ty)),
+            (_, None) => name,
+        };
+        let start = label.len() as u32;
+        label.push_str(&text);
+        params.push([start, label.len() as u32]);
     }
-    let clauses: Vec<String> = (clauses.iter())
-        .map(|c| {
-            let name = named(q, c.trait_module, c.trait_name);
-            format!("{}: {name}{}", c.type_param, args(q, &c.trait_args))
-        })
+    label.push(')');
+    if let Some(ret) = &f.return_type {
+        label.push_str(&format!(" -> {}", type_expr(q, ret)));
+    }
+    label.push_str(&where_clauses(q, &f.where_clauses));
+    (label, params)
+}
+
+/// ` where a: Equal + Display` of the clauses `clauses`, the bounds of
+/// a variable together as a program writes them; nothing for none.
+pub(crate) fn where_clauses(q: Option<&Qualify>, clauses: &[WhereClause]) -> String {
+    let mut bounds: Vec<(Symbol, Vec<String>)> = Vec::new();
+    for c in clauses {
+        let bound = format!(
+            "{}{}",
+            named(q, c.trait_module, c.trait_name),
+            args(q, &c.trait_args)
+        );
+        match bounds.iter_mut().find(|(param, _)| *param == c.type_param) {
+            Some((_, of)) => of.push(bound),
+            None => bounds.push((c.type_param, vec![bound])),
+        }
+    }
+    let written: Vec<String> = (bounds.iter())
+        .map(|(param, of)| format!("{param}: {}", of.join(" + ")))
         .collect();
-    format!(" where {}", clauses.join(", "))
+    match written.is_empty() {
+        true => String::new(),
+        false => format!(" where {}", written.join(", ")),
+    }
 }
 
 fn trait_ref(q: Option<&Qualify>, r: &TraitRef) -> String {

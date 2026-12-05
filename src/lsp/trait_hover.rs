@@ -7,7 +7,7 @@ use crate::ast::{
     Decl, FnDecl, PatternKind, TraitDecl, TypeBody, TypeDecl, TypeExpr, TypeExprKind,
 };
 use crate::builtins::registry::docs::{
-    Qualify, opaque_declaration, trait_declaration, type_declaration, type_expr, where_clauses,
+    Qualify, opaque_declaration, signature, trait_declaration, type_declaration, type_expr,
 };
 use crate::defs::{TraitId, TypeId};
 use crate::intern::resolve;
@@ -191,29 +191,7 @@ fn takes_self(f: &FnDecl) -> bool {
 
 /// The method `f` as `method` writes it, with where each parameter is.
 fn trait_method(q: Option<&Qualify>, f: &FnDecl) -> TraitMethod {
-    let mut label = format!("fn {}(", f.name);
-    let mut params = Vec::new();
-    for (k, p) in f.params.iter().enumerate() {
-        if k > 0 {
-            label.push_str(", ");
-        }
-        let name = match &p.pattern.kind {
-            PatternKind::Ident(name) => resolve(*name),
-            _ => "_".to_string(),
-        };
-        let text = match &p.ty {
-            Some(ty) => format!("{name}: {}", type_expr(q, ty)),
-            None => name,
-        };
-        let start = label.len() as u32;
-        label.push_str(&text);
-        params.push([start, label.len() as u32]);
-    }
-    label.push(')');
-    if let Some(ret) = &f.return_type {
-        label.push_str(&format!(" -> {}", type_expr(q, ret)));
-    }
-    label.push_str(&where_clauses(q, &f.where_clauses));
+    let (label, params) = signature("fn ", f, q);
     TraitMethod {
         name: f.name,
         label,

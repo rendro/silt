@@ -8,6 +8,6 @@ Pi (3.14159...)
 type uuid.UuidError { Invalid(String) }
 uuid.is_valid(s: String) -> Bool
 uuid.nil() -> String
-uuid.parse(s: String) -> Result(String, UuidError)
+uuid.parse(s: String) -> Result(String, uuid.UuidError)
 uuid.v4() -> String
 uuid.v7() -> String

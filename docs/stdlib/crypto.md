@@ -34,7 +34,7 @@ beforehand if length privacy matters for your protocol.
 | `blake2b` | `(Bytes) -> Bytes` | BLAKE2b-512 digest (64 bytes), RFC 7693 |
 | `hmac_sha256` | `(Bytes, Bytes) -> Bytes` | HMAC-SHA256 over `(key, msg)` (32 bytes) |
 | `hmac_sha512` | `(Bytes, Bytes) -> Bytes` | HMAC-SHA512 over `(key, msg)` (64 bytes) |
-| `random_bytes` | `(Int) -> Result(Bytes, CryptoError)` | OS CSPRNG, `0..=1_048_576` bytes |
+| `random_bytes` | `(Int) -> Result(Bytes, crypto.CryptoError)` | OS CSPRNG, `0..=1_048_576` bytes |
 | `constant_time_eq` | `(Bytes, Bytes) -> Bool` | Timing-safe comparison (lengths leak) |
 
 ## `crypto.sha256`
@@ -158,7 +158,7 @@ fn main() {
 ## `crypto.random_bytes`
 
 ```
-crypto.random_bytes(n: Int) -> Result(Bytes, CryptoError)
+crypto.random_bytes(n: Int) -> Result(Bytes, crypto.CryptoError)
 ```
 
 `n` bytes from the operating system's secure random number generator. `n` from 0 to 1,048,576; another is `Err(InvalidLength(n))`, and a failure of the generator `Err(Other(msg))`.

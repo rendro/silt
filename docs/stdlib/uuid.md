@@ -35,7 +35,7 @@ allocation.
 |----------|-----------|-------------|
 | `v4` | `() -> String` | Random UUID (version 4, CSPRNG-backed) |
 | `v7` | `() -> String` | Time-ordered UUID (version 7, RFC 9562) |
-| `parse` | `(String) -> Result(String, UuidError)` | Validate + canonicalize any-version UUID |
+| `parse` | `(String) -> Result(String, uuid.UuidError)` | Validate + canonicalize any-version UUID |
 | `nil` | `() -> String` | The all-zero UUID sentinel |
 | `is_valid` | `(String) -> Bool` | Predicate form of `parse` |
 
@@ -82,7 +82,7 @@ fn main() {
 ## `uuid.parse`
 
 ```
-uuid.parse(s: String) -> Result(String, UuidError)
+uuid.parse(s: String) -> Result(String, uuid.UuidError)
 ```
 
 Checks `s` and gives it in the canonical form: lowercase, hyphenated. Any version is accepted, and the nil UUID; upper case, braces and the `urn:uuid:` prefix are read. Other text is `Err(Invalid(why))`.

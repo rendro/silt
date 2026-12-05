@@ -738,10 +738,10 @@ mod tests {
                     _ if param.starts_with("type ") => ty.to_string(),
                     "String" => "\"\"".to_string(),
                     "Int" => "1".to_string(),
-                    "Value" => "json.Null".to_string(),
+                    "json.Value" => "json.Null".to_string(),
                     // (`csv.parse_with`'s map of columns.)
                     "Map(String, String)" => "#{}".to_string(),
-                    "PgTx" => "tx".to_string(),
+                    "postgres.PgTx" => "tx".to_string(),
                     // The connection, a pool; the parameters, none.
                     "a" => "db".to_string(),
                     "p" => "()".to_string(),

@@ -17,14 +17,14 @@ inspection.
 | `eprint` | `(a) -> () where a: Display` | Print a value to stderr without trailing newline |
 | `eprintln` | `(a) -> () where a: Display` | Print a value to stderr with trailing newline |
 | `inspect` | `(a) -> String` | Debug representation of any value |
-| `read_bytes` | `(String) -> Result(Bytes, IoError)` | Read entire file as bytes |
-| `read_file` | `(String) -> Result(String, IoError)` | Read entire file as string |
-| `read_line` | `() -> Result(Option(String), IoError)` | Read one line from stdin, or None at its end |
-| `read_stdin` | `() -> Result(String, IoError)` | Read all of stdin as a string |
-| `read_stdin_bytes` | `() -> Result(Bytes, IoError)` | Read all of stdin as bytes |
+| `read_bytes` | `(String) -> Result(Bytes, io.IoError)` | Read entire file as bytes |
+| `read_file` | `(String) -> Result(String, io.IoError)` | Read entire file as string |
+| `read_line` | `() -> Result(Option(String), io.IoError)` | Read one line from stdin, or None at its end |
+| `read_stdin` | `() -> Result(String, io.IoError)` | Read all of stdin as a string |
+| `read_stdin_bytes` | `() -> Result(Bytes, io.IoError)` | Read all of stdin as bytes |
 | `stdin_is_terminal` | `() -> Bool` | True when stdin is a terminal, false for a file or a pipe |
-| `write_bytes` | `(String, Bytes) -> Result((), IoError)` | Write bytes to file |
-| `write_file` | `(String, String) -> Result((), IoError)` | Write string to file |
+| `write_bytes` | `(String, Bytes) -> Result((), io.IoError)` | Write bytes to file |
+| `write_file` | `(String, String) -> Result((), io.IoError)` | Write string to file |
 
 ## Errors
 
@@ -160,7 +160,7 @@ fn main() {
 ## `io.read_bytes`
 
 ```
-io.read_bytes(path: String) -> Result(Bytes, IoError)
+io.read_bytes(path: String) -> Result(Bytes, io.IoError)
 ```
 
 Reads the entire contents of a file as bytes, whatever they are: a file
@@ -185,7 +185,7 @@ fn main() {
 ## `io.read_file`
 
 ```
-io.read_file(path: String) -> Result(String, IoError)
+io.read_file(path: String) -> Result(String, io.IoError)
 ```
 
 Reads the entire contents of a file. Returns `Ok(contents)` on success or
@@ -210,7 +210,7 @@ fn main() {
 ## `io.read_line`
 
 ```
-io.read_line() -> Result(Option(String), IoError)
+io.read_line() -> Result(Option(String), io.IoError)
 ```
 
 Reads a single line from stdin without its line end (`\n` or `\r\n`);
@@ -239,7 +239,7 @@ fn main() {
 ## `io.read_stdin`
 
 ```
-io.read_stdin() -> Result(String, IoError)
+io.read_stdin() -> Result(String, io.IoError)
 ```
 
 Reads all of stdin, to its end, as one string: `Ok(text)`, line ends
@@ -266,7 +266,7 @@ fn main() {
 ## `io.read_stdin_bytes`
 
 ```
-io.read_stdin_bytes() -> Result(Bytes, IoError)
+io.read_stdin_bytes() -> Result(Bytes, io.IoError)
 ```
 
 Reads all of stdin, to its end, as the bytes it is: `Ok(bytes)` or
@@ -318,7 +318,7 @@ fn main() {
 ## `io.write_bytes`
 
 ```
-io.write_bytes(path: String, contents: Bytes) -> Result((), IoError)
+io.write_bytes(path: String, contents: Bytes) -> Result((), io.IoError)
 ```
 
 Writes bytes to a file as they are, creating or overwriting it: the other
@@ -345,7 +345,7 @@ fn main() {
 ## `io.write_file`
 
 ```
-io.write_file(path: String, contents: String) -> Result((), IoError)
+io.write_file(path: String, contents: String) -> Result((), io.IoError)
 ```
 
 Writes a string to a file, creating or overwriting it. Returns `Ok(())` on
@@ -514,26 +514,26 @@ Filesystem operations: queries, directory management, and file manipulation.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `copy` | `(String, String) -> Result((), IoError)` | Copy a file |
+| `copy` | `(String, String) -> Result((), io.IoError)` | Copy a file |
 | `exists` | `(String) -> Bool` | Check if path exists |
-| `glob` | `(String) -> Result(List(String), IoError)` | Match paths by glob pattern |
+| `glob` | `(String) -> Result(List(String), io.IoError)` | Match paths by glob pattern |
 | `is_dir` | `(String) -> Bool` | Check if path is a directory |
 | `is_file` | `(String) -> Bool` | Check if path is a file |
 | `is_symlink` | `(String) -> Bool` | Check if path is a symlink (without following) |
-| `list_dir` | `(String) -> Result(List(String), IoError)` | List entries in a directory |
-| `mkdir` | `(String) -> Result((), IoError)` | Create a directory (and parents) |
-| `read_link` | `(String) -> Result(String, IoError)` | Read a symlink's target (without following) |
-| `remove` | `(String) -> Result((), IoError)` | Remove a file or empty directory |
-| `remove_all` | `(String) -> Result((), IoError)` | Remove a file, or a directory and everything in it |
-| `rename` | `(String, String) -> Result((), IoError)` | Rename / move a file or directory |
-| `stat` | `(String) -> Result(FileStat, IoError)` | Fetch filesystem metadata for a path |
-| `walk` | `(String) -> Result(List(String), IoError)` | Recursively list all paths under a directory |
+| `list_dir` | `(String) -> Result(List(String), io.IoError)` | List entries in a directory |
+| `mkdir` | `(String) -> Result((), io.IoError)` | Create a directory (and parents) |
+| `read_link` | `(String) -> Result(String, io.IoError)` | Read a symlink's target (without following) |
+| `remove` | `(String) -> Result((), io.IoError)` | Remove a file or empty directory |
+| `remove_all` | `(String) -> Result((), io.IoError)` | Remove a file, or a directory and everything in it |
+| `rename` | `(String, String) -> Result((), io.IoError)` | Rename / move a file or directory |
+| `stat` | `(String) -> Result(fs.FileStat, io.IoError)` | Fetch filesystem metadata for a path |
+| `walk` | `(String) -> Result(List(String), io.IoError)` | Recursively list all paths under a directory |
 
 
 ## `fs.copy`
 
 ```
-fs.copy(from: String, to: String) -> Result((), IoError)
+fs.copy(from: String, to: String) -> Result((), io.IoError)
 ```
 
 Copies a file from `from` to `to`. Returns `Ok(())` on success or
@@ -617,7 +617,7 @@ fn main() {
 ## `fs.list_dir`
 
 ```
-fs.list_dir(path: String) -> Result(List(String), IoError)
+fs.list_dir(path: String) -> Result(List(String), io.IoError)
 ```
 
 Returns `Ok(entries)` with a list of entry names in the given directory,
@@ -648,7 +648,7 @@ fn main() {
 ## `fs.mkdir`
 
 ```
-fs.mkdir(path: String) -> Result((), IoError)
+fs.mkdir(path: String) -> Result((), io.IoError)
 ```
 
 Creates a directory at `path`, including any missing parent directories.
@@ -669,7 +669,7 @@ fn main() {
 ## `fs.remove`
 
 ```
-fs.remove(path: String) -> Result((), IoError)
+fs.remove(path: String) -> Result((), io.IoError)
 ```
 
 Removes a file or an empty directory. Returns `Ok(())` on success or
@@ -695,7 +695,7 @@ fn main() {
 ## `fs.remove_all`
 
 ```
-fs.remove_all(path: String) -> Result((), IoError)
+fs.remove_all(path: String) -> Result((), io.IoError)
 ```
 
 Removes a file, or a directory and everything in it, at any depth: this can
@@ -731,7 +731,7 @@ fn main() {
 ## `fs.rename`
 
 ```
-fs.rename(from: String, to: String) -> Result((), IoError)
+fs.rename(from: String, to: String) -> Result((), io.IoError)
 ```
 
 Renames (moves) a file or directory from `from` to `to`. Returns `Ok(())`
@@ -752,7 +752,7 @@ fn main() {
 ## `fs.stat`
 
 ```
-fs.stat(path: String) -> Result(FileStat, IoError)
+fs.stat(path: String) -> Result(fs.FileStat, io.IoError)
 ```
 
 ```
@@ -844,7 +844,7 @@ fn main() {
 ## `fs.read_link`
 
 ```
-fs.read_link(path: String) -> Result(String, IoError)
+fs.read_link(path: String) -> Result(String, io.IoError)
 ```
 
 Returns the raw target of a symlink (the value it points at, not the
@@ -866,7 +866,7 @@ fn main() {
 ## `fs.walk`
 
 ```
-fs.walk(root: String) -> Result(List(String), IoError)
+fs.walk(root: String) -> Result(List(String), io.IoError)
 ```
 
 Recursively walks the directory tree rooted at `root` and returns a
@@ -920,7 +920,7 @@ fn main() {
 ## `fs.glob`
 
 ```
-fs.glob(pattern: String) -> Result(List(String), IoError)
+fs.glob(pattern: String) -> Result(List(String), io.IoError)
 ```
 
 Returns the list of paths matching a Unix-style glob `pattern`.

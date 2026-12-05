@@ -304,38 +304,38 @@ cut short.)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `parse` | `(String) -> Result(Url, UrlError)` | Read a URL, in its normal form |
-| `resolve` | `(Url, String) -> Result(Url, UrlError)` | The URL a reference (`../x`, `?q`, `//h/x`) names on the page `base` |
-| `to_string` | `(Url) -> String` | The whole text, user and password included |
-| `scheme` | `(Url) -> String` | The scheme: `https` |
-| `user` | `(Url) -> String` | The user, decoded; `""` for none |
-| `password` | `(Url) -> String` | The password, decoded; `""` for none |
-| `host` | `(Url) -> String` | The host: a name, an IPv4 address, `[::1]`, or `""` |
-| `port` | `(Url) -> Option(Int)` | The port; `None` when not written or the scheme's own |
-| `path` | `(Url) -> String` | The path as it stands in the URL, escaped |
-| `segments` | `(Url) -> List(String)` | The path's segments, decoded |
-| `query` | `(Url) -> List((String, String))` | The query's pairs, decoded (`+` is a space) |
-| `query_text` | `(Url) -> String` | The query as it stands in the URL, escaped, without `?` |
-| `fragment` | `(Url) -> String` | The fragment, decoded; `""` for none |
-| `with_scheme` | `(Url, String) -> Result(Url, UrlError)` | The URL with another scheme |
-| `with_user` | `(Url, String) -> Url` | The URL with another user, escaped; `""` removes it |
-| `with_password` | `(Url, String) -> Url` | The URL with another password, escaped; `""` removes it |
-| `with_host` | `(Url, String) -> Result(Url, UrlError)` | The URL with another host |
-| `with_port` | `(Url, Option(Int)) -> Result(Url, UrlError)` | The URL with another port; `None` for the scheme's own |
-| `with_segments` | `(Url, List(String)) -> Result(Url, UrlError)` | The URL with the path of these segments, escaped |
-| `add_segments` | `(Url, List(String)) -> Result(Url, UrlError)` | The URL with these segments, escaped, after its path |
-| `with_query` | `(Url, List((String, String))) -> Url` | The URL with the query of these pairs, escaped; `[]` removes it |
-| `with_fragment` | `(Url, String) -> Url` | The URL with another fragment, escaped; `""` removes it |
+| `parse` | `(String) -> Result(url.Url, url.UrlError)` | Read a URL, in its normal form |
+| `resolve` | `(url.Url, String) -> Result(url.Url, url.UrlError)` | The URL a reference (`../x`, `?q`, `//h/x`) names on the page `base` |
+| `to_string` | `(url.Url) -> String` | The whole text, user and password included |
+| `scheme` | `(url.Url) -> String` | The scheme: `https` |
+| `user` | `(url.Url) -> String` | The user, decoded; `""` for none |
+| `password` | `(url.Url) -> String` | The password, decoded; `""` for none |
+| `host` | `(url.Url) -> String` | The host: a name, an IPv4 address, `[::1]`, or `""` |
+| `port` | `(url.Url) -> Option(Int)` | The port; `None` when not written or the scheme's own |
+| `path` | `(url.Url) -> String` | The path as it stands in the URL, escaped |
+| `segments` | `(url.Url) -> List(String)` | The path's segments, decoded |
+| `query` | `(url.Url) -> List((String, String))` | The query's pairs, decoded (`+` is a space) |
+| `query_text` | `(url.Url) -> String` | The query as it stands in the URL, escaped, without `?` |
+| `fragment` | `(url.Url) -> String` | The fragment, decoded; `""` for none |
+| `with_scheme` | `(url.Url, String) -> Result(url.Url, url.UrlError)` | The URL with another scheme |
+| `with_user` | `(url.Url, String) -> url.Url` | The URL with another user, escaped; `""` removes it |
+| `with_password` | `(url.Url, String) -> url.Url` | The URL with another password, escaped; `""` removes it |
+| `with_host` | `(url.Url, String) -> Result(url.Url, url.UrlError)` | The URL with another host |
+| `with_port` | `(url.Url, Option(Int)) -> Result(url.Url, url.UrlError)` | The URL with another port; `None` for the scheme's own |
+| `with_segments` | `(url.Url, List(String)) -> Result(url.Url, url.UrlError)` | The URL with the path of these segments, escaped |
+| `add_segments` | `(url.Url, List(String)) -> Result(url.Url, url.UrlError)` | The URL with these segments, escaped, after its path |
+| `with_query` | `(url.Url, List((String, String))) -> url.Url` | The URL with the query of these pairs, escaped; `[]` removes it |
+| `with_fragment` | `(url.Url, String) -> url.Url` | The URL with another fragment, escaped; `""` removes it |
 | `escape` | `(String) -> String` | Escape every byte but `A-Z a-z 0-9 - . _ ~` as `%HH` |
-| `unescape` | `(String) -> Result(String, UrlError)` | Decode the `%HH` escapes of a text |
+| `unescape` | `(String) -> Result(String, url.UrlError)` | Decode the `%HH` escapes of a text |
 | `encode_form` | `(List((String, String))) -> String` | Build an `application/x-www-form-urlencoded` body |
-| `decode_form` | `(String) -> Result(List((String, String)), UrlError)` | Read an `application/x-www-form-urlencoded` body into pairs |
+| `decode_form` | `(String) -> Result(List((String, String)), url.UrlError)` | Read an `application/x-www-form-urlencoded` body into pairs |
 
 
 ## `url.parse`
 
 ```
-url.parse(text: String) -> Result(Url, UrlError)
+url.parse(text: String) -> Result(url.Url, url.UrlError)
 ```
 
 Reads a URL and writes it in its normal form (see "Which URLs" above).
@@ -357,7 +357,7 @@ fn main() {
 ## `url.resolve`
 
 ```
-url.resolve(base: Url, reference: String) -> Result(Url, UrlError)
+url.resolve(base: url.Url, reference: String) -> Result(url.Url, url.UrlError)
 ```
 
 The URL that `reference` names on the page `base` (see "Resolving a
@@ -381,7 +381,7 @@ fn main() -> Result((), url.UrlError) {
 ## `url.to_string`
 
 ```
-url.to_string(u: Url) -> String
+url.to_string(u: url.Url) -> String
 ```
 
 The whole text of the URL, user and password included: what `url.parse`
@@ -401,9 +401,9 @@ fn main() -> Result((), url.UrlError) {
 ## `url.scheme`, `url.host`, `url.port`
 
 ```
-url.scheme(u: Url) -> String
-url.host(u: Url) -> String
-url.port(u: Url) -> Option(Int)
+url.scheme(u: url.Url) -> String
+url.host(u: url.Url) -> String
+url.port(u: url.Url) -> Option(Int)
 ```
 
 The scheme, in lower case; the host (a name in lower case, an IPv4 address,
@@ -427,8 +427,8 @@ fn main() -> Result((), url.UrlError) {
 ## `url.user`, `url.password`
 
 ```
-url.user(u: Url) -> String
-url.password(u: Url) -> String
+url.user(u: url.Url) -> String
+url.password(u: url.Url) -> String
 ```
 
 The user and the password, decoded; `""` when there is none. The http client
@@ -449,8 +449,8 @@ fn main() -> Result((), url.UrlError) {
 ## `url.path`, `url.segments`
 
 ```
-url.path(u: Url) -> String
-url.segments(u: Url) -> List(String)
+url.path(u: url.Url) -> String
+url.segments(u: url.Url) -> List(String)
 ```
 
 `url.path` is the path as it stands in the URL, escaped. `url.segments` is
@@ -472,8 +472,8 @@ fn main() -> Result((), url.UrlError) {
 ## `url.query`, `url.query_text`
 
 ```
-url.query(u: Url) -> List((String, String))
-url.query_text(u: Url) -> String
+url.query(u: url.Url) -> List((String, String))
+url.query_text(u: url.Url) -> String
 ```
 
 `url.query` gives the pairs of the query, decoded by the rules of forms (`+`
@@ -495,7 +495,7 @@ fn main() -> Result((), url.UrlError) {
 ## `url.fragment`
 
 ```
-url.fragment(u: Url) -> String
+url.fragment(u: url.Url) -> String
 ```
 
 The fragment (after `#`), decoded; `""` when there is none.
@@ -512,9 +512,9 @@ fn main() -> Result((), url.UrlError) {
 ## `url.with_scheme`, `url.with_host`, `url.with_port`
 
 ```
-url.with_scheme(u: Url, scheme: String) -> Result(Url, UrlError)
-url.with_host(u: Url, host: String) -> Result(Url, UrlError)
-url.with_port(u: Url, port: Option(Int)) -> Result(Url, UrlError)
+url.with_scheme(u: url.Url, scheme: String) -> Result(url.Url, url.UrlError)
+url.with_host(u: url.Url, host: String) -> Result(url.Url, url.UrlError)
+url.with_port(u: url.Url, port: Option(Int)) -> Result(url.Url, url.UrlError)
 ```
 
 The URL with another scheme, host or port, checked as `url.parse` checks
@@ -540,8 +540,8 @@ fn main() -> Result((), url.UrlError) {
 ## `url.with_user`, `url.with_password`
 
 ```
-url.with_user(u: Url, user: String) -> Url
-url.with_password(u: Url, password: String) -> Url
+url.with_user(u: url.Url, user: String) -> url.Url
+url.with_password(u: url.Url, password: String) -> url.Url
 ```
 
 The URL with another user or password, escaped: every character but letters,
@@ -564,8 +564,8 @@ fn main() -> Result((), url.UrlError) {
 ## `url.with_segments`, `url.add_segments`
 
 ```
-url.with_segments(u: Url, segments: List(String)) -> Result(Url, UrlError)
-url.add_segments(u: Url, segments: List(String)) -> Result(Url, UrlError)
+url.with_segments(u: url.Url, segments: List(String)) -> Result(url.Url, url.UrlError)
+url.add_segments(u: url.Url, segments: List(String)) -> Result(url.Url, url.UrlError)
 ```
 
 `url.with_segments` sets the whole path; `url.add_segments` puts the segments
@@ -589,7 +589,7 @@ fn main() -> Result((), url.UrlError) {
 ## `url.with_query`
 
 ```
-url.with_query(u: Url, pairs: List((String, String))) -> Url
+url.with_query(u: url.Url, pairs: List((String, String))) -> url.Url
 ```
 
 The URL with the query of `pairs`, each key and value escaped; a space is
@@ -609,7 +609,7 @@ fn main() -> Result((), url.UrlError) {
 ## `url.with_fragment`
 
 ```
-url.with_fragment(u: Url, fragment: String) -> Url
+url.with_fragment(u: url.Url, fragment: String) -> url.Url
 ```
 
 The URL with another fragment, escaped; `""` removes it.
@@ -647,7 +647,7 @@ fn main() {
 ## `url.unescape`
 
 ```
-url.unescape(text: String) -> Result(String, UrlError)
+url.unescape(text: String) -> Result(String, url.UrlError)
 ```
 
 Decodes the `%HH` escapes of a text. A `+` stays a `+`. A `%` that two hex
@@ -688,7 +688,7 @@ fn main() {
 ## `url.decode_form`
 
 ```
-url.decode_form(body: String) -> Result(List((String, String)), UrlError)
+url.decode_form(body: String) -> Result(List((String, String)), url.UrlError)
 ```
 
 The pairs of an `application/x-www-form-urlencoded` body: split on `&` (an

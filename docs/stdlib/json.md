@@ -14,12 +14,12 @@ A document whose shape is not known in advance is read into a
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `decode` | `(Value, type a) -> Result(a, JsonError) where a: Decode` | Decode a json.Value into a typed value |
-| `encode` | `(a) -> Value where a: Encode` | Encode a value as a json.Value |
-| `parse` | `(String, type a) -> Result(a, JsonError) where a: Decode` | Parse a JSON document into a value of the type |
-| `parse_with` | `(String, Map(String, String), type a) -> Result(a, JsonError) where a: Decode` | As `json.parse`, each field the map names (by its path, `a.b`) read from the key the map gives for it |
-| `pretty` | `(a) -> String where a: Encode` | Pretty-print value as JSON |
-| `stringify` | `(a) -> String where a: Encode` | Serialize value as compact JSON |
+| `decode` | `(json.Value, type a) -> Result(a, json.JsonError) where a: json.Decode` | Decode a json.Value into a typed value |
+| `encode` | `(a) -> json.Value where a: json.Encode` | Encode a value as a json.Value |
+| `parse` | `(String, type a) -> Result(a, json.JsonError) where a: json.Decode` | Parse a JSON document into a value of the type |
+| `parse_with` | `(String, Map(String, String), type a) -> Result(a, json.JsonError) where a: json.Decode` | As `json.parse`, each field the map names (by its path, `a.b`) read from the key the map gives for it |
+| `pretty` | `(a) -> String where a: json.Encode` | Pretty-print value as JSON |
+| `stringify` | `(a) -> String where a: json.Encode` | Serialize value as compact JSON |
 
 ## Errors
 
@@ -551,7 +551,7 @@ value of the type: `x.decode(..)` on a value is no call of it.
 ## `json.decode`
 
 ```
-json.decode(value: Value, type a) -> Result(a, JsonError) where a: Decode
+json.decode(value: json.Value, type a) -> Result(a, json.JsonError) where a: json.Decode
 ```
 
 Decodes a `json.Value` into the type `a`, as `json.parse` decodes the
@@ -591,7 +591,7 @@ fn main() {
 ## `json.encode`
 
 ```
-json.encode(value: a) -> Value where a: Encode
+json.encode(value: a) -> json.Value where a: json.Encode
 ```
 
 The `json.Value` of what `json.stringify` writes of a value: what
@@ -633,7 +633,7 @@ fn main() {
 ## `json.parse`
 
 ```
-json.parse(s: String, type a) -> Result(a, JsonError) where a: Decode
+json.parse(s: String, type a) -> Result(a, json.JsonError) where a: json.Decode
 ```
 
 Parses a JSON string into a value of type `a`. The type is passed as a `type`
@@ -743,7 +743,7 @@ fn main() -> Result((), json.JsonError) {
 ## `json.parse_with`
 
 ```
-json.parse_with(s: String, keys: Map(String, String), type a) -> Result(a, JsonError) where a: Decode
+json.parse_with(s: String, keys: Map(String, String), type a) -> Result(a, json.JsonError) where a: json.Decode
 ```
 
 Parses a JSON document as `json.parse` does, but each field that `keys`
@@ -809,7 +809,7 @@ fn main() {
 ## `json.pretty`
 
 ```
-json.pretty(value: a) -> String where a: Encode
+json.pretty(value: a) -> String where a: json.Encode
 ```
 
 Serializes a value to a pretty-printed JSON string (with indentation and
@@ -828,7 +828,7 @@ fn main() {
 ## `json.stringify`
 
 ```
-json.stringify(value: a) -> String where a: Encode
+json.stringify(value: a) -> String where a: json.Encode
 ```
 
 Serializes a value to a compact JSON string. Each kind of value is

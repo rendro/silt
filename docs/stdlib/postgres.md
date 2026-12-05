@@ -30,18 +30,18 @@ its result are decoded into a record type the program declares (or into
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `connect` | `(String) -> Result(PgPool, PostgresError)` | Open a connection pool from a `postgresql://` URL (uses r2d2 defaults) |
-| `connect_with` | `(String, Map(String, Int)) -> Result(PgPool, PostgresError)` | Like `connect` with a tunable options bag (see [Connect options](#connect-options)) |
-| `query` | `(a, String, p, type r) -> Result(List(r), PostgresError)` | Run a statement and decode its rows into a record type (or json.Value) |
-| `execute` | `(a, String, p) -> Result(Int, PostgresError)` | Run a statement and return the number of rows it affected |
-| `transact` | `(PgPool, Fn(PgTx) -> Result(a, PostgresError)) -> Result(a, PostgresError)` | Pin a single connection for a transaction; callback runs inside BEGIN/COMMIT |
-| `close` | `(PgPool) -> ()` | Drop the pool; a later statement on it is `Err(Closed)` |
-| `stream` | `(a, String, p, type r) -> Result(Channel(Result(r, PostgresError)), PostgresError)` | Stream decoded rows through a bounded channel (backpressured) |
-| `cursor` | `(PgTx, String, p, Int, type r) -> Result(PgCursor(r), PostgresError)` | Declare a server-side cursor with batch size |
-| `cursor_next` | `(PgCursor(r)) -> Result(List(r), PostgresError)` | Fetch the next batch of decoded rows from a cursor |
-| `cursor_close` | `(PgCursor(r)) -> Result((), PostgresError)` | Release a cursor and its underlying connection |
-| `listen` | `(PgPool, String) -> Result(Channel(Notification), PostgresError)` | LISTEN on a channel; delivers async notifications |
-| `notify` | `(a, String, String) -> Result((), PostgresError)` | NOTIFY a channel with a payload |
+| `connect` | `(String) -> Result(postgres.PgPool, postgres.PostgresError)` | Open a connection pool from a `postgresql://` URL (uses r2d2 defaults) |
+| `connect_with` | `(String, Map(String, Int)) -> Result(postgres.PgPool, postgres.PostgresError)` | Like `connect` with a tunable options bag (see [Connect options](#connect-options)) |
+| `query` | `(a, String, p, type r) -> Result(List(r), postgres.PostgresError)` | Run a statement and decode its rows into a record type (or json.Value) |
+| `execute` | `(a, String, p) -> Result(Int, postgres.PostgresError)` | Run a statement and return the number of rows it affected |
+| `transact` | `(postgres.PgPool, Fn(postgres.PgTx) -> Result(a, postgres.PostgresError)) -> Result(a, postgres.PostgresError)` | Pin a single connection for a transaction; callback runs inside BEGIN/COMMIT |
+| `close` | `(postgres.PgPool) -> ()` | Drop the pool; a later statement on it is `Err(Closed)` |
+| `stream` | `(a, String, p, type r) -> Result(Channel(Result(r, postgres.PostgresError)), postgres.PostgresError)` | Stream decoded rows through a bounded channel (backpressured) |
+| `cursor` | `(postgres.PgTx, String, p, Int, type r) -> Result(postgres.PgCursor(r), postgres.PostgresError)` | Declare a server-side cursor with batch size |
+| `cursor_next` | `(postgres.PgCursor(r)) -> Result(List(r), postgres.PostgresError)` | Fetch the next batch of decoded rows from a cursor |
+| `cursor_close` | `(postgres.PgCursor(r)) -> Result((), postgres.PostgresError)` | Release a cursor and its underlying connection |
+| `listen` | `(postgres.PgPool, String) -> Result(Channel(postgres.Notification), postgres.PostgresError)` | LISTEN on a channel; delivers async notifications |
+| `notify` | `(a, String, String) -> Result((), postgres.PostgresError)` | NOTIFY a channel with a payload |
 
 The first argument of `query`, `execute`, `stream` and `notify` (`a`
 above) is the connection: a `PgPool`, or the `PgTx` of a transaction.
@@ -53,7 +53,7 @@ connection:
 ## `postgres.connect`
 
 ```
-postgres.connect(url: String) -> Result(PgPool, PostgresError)
+postgres.connect(url: String) -> Result(postgres.PgPool, postgres.PostgresError)
 ```
 
 Opens a pool of connections to the server `url` names (a `postgresql://` URL or `key=value` text) and makes its first connection, so a server that cannot be reached, a role it refuses or a failed TLS handshake is an `Err` here. See [Connecting](#connecting) and [TLS](#tls-secure-by-default).
@@ -74,7 +74,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.connect_with`
 
 ```
-postgres.connect_with(url: String, opts: Map(String, Int)) -> Result(PgPool, PostgresError)
+postgres.connect_with(url: String, opts: Map(String, Int)) -> Result(postgres.PgPool, postgres.PostgresError)
 ```
 
 As `postgres.connect`, with the options of [Connect options](#connect-options) in a map: `#{"max_pool_size": 32}`. A key that is no option, or a value it cannot have, is `Err(Connect(msg))`, and nothing is sent.
@@ -93,7 +93,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.query`
 
 ```
-postgres.query(conn: a, sql: String, params: p, type r) -> Result(List(r), PostgresError)
+postgres.query(conn: a, sql: String, params: p, type r) -> Result(List(r), postgres.PostgresError)
 ```
 
 Runs `sql` with `params` (a tuple, `$1` its first element) on a pool or in a transaction, and decodes each row into `type r`: a record whose fields are the columns, or `json.Value`. See [Parameters and rows](#parameters-and-rows).
@@ -119,7 +119,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.execute`
 
 ```
-postgres.execute(conn: a, sql: String, params: p) -> Result(Int, PostgresError)
+postgres.execute(conn: a, sql: String, params: p) -> Result(Int, postgres.PostgresError)
 ```
 
 Runs `sql` with `params` on a pool or in a transaction and gives the number of rows it changed, or, for a `SELECT`, returned (0 for a statement that changes none).
@@ -143,7 +143,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.transact`
 
 ```
-postgres.transact(pool: PgPool, f: Fn(PgTx) -> Result(a, PostgresError)) -> Result(a, PostgresError)
+postgres.transact(pool: postgres.PgPool, f: Fn(postgres.PgTx) -> Result(a, postgres.PostgresError)) -> Result(a, postgres.PostgresError)
 ```
 
 Runs `f` in a transaction on one connection: `BEGIN`, then `COMMIT` when `f` returns `Ok`, `ROLLBACK` when it returns `Err` or fails. The statements of the transaction go through the `PgTx` that `f` is given. See [Transactions](#transactions).
@@ -175,7 +175,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.close`
 
 ```
-postgres.close(pool: PgPool) -> ()
+postgres.close(pool: postgres.PgPool) -> ()
 ```
 
 Closes the pool: its connections are closed, and a statement on it afterwards is an `Err`.
@@ -194,7 +194,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.stream`
 
 ```
-postgres.stream(conn: a, sql: String, params: p, type r) -> Result(Channel(Result(r, PostgresError)), PostgresError)
+postgres.stream(conn: a, sql: String, params: p, type r) -> Result(Channel(Result(r, postgres.PostgresError)), postgres.PostgresError)
 ```
 
 Runs `sql` and gives a channel of its rows, each `Ok(row)` decoded into `type r` or the `Err` that ends it; the channel is closed after the last row. A worker reads the rows as the channel has room. See [Streaming and cursors](#streaming-and-cursors).
@@ -224,7 +224,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.cursor`
 
 ```
-postgres.cursor(tx: PgTx, sql: String, params: p, batch_size: Int, type r) -> Result(PgCursor(r), PostgresError)
+postgres.cursor(tx: postgres.PgTx, sql: String, params: p, batch_size: Int, type r) -> Result(postgres.PgCursor(r), postgres.PostgresError)
 ```
 
 Declares a cursor for `sql` in the transaction `tx`, which `postgres.cursor_next` reads `batch_size` rows at a time, decoded into `type r`. Its columns are checked against `r` here.
@@ -261,7 +261,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.cursor_next`
 
 ```
-postgres.cursor_next(cursor: PgCursor(r)) -> Result(List(r), PostgresError)
+postgres.cursor_next(cursor: postgres.PgCursor(r)) -> Result(List(r), postgres.PostgresError)
 ```
 
 The next rows of the cursor, at most its batch size; an empty list once every row has been read. A batch that cannot be decoded, or that the server fails, is an `Err` and ends the cursor: every later call gives the same `Err`. The example of `postgres.cursor` reads a cursor to its end.
@@ -289,7 +289,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.cursor_close`
 
 ```
-postgres.cursor_close(cursor: PgCursor(r)) -> Result((), PostgresError)
+postgres.cursor_close(cursor: postgres.PgCursor(r)) -> Result((), postgres.PostgresError)
 ```
 
 Closes the cursor before its transaction ends. The end of the transaction closes it too.
@@ -320,7 +320,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.listen`
 
 ```
-postgres.listen(pool: PgPool, channel: String) -> Result(Channel(Notification), PostgresError)
+postgres.listen(pool: postgres.PgPool, channel: String) -> Result(Channel(postgres.Notification), postgres.PostgresError)
 ```
 
 Listens on the PostgreSQL channel `channel` and gives a channel that receives a `Notification` (`channel`, `payload`, and `pid`, the session that sent it) for each `NOTIFY` on it. The listener holds one of the pool's connections until its channel is closed, or its pool (`postgres.close`, which closes the channel). See [LISTEN / NOTIFY](#listen--notify).
@@ -346,7 +346,7 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.notify`
 
 ```
-postgres.notify(conn: a, channel: String, payload: String) -> Result((), PostgresError)
+postgres.notify(conn: a, channel: String, payload: String) -> Result((), postgres.PostgresError)
 ```
 
 Sends `payload` to the listeners of the PostgreSQL channel `channel`, on a pool or in a transaction (where it is sent when the transaction commits). The example of `postgres.listen` sends and receives one.
