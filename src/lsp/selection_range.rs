@@ -15,6 +15,7 @@ use crate::ast::*;
 use crate::source::{SourceFile, Span};
 
 use super::Server;
+use super::ast_walk::exprs_at;
 use super::conversions::{offsets_to_range, position_to_offset};
 
 /// A byte-offset extent `[start, end)` collected during the AST walk:
@@ -59,10 +60,11 @@ impl Server {
         let mut results = Vec::new();
         for pos in &params.positions {
             let cursor = position_to_offset(source, pos);
-            let mut ranges: Vec<Extent> = Vec::new();
-            for decl in &program.decls {
-                collect_decl_ranges(decl, cursor, &mut ranges);
-            }
+            let mut ranges: Vec<Extent> = (program.decls.iter().flat_map(decl_extents))
+                .filter(|extent| extent.holds(cursor))
+                .collect();
+            ranges
+                .extend((exprs_at(program, cursor).into_iter()).map(|expr| Extent::of(expr.span)));
             if ranges.is_empty() {
                 // Fall back to a degenerate range at the cursor.
                 results.push(SelectionRange {
@@ -99,49 +101,25 @@ fn build_chain(ranges: &[Extent], source: &SourceFile) -> SelectionRange {
     }
 }
 
-// ── Decl walkers ───────────────────────────────────────────────────
+// ── Declarations ───────────────────────────────────────────────────
 
-fn collect_decl_ranges(decl: &Decl, cursor: usize, out: &mut Vec<Extent>) {
+/// The extents of the declaration `decl` that a chain holds when the
+/// cursor is in them: a function, a `let`, a type; a trait and each of
+/// its default methods; each method of an impl. (A chain parent encloses
+/// its child: Shift+Alt+→ semantics.)
+fn decl_extents(decl: &Decl) -> Vec<Extent> {
+    let methods = |methods: &[FnDecl]| -> Vec<Extent> {
+        (methods.iter())
+            .filter(|m| !m.is_signature_only)
+            .map(|m| Extent::of(m.span))
+            .collect()
+    };
     match decl {
-        Decl::Fn(f) => try_push_body_extent(f.span, &f.body, cursor, out),
-        Decl::Let { value, span, .. } => try_push_body_extent(*span, value, cursor, out),
-        Decl::TraitImpl(ti) => {
-            for method in &ti.methods {
-                try_push_body_extent(method.span, &method.body, cursor, out);
-            }
-        }
-        // The decl is pushed only when it holds the
-        // cursor, so an unrelated decl never becomes the outermost
-        // element of a chain (a chain parent encloses its child —
-        // Shift+Alt+→ semantics).
-        Decl::Type(TypeDecl { span, .. }) | Decl::Trait(TraitDecl { span, .. }) => {
-            let extent = Extent::of(*span);
-            if extent.holds(cursor) {
-                out.push(extent);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn collect_expr_ranges(expr: &Expr, cursor: usize, out: &mut Vec<Extent>) {
-    let extent = Extent::of(expr.span);
-    if !extent.holds(cursor) {
-        return;
-    }
-    out.push(extent);
-    expr.for_each_child(|child| {
-        collect_expr_ranges(child, cursor, out);
-    });
-}
-
-/// Shared boilerplate used by `Decl::Fn`, `Decl::Let`, and each
-/// `Decl::TraitImpl` method arm: push the decl's extent when it holds
-/// the cursor, and recurse into the body for nested expression ranges.
-fn try_push_body_extent(decl_span: Span, body: &Expr, cursor: usize, out: &mut Vec<Extent>) {
-    let extent = Extent::of(decl_span);
-    if extent.holds(cursor) {
-        out.push(extent);
-        collect_expr_ranges(body, cursor, out);
+        Decl::Fn(FnDecl { span, .. })
+        | Decl::Let { span, .. }
+        | Decl::Type(TypeDecl { span, .. }) => vec![Extent::of(*span)],
+        Decl::TraitImpl(ti) => methods(&ti.methods),
+        Decl::Trait(t) => [vec![Extent::of(t.span)], methods(&t.methods)].concat(),
+        _ => Vec::new(),
     }
 }
