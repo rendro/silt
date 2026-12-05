@@ -59,7 +59,7 @@ impl Server {
         }
         let program = doc.program.as_ref()?;
         // A field of a record value: its declaration in the record type.
-        if let Some((receiver, field)) = find_field_access_at(program, cursor)
+        if let Some((_, receiver, field, _)) = find_field_access_at(program, cursor)
             && let crate::types::Type::Generic(ty, _) = receiver
             && let Some(location) = self.field_declaration(doc, ty.id, field)
         {

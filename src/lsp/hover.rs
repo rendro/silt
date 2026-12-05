@@ -7,7 +7,6 @@ use crate::intern::resolve;
 
 use super::ast_walk::{find_type_at_offset, has_unresolved_vars, rejected_type_value_at};
 use super::conversions::char_offset_at;
-use super::fields::{RecordFields, find_field_type_at_offset};
 use super::local_bindings::find_local_binding_at_offset;
 use super::modules::{module_qualifier_at, qualified_access_at};
 use super::workspace::Named;
@@ -38,23 +37,22 @@ impl Server {
             return None;
         }
 
-        // Check if cursor is on a field name in a field access expression.
-        // e.g., for `data.response`, hovering on `response` shows the field type.
-        let records = self
-            .checked_tables(doc)
-            .map_or_else(RecordFields::new, |tables| {
-                self.visible_record_fields(doc, tables)
-            });
-        if let Some((field_name, field_ty)) = find_field_type_at_offset(program, &records, cursor) {
-            return Some(Hover {
-                contents: HoverContents::Markup(super::conversions::markdown(
-                    super::conversions::code_block(&format!(
-                        "{field_name}: {}",
-                        self.written_here(doc, &field_ty)
-                    )),
-                )),
-                range: None,
-            });
+        // A field's name in a field access (`response` of
+        // `data.response`): the field, at the type the checker gave the
+        // access.
+        if let Some((access, _, field, span)) =
+            super::ast_walk::find_field_access_at(program, cursor)
+            && cursor < span.end as usize
+            && let Some(ty) = access
+                .ty
+                .as_ref()
+                .filter(|ty| !matches!(ty, crate::types::Type::Var(_) | crate::types::Type::Error))
+        {
+            return Some(markdown(super::conversions::code_block(&format!(
+                "{}: {}",
+                resolve(field),
+                self.written_here(doc, ty)
+            ))));
         }
 
         // A keyword (`let`, `match`) is no name and has no type; one that
