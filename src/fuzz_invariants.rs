@@ -419,8 +419,8 @@ fn read_decoding(
     ) -> Result<crate::builtins::decode::seed::Outcome, crate::value::Value>,
 ) -> (Vec<String>, crate::value::Value) {
     use crate::builtins::decode::seed::Parts;
-    use crate::builtins::decode::{self, Holes, Reader};
-    let reader = Reader::with_impls(rt, written, Holes::Collect(Vec::new()));
+    use crate::builtins::decode::{self, Reader};
+    let reader = Reader::with_impls(rt, written);
     let finding = match only_finding {
         true => Parts::only_finding(),
         false => Parts::finding(),
@@ -484,7 +484,7 @@ fn same(
 /// the same value or error, the impls called with the same parts in the
 /// same order.
 pub fn check_json_decoding(text: &[u8]) -> Result<(), String> {
-    use crate::builtins::decode::{self, Holes, Reader, seed};
+    use crate::builtins::decode::{self, Reader, seed};
     use crate::builtins::json;
     use crate::typeinfo::FieldType;
     thread_local! {
@@ -494,7 +494,7 @@ pub fn check_json_decoding(text: &[u8]) -> Result<(), String> {
         let rt = &targets.vm.runtime;
         let none = |_, _: &[FieldType]| None;
         let impls = |id, args: &[FieldType]| targets.written(id, args);
-        let plain = Reader::with_impls(rt, &none, Holes::Collect(Vec::new()));
+        let plain = Reader::with_impls(rt, &none);
         let finding = seed::Parts::finding();
         let value = match seed::json_text(
             &plain,
