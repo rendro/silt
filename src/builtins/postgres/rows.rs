@@ -36,7 +36,7 @@ use tokio_postgres::types::{Format, FromSql, IsNull, Kind, ToSql, Type as PgType
 
 use crate::builtins::data::Data;
 use crate::builtins::decode::{Hole, Holes, Reader};
-use crate::builtins::registry::decoding::Family;
+use crate::builtins::registry::decoding::{Family, shown_short};
 use crate::builtins::time::{make_date, make_datetime, make_instant, make_time};
 use crate::builtins::typed::Type;
 use crate::builtins::{decode, json};
@@ -446,7 +446,7 @@ struct Mismatch {
 impl Mismatch {
     fn new(rt: &Runtime, expected: &FieldType, actual: impl Into<String>) -> Mismatch {
         Mismatch {
-            expected: decode::shown_short(rt, expected),
+            expected: shown_short(rt, expected),
             actual: actual.into(),
         }
     }
@@ -567,7 +567,7 @@ impl Plan {
                             FieldType::Option(inner) => inner,
                             _ => field,
                         };
-                        let expected = decode::shown_short(rt, expected);
+                        let expected = shown_short(rt, expected);
                         return Err(type_mismatch(name, &expected, &pg));
                     }
                     fields.push((
