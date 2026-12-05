@@ -43,7 +43,7 @@
 
 use chrono::{NaiveDate, NaiveTime};
 
-use super::registry::decoding::Family;
+use super::registry::decoding::{Family, shown_short};
 use crate::typeinfo::bv;
 use crate::value::Value;
 use crate::vm::{Source, Step, Vm, VmError};
@@ -830,7 +830,7 @@ builtins! {
 
     fn parse_list(vm, s: &str, ty: Type) -> Result<Step, VmError> {
         let element = decode::target(&PARSE_LIST, ty)?.element();
-        let shown = decode::shown_short(&vm.runtime, &element);
+        let shown = shown_short(&*vm.runtime, &element);
         let keys = |n: usize| not_one_key(&shown, n);
         let read = |r: &decode::Reader, element: &FieldType, parts: &seed::Parts| {
             read_text(r, &seed::Top::List(element, &keys), s, parts)

@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 
-use super::registry::decoding::{Family, ROW_TYPE_HELP};
+use super::registry::decoding::{Family, ROW_TYPE_HELP, Shortens, nested_too_deeply, shown_short};
 use super::registry::registry;
 use super::time::{LEAP_SECOND, is_leap_second, leap_datetime_message, out_of_range};
 use super::typed::Type;
@@ -425,96 +425,42 @@ pub(crate) fn shown(rt: &Runtime, field_type: &FieldType) -> std::string::String
     })
 }
 
-/// How many characters of a type a run-time error past a decoder's
-/// limit writes ([`shown_short`]).
-const SHORT_TYPE: usize = 200;
+/// A field type as a run-time error past a decoder's limit writes it
+/// short: a record or an enum type by its name.
+impl Shortens for Runtime {
+    type Type = FieldType;
+    /// A list (0), an option (1), or the type `id` at one argument (2).
+    type Wrapper = (u8, TypeId);
 
-/// `field_type` as silt writes it, short, for the error of a type past a
-/// decoder's limit: a run of three or more of one wrapper (`W(W(W(..)))`,
-/// `List(List(List(..)))`) as `W^3(..)`, and the text cut after
-/// [`SHORT_TYPE`] characters with `…`, so a type that doubles with every
-/// level makes no long message (nor a long walk to write it).
-pub(crate) fn shown_short(rt: &Runtime, field_type: &FieldType) -> std::string::String {
-    /// The wrapper `ty` is with the one type it holds: a list, an
-    /// option, or a generic type at one argument.
-    fn wrapper(ty: &FieldType) -> Option<(u8, TypeId, &FieldType)> {
+    fn wrapper<'t>(&self, ty: &'t FieldType) -> Option<((u8, TypeId), &'t FieldType)> {
         match ty {
-            FieldType::List(t) => Some((0, TypeId(crate::defs::DefId(0)), t)),
-            FieldType::Option(t) => Some((1, TypeId(crate::defs::DefId(0)), t)),
-            FieldType::Applied(id, args) if args.len() == 1 => Some((2, *id, &args[0])),
+            FieldType::List(t) => Some(((0, TypeId(crate::defs::DefId(0))), t)),
+            FieldType::Option(t) => Some(((1, TypeId(crate::defs::DefId(0))), t)),
+            FieldType::Applied(id, args) if args.len() == 1 => Some(((2, *id), &args[0])),
             _ => None,
         }
     }
-    fn write(rt: &Runtime, ty: &FieldType, out: &mut std::string::String) {
-        if out.len() > SHORT_TYPE {
-            return;
-        }
-        let name = |id: TypeId| {
-            rt.type_info(id)
-                .map_or_else(Default::default, |info| info.name.clone())
-        };
-        if let Some((kind, id, mut inner)) = wrapper(ty) {
-            let mut run = 1;
-            while let Some((k, i, next)) = wrapper(inner)
-                && (k, i) == (kind, id)
-            {
-                run += 1;
-                inner = next;
-            }
-            out.push_str(&match kind {
-                0 => "List".into(),
-                1 => "Option".into(),
-                _ => name(id),
-            });
-            match run {
-                1 | 2 => {
-                    // (Too short a run to count: each written.)
-                    out.push('(');
-                    if let Some((_, _, t)) = wrapper(ty) {
-                        write(rt, t, out);
-                    }
-                    out.push(')');
-                }
-                run => {
-                    out.push_str(&format!("^{run}("));
-                    write(rt, inner, out);
-                    out.push(')');
-                }
-            }
-            return;
-        }
-        let parts = |open: &str, ts: &[FieldType], out: &mut std::string::String| {
-            out.push_str(open);
-            for (at, t) in ts.iter().enumerate() {
-                if at > 0 {
-                    out.push_str(", ");
-                }
-                write(rt, t, out);
-                if out.len() > SHORT_TYPE {
-                    return;
-                }
-            }
-            out.push(')');
-        };
-        match ty {
-            FieldType::Map(t) => parts("Map(String, ", std::slice::from_ref(&**t), out),
-            FieldType::KeyedMap(_, t) => parts("Map(_, ", std::slice::from_ref(&**t), out),
-            FieldType::Tuple(ts) => parts("(", ts, out),
-            FieldType::Applied(id, ts) => parts(&format!("{}(", name(*id)), ts, out),
-            leaf => out.push_str(&shown(rt, leaf)),
+
+    fn name(&self, &(kind, id): &(u8, TypeId)) -> std::string::String {
+        match kind {
+            0 => "List".into(),
+            1 => "Option".into(),
+            _ => (self.type_info(id)).map_or_else(Default::default, |info| info.name.clone()),
         }
     }
-    let mut out = std::string::String::new();
-    write(rt, field_type, &mut out);
-    if out.len() > SHORT_TYPE {
-        let mut end = SHORT_TYPE;
-        while !out.is_char_boundary(end) {
-            end -= 1;
-        }
-        out.truncate(end);
-        out.push('…');
+
+    fn parts<'t>(
+        &self,
+        ty: &'t FieldType,
+    ) -> Result<(std::string::String, Vec<&'t FieldType>), std::string::String> {
+        Ok(match ty {
+            FieldType::Map(t) => ("Map(String, ".into(), vec![&**t]),
+            FieldType::KeyedMap(_, t) => ("Map(_, ".into(), vec![&**t]),
+            FieldType::Tuple(ts) => ("(".into(), ts.iter().collect()),
+            FieldType::Applied(id, ts) => (format!("{}(", self.name(&(2, *id))), ts.iter().collect()),
+            leaf => return Err(shown(self, leaf)),
+        })
     }
-    out
 }
 
 /// The path of record fields from the top of a document to a part: what
@@ -1174,8 +1120,8 @@ enum Lack {
 /// A limit of what a decoder reads of a type nested in the decoded one.
 #[derive(Clone, Copy)]
 enum Limit {
-    /// Type arguments past [`ARGUMENT_DEPTH_LIMIT`] levels or
-    /// [`ARGUMENT_SIZE_LIMIT`] types.
+    /// Type arguments past `ARGUMENT_DEPTH_LIMIT` levels or
+    /// `ARGUMENT_SIZE_LIMIT` types.
     Deep,
     /// A type inside `GROWTH_LIMIT` instances of itself at smaller
     /// arguments, whose definition gives it ever larger ones.
@@ -1189,11 +1135,7 @@ impl Limit {
     /// What the error says of `declared`, a field's type past the limit.
     fn reason(self, declared: &str) -> std::string::String {
         match self {
-            Limit::Deep => format!(
-                "its type {declared} is nested too deeply: a decoder reads type arguments \
-                 {ARGUMENT_DEPTH_LIMIT} levels deep and {} types in all",
-                crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
-            ),
+            Limit::Deep => format!("its type {declared} is {}", nested_too_deeply()),
             Limit::Grows => format!("its type {declared} grows with every level"),
             Limit::Many => {
                 let limit = crate::typechecker::shape::thousands(INSTANCE_LIMIT);
@@ -1266,8 +1208,7 @@ struct Seen {
 // wherever it comes from; the checker keeps them of a type written at a
 // decoder's call.)
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, INSTANCE_LIMIT, grows_at, grows_from, size_of,
-    too_deep,
+    INSTANCE_LIMIT, grows_at, grows_from, size_of, too_deep,
 };
 
 impl Seen {
@@ -1413,7 +1354,7 @@ fn lacking(
     seen: &mut Seen,
 ) -> Option<(Option<Place>, Lack)> {
     if lacks_here(rt, family, field_type) {
-        return Some((None, Lack::Part(shown_short(rt, field_type))));
+        return Some((None, Lack::Part(shown_short(&**rt, field_type))));
     }
     let mut named = Vec::new();
     field_type.instances(&mut named);
@@ -1442,7 +1383,7 @@ fn lacking(
                 None
             };
             if let Some(limit) = limit {
-                return Some((None, Lack::Limit(shown_short(rt, field_type), limit)));
+                return Some((None, Lack::Limit(shown_short(&**rt, field_type), limit)));
             }
         }
         if let Some((place, declared)) = lacking_in(rt, family.nested(), &info, args, seen) {
