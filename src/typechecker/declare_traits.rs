@@ -485,7 +485,9 @@ impl TypeChecker {
         let (message, help) = match self.what_the_name_is(res, (module, name), true) {
             Some(is) => (format!("{message}: {is}"), None),
             None => {
-                let help = module.is_none().then(|| self.similar_trait_help(name, true));
+                let help = module
+                    .is_none()
+                    .then(|| self.similar_trait_help(name, true));
                 (message, help.flatten())
             }
         };
