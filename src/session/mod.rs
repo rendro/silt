@@ -19,8 +19,6 @@ mod cells;
 mod declared;
 #[cfg(all(test, feature = "repl"))]
 pub(crate) use cells::reach_steps;
-#[cfg(feature = "lsp")]
-pub(crate) use declared::assemble;
 mod entry;
 mod graph;
 mod host;

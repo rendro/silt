@@ -368,7 +368,7 @@ println(value: a) -> () where a: Display
 ### io
 
 ```
-type IoError { NotFound(String), FolderNotFound(String), PermissionDenied(String), AlreadyExists(String), InvalidInput(String), Interrupted, UnexpectedEof, WriteZero, Other(String) }
+type io.IoError { NotFound(String), FolderNotFound(String), PermissionDenied(String), AlreadyExists(String), InvalidInput(String), Interrupted, UnexpectedEof, WriteZero, Other(String) }
 io.args() -> List(String)
 io.eprint(value: a) -> () where a: Display
 io.eprintln(value: a) -> () where a: Display
@@ -429,7 +429,7 @@ string.trim_start(s: String) -> String
 ### int
 
 ```
-type IntError { Empty, InvalidDigit(Int), Overflow, Underflow }
+type int.IntError { Empty, InvalidDigit(Int), Overflow, Underflow }
 int.abs(n: Int) -> Int
 int.bit_and(a: Int, b: Int) -> Int
 int.bit_or(a: Int, b: Int) -> Int
@@ -455,7 +455,7 @@ int.to_radix(n: Int, radix: Int) -> String
 ### float
 
 ```
-type FloatError { Empty, InvalidDigit(Int), Overflow, Underflow, NotFinite }
+type float.FloatError { Empty, InvalidDigit(Int), Overflow, Underflow, NotFinite }
 float.abs(f: Float) -> Float
 float.ceil(f: Float) -> Float
 float.clamp(x: Float, lo: Float, hi: Float) -> Float
@@ -587,9 +587,9 @@ test.assert_ne(left: a, right: a) -> () where a: Equal + Display
 ### channel
 
 ```
-type ChannelResult(a) { Message(a), Empty, Closed }
-type ChannelOp(a) { Recv(Channel(a)), Send(Channel(a), a) }
-type Selected(a) { Received(Channel(a), Option(a)), Sent(Channel(a)) }
+type channel.ChannelResult(a) { Message(a), Empty, Closed }
+type channel.ChannelOp(a) { Recv(Channel(a)), Send(Channel(a), a) }
+type channel.Selected(a) { Received(Channel(a), Option(a)), Sent(Channel(a)) }
 channel.close(ch: Channel(a)) -> ()
 channel.each(ch: Channel(a), f: Fn(a) -> ()) -> ()
 channel.fold_until(ch: Channel(a), init: b, f: Fn(b, a) -> Step(b)) -> b
@@ -606,7 +606,7 @@ channel.try_send(ch: Channel(a), value: a) -> Bool
 ### task
 
 ```
-type RuntimeError { message: String, location: String, trace: List(String) }
+type task.RuntimeError { message: String, location: String, trace: List(String) }
 task.background(helpers: List(Fn() -> ()), body: Fn() -> a) -> a
 task.deadline(limit: Duration, work: Fn() -> a) -> Option(a)
 task.each(work: Channel(a), at_once: Int, f: Fn(a) -> ()) -> ()
@@ -619,8 +619,8 @@ task.map(xs: List(a), at_once: Int, f: Fn(a) -> b) -> List(b)
 ### regex
 
 ```
-type RegexError { InvalidPattern(String, Int), TooBig }
-type Regex  -- opaque
+type regex.RegexError { InvalidPattern(String, Int), TooBig }
+type regex.Regex  -- opaque
 regex.captures(text: String, re: Regex) -> Option(List(String))
 regex.captures_all(text: String, re: Regex) -> List(List(String))
 regex.captures_named(text: String, re: Regex) -> Option(Map(String, String))
@@ -640,10 +640,10 @@ regex.split(text: String, re: Regex) -> List(String)
 ### json
 
 ```
-type JsonError { Syntax(String, Int, Int, Int), TypeMismatch(String, String, Int, Int, Int), MissingField(String, Int, Int, Int), Other(String, Int, Int, Int) }
-type Value { Null, Bool(Bool), Int(Int), Float(Float), String(String), Array(List(Value)), Object(Map(String, Value)) }
-trait Encode { fn encode(self) -> Value }
-trait Decode { fn decode(value: Value) -> Result(Self, JsonError) }
+type json.JsonError { Syntax(String, Int, Int, Int), TypeMismatch(String, String, Int, Int, Int), MissingField(String, Int, Int, Int), Other(String, Int, Int, Int) }
+type json.Value { Null, Bool(Bool), Int(Int), Float(Float), String(String), Array(List(json.Value)), Object(Map(String, json.Value)) }
+trait json.Encode { fn encode(self) -> json.Value }
+trait json.Decode { fn decode(value: json.Value) -> Result(Self, json.JsonError) }
 json.decode(value: Value, type a) -> Result(a, JsonError) where a: Decode
 json.encode(value: a) -> Value where a: Encode
 json.parse(s: String, type a) -> Result(a, JsonError) where a: Decode
@@ -655,7 +655,7 @@ json.stringify(value: a) -> String where a: Encode
 ### toml
 
 ```
-type TomlError { Syntax(String, Int, Int, Int), TypeMismatch(String, String, Int, Int, Int), MissingField(String, Int, Int, Int), Other(String, Int, Int, Int), UnknownField(String, List(String), Int, Int, Int) }
+type toml.TomlError { Syntax(String, Int, Int, Int), TypeMismatch(String, String, Int, Int, Int), MissingField(String, Int, Int, Int), Other(String, Int, Int, Int), UnknownField(String, List(String), Int, Int, Int) }
 toml.parse(s: String, type a) -> Result(a, TomlError) where a: json.Decode
 toml.parse_list(s: String, type a) -> Result(List(a), TomlError) where a: json.Decode
 toml.parse_map(s: String, type a) -> Result(Map(String, a), TomlError) where a: json.Decode
@@ -711,13 +711,13 @@ math.tan(x: Float) -> Float
 ### time
 
 ```
-type Instant { epoch_ns: Int }
-type Date { year: Int, month: Int, day: Int }
-type Time { hour: Int, minute: Int, second: Int, ns: Int }
-type DateTime { date: Date, time: Time }
-type Duration { ns: Int }
-type Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
-type TimeError { ParseFormat(String), OutOfRange(String), InvalidFormat(String) }
+type time.Instant { epoch_ns: Int }
+type time.Date { year: Int, month: Int, day: Int }
+type time.Time { hour: Int, minute: Int, second: Int, ns: Int }
+type time.DateTime { date: time.Date, time: time.Time }
+type time.Duration { ns: Int }
+type time.Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+type time.TimeError { ParseFormat(String), OutOfRange(String), InvalidFormat(String) }
 time.add(instant: Instant, duration: Duration) -> Instant
 time.add_days(date: Date, days: Int) -> Date
 time.add_months(date: Date, months: Int) -> Date
@@ -750,10 +750,10 @@ time.weekday(date: Date) -> Weekday
 ### http
 
 ```
-type Method { GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS }
-type Response { status: Int, body: Bytes, headers: Map(String, String) }
-type Request { method: Method, url: Url, headers: Map(String, String), body: Bytes, peer: String }
-type HttpError { Connect(String), Tls(String), Timeout, InvalidUrl(String), InvalidResponse(String), ClosedEarly, TooManyRedirects, Other(String) }
+type http.Method { GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS }
+type http.Response { status: Int, body: Bytes, headers: Map(String, String) }
+type http.Request { method: http.Method, url: url.Url, headers: Map(String, String), body: Bytes, peer: String }
+type http.HttpError { Connect(String), Tls(String), Timeout, InvalidUrl(String), InvalidResponse(String), ClosedEarly, TooManyRedirects, Other(String) }
 http.get(u: Url) -> Result(Response, HttpError)  -- cargo feature `http`
 http.request(method: Method, u: Url, body: Bytes, headers: Map(String, String)) -> Result(Response, HttpError)  -- cargo feature `http`
 http.request_once(method: Method, u: Url, body: Bytes, headers: Map(String, String)) -> Result(Response, HttpError)  -- cargo feature `http`
@@ -763,7 +763,7 @@ http.serve(listener: TcpListener, handler: Fn(Request) -> Response) -> ()  -- ca
 ### fs
 
 ```
-type FileStat { size: Int, is_file: Bool, is_dir: Bool, is_symlink: Bool, modified: Option(DateTime), readonly: Bool, mode: Int, accessed: Option(DateTime), created: Option(DateTime) }
+type fs.FileStat { size: Int, is_file: Bool, is_dir: Bool, is_symlink: Bool, modified: Option(time.DateTime), readonly: Bool, mode: Int, accessed: Option(time.DateTime), created: Option(time.DateTime) }
 fs.copy(from: String, to: String) -> Result((), IoError)
 fs.exists(path: String) -> Bool
 fs.glob(pattern: String) -> Result(List(String), IoError)
@@ -792,11 +792,11 @@ env.vars() -> List((String, String))
 ### postgres (cargo feature `postgres`)
 
 ```
-type PostgresError { Connect(String), Tls(String), AuthFailed(String), Query(String, String), TypeMismatch(String, String, String), NoSuchColumn(String), Closed, Timeout, TxnAborted, Other(String) }
-type Notification { channel: String, payload: String, pid: Int }
-type PgPool  -- opaque
-type PgTx  -- opaque
-type PgCursor(a)  -- opaque
+type postgres.PostgresError { Connect(String), Tls(String), AuthFailed(String), Query(String, String), TypeMismatch(String, String, String), NoSuchColumn(String), Closed, Timeout, TxnAborted, Other(String) }
+type postgres.Notification { channel: String, payload: String, pid: Int }
+type postgres.PgPool  -- opaque
+type postgres.PgTx  -- opaque
+type postgres.PgCursor(a)  -- opaque
 postgres.close(pool: PgPool) -> ()
 postgres.connect(url: String) -> Result(PgPool, PostgresError)
 postgres.connect_with(url: String, opts: Map(String, Int)) -> Result(PgPool, PostgresError)
@@ -814,7 +814,7 @@ postgres.transact(pool: PgPool, f: Fn(PgTx) -> Result(a, PostgresError)) -> Resu
 ### bytes
 
 ```
-type BytesError { InvalidUtf8(Int), InvalidHex(String), InvalidBase64(String), ByteOutOfRange(Int) }
+type bytes.BytesError { InvalidUtf8(Int), InvalidHex(String), InvalidBase64(String), ByteOutOfRange(Int) }
 bytes.concat(a: Bytes, b: Bytes) -> Bytes
 bytes.concat_all(parts: List(Bytes)) -> Bytes
 bytes.contains(b: Bytes, needle: Bytes) -> Bool
@@ -841,7 +841,7 @@ bytes.to_string_lossy(b: Bytes) -> String
 ### crypto
 
 ```
-type CryptoError { InvalidLength(Int), Other(String) }
+type crypto.CryptoError { InvalidLength(Int), Other(String) }
 crypto.blake2b(data: Bytes) -> Bytes
 crypto.constant_time_eq(a: Bytes, b: Bytes) -> Bool
 crypto.hmac_sha256(key: Bytes, msg: Bytes) -> Bytes
@@ -855,8 +855,8 @@ crypto.sha512(data: Bytes) -> Bytes
 ### url
 
 ```
-type UrlError { Invalid(String, Int), InvalidPart(String) }
-type Url  -- opaque
+type url.UrlError { Invalid(String, Int), InvalidPart(String) }
+type url.Url  -- opaque
 url.add_segments(u: Url, segments: List(String)) -> Result(Url, UrlError)
 url.decode_form(body: String) -> Result(List((String, String)), UrlError)
 url.encode_form(pairs: List((String, String))) -> String
@@ -888,9 +888,9 @@ url.with_user(u: Url, user: String) -> Url
 ### tcp (cargo feature `tcp`)
 
 ```
-type TcpError { Connect(String), Bind(String), Tls(String), Closed, Timeout, Other(String) }
-type TcpListener  -- opaque
-type TcpStream  -- opaque
+type tcp.TcpError { Connect(String), Bind(String), Tls(String), Closed, Timeout, Other(String) }
+type tcp.TcpListener  -- opaque
+type tcp.TcpStream  -- opaque
 tcp.accept(listener: TcpListener) -> Result(TcpStream, TcpError)
 tcp.close(stream: TcpStream) -> ()
 tcp.close_listener(listener: TcpListener) -> ()
@@ -948,7 +948,7 @@ stream.zip(a: Channel(a), b: Channel(b)) -> Channel((a, b))
 ### uuid
 
 ```
-type UuidError { Invalid(String) }
+type uuid.UuidError { Invalid(String) }
 uuid.is_valid(s: String) -> Bool
 uuid.nil() -> String
 uuid.parse(s: String) -> Result(String, UuidError)
@@ -959,7 +959,7 @@ uuid.v7() -> String
 ### process
 
 ```
-type Signal { Interrupt, Terminate }
+type process.Signal { Interrupt, Terminate }
 process.exit(code: Int) -> Never
 process.stop_signals() -> Channel(Signal)
 ```
@@ -967,7 +967,7 @@ process.stop_signals() -> Channel(Signal)
 ### csv
 
 ```
-type CsvError { Syntax(String, Int), TypeMismatch(String, String), MissingField(String), Other(String) }
+type csv.CsvError { Syntax(String, Int), TypeMismatch(String, String), MissingField(String), Other(String) }
 csv.join_line(fields: List(String)) -> String
 csv.parse(text: String, type a) -> Result(List(a), CsvError)
 csv.parse_with(text: String, columns: Map(String, String), type a) -> Result(List(a), CsvError)

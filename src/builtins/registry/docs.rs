@@ -30,6 +30,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use super::{Module, Row, registry};
+use crate::ast::{
+    Decl, FnDecl, PatternKind, Qualifier, TraitDecl, TraitRef, TypeBody, TypeDecl, TypeExpr,
+    WhereClause,
+};
+use crate::intern::{Symbol, resolve};
 
 /// The pages that belong to no one module.
 const ERRORS_PAGE: &str = include_str!("../../../docs/stdlib/errors.md");
@@ -398,16 +403,21 @@ pub fn signature_block(module: &str, name: &str) -> Option<String> {
     Some(section_signature(module, row))
 }
 
-// ── Declarations, as the language card and the REPL's `:doc` write them
+// ── Declarations, as the language card, the REPL's `:doc` and hover write them
 
 /// The lines that state the module `module`: its types and traits as
 /// declarations (without `pub`), its opaque types, then each function
 /// and constant in the order of their names, as its signature block
-/// writes it; a row of a cargo feature beyond its module's says so.
-pub(crate) fn module_lines(module: &Module) -> Vec<String> {
-    let mut lines = declarations(module.types);
-    lines.extend(declarations(module.traits));
-    lines.extend((module.opaque.iter()).map(|(name, arity)| opaque_line(name, *arity)));
+/// writes it; a row of a cargo feature beyond its module's says so. A
+/// name of the module's own is written as a program writes it, with the
+/// module (`json.Value`).
+pub(crate) fn module_lines(module: &'static Module) -> Vec<String> {
+    let q = Qualify::of(module);
+    let mut lines = declared_lines(module.types, Some(&q));
+    lines.extend(declared_lines(module.traits, Some(&q)));
+    let opaque =
+        |(name, arity): &(&str, usize)| opaque_line(&format!("{}.{name}", module.name), *arity);
+    lines.extend(module.opaque.iter().map(opaque));
     let mut rows: Vec<&Row> = module.rows.iter().collect();
     rows.sort_by_key(|row| row.name);
     lines.extend(rows.into_iter().map(|row| {
@@ -423,7 +433,7 @@ pub(crate) fn module_lines(module: &Module) -> Vec<String> {
 /// The lines that state the prelude: its types, its opaque types and
 /// its functions, as [`module_lines`] writes a module's.
 pub(crate) fn prelude_lines() -> Vec<String> {
-    let mut lines = declarations(super::PRELUDE_TYPES);
+    let mut lines = declared_lines(super::PRELUDE_TYPES, None);
     lines.extend(
         (super::PRELUDE_OPAQUE.iter())
             .filter(|(name, _)| *name != crate::defs::TYPE_OF)
@@ -437,10 +447,10 @@ pub(crate) fn prelude_lines() -> Vec<String> {
     lines.extend(
         (crate::typechecker::builtin_trait_decls().iter())
             .filter(|decl| {
-                crate::defs::builtin_trait_id(&crate::intern::resolve(decl.name))
+                crate::defs::builtin_trait_id(&resolve(decl.name))
                     .is_some_and(crate::defs::has_dictionary)
             })
-            .map(trait_text),
+            .map(|decl| trait_declaration(decl, None, false)),
     );
     let mut rows: Vec<&Row> = registry().prelude.iter().collect();
     rows.sort_by_key(|row| row.name);
@@ -454,30 +464,40 @@ fn prelude_signature(row: &Row) -> String {
     row.signature.trim_start_matches("fn ").to_string()
 }
 
-/// The declarations of a module's text of types or traits, one a line,
-/// without `pub`.
-fn declarations(text: &str) -> Vec<String> {
-    (text.lines())
-        .map(|line| line.trim().trim_start_matches("pub ").to_string())
-        .filter(|line| !line.is_empty())
+/// The types and traits the text `source` declares, one a line, their
+/// names written as `q` says.
+fn declared_lines(source: &str, q: Option<&Qualify>) -> Vec<String> {
+    (super::parse(source).decls.iter())
+        .filter_map(|decl| match decl {
+            Decl::Type(td) => Some(type_declaration(td, q, false)),
+            Decl::Trait(t) => Some(trait_declaration(t, q, false)),
+            _ => None,
+        })
         .collect()
 }
 
-/// The line of an opaque type: `type Regex  -- opaque`, a type
+/// The line of an opaque type: `type regex.Regex  -- opaque`, a type
 /// whose values only the module's functions make and take.
 fn opaque_line(name: &str, arity: usize) -> String {
+    format!("{}  -- opaque", opaque_declaration(name, arity))
+}
+
+/// The declaration of the opaque type `name` with `arity` type
+/// arguments: `type regex.Regex`, `type postgres.PgCursor(a)`.
+pub(crate) fn opaque_declaration(name: &str, arity: usize) -> String {
     let params: Vec<String> = (b'a'..)
         .take(arity)
         .map(|c| char::from(c).to_string())
         .collect();
     match params.is_empty() {
-        true => format!("type {name}  -- opaque"),
-        false => format!("type {name}({})  -- opaque", params.join(", ")),
+        true => format!("type {name}"),
+        false => format!("type {name}({})", params.join(", ")),
     }
 }
 
-/// The line among `lines` that declares `keyword name`: `type Value {
-/// ... }` for `("type", "Value")`, also `type Regex  -- opaque`.
+/// The line among `lines` that declares `keyword name`: `type json.Value
+/// { ... }` for `("type", "json.Value")`, also `type regex.Regex  --
+/// opaque`.
 fn declaring<'a>(lines: &'a [String], keyword: &str, name: &str) -> Option<&'a String> {
     lines.iter().find(|line| {
         line.strip_prefix(keyword)
@@ -487,13 +507,12 @@ fn declaring<'a>(lines: &'a [String], keyword: &str, name: &str) -> Option<&'a S
     })
 }
 
-/// The lines of the module part of `qualified` (`json` of
-/// `json.Value`), or the prelude's for a bare name, with the name
-/// after the module.
-fn lines_of(qualified: &str) -> Option<(Vec<String>, &str)> {
-    match qualified.split_once('.') {
-        Some((module, name)) => Some((module_lines(registry().module(module)?), name)),
-        None => Some((prelude_lines(), qualified)),
+/// The lines of the module of `name` (`json` of `json.Value`), or the
+/// prelude's for a bare name.
+fn lines_of(name: &str) -> Option<Vec<String>> {
+    match name.split_once('.') {
+        Some((module, _)) => Some(module_lines(registry().module(module)?)),
+        None => Some(prelude_lines()),
     }
 }
 
@@ -501,8 +520,7 @@ fn lines_of(qualified: &str) -> Option<(Vec<String>, &str)> {
 /// writes it: a type of the prelude by its bare name (`Option`), a
 /// module's with its module (`json.Value`, `regex.Regex`).
 pub(crate) fn type_line(name: &str) -> Option<String> {
-    let (lines, name) = lines_of(name)?;
-    declaring(&lines, "type", name).cloned()
+    declaring(&lines_of(name)?, "type", name).cloned()
 }
 
 /// The declaration of the builtin trait `name`: a trait of a module
@@ -510,19 +528,18 @@ pub(crate) fn type_line(name: &str) -> Option<String> {
 /// (`Display`) as the checker declares it, on one line.
 pub(crate) fn trait_line(name: &str) -> Option<String> {
     if name.contains('.') {
-        let (lines, name) = lines_of(name)?;
-        return declaring(&lines, "trait", name).cloned();
+        return declaring(&lines_of(name)?, "trait", name).cloned();
     }
     let decl = (crate::typechecker::builtin_trait_decls().into_iter())
-        .find(|t| crate::intern::resolve(t.name) == name)?;
-    Some(trait_text(&decl))
+        .find(|t| resolve(t.name) == name)?;
+    Some(trait_declaration(&decl, None, false))
 }
 
 /// What the documentation of the prelude's trait `name` says first: its
 /// first sentence.
 pub(crate) fn prelude_trait_summary(name: &str) -> Option<String> {
     let decl = (crate::typechecker::builtin_trait_decls().into_iter())
-        .find(|t| crate::intern::resolve(t.name) == name)?;
+        .find(|t| resolve(t.name) == name)?;
     summary(decl.doc.as_deref()?)
 }
 
@@ -532,51 +549,168 @@ pub(crate) fn prelude_trait_summary(name: &str) -> Option<String> {
 /// else of the trait's.
 pub(crate) fn prelude_method_text(trait_name: &str, method: &str) -> Option<String> {
     let decl = (crate::typechecker::builtin_trait_decls().into_iter())
-        .find(|t| crate::intern::resolve(t.name) == trait_name)?;
-    let found = (decl.methods.iter()).find(|m| crate::intern::resolve(m.name) == method)?;
+        .find(|t| resolve(t.name) == trait_name)?;
+    let found = (decl.methods.iter()).find(|m| resolve(m.name) == method)?;
     let doc = (found.doc.as_deref())
         .and_then(summary)
         .or_else(|| summary(decl.doc.as_deref()?));
-    let text = trait_text(&decl);
+    let text = trait_declaration(&decl, None, false);
     Some(match doc {
         Some(doc) => format!("{text}\n{doc}"),
         None => text,
     })
 }
 
-/// `trait Compare: Equal { fn compare(self, other: Self) -> Int }`.
-fn trait_text(decl: &crate::ast::TraitDecl) -> String {
-    use crate::ast::PatternKind;
-    use crate::typechecker::typeexpr::type_expr_text as ty;
-    let mut header = format!("trait {}", decl.name);
-    if !decl.supertraits.is_empty() {
-        let supers: Vec<String> = (decl.supertraits.iter())
-            .map(|s| crate::intern::resolve(s.name))
+/// The names of a builtin module that a program writes with the module
+/// (`json.Value`), and the module.
+pub(crate) struct Qualify {
+    pub(crate) module: &'static str,
+    names: Vec<&'static str>,
+}
+
+impl Qualify {
+    /// The names of the builtin module `of`: its types, its opaque
+    /// handles and its traits.
+    pub(crate) fn of(of: &'static Module) -> Qualify {
+        let names = (of.type_decls.iter().map(|t| t.name))
+            .chain(of.opaque.iter().map(|(name, _)| *name))
+            .chain(of.trait_names.iter().copied())
             .collect();
+        Qualify {
+            module: of.name,
+            names,
+        }
+    }
+}
+
+/// The name `name`, after the qualifier `module`, as a program writes
+/// it: with the module of `q` if it is one of its names, with its own
+/// module if it is a type of another builtin module.
+fn named(q: Option<&Qualify>, module: Option<Qualifier>, name: Symbol) -> String {
+    let Some(q) = q.filter(|_| module.is_none()) else {
+        return Qualifier::written(module, name);
+    };
+    let text = resolve(name);
+    if q.names.contains(&text.as_str()) {
+        return format!("{}.{text}", q.module);
+    }
+    // A type of another builtin module (`DateTime` in `fs.FileStat`).
+    match crate::defs::builtin_types()
+        .iter()
+        .find(|(ty, _)| *ty == text)
+    {
+        Some((_, Some(other))) => format!("{other}.{text}"),
+        _ => text,
+    }
+}
+
+/// The declaration of the trait `t`, its names written as `q` says: on
+/// one line (`trait json.Encode { fn encode(self) -> json.Value }`), or
+/// with `block` a method a line.
+pub(crate) fn trait_declaration(t: &TraitDecl, q: Option<&Qualify>, block: bool) -> String {
+    let mut header = format!("trait {}", named(q, None, t.name));
+    if !t.params.is_empty() {
+        let params: Vec<String> = t.params.iter().map(|p| resolve(*p)).collect();
+        header.push_str(&format!("({})", params.join(", ")));
+    }
+    if !t.supertraits.is_empty() {
+        let supers: Vec<String> = t.supertraits.iter().map(|r| trait_ref(q, r)).collect();
         header.push_str(&format!(": {}", supers.join(" + ")));
     }
-    let methods: Vec<String> = (decl.methods.iter())
-        .map(|f| {
-            let params: Vec<String> = (f.params.iter())
-                .map(|p| {
-                    let name = match &p.pattern.kind {
-                        PatternKind::Ident(name) => crate::intern::resolve(*name),
-                        _ => "_".to_string(),
-                    };
-                    match &p.ty {
-                        Some(t) => format!("{name}: {}", ty(t)),
-                        None => name,
-                    }
-                })
-                .collect();
-            let ret = f.return_type.as_ref().map_or("()".to_string(), ty);
-            format!("fn {}({}) -> {ret}", f.name, params.join(", "))
+    header.push_str(&where_clauses(q, &t.param_where_clauses));
+    let methods = t.methods.iter().map(|f| method(q, f)).collect();
+    braced(&header, methods, ';', block)
+}
+
+/// The declaration of the builtin type `td`, its names written as `q`
+/// says: on one line (`type Option(a) { Some(a), None }`), or with
+/// `block` a variant or a field a line.
+pub(crate) fn type_declaration(td: &TypeDecl, q: Option<&Qualify>, block: bool) -> String {
+    let mut header = format!("type {}", named(q, None, td.name));
+    if !td.params.is_empty() {
+        let params: Vec<String> = td.params.iter().map(|p| resolve(*p)).collect();
+        header.push_str(&format!("({})", params.join(", ")));
+    }
+    let members = match &td.body {
+        TypeBody::Enum(variants) => (variants.iter())
+            .map(|v| format!("{}{}", v.name, args(q, &v.fields)))
+            .collect(),
+        TypeBody::Record(fields) => (fields.iter())
+            .map(|f| format!("{}: {}", f.name, type_expr(q, &f.ty)))
+            .collect(),
+        TypeBody::Alias(target) => return format!("{header} = {}", type_expr(q, target)),
+    };
+    braced(&header, members, ',', block)
+}
+
+/// `header { members }`: on one line with `sep` between the members,
+/// or with `block` a member a line, a type's each ended by its comma.
+fn braced(header: &str, members: Vec<String>, sep: char, block: bool) -> String {
+    match (members.is_empty(), block) {
+        (true, _) => format!("{header} {{}}"),
+        (false, false) => format!("{header} {{ {} }}", members.join(&format!("{sep} "))),
+        (false, true) => {
+            let end = if sep == ',' { "," } else { "" };
+            let lines: Vec<String> = members.iter().map(|m| format!("  {m}{end}")).collect();
+            format!("{header} {{\n{}\n}}", lines.join("\n"))
+        }
+    }
+}
+
+/// `fn name(params) -> ret where ...` of the method `f`.
+fn method(q: Option<&Qualify>, f: &FnDecl) -> String {
+    let params: Vec<String> = (f.params.iter())
+        .map(|p| {
+            let name = match &p.pattern.kind {
+                PatternKind::Ident(name) => resolve(*name),
+                _ => "_".to_string(),
+            };
+            match &p.ty {
+                Some(ty) => format!("{name}: {}", type_expr(q, ty)),
+                None => name,
+            }
         })
         .collect();
-    match methods.is_empty() {
-        true => format!("{header} {{}}"),
-        false => format!("{header} {{ {} }}", methods.join("; ")),
+    let mut out = format!("fn {}({})", f.name, params.join(", "));
+    if let Some(ret) = &f.return_type {
+        out.push_str(&format!(" -> {}", type_expr(q, ret)));
     }
+    out.push_str(&where_clauses(q, &f.where_clauses));
+    out
+}
+
+/// ` where a: Display` of the clauses `clauses`; nothing for none.
+pub(crate) fn where_clauses(q: Option<&Qualify>, clauses: &[WhereClause]) -> String {
+    if clauses.is_empty() {
+        return String::new();
+    }
+    let clauses: Vec<String> = (clauses.iter())
+        .map(|c| {
+            let name = named(q, c.trait_module, c.trait_name);
+            format!("{}: {name}{}", c.type_param, args(q, &c.trait_args))
+        })
+        .collect();
+    format!(" where {}", clauses.join(", "))
+}
+
+fn trait_ref(q: Option<&Qualify>, r: &TraitRef) -> String {
+    format!("{}{}", named(q, r.module, r.name), args(q, &r.args))
+}
+
+/// `(a, b)` of the type arguments `args`; nothing for none.
+fn args(q: Option<&Qualify>, args: &[TypeExpr]) -> String {
+    match args.is_empty() {
+        true => String::new(),
+        false => {
+            let args: Vec<String> = args.iter().map(|a| type_expr(q, a)).collect();
+            format!("({})", args.join(", "))
+        }
+    }
+}
+
+/// The type expression `te`, its names written as `q` says.
+pub(crate) fn type_expr(q: Option<&Qualify>, te: &TypeExpr) -> String {
+    crate::typechecker::typeexpr::type_expr_written(te, &|module, name| named(q, module, name))
 }
 
 /// The enum the builtin variant `name` is of, as [`type_line`] writes
