@@ -46,7 +46,7 @@ use parking_lot::Mutex;
 
 use super::collections::{Kind, capacity, fits};
 use super::common::{READ_AT_ONCE, ok};
-use super::io::{io_result_err, path_err, write_err};
+use super::io::{io_result_err, not_utf8, path_err, write_err};
 #[cfg(feature = "tcp")]
 use super::typed::TcpStream;
 use super::typed::{Arg, Chan, List, builtins, unsound};
@@ -1227,11 +1227,7 @@ fn too_long_already(pending: &[u8]) -> bool {
 /// What line `number` of `of` (a path, or `stdin`) that is no UTF-8
 /// gives: an `IoInvalidInput` that says so.
 fn bad_line(number: u64, of: &str) -> Value {
-    let why = format!("line {number} of {of} is not UTF-8");
-    Value::variant(
-        bv::ERR,
-        [Value::variant(bv::IO_INVALID_INPUT, [Value::string(why)])],
-    )
+    not_utf8(&format!("line {number} of {of}"), None)
 }
 
 /// The next line of a file read by `reader`, without its `\n` or `\r\n`,

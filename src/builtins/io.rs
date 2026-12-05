@@ -284,6 +284,23 @@ fn io_err(inner: Value) -> Value {
     Value::variant(bv::ERR, [inner])
 }
 
+/// The error of a text that is no UTF-8: `of` (a path, `stdin`, a line
+/// of either) is not, from byte `at` on where that is known.
+pub(crate) fn not_utf8(of: &str, at: Option<usize>) -> Value {
+    let at = at.map_or(String::new(), |at| format!(" at byte {at}"));
+    let why = Value::string(format!("{of} is not UTF-8{at}"));
+    io_err(Value::variant(bv::IO_INVALID_INPUT, [why]))
+}
+
+/// `bytes` as text, or the error that `of` (a path, `stdin`) is not
+/// UTF-8 ([`not_utf8`]).
+fn text_of(bytes: Vec<u8>, of: &str) -> Value {
+    match String::from_utf8(bytes) {
+        Ok(text) => fs_ok(Value::string(text)),
+        Err(e) => not_utf8(of, Some(e.utf8_error().valid_up_to())),
+    }
+}
+
 /// Classify a `std::io::Error` into one of the `IoError` enum variants.
 /// Shared by every io/fs builtin that surfaces a filesystem / stdio
 /// failure to silt code. `path` is used for variants that carry a path
@@ -390,9 +407,10 @@ builtins! {
     fn read_file(vm, path: &str) -> Result<Step, VmError> {
         let path = path.to_string();
         vm.io("io.read_file", io_unknown_err, Leave::RunsOut, move |_| {
-            result(std::fs::read_to_string(&path), &path, |text| {
-                Value::string(text)
-            })
+            match std::fs::read(&path) {
+                Ok(bytes) => text_of(bytes, &path),
+                Err(e) => path_err(&e, &path),
+            }
         })
     }
 
@@ -443,8 +461,7 @@ builtins! {
                 )),
                 // As `read_stdin` and `stream.stdin_lines` say it.
                 Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                    let why = Value::string("a line of stdin is not UTF-8");
-                    io_err(Value::variant(bv::IO_INVALID_INPUT, [why]))
+                    not_utf8("a line of stdin", None)
                 }
                 Err(e) => io_result_err(&e, ""),
             }
@@ -455,14 +472,7 @@ builtins! {
     fn read_stdin(vm) -> Result<Step, VmError> {
         vm.io("io.read_stdin", io_unknown_err, Leave::RunsOut, move |_| {
             match read_all_stdin() {
-                Ok(bytes) => match String::from_utf8(bytes) {
-                    Ok(text) => fs_ok(Value::string(text)),
-                    Err(e) => {
-                        let at = e.utf8_error().valid_up_to();
-                        let why = format!("stdin is not UTF-8 at byte {at}");
-                        io_err(Value::variant(bv::IO_INVALID_INPUT, [Value::string(why)]))
-                    }
-                },
+                Ok(bytes) => text_of(bytes, "stdin"),
                 Err(e) => io_result_err(&e, ""),
             }
         })
