@@ -1557,13 +1557,7 @@ impl TypeChecker {
 /// Whether `ty` has a type constructor applied or a variable of one,
 /// which no example type is written for.
 fn holds_constructor(ty: &Type) -> bool {
-    match ty {
-        Type::App(..) | Type::Con(..) => true,
-        Type::Fun(params, ret) => params.iter().any(holds_constructor) || holds_constructor(ret),
-        Type::Container(c) => c.parts().any(holds_constructor),
-        Type::Generic(_, parts) => parts.iter().any(holds_constructor),
-        _ => false,
-    }
+    ty.any(&mut |t| matches!(t, Type::App(..) | Type::Con(..)))
 }
 
 /// Put the trait predicates of a definition's scheme, `preds` of the

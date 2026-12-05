@@ -1454,9 +1454,12 @@ impl TypeChecker {
     pub(super) fn type_args_of(&self, ty: &Type) -> Vec<Type> {
         let ty = crate::types::canonical::canonicalize(&self.tables.resolver, ty);
         match &ty {
-            Type::Generic(_, args) => args.clone(),
-            // A container's are its parts: the element, the key and the
-            // value, a tuple's elements.
+            // (Not an application's.)
+            Type::App(..) => Vec::new(),
+            // A named type's are its arguments; a container's are its
+            // parts: the element, the key and the value, a tuple's
+            // elements; a type constructor's those after the first,
+            // which it fixes (`String` of `Result(_, String)`).
             // Tuple-/Fn-shaped alias impls (`type P2 = (Int, Int)`;
             // `type IntOp = Fn(Int) -> Int`) register under the synthetic
             // heads `"Tuple"`/`"Fn"` with the expanded structural self
@@ -1470,16 +1473,7 @@ impl TypeChecker {
             // self type is refused by the caller; the impl for every
             // tuple (`trait T for Tuple`) has a variable for its self
             // type and no positional args at all.
-            Type::Container(c) => c.parts().cloned().collect(),
-            // A type constructor's: those after the first, which it
-            // fixes (`String` of `Result(_, String)`).
-            Type::Con(_, rest) => rest.clone(),
-            Type::Fun(params, ret) => {
-                let mut args = params.clone();
-                args.push((**ret).clone());
-                args
-            }
-            _ => Vec::new(),
+            ty => ty.parts().cloned().collect(),
         }
     }
 

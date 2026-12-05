@@ -202,11 +202,11 @@ pub enum Container {
     Tuple(Vec<Type>),
 }
 
-/// The parts of a container, in order ([`Container::parts`]): one or two
-/// boxed parts, or a tuple's elements.
+/// The parts of a type, in order ([`Type::parts`]): one or two boxed
+/// parts, or elements and then one more (a function's result).
 pub(crate) enum Parts<'a> {
     Boxed(Option<&'a Type>, Option<&'a Type>),
-    Elements(std::slice::Iter<'a, Type>),
+    Elements(std::slice::Iter<'a, Type>, Option<&'a Type>),
 }
 
 impl<'a> Iterator for Parts<'a> {
@@ -216,7 +216,7 @@ impl<'a> Iterator for Parts<'a> {
     fn next(&mut self) -> Option<&'a Type> {
         match self {
             Parts::Boxed(first, second) => first.take().or_else(|| second.take()),
-            Parts::Elements(elements) => elements.next(),
+            Parts::Elements(elements, last) => elements.next().or_else(|| last.take()),
         }
     }
 }
@@ -232,7 +232,7 @@ impl Container {
                 Parts::Boxed(Some(t), None)
             }
             Container::Map(k, v) => Parts::Boxed(Some(k), Some(v)),
-            Container::Tuple(ts) => Parts::Elements(ts.iter()),
+            Container::Tuple(ts) => Parts::Elements(ts.iter(), None),
         }
     }
 
@@ -578,69 +578,67 @@ impl Type {
             .collect()
     }
 
+    /// The types `self` is made of, one level down, in order: a
+    /// function's parameters, then its result; a container's parts
+    /// ([`Container::parts`]); the arguments of a named type or of a type
+    /// constructor; an application's head, then its argument. None of
+    /// any other type.
+    #[inline]
+    pub(crate) fn parts(&self) -> Parts<'_> {
+        match self {
+            Type::Fun(params, ret) => Parts::Elements(params.iter(), Some(ret)),
+            Type::Container(c) => c.parts(),
+            Type::Generic(_, args) | Type::Con(_, args) => Parts::Elements(args.iter(), None),
+            Type::App(head, arg) => Parts::Boxed(Some(head), Some(arg)),
+            _ => Parts::Boxed(None, None),
+        }
+    }
+
+    /// Whether `f` holds of `self` or of a type it is made of, at any
+    /// depth: `self` first, then its parts in order ([`Type::parts`]).
+    pub(crate) fn any(&self, f: &mut impl FnMut(&Type) -> bool) -> bool {
+        f(self) || self.parts().any(|t| t.any(f))
+    }
+
+    /// Call `f` with `self` and with each type it is made of, at any
+    /// depth, in the order of [`Type::any`].
+    pub(crate) fn each(&self, f: &mut impl FnMut(&Type)) {
+        f(self);
+        self.parts().for_each(|t| t.each(f));
+    }
+
+    /// The same type of `f` of each part, the parts taken in the order
+    /// [`Type::parts`] gives them; an application is the full type once
+    /// its head is a type constructor (`Type::applied`).
+    pub(crate) fn map_parts(&self, mut f: impl FnMut(&Type) -> Type) -> Type {
+        match self {
+            Type::Fun(params, ret) => {
+                let params = params.iter().map(&mut f).collect();
+                Type::Fun(params, Box::new(f(ret)))
+            }
+            Type::Container(c) => Type::Container(c.map_parts(f)),
+            Type::Generic(name, args) => Type::Generic(*name, args.iter().map(f).collect()),
+            Type::App(head, arg) => {
+                let head = f(head);
+                Type::applied(head, f(arg))
+            }
+            Type::Con(head, rest) => Type::Con(*head, rest.iter().map(f).collect()),
+            _ => self.clone(),
+        }
+    }
+
     /// Whether `self` holds the type of what was already reported as an
     /// error (`Type::Error`, an unknown type's).
     pub fn holds_error(&self) -> bool {
-        match self {
-            Type::Error => true,
-            Type::Generic(_, ts) => ts.iter().any(Type::holds_error),
-            Type::Container(c) => c.parts().any(Type::holds_error),
-            Type::Fun(params, ret) => params.iter().any(Type::holds_error) || ret.holds_error(),
-            Type::App(head, arg) => head.holds_error() || arg.holds_error(),
-            Type::Con(_, rest) => rest.iter().any(Type::holds_error),
-            Type::Int
-            | Type::Float
-            | Type::Bool
-            | Type::String
-            | Type::Unit
-            | Type::Var(_)
-            | Type::Rigid(_)
-            | Type::Never => false,
-        }
+        self.any(&mut |t| matches!(t, Type::Error))
     }
 
     /// Every named type `self` mentions.
     pub fn collect_refs(&self, out: &mut Vec<TypeRef>) {
-        match self {
-            Type::Generic(r, args) => {
-                out.push(*r);
-                for t in args {
-                    t.collect_refs(out);
-                }
-            }
-            Type::Fun(params, ret) => {
-                for t in params {
-                    t.collect_refs(out);
-                }
-                ret.collect_refs(out);
-            }
-            Type::Container(c) => {
-                for t in c.parts() {
-                    t.collect_refs(out);
-                }
-            }
-            Type::App(head, arg) => {
-                head.collect_refs(out);
-                arg.collect_refs(out);
-            }
-            Type::Con(head, rest) => {
-                if let Head::Named(r) = head {
-                    out.push(*r);
-                }
-                for t in rest {
-                    t.collect_refs(out);
-                }
-            }
-            Type::Int
-            | Type::Float
-            | Type::Bool
-            | Type::String
-            | Type::Unit
-            | Type::Var(_)
-            | Type::Rigid(_)
-            | Type::Error
-            | Type::Never => {}
-        }
+        self.each(&mut |t| match t {
+            Type::Generic(r, _) | Type::Con(Head::Named(r), _) => out.push(*r),
+            _ => {}
+        });
     }
 
     /// Whether this is the builtin type `name` (with any arguments).
@@ -1159,61 +1157,27 @@ impl Scheme {
 /// The variables of `ty` applied as type constructors (`m` of `m(Int)`),
 /// each once, in the order they first appear.
 pub(crate) fn constructor_heads(ty: &Type) -> Vec<TyVar> {
-    fn walk(ty: &Type, out: &mut Vec<TyVar>) {
-        match ty {
-            Type::App(head, arg) => {
-                if let Type::Var(v) = &**head
-                    && !out.contains(v)
-                {
-                    out.push(*v);
-                }
-                walk(head, out);
-                walk(arg, out);
-            }
-            Type::Fun(params, ret) => {
-                params.iter().for_each(|t| walk(t, out));
-                walk(ret, out);
-            }
-            Type::Container(c) => c.parts().for_each(|t| walk(t, out)),
-            Type::Generic(_, ts) | Type::Con(_, ts) => ts.iter().for_each(|t| walk(t, out)),
-            _ => {}
-        }
-    }
     let mut out = Vec::new();
-    walk(ty, &mut out);
+    ty.each(&mut |t| {
+        if let Type::App(head, _) = t
+            && let Type::Var(v) = &**head
+            && !out.contains(v)
+        {
+            out.push(*v);
+        }
+    });
     out
 }
 
 /// Collect free type variables in a type: each once, in the order they
 /// first appear.
 pub(crate) fn free_vars_in(ty: &Type) -> Vec<TyVar> {
-    fn walk(ty: &Type, out: &mut Distinct<TyVar>) {
-        match ty {
-            Type::Var(v) => {
-                out.push(*v);
-            }
-            Type::Fun(params, ret) => {
-                params.iter().for_each(|t| walk(t, out));
-                walk(ret, out);
-            }
-            Type::Container(c) => c.parts().for_each(|t| walk(t, out)),
-            Type::Generic(_, ts) | Type::Con(_, ts) => ts.iter().for_each(|t| walk(t, out)),
-            Type::App(head, arg) => {
-                walk(head, out);
-                walk(arg, out);
-            }
-            Type::Int
-            | Type::Float
-            | Type::Bool
-            | Type::String
-            | Type::Unit
-            | Type::Rigid(_)
-            | Type::Error
-            | Type::Never => {}
-        }
-    }
     let mut out = Distinct::default();
-    walk(ty, &mut out);
+    ty.each(&mut |t| {
+        if let Type::Var(v) = t {
+            out.push(*v);
+        }
+    });
     out.items
 }
 
@@ -1315,24 +1279,7 @@ pub(crate) fn release_rigid(ty: &Type, own: &[RigidId]) -> (Type, Vec<TyVar>) {
 pub(crate) fn map_rigid(ty: &Type, f: &mut impl FnMut(RigidId) -> Type) -> Type {
     match ty {
         Type::Rigid(r) => f(*r),
-        Type::Fun(params, ret) => {
-            let params = params.iter().map(|p| map_rigid(p, f)).collect();
-            Type::Fun(params, Box::new(map_rigid(ret, f)))
-        }
-        Type::Container(c) => Type::Container(c.map_parts(|t| map_rigid(t, f))),
-        Type::Generic(name, args) => {
-            Type::Generic(*name, args.iter().map(|a| map_rigid(a, f)).collect())
-        }
-        Type::App(head, arg) => Type::applied(map_rigid(head, f), map_rigid(arg, f)),
-        Type::Con(head, rest) => Type::Con(*head, rest.iter().map(|t| map_rigid(t, f)).collect()),
-        Type::Int
-        | Type::Float
-        | Type::Bool
-        | Type::String
-        | Type::Unit
-        | Type::Var(_)
-        | Type::Error
-        | Type::Never => ty.clone(),
+        _ => ty.map_parts(|t| map_rigid(t, f)),
     }
 }
 
@@ -1342,28 +1289,11 @@ pub(crate) fn map_rigid(ty: &Type, f: &mut impl FnMut(RigidId) -> Type) -> Type 
 #[cfg(feature = "lsp")]
 pub(crate) fn map_refs(ty: &Type, f: &impl Fn(TypeRef) -> TypeRef) -> Type {
     let each = |ts: &[Type]| ts.iter().map(|t| map_refs(t, f)).collect::<Vec<_>>();
-    let boxed = |t: &Type| Box::new(map_refs(t, f));
     match ty {
         Type::Generic(r, args) => Type::Generic(f(*r), each(args)),
-        Type::Fun(params, ret) => Type::Fun(each(params), boxed(ret)),
-        Type::Container(c) => Type::Container(c.map_parts(|t| map_refs(t, f))),
-        Type::App(head, arg) => Type::App(boxed(head), boxed(arg)),
-        Type::Con(head, rest) => {
-            let head = match head {
-                Head::Named(r) => Head::Named(f(*r)),
-                other => *other,
-            };
-            Type::Con(head, each(rest))
-        }
-        Type::Int
-        | Type::Float
-        | Type::Bool
-        | Type::String
-        | Type::Unit
-        | Type::Var(_)
-        | Type::Rigid(_)
-        | Type::Error
-        | Type::Never => ty.clone(),
+        Type::Con(Head::Named(r), rest) => Type::Con(Head::Named(f(*r)), each(rest)),
+        Type::App(head, arg) => Type::App(Box::new(map_refs(head, f)), Box::new(map_refs(arg, f))),
+        _ => ty.map_parts(|t| map_refs(t, f)),
     }
 }
 
@@ -1407,32 +1337,8 @@ pub(crate) fn instance_of(general: &Type, at: &Type, stands: &mut HashMap<TyVar,
 /// Substitute type variables according to a mapping.
 pub(crate) fn substitute_vars(ty: &Type, mapping: &HashMap<TyVar, Type>) -> Type {
     match ty {
-        Type::Var(v) => {
-            if let Some(replacement) = mapping.get(v) {
-                replacement.clone()
-            } else {
-                ty.clone()
-            }
-        }
-        Type::Fun(params, ret) => {
-            let params = params.iter().map(|p| substitute_vars(p, mapping)).collect();
-            let ret = Box::new(substitute_vars(ret, mapping));
-            Type::Fun(params, ret)
-        }
-        Type::Container(c) => Type::Container(c.map_parts(|t| substitute_vars(t, mapping))),
-        Type::Generic(name, args) => {
-            let args = args.iter().map(|a| substitute_vars(a, mapping)).collect();
-            Type::Generic(*name, args)
-        }
-        Type::App(head, arg) => Type::applied(
-            substitute_vars(head, mapping),
-            substitute_vars(arg, mapping),
-        ),
-        Type::Con(head, rest) => Type::Con(
-            *head,
-            rest.iter().map(|t| substitute_vars(t, mapping)).collect(),
-        ),
-        _ => ty.clone(),
+        Type::Var(v) => mapping.get(v).unwrap_or(ty).clone(),
+        _ => ty.map_parts(|t| substitute_vars(t, mapping)),
     }
 }
 
@@ -1554,6 +1460,68 @@ mod tests {
         for (c, name) in [(&list, "List"), (&map, "Map"), (&tuple, "Tuple")] {
             assert_eq!(c.name(), name);
         }
+    }
+
+    #[test]
+    fn a_types_parts_are_walked_in_one_order() {
+        let r = TypeRef::test("Pair");
+        let app = Type::App(Box::new(Type::Var(1)), Box::new(Type::Bool));
+        let con = Type::Con(Head::Named(r), vec![Type::String]);
+        let fun = Type::Fun(vec![Type::Int, app.clone()], Box::new(con.clone()));
+        let ty = Type::Generic(r, vec![fun.clone(), Type::Unit]);
+        // One level down: a function's parameters, then its result; an
+        // application's head, then its argument; arguments in order.
+        assert_eq!(
+            ty.parts().cloned().collect::<Vec<_>>(),
+            vec![fun.clone(), Type::Unit]
+        );
+        assert_eq!(
+            fun.parts().cloned().collect::<Vec<_>>(),
+            vec![Type::Int, app.clone(), con.clone()]
+        );
+        assert_eq!(
+            app.parts().cloned().collect::<Vec<_>>(),
+            vec![Type::Var(1), Type::Bool]
+        );
+        assert_eq!(con.parts().cloned().collect::<Vec<_>>(), vec![Type::String]);
+        let rigid = Type::Rigid(RigidId {
+            var: 2,
+            name: intern("a"),
+        });
+        assert_eq!(rigid.parts().count(), 0);
+        // `each` and `any`: the type first, then its parts, at any depth.
+        let mut seen = Vec::new();
+        ty.each(&mut |t| seen.push(t.clone()));
+        let order = [
+            &ty,
+            &fun,
+            &Type::Int,
+            &app,
+            &Type::Var(1),
+            &Type::Bool,
+            &con,
+        ];
+        let order: Vec<Type> = (order.into_iter().cloned())
+            .chain([Type::String, Type::Unit])
+            .collect();
+        assert_eq!(seen, order);
+        let mut asked = 0;
+        assert!(ty.any(&mut |t| {
+            asked += 1;
+            *t == Type::Bool
+        }));
+        assert_eq!(asked, 6);
+        // `map_parts` keeps the shape; an application whose head becomes a
+        // type constructor is the full type.
+        let mapped = app.map_parts(|t| match t {
+            Type::Var(_) => Type::Con(Head::List, vec![]),
+            other => other.clone(),
+        });
+        assert_eq!(
+            mapped,
+            Type::Container(Container::List(Box::new(Type::Bool)))
+        );
+        assert_eq!(fun.map_parts(Clone::clone), fun);
     }
 
     // ── Regression: substitute_enum_params recurses into Map/Set ───────

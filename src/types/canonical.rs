@@ -182,34 +182,8 @@ pub(crate) fn canonicalize(resolver: &Resolver, ty: &Type) -> Type {
             canonicalize(resolver, &substituted)
         }
 
-        // ── Compound shapes: structural recursion ──────────────────
-        Type::Container(c) => Type::Container(c.map_parts(|t| canonicalize(resolver, t))),
-        Type::Fun(params, ret) => Type::Fun(
-            params.iter().map(|t| canonicalize(resolver, t)).collect(),
-            Box::new(canonicalize(resolver, ret)),
-        ),
-        Type::Generic(name, args) => Type::Generic(
-            *name,
-            args.iter().map(|t| canonicalize(resolver, t)).collect(),
-        ),
-        Type::App(head, arg) => {
-            Type::applied(canonicalize(resolver, head), canonicalize(resolver, arg))
-        }
-        Type::Con(head, rest) => Type::Con(
-            *head,
-            rest.iter().map(|t| canonicalize(resolver, t)).collect(),
-        ),
-
-        // ── Leaf shapes: identity ──────────────────────────────────
-        Type::Int
-        | Type::Float
-        | Type::Bool
-        | Type::String
-        | Type::Unit
-        | Type::Var(_)
-        | Type::Rigid(_)
-        | Type::Error
-        | Type::Never => ty.clone(),
+        // ── Every other shape: its parts canonicalised (a leaf as it is)
+        _ => ty.map_parts(|t| canonicalize(resolver, t)),
     }
 }
 
