@@ -202,6 +202,16 @@ impl ModuleGraph {
         &self.modules[id.index()]
     }
 
+    /// Give the error `code` of module `id` at `span` the help `help`
+    /// in place of the one its parse wrote: one only the module's
+    /// resolution can write.
+    pub(super) fn set_help(&mut self, id: ModuleId, code: Code, span: Span, help: String) {
+        let problems = &mut self.modules[id.index()].problems;
+        if let Some(problem) = (problems.iter_mut()).find(|d| d.code == code && d.span == span) {
+            problem.help = vec![help];
+        }
+    }
+
     /// Every module of the graph, by id.
     pub fn modules(&self) -> &[Module] {
         &self.modules

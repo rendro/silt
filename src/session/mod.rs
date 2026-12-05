@@ -907,6 +907,11 @@ impl Session {
             &resolution.hidden_modules,
             &mut check.diagnostics,
         );
+        // The help of an impl refused at its header names the trait the
+        // module has (the resolver's), which its parse could not know.
+        for refused in &ast.refused_impls {
+            (self.graph).set_help(id, Code::NameCase, refused.trait_name_span, refused.help());
+        }
         // Of a text that is cut short only the lexer's error is
         // reported: the declarations behind the cut are missing, and
         // every use of one would be an error of its own. The warnings
