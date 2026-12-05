@@ -23,7 +23,7 @@ use super::{Vm, VmError};
 use crate::builtins::decode::seed::{self, Outcome, Parts};
 use crate::builtins::decode::{self, Error, Hole, Holes, Reader, Rules};
 use crate::bytecode::Globals;
-use crate::typeinfo::{FieldType, bv};
+use crate::typeinfo::{Arguments, FieldType, bv};
 use crate::value::Value;
 
 /// A document a decoding reads, again for its second reading: its text,
@@ -96,7 +96,7 @@ impl Reading {
     /// in the places of its parts.
     fn supplied(&mut self, vm: &Vm) -> Result<Value, VmError> {
         let table = self.table.clone();
-        let written = move |id, args: &[FieldType]| table.decoded(id, args);
+        let written = move |id, args: &dyn Arguments| table.decoded(id, args);
         let reader = Reader::with_impls(&vm.runtime, &written, Holes::Collect(Vec::new()));
         let given = std::mem::take(&mut self.decoded);
         let parts = Parts::supplying(&self.numbers, given, self.keep_fields);
@@ -131,7 +131,7 @@ impl Vm {
         source: impl FnOnce() -> Box<dyn Source>,
     ) -> Result<Step, VmError> {
         let table = self.decoding_table();
-        let written = |id, args: &[FieldType]| table.decoded(id, args);
+        let written = |id, args: &dyn Arguments| table.decoded(id, args);
         let reader = Reader::with_impls(&self.runtime, &written, Holes::Collect(Vec::new()));
         let target = decode::Target::Value(expected.clone());
         if let Some(refused) = decode::refused(&reader, rules, &target) {

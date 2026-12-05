@@ -197,7 +197,7 @@ pub(crate) fn reaches_written(r: &Reader, rules: &Rules, expected: &FieldType) -
         };
         if r.impls
             .as_ref()
-            .is_some_and(|impls| (impls.written)(*id, args).is_some())
+            .is_some_and(|impls| (impls.written)(*id, &args).is_some())
         {
             return true;
         }
@@ -849,7 +849,7 @@ impl<'s> Seed<'s> {
             return None;
         }
         let impls = self.cx.r.impls.as_ref()?;
-        (impls.written)(*id, args)
+        (impls.written)(*id, &args)
     }
 
     /// The part of a type with a written impl the reading meets: its

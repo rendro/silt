@@ -353,17 +353,14 @@ impl Globals {
     /// The slot of the `decode` a program wrote for the type `ty` at the
     /// type arguments `args`: of its impl for every instantiation, or of
     /// the one for an instantiation that `args` are.
-    pub fn decoded(&self, ty: TypeId, args: &[crate::typeinfo::FieldType]) -> Option<u16> {
+    pub fn decoded(&self, ty: TypeId, args: &dyn crate::typeinfo::Arguments) -> Option<u16> {
         if let Some(slot) = self.decoded.get(ty) {
             return Some(slot);
         }
         self.decoded_instances(ty)
             .find(|(pattern, _)| {
-                pattern.len() == args.len()
-                    && pattern
-                        .iter()
-                        .zip(args)
-                        .all(|(pattern, arg)| pattern.fits(arg))
+                pattern.len() == args.count()
+                    && (pattern.iter().enumerate()).all(|(i, pattern)| args.fit(i, pattern))
             })
             .map(|(_, slot)| *slot)
     }

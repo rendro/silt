@@ -41,7 +41,7 @@ use crate::builtins::time::{make_date, make_datetime, make_instant, make_time};
 use crate::builtins::typed::Type;
 use crate::builtins::{decode, json};
 use crate::bytecode::Globals;
-use crate::typeinfo::{FieldType, Shape, TypeInfo, bv, ty};
+use crate::typeinfo::{Arguments, FieldType, Shape, TypeInfo, bv, ty};
 use crate::value::{Float, Value};
 use crate::vm::{Runtime, VmError};
 
@@ -279,12 +279,12 @@ impl RowType {
         impls: &Globals,
     ) -> Result<RowType, VmError> {
         if let Type::Named(info) = &ty
-            && let Some(slot) = impls.decoded(info.id, &[])
+            && let Some(slot) = impls.decoded(info.id, &<&[FieldType]>::default())
         {
             return Ok(RowType::Decoded(slot, Value::Unit));
         }
         if let Type::Field(field @ FieldType::Applied(id, args)) = &ty
-            && let Some(slot) = impls.decoded(*id, args)
+            && let Some(slot) = impls.decoded(*id, &args.as_slice())
         {
             return Ok(RowType::Decoded(slot, decode::descriptor(rt, field)));
         }
@@ -503,7 +503,7 @@ impl Plan {
         row: &RowType,
         columns: &[tokio_postgres::Column],
     ) -> Result<Plan, Value> {
-        let written = |id, args: &[FieldType]| impls.decoded(id, args);
+        let written = |id, args: &dyn Arguments| impls.decoded(id, args);
         let r = &Reader::with_impls(rt, &written, Holes::Collect(Vec::new()));
         let kind = match row {
             RowType::Value | RowType::Decoded(..) => {
@@ -600,7 +600,7 @@ impl Plan {
             Ok(Raw(raw)) => Ok(raw),
             Err(e) => Err(super::other_error(format!("postgres: {e}"))),
         };
-        let written = |id, args: &[FieldType]| self.impls.decoded(id, args);
+        let written = |id, args: &dyn Arguments| self.impls.decoded(id, args);
         match &self.kind {
             PlanKind::Record { ty, fields } => {
                 let mut values = Vec::with_capacity(fields.len());
@@ -848,7 +848,7 @@ impl Partial {
                 error,
             } => (ty, values, cells, error),
         };
-        let written = |id, args: &[FieldType]| impls.decoded(id, args);
+        let written = |id, args: &dyn Arguments| impls.decoded(id, args);
         let mut given = given.into_iter();
         for cell in cells {
             let parts: Vec<_> = given.by_ref().take(cell.holes.len()).collect();
@@ -1149,7 +1149,7 @@ fn dynamic(rt: &Runtime, c: &ColumnPlan, col: &Col, raw: &[u8]) -> Result<Value,
         Col::Json | Col::Jsonb => {
             let malformed = || Mismatch::new(rt, &field, of_a_document(c, MALFORMED.into()));
             let text = document(col, raw).map_err(|_| malformed())?;
-            let none = |_, _: &[FieldType]| None;
+            let none = |_, _: &dyn Arguments| None;
             let reader = Reader::with_impls(rt, &none, Holes::Collect(Vec::new()));
             // A document is a json.Value, save one with a number beyond
             // `Float`: that is the column's mismatch, as of a plain column.

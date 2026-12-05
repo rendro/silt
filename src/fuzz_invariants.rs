@@ -354,7 +354,7 @@ impl JsonTargets {
 
     /// The slot of the written impl of the type `id`, if [`IMPLS`] has
     /// one.
-    fn written(&self, id: crate::defs::TypeId, _: &[crate::typeinfo::FieldType]) -> Option<u16> {
+    fn written(&self, id: crate::defs::TypeId) -> Option<u16> {
         (self.impls.iter()).find_map(|(of, slot)| (*of == id).then_some(*slot))
     }
 }
@@ -411,7 +411,7 @@ fn impl_calls<'h>(
 fn read_decoding(
     only_finding: bool,
     rt: &crate::vm::Runtime,
-    written: &dyn Fn(crate::defs::TypeId, &[crate::typeinfo::FieldType]) -> Option<u16>,
+    written: &crate::builtins::decode::Written,
     rules: &crate::builtins::decode::Rules,
     read: impl Fn(
         &crate::builtins::decode::Reader,
@@ -484,16 +484,16 @@ fn same(
 /// the same value or error, the impls called with the same parts in the
 /// same order.
 pub fn check_json_decoding(text: &[u8]) -> Result<(), String> {
-    use crate::builtins::decode::{self, Holes, Reader, seed};
+    use crate::builtins::decode::{self, Holes, Reader, Written, seed};
     use crate::builtins::json;
-    use crate::typeinfo::FieldType;
+    use crate::typeinfo::{Arguments, FieldType};
     thread_local! {
         static TARGETS: JsonTargets = JsonTargets::new();
     }
     TARGETS.with(|targets| {
         let rt = &targets.vm.runtime;
-        let none = |_, _: &[FieldType]| None;
-        let impls = |id, args: &[FieldType]| targets.written(id, args);
+        let none = |_, _: &dyn Arguments| None;
+        let impls = |id, _: &dyn Arguments| targets.written(id);
         let plain = Reader::with_impls(rt, &none, Holes::Collect(Vec::new()));
         let finding = seed::Parts::finding();
         let value = match seed::json_text(
@@ -508,10 +508,7 @@ pub fn check_json_decoding(text: &[u8]) -> Result<(), String> {
         };
         let shown = String::from_utf8_lossy(text);
         for (name, expected) in &targets.targets {
-            for (with_impls, written) in [&none as &dyn Fn(_, &[_]) -> _, &impls]
-                .into_iter()
-                .enumerate()
-            {
+            for (with_impls, written) in [&none as &Written, &impls].into_iter().enumerate() {
                 let only_finding = with_impls == 1;
                 let from_text = |r: &Reader, parts: &seed::Parts| {
                     seed::json_text(r, expected, text, &crate::builtins::decode::NO_KEYS, parts)
@@ -539,15 +536,16 @@ pub fn check_json_decoding(text: &[u8]) -> Result<(), String> {
 /// with and without written impls, as the VM's frame runs them: each
 /// ends (no panic), and ends alike when it runs again.
 pub fn check_toml_decoding(text: &str) -> Result<(), String> {
-    use crate::builtins::decode::seed;
+    use crate::builtins::decode::{Written, seed};
     use crate::builtins::toml;
+    use crate::typeinfo::Arguments;
     thread_local! {
         static TARGETS: JsonTargets = JsonTargets::new();
     }
     TARGETS.with(|targets| {
         let rt = &targets.vm.runtime;
-        let none = |_, _: &[crate::typeinfo::FieldType]| None;
-        let impls = |id, args: &[crate::typeinfo::FieldType]| targets.written(id, args);
+        let none = |_, _: &dyn Arguments| None;
+        let impls = |id, _: &dyn Arguments| targets.written(id);
         let keys = |n: usize| format!("{n} keys");
         for (name, expected) in &targets.targets {
             for top in [
@@ -555,10 +553,7 @@ pub fn check_toml_decoding(text: &str) -> Result<(), String> {
                 seed::Top::Map(expected),
                 seed::Top::List(expected, &keys),
             ] {
-                for (with_impls, written) in [&none as &dyn Fn(_, &[_]) -> _, &impls]
-                    .into_iter()
-                    .enumerate()
-                {
+                for (with_impls, written) in [&none as &Written, &impls].into_iter().enumerate() {
                     let only_finding = with_impls == 1;
                     let read = |r: &crate::builtins::decode::Reader, parts: &seed::Parts| {
                         toml::read_text(r, &top, text, parts)

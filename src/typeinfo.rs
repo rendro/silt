@@ -360,6 +360,26 @@ impl FieldType {
     }
 }
 
+/// The type arguments an impl written for some instantiations of a type
+/// is fitted to (`FieldType::fits`): types, or the types a decoder's
+/// walk keeps by id.
+pub trait Arguments {
+    fn count(&self) -> usize;
+
+    /// Whether the argument at `i` is one `pattern` stands for.
+    fn fit(&self, i: usize, pattern: &FieldType) -> bool;
+}
+
+impl Arguments for &[FieldType] {
+    fn count(&self) -> usize {
+        self.len()
+    }
+
+    fn fit(&self, i: usize, pattern: &FieldType) -> bool {
+        pattern.fits(&self[i])
+    }
+}
+
 /// The name of the type whose value `value` is, and the type as the
 /// decoders see it.
 fn type_value_parts(value: &Value) -> (&str, FieldType) {
