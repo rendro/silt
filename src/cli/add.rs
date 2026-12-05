@@ -7,7 +7,7 @@ use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process;
 
-use crate::git::{EscapedDisplay, EscapingWriter};
+use crate::git::EscapingWriter;
 use crate::intern;
 use crate::lockfile::normalize_path;
 use crate::source::SourceMap;
@@ -30,27 +30,12 @@ enum AddError {
     Usage(String),
     /// A message of one line, then a line of help.
     Helped { message: String, help: String },
-    /// A failure reported by git: the context, then that error's own
-    /// message, which can run over several lines.
-    Caused {
-        context: String,
-        cause: Box<dyn EscapedDisplay>,
-    },
     /// Diagnostics in the manifests or the lockfile.
     Package(PackageFailure),
     /// Diagnostics of resolving the package with the new entry: in its
     /// `silt.toml` they point into the text `silt add` would write,
     /// which the file no longer holds.
     Resolve(PackageFailure),
-}
-
-impl AddError {
-    fn caused(context: String, cause: impl EscapedDisplay + 'static) -> Self {
-        AddError::Caused {
-            context,
-            cause: Box::new(cause),
-        }
-    }
 }
 
 impl fmt::Display for AddError {
@@ -69,10 +54,6 @@ impl fmt::Display for AddError {
                 write!(f, "{message}")?;
                 f.line_break()?;
                 write!(f, "  = help: {help}")
-            }
-            AddError::Caused { context, cause } => {
-                write!(f, "{context}: ")?;
-                f.nested(cause.as_ref())
             }
             // Rendered as diagnostics by `dispatch`, never through here.
             AddError::Package(failure) | AddError::Resolve(failure) => {
@@ -176,11 +157,13 @@ enum AddSource {
 /// picks up the new dep. Uses `toml_edit` so user formatting
 /// (comments, blank lines, key ordering) is preserved.
 ///
-/// Validation order: argument shape → name → URL/path well-formedness
-/// → (git only) `verify_reachable` → manifest write → package graph
-/// resolution, which resolves the ref, fetches a git dep into
-/// `<silt-cache>/git/...` and rewrites `silt.lock`. If resolution fails,
-/// its diagnostics point at the new entry and silt.toml is restored.
+/// Validation order: argument shape → name → (git only) URL shape →
+/// manifest write → package graph resolution, which judges the new
+/// entry as it judges every entry of silt.toml (a path that is no
+/// package, a `rev` that is no commit id, a repository it cannot reach),
+/// resolves the ref, fetches a git dep into `<silt-cache>/git/...` and
+/// rewrites `silt.lock`. If resolution fails, its diagnostics point at
+/// the new entry and silt.toml is restored.
 ///
 /// Errors are returned rather than printed so the caller can wrap them
 /// in the dispatch's standard "error: ..." prefix and exit code.
@@ -327,18 +310,12 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
 
     // ── Source validation + the rendered TOML inline-table ────────────
     //
-    // Path deps validate filesystem state; git deps do shape checks +
-    // an `ls-remote HEAD` reachability ping + a ref-existence check
-    // before we mutate anything on disk.
+    // What the entry names is judged when the graph is resolved below.
     let (success_summary, inline) = match source {
         AddSource::Path(path_arg) => {
             // Resolve the user-provided path against cwd (so `silt add
             // foo --path ../foo` works regardless of where in the
-            // package tree they're sitting), then verify the
-            // destination is actually a silt package. Both checks
-            // deliberately use `is_file` / `is_dir` rather than
-            // `exists()` so a stray symlink doesn't trip a misleading
-            // error.
+            // package tree they're sitting).
             let user_path = PathBuf::from(&path_arg);
             let absolute_dep_path = if user_path.is_absolute() {
                 user_path.clone()
@@ -346,21 +323,6 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
                 cwd.join(&user_path)
             };
             let absolute_dep_path = normalize_path(&absolute_dep_path);
-            if !absolute_dep_path.exists() {
-                return Err(format!(
-                    "path does not exist: {}",
-                    crate::source::shown_path(&absolute_dep_path)
-                )
-                .into());
-            }
-            let dep_manifest = absolute_dep_path.join("silt.toml");
-            if !dep_manifest.is_file() {
-                return Err(format!(
-                    "path is not a silt package (no silt.toml found): {}",
-                    crate::source::shown_path(&absolute_dep_path)
-                )
-                .into());
-            }
 
             // We always store the path relative-to-manifest-dir when
             // possible; this keeps freshly-checked-out workspaces
@@ -402,34 +364,6 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
             if let Err(e) = crate::git::validate_git_url(&url) {
                 return Err(invalid_git_url(&cwd, &url, &e).into());
             }
-            // Shape-validate Rev locally so a malformed SHA fails before
-            // any network traffic. `verify_reachable` would catch this
-            // eventually but the diagnostic is friendlier here, and we
-            // also avoid a wasted roundtrip.
-            if let crate::git::GitRef::Rev(sha) = &ref_spec
-                && !crate::git::is_valid_sha_shape(sha)
-            {
-                return Err(format!(
-                    "--rev `{sha}` is not a valid commit SHA shape \
-                     (expected 7-64 hexadecimal characters)"
-                )
-                .into());
-            }
-
-            // Reachability ping: catches typos and private-repo-no-auth
-            // before we mutate anything. git's own output follows the
-            // message, each line marked as git's, so users see the real
-            // diagnostic, e.g. "Repository not found" or "Permission
-            // denied (publickey)".
-            crate::git::verify_reachable(&url).map_err(|e| {
-                let shown = crate::git::display_url(&url);
-                AddError::caused(format!("cannot reach `{shown}`"), e)
-            })?;
-
-            // Whether the ref exists (`--branch nonexistent_xyz`) is
-            // found out when the graph is resolved below, as a
-            // diagnostic at the new entry in silt.toml.
-
             // Render the inline table. Key order is fixed (`git` first,
             // then the ref form) so manifests stay diffable across
             // different runs and machines.

@@ -264,7 +264,7 @@ silt remove <name>         -- remove a dependency from silt.toml and silt.lock
 
 A path given to `run`, `check`, `test`, `fmt` or `disasm` is a `.silt` file or a directory, and a directory that holds a `silt.toml` is that package: `silt check app` checks the package `app` as `silt check` inside it does, and `silt disasm app` shows its `src/main.silt`. Another directory stands for the `.silt` files under it (for `test`, its test files); `run` and `disasm` need one program, so they take only a package's directory. Any other file is refused: `silt check notes.txt` is an error, not a check of the text as silt.
 
-The `--watch` / `-w` flag works with `run`, `check`, `disasm`, and `test` to re-run the command when a file of the program (a module it imports, `silt.toml` or `silt.lock`) changes. A run that is still going, such as a server, is stopped first.
+The `--watch` / `-w` flag works with `run`, `check`, `disasm`, and `test`. It watches the files the command reads (each program, such as a package's test files for `check` and `test`, every module it imports, plus `silt.toml` and `silt.lock`) and re-runs the command when one changes or a new one appears, stopping the previous run first if it is still going.
 
 `silt check -` and `silt fmt -` read the program from stdin, as an editor that pipes a buffer through them needs: `silt fmt -` writes the formatted program to stdout (with `--check`, nothing, and exit 1 when it is not formatted), and `silt check -` reports what it finds at `<stdin>`. The program is a file of the working directory: it imports the modules beside it and belongs to the package there. `-` takes no other file with it.
 

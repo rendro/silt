@@ -197,20 +197,23 @@ pub(crate) fn package_files() -> Result<Option<PackageFiles>, ()> {
 
 /// [`package_files`] for the package that the directory `dir` is in.
 pub(crate) fn package_files_in(dir: &Path) -> Result<Option<PackageFiles>, ()> {
-    let Some(entry) = resolve_package_entry_point_in(dir, EntryPointKind::AllowLib)? else {
-        return Ok(None);
-    };
+    let entry = resolve_package_entry_point_in(dir, EntryPointKind::AllowLib)?;
+    Ok(entry.map(|entry| files_of_package(&entry)))
+}
+
+/// The files `silt check` checks of the package whose entry file is
+/// `entry` (`<root>/src/main.silt` or `lib.silt`).
+pub(crate) fn files_of_package(entry: &Path) -> PackageFiles {
     let root = entry
         .parent()
         .and_then(Path::parent)
         .unwrap_or(Path::new("."));
     let tests = package_test_files(root);
-    let modules = package_modules(root, &entry, &tests);
-    Ok(Some(PackageFiles {
+    PackageFiles {
         entry: entry.to_string_lossy().into_owned(),
-        modules,
+        modules: package_modules(root, entry, &tests),
         tests,
-    }))
+    }
 }
 
 /// The files a session has read, by their canonical paths. The session
