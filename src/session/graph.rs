@@ -15,6 +15,7 @@ use crate::ast::{self, Decl};
 use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{Symbol, intern, resolve};
 use crate::lexer::{Lexer, Token};
+use crate::manifest::display_path;
 use crate::module;
 use crate::parser::Parser;
 use crate::source::{FileId, SourceMap, SourceName, Span};
@@ -798,7 +799,7 @@ impl ModuleGraph {
                             let mut d = module::module_load_error(
                                 &resolve(name),
                                 &module.path,
-                                &crate::source::shown_path(module_path_for_display(&module.path)),
+                                &crate::source::shown_path(display_path(&module.path)),
                                 &std::io::Error::new(*kind, text.clone()),
                                 span,
                             );
@@ -1248,7 +1249,7 @@ fn param_names(pattern: &ast::Pattern, names: &mut Vec<(Symbol, Span)>) {
 /// file at `path`, or a dependency of that key whose library it is,
 /// would also answer.
 fn host_collision(name: Symbol, path: &Path, dependency: bool, span: Span) -> Diagnostic {
-    let shown = crate::source::shown_path(module_path_for_display(path));
+    let shown = crate::source::shown_path(display_path(path));
     let (what, help) = if dependency {
         (
             format!("the dependency `{name}` ({shown})"),
@@ -1289,29 +1290,6 @@ pub(super) fn undeclared_dependency_help(
 /// path as given when it does not exist.
 pub(super) fn canonical_key(path: &Path) -> PathBuf {
     crate::source::canonical_path(path)
-}
-
-/// How a module file is named in a "cannot load module" diagnostic: its
-/// path relative to the working directory when it lies under it,
-/// unescaped. A module outside the working directory (a dependency under
-/// `~/.silt/deps`) keeps its path: stripping some other prefix would lie
-/// about where the file is.
-fn module_path_for_display(p: &Path) -> String {
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Ok(rel) = p.strip_prefix(&cwd) {
-            return rel.display().to_string();
-        }
-        // On Windows the two may name one place differently (a short
-        // 8.3 name, a verbatim prefix); their canonical forms agree.
-        let p_canon = crate::source::canonical_path_lenient(p);
-        let cwd_canon = crate::source::canonical_path_lenient(&cwd);
-        if let Ok(rel) = p_canon.strip_prefix(&cwd_canon) {
-            return rel.display().to_string();
-        }
-    }
-    crate::source::without_verbatim_prefix(p)
-        .display()
-        .to_string()
 }
 
 /// Whether `path` is one no file can have: that of an editor's document
