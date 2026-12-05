@@ -609,6 +609,14 @@ fn bind_to(addr: std::net::SocketAddr) -> std::io::Result<TcpListener> {
     Ok(socket.into())
 }
 
+/// `addr` as the address of a peer is written: an IPv4 client of a
+/// dual-stack listener (`[::]`) by its IPv4 address (`127.0.0.1:5000`),
+/// not the IPv6 form the system gives it (`[::ffff:127.0.0.1]:5000`).
+/// `tcp.peer_addr` and `http.serve`'s `Request.peer` write it so.
+pub(crate) fn canonical(addr: std::net::SocketAddr) -> std::net::SocketAddr {
+    std::net::SocketAddr::new(addr.ip().to_canonical(), addr.port())
+}
+
 /// Connect to `addr` (as `TcpStream::connect` does: each address it
 /// names in turn) so that `shutter` can end the connect: each socket is
 /// made and given to the shutter before it connects, and a shut of it
@@ -751,7 +759,7 @@ builtins! {
             return err_closed();
         }
         match stream.peer_addr() {
-            Ok(addr) => ok(Value::string(addr.to_string())),
+            Ok(addr) => ok(Value::string(canonical(addr).to_string())),
             Err(e) => tcp_io_err(Doing::Using, &e),
         }
     }
@@ -873,6 +881,16 @@ mod tests {
             [Value::Variant(error)] => error.name().to_string(),
             other => panic!("one TcpError, not {other:?}"),
         }
+    }
+
+    /// A peer's address is written as itself: an IPv4 client of a
+    /// dual-stack listener by its IPv4 address.
+    #[test]
+    fn a_peer_s_address_is_its_canonical_form() {
+        let shown = |s: &str| canonical(s.parse().expect("an address")).to_string();
+        assert_eq!(shown("[::ffff:127.0.0.1]:5000"), "127.0.0.1:5000");
+        assert_eq!(shown("[::1]:5000"), "[::1]:5000");
+        assert_eq!(shown("10.0.0.2:80"), "10.0.0.2:80");
     }
 
     /// The other end going away is `Closed` on a connection, however the

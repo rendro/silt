@@ -286,3 +286,46 @@ import host
     let v = run(&src);
     assert_eq!(v, Value::string("errored"));
 }
+
+/// The address of an IPv4 client of a dual-stack listener (`[::]`) is
+/// its IPv4 address, `127.0.0.1:p`, as `Request.peer` writes it, not
+/// the IPv6 form the system gives (`[::ffff:127.0.0.1]:p`). (Not on
+/// Windows, whose `[::]` takes no IPv4 client; a system without IPv6
+/// listens on no `[::]`.)
+#[cfg(not(windows))]
+#[test]
+fn test_peer_addr_of_an_ipv4_client_of_a_dual_stack_listener() {
+    let v = run(r#"
+import string
+import task
+import tcp
+fn main() {
+  host.give(match tcp.listen("[::]:0") {
+    Err(_) -> "no IPv6"
+    Ok(listener) -> {
+      let port = tcp.local_port(listener)
+      let client = { ->
+        when let Ok(conn) = tcp.connect("127.0.0.1:{port}") else { panic("cannot connect") }
+        let _ = tcp.read(conn, 1)
+      }
+      task.background([client]) { ->
+        when let Ok(conn) = tcp.accept(listener) else { panic("cannot accept") }
+        let peer = tcp.peer_addr(conn)
+        tcp.close(conn)
+        match peer {
+          Ok(p) -> match string.starts_with(p, "127.0.0.1:") {
+            true -> "ipv4"
+            false -> p
+          }
+          Err(e) -> "{e}"
+        }
+      }
+    }
+  })
+}
+import host
+"#);
+    if v != Value::string("no IPv6") {
+        assert_eq!(v, Value::string("ipv4"));
+    }
+}

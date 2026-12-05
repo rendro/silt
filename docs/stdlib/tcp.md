@@ -594,7 +594,9 @@ fn main() -> Result((), tcp.TcpError) {
 tcp.peer_addr(stream: TcpStream) -> Result(String, TcpError)
 ```
 
-The address of the other end of the connection, as `ip:port`.
+The address of the other end of the connection, as `ip:port`: `127.0.0.1:53422`,
+and an IPv6 address in brackets, `[::1]:53422`. An IPv4 client of a listener on
+`[::]` is written by its IPv4 address too, not as `[::ffff:127.0.0.1]:53422`.
 
 ```silt
 import tcp
