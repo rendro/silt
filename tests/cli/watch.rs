@@ -703,6 +703,64 @@ fn watch_test_of_a_package_reruns_on_a_test_file_made_in_examples() {
     );
 }
 
+/// Directories the watcher cannot watch (here: ones it may not read) are
+/// said on stderr in one line, how many and the first, and the watch goes
+/// on.
+#[cfg(target_os = "linux")]
+#[test]
+fn watch_says_unwatchable_directories_in_one_line() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("unwatchable");
+    package_with(
+        dir.path(),
+        &[("src/main.silt", "fn main() {\n  println(\"ok\")\n}\n")],
+    );
+    let locked: Vec<PathBuf> = ["a", "b"]
+        .iter()
+        .map(|name| dir.path().join("examples").join(name))
+        .collect();
+    for path in &locked {
+        fs::create_dir_all(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    // (A user who may read anything, such as root, has nothing to see.)
+    let privileged = fs::read_dir(&locked[0]).is_ok();
+    let out = TempDir::new("unwatchable_err");
+    let err = out.path().join("stderr.txt");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_silt"))
+        .args(["check", "-w"])
+        .current_dir(dir.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(fs::File::create(&err).unwrap()))
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline
+        && !fs::read_to_string(&err).is_ok_and(|text| text.contains("Watching for changes"))
+    {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    for path in &locked {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    if privileged {
+        return;
+    }
+    let text = fs::read_to_string(&err).unwrap();
+    let lines: Vec<&str> = (text.lines())
+        .filter(|line| line.starts_with("watch error:"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    assert!(
+        lines[0].starts_with("watch error: cannot watch 2 directories (the first: "),
+        "{text}"
+    );
+    assert!(lines[0].contains("examples"), "{text}");
+}
+
 /// `silt check` of a directory that is no package checks the `.silt`
 /// files under it, so `silt check --watch` of it reruns when one is
 /// created. FAILS on the base.

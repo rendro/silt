@@ -128,13 +128,20 @@ impl WatchSet {
     /// The set, with `entries` discovered in the directories `given`: a
     /// `.silt` file or a directory created or removed where they are
     /// looked in (`discovery_of`) is looked at, and when the entries found
-    /// there are no longer `entries`, that is a change.
+    /// there are no longer `entries`, that is a change. The directories
+    /// looked in are those of the set `before` (the last run's, kept up
+    /// to date by `rediscovered`) when it has them, else found now.
     pub(crate) fn discovered_in(
         mut self,
         given: Vec<PathBuf>,
         entries: BTreeSet<PathBuf>,
+        before: Option<&WatchSet>,
     ) -> WatchSet {
-        let dirs = discovery_of(&given);
+        let kept = before.and_then(|set| set.discovery.as_ref());
+        let dirs = match kept.filter(|found| found.given == given) {
+            Some(found) => found.dirs.clone(),
+            None => discovery_of(&given),
+        };
         self.discovery = Some(Discovered {
             given,
             dirs,
@@ -208,6 +215,15 @@ impl WatchSet {
             .iter()
             .any(|(path, content)| content_hash(path) != *content)
             || (self.discovery.as_ref()).is_some_and(|found| entries() != found.entries)
+    }
+
+    /// Whether an event for `path` can make or remove a directory looked
+    /// in for entries: a directory made in one, or one of them.
+    pub(crate) fn moves_a_directory(&self, path: &Path) -> bool {
+        self.discovery.as_ref().is_some_and(|found| {
+            found.dirs.contains(path)
+                || (path.is_dir() && path.parent().is_some_and(|dir| found.dirs.contains(dir)))
+        })
     }
 
     /// The set with the directories looked in for entries found again,
@@ -420,14 +436,15 @@ impl Target {
         (self.entries)().iter().map(|p| absolute(p)).collect()
     }
 
-    /// The files of the programs now.
-    fn watch_set(&self) -> WatchSet {
+    /// The files of the programs now (`before`: the set of the last run).
+    fn watch_set(&self, before: Option<&WatchSet>) -> WatchSet {
         let entries = self.entry_set();
         let set = WatchSet::for_entries(&entries.iter().cloned().collect::<Vec<_>>(), self.lock);
         match self.discovery.is_empty() {
             false => set.discovered_in(
                 self.discovery.iter().map(|d| absolute(d)).collect(),
                 entries,
+                before,
             ),
             true => set,
         }
@@ -472,33 +489,48 @@ pub(crate) fn watch_and_rerun(target: Target, args: &[String]) {
     #[cfg(unix)]
     forward_termination_to_the_child();
     let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut unwatchable: BTreeSet<PathBuf> = BTreeSet::new();
     let mut first = true;
     run(
         &rx,
-        || target.watch_set(),
+        |before| target.watch_set(before),
         || target.entry_set(),
         |set| {
+            // One batch of changes: on macOS each change on its own
+            // restarts the event stream, and events are lost meanwhile.
             let watches = set.watches();
+            let mut batch = watcher.paths_mut();
             for dir in watched.difference(&watches) {
-                let _ = watcher.unwatch(dir);
+                let _ = batch.remove(dir);
             }
             watched.retain(|dir| watches.contains(dir));
             // A directory that does not exist (that of a missing module, a
             // `tests/` not made yet) cannot be watched now: it is tried
-            // again next time. One that exists and cannot be watched (the
-            // OS limit) is said, once.
+            // again next time. Those that exist and cannot be watched (the
+            // OS limit) are said in one line.
+            let mut added = Vec::new();
+            let mut unwatchable = Vec::new();
+            let mut reason = None;
             let mut last_error = None;
-            for dir in watches.difference(&watched.clone()) {
-                match watcher.watch(dir, RecursiveMode::NonRecursive) {
-                    Ok(()) => _ = watched.insert(dir.clone()),
-                    Err(mut e) => {
-                        if dir.is_dir() && unwatchable.insert(dir.clone()) {
-                            e.paths.clear();
-                            eprintln!("watch error: cannot watch {}: {e}", dir.display());
+            for dir in watches.difference(&watched) {
+                match batch.add(dir, RecursiveMode::NonRecursive) {
+                    Ok(()) => added.push(dir.clone()),
+                    Err(e) => {
+                        if dir.is_dir() {
+                            unwatchable.push(dir.clone());
+                            reason.get_or_insert_with(|| reason_of(&e));
                         }
                         last_error = Some(e);
                     }
+                }
+            }
+            match batch.commit() {
+                Ok(()) => watched.extend(added),
+                Err(e) => {
+                    if !added.is_empty() {
+                        reason.get_or_insert_with(|| reason_of(&e));
+                    }
+                    unwatchable.extend(added);
+                    last_error = Some(e);
                 }
             }
             // With nothing watched at all the watcher would never wake.
@@ -509,10 +541,35 @@ pub(crate) fn watch_and_rerun(target: Target, args: &[String]) {
                 }
             }
             first = false;
+            if let Some(reason) = reason {
+                eprintln!("{}", unwatchable_line(&unwatchable, &reason));
+            }
         },
         &mut runner,
         SETTLE,
     );
+}
+
+/// What the error `e` says, without the paths it is about.
+fn reason_of(e: &notify::Error) -> String {
+    let text = e.to_string();
+    let about = format!(" about {:?}", e.paths);
+    text.strip_suffix(&about).unwrap_or(&text).to_string()
+}
+
+/// The line that says the directories `dirs` exist and cannot be
+/// watched, for the reason `reason`: one line for them all.
+fn unwatchable_line(dirs: &[PathBuf], reason: &str) -> String {
+    match dirs {
+        [dir] => format!("watch error: cannot watch {}: {reason}", dir.display()),
+        _ => format!(
+            "watch error: cannot watch {} directories (the first: {}): {reason}",
+            dirs.len(),
+            dirs.first()
+                .map_or(Path::new(""), PathBuf::as_path)
+                .display()
+        ),
+    }
 }
 
 /// Whether an event of this kind can be a change of a file: every kind
@@ -525,25 +582,28 @@ fn may_change_a_file(kind: &notify::EventKind) -> bool {
 }
 
 /// The watch loop. Before each run it takes the program's files
-/// (`files`), has them watched (`watch`), and starts the command. Each
+/// (`files`, given the set of the run before), has them watched
+/// (`watch`), and starts the command. Each
 /// item of `events` is the paths of one file event. An event the set
 /// concerns, once `settle` has passed with no further event, has the
-/// directories looked in for entries found again and watched, and is a
-/// change if the set changed (`entries` gives the entries discovered
-/// now): the command is stopped and run again. When `events` is closed, the
-/// command is stopped and the loop returns.
+/// directories looked in for entries found again and watched when the
+/// events name a directory, and is a change if the set changed (`entries`
+/// gives the entries discovered now): the command is stopped and run
+/// again. When `events` is closed, the command is stopped and the loop
+/// returns.
 pub(crate) fn run(
     events: &Receiver<Vec<PathBuf>>,
-    mut files: impl FnMut() -> WatchSet,
+    mut files: impl FnMut(Option<&WatchSet>) -> WatchSet,
     mut entries: impl FnMut() -> BTreeSet<PathBuf>,
     mut watch: impl FnMut(&WatchSet),
     runner: &mut impl Runner,
     settle: Duration,
 ) {
+    let mut before = None;
     loop {
         // The files are read before the command starts: a save made
         // while it runs is a change.
-        let mut set = files();
+        let mut set = files(before.as_ref());
         watch(&set);
         runner.start();
         let mut finished = false;
@@ -576,10 +636,16 @@ pub(crate) fn run(
             if !settle.is_zero() {
                 std::thread::sleep(settle);
             }
-            while events.try_recv().is_ok() {}
+            let mut paths = paths;
+            while let Ok(more) = events.try_recv() {
+                paths.extend(more);
+            }
             // A directory made or removed where entries are looked for is
-            // watched, or no longer, without a run of its own.
-            if let Some(found) = set.rediscovered() {
+            // watched, or no longer, without a run of its own. (Only then
+            // are the directories looked for again.)
+            if paths.iter().any(|p| set.moves_a_directory(&absolute(p)))
+                && let Some(found) = set.rediscovered()
+            {
                 set = found;
                 watch(&set);
             }
@@ -588,6 +654,7 @@ pub(crate) fn run(
                 break;
             }
         }
+        before = Some(set);
     }
 }
 
@@ -693,7 +760,7 @@ mod tests {
         step: impl FnMut(usize, &Sender<Vec<PathBuf>>) + 'static,
     ) -> Vec<String> {
         drive_with(
-            move || WatchSet::of(paths.clone()),
+            move |_| WatchSet::of(paths.clone()),
             BTreeSet::new,
             last,
             step,
@@ -703,7 +770,7 @@ mod tests {
     /// [`drive`] with the set taken by `files` and the entries
     /// discovered now given by `entries`.
     fn drive_with(
-        files: impl FnMut() -> WatchSet,
+        files: impl FnMut(Option<&WatchSet>) -> WatchSet,
         entries: impl FnMut() -> BTreeSet<PathBuf>,
         last: usize,
         mut step: impl FnMut(usize, &Sender<Vec<PathBuf>>) + 'static,
@@ -801,7 +868,7 @@ mod tests {
         let mut first = true;
         run(
             &rx,
-            || WatchSet::of(vec![main.clone()]),
+            |_| WatchSet::of(vec![main.clone()]),
             BTreeSet::new,
             |_| {},
             &mut FinishingRunner {
@@ -885,7 +952,7 @@ mod tests {
     /// The set of a `silt test` over `dir`: its test files, discovered.
     fn test_set(dir: &Path) -> WatchSet {
         let entries = test_files(dir);
-        WatchSet::of(entries.clone()).discovered_in(vec![dir.to_path_buf()], entries)
+        WatchSet::of(entries.clone()).discovered_in(vec![dir.to_path_buf()], entries, None)
     }
 
     #[test]
@@ -894,7 +961,7 @@ mod tests {
         std::fs::write(dir.join("a_test.silt"), "fn test_a() { () }").unwrap();
         let (set_dir, entries_dir, step_dir) = (dir.clone(), dir.clone(), dir.clone());
         let log = drive_with(
-            move || test_set(&set_dir),
+            move |_| test_set(&set_dir),
             move || test_files(&entries_dir),
             2,
             move |n, tx| {
@@ -915,7 +982,7 @@ mod tests {
         std::fs::write(dir.join("b_test.silt"), "fn test_b() { () }").unwrap();
         let (set_dir, entries_dir, step_dir) = (dir.clone(), dir.clone(), dir.clone());
         let log = drive_with(
-            move || test_set(&set_dir),
+            move |_| test_set(&set_dir),
             move || test_files(&entries_dir),
             2,
             move |n, tx| {
@@ -934,7 +1001,7 @@ mod tests {
         let dir = temp_dir();
         let (set_dir, entries_dir, step_dir) = (dir.clone(), dir.clone(), dir.clone());
         let log = drive_with(
-            move || test_set(&set_dir),
+            move |_| test_set(&set_dir),
             move || test_files(&entries_dir),
             2,
             move |n, tx| {
@@ -973,7 +1040,7 @@ mod tests {
         }
         let files = [dir.join("silt.toml"), dir.join("src").join("main.silt")];
         let entries = BTreeSet::from([dir.join("src").join("main.silt")]);
-        let set = WatchSet::of(files).discovered_in(vec![dir.clone()], entries.clone());
+        let set = WatchSet::of(files).discovered_in(vec![dir.clone()], entries.clone(), None);
         let expected = BTreeSet::from([
             dir.clone(),
             dir.join("examples"),
@@ -1003,6 +1070,13 @@ mod tests {
         // One made in a skipped tree changes nothing.
         std::fs::create_dir_all(dir.join("target").join("more")).unwrap();
         assert!(found.rediscovered().is_none());
+        // The next run keeps the directories looked in: it walks nothing.
+        let later = dir.join("later");
+        std::fs::create_dir_all(&later).unwrap();
+        let next =
+            |before| WatchSet::of([]).discovered_in(vec![dir.clone()], BTreeSet::new(), before);
+        assert!(!next(Some(&found)).watches().contains(&later));
+        assert!(next(None).watches().contains(&later));
     }
 
     /// A directory made where entries are looked for is watched without a
@@ -1029,7 +1103,7 @@ mod tests {
         let mut watched = Vec::new();
         run(
             &rx,
-            move || test_set(&set_dir),
+            move |_| test_set(&set_dir),
             move || test_files(&entries_dir),
             |set| watched.push(set.watches().len()),
             &mut runner,
@@ -1039,13 +1113,68 @@ mod tests {
         assert_eq!(watched, [1, 2]);
     }
 
+    /// Directories that cannot be watched are said in one line: how many
+    /// and the first, with the reason, without the paths of the error.
+    #[test]
+    fn unwatchable_directories_are_said_in_one_line() {
+        let dirs = [PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
+        let error = notify::Error::new(notify::ErrorKind::MaxFilesWatch).add_path(dirs[0].clone());
+        let reason = reason_of(&error);
+        assert_eq!(reason, "OS file watch limit reached.");
+        let line = unwatchable_line(&dirs, &reason);
+        assert_eq!(
+            line,
+            "watch error: cannot watch 3 directories (the first: a): OS file watch limit reached."
+        );
+        assert!(!line.contains('\n'));
+        assert_eq!(
+            unwatchable_line(&dirs[..1], &reason),
+            "watch error: cannot watch a: OS file watch limit reached."
+        );
+    }
+
+    /// An event of a file looks for no new directory: one made meanwhile
+    /// is watched only after an event that names it, or the next run.
+    #[test]
+    fn a_file_event_does_not_look_for_directories() {
+        let dir = temp_dir();
+        std::fs::write(dir.join("a_test.silt"), "fn test_a() { () }").unwrap();
+        let (set_dir, entries_dir, step_dir) = (dir.clone(), dir.clone(), dir.clone());
+        let (tx, rx) = mpsc::channel();
+        let mut tx = Some(tx);
+        let mut runner = Script {
+            log: Vec::new(),
+            runs: 0,
+            running: false,
+            on_start: Box::new(move |_| {
+                std::fs::create_dir_all(step_dir.join("new")).unwrap();
+                let helper = step_dir.join("helper.silt");
+                std::fs::write(&helper, "pub fn h() { 1 }").unwrap();
+                if let Some(sender) = tx.take() {
+                    sender.send(vec![helper]).unwrap();
+                }
+            }),
+        };
+        let mut watched = Vec::new();
+        run(
+            &rx,
+            move |_| test_set(&set_dir),
+            move || test_files(&entries_dir),
+            |set| watched.push(set.watches().len()),
+            &mut runner,
+            Duration::ZERO,
+        );
+        assert_eq!(runner.log, ["start 1", "kill 1"]);
+        assert_eq!(watched, [1]);
+    }
+
     #[test]
     fn a_new_silt_file_that_is_not_a_test_is_not_a_change() {
         let dir = temp_dir();
         std::fs::write(dir.join("a_test.silt"), "fn test_a() { () }").unwrap();
         let (set_dir, entries_dir, step_dir) = (dir.clone(), dir.clone(), dir.clone());
         let log = drive_with(
-            move || test_set(&set_dir),
+            move |_| test_set(&set_dir),
             move || test_files(&entries_dir),
             1,
             move |_, tx| {
