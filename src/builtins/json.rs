@@ -451,8 +451,8 @@ pub(crate) const RULES: Rules = Rules {
 
 /// The value of the field type `expected` that the JSON text `text` is,
 /// for a decoder of a format that holds JSON documents (postgres's
-/// `json` and `jsonb` columns), read by `r` (a part of a type with a
-/// written `json.Decode` impl is its hole): `Err` of how the
+/// `json` and `jsonb` columns), read by `r`, its parts of a type with
+/// a written `json.Decode` impl as `parts` says: `Err` of how the
 /// `JsonError` of why there is none is shown, or `None` where the text
 /// is no document.
 #[cfg(feature = "postgres")]
@@ -460,8 +460,10 @@ pub(crate) fn decode_field(
     r: &decode::Reader,
     text: &[u8],
     expected: &FieldType,
+    parts: &decode::seed::Parts,
 ) -> Result<Result<Value, std::string::String>, serde_json::Error> {
-    let decoded = located(decode::seed::json_cell(r, expected, text)?, text, 0);
+    let decoded = decode::seed::json_text(r, expected, text, &decode::NO_KEYS, parts)?;
+    let decoded = located(decoded, text, 0);
     Ok(decoded.map_err(|e| message(&e.variant(&RULES))))
 }
 

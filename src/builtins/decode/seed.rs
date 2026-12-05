@@ -195,10 +195,7 @@ pub(crate) fn reaches_written(r: &Reader, rules: &Rules, expected: &FieldType) -
             FieldType::Applied(id, args) => (id, args.as_slice()),
             _ => return false,
         };
-        if r.impls
-            .as_ref()
-            .is_some_and(|impls| (impls.written)(*id, &args).is_some())
-        {
+        if r.written(*id, &args) {
             return true;
         }
         if seen.contains(ty) {
@@ -271,50 +268,6 @@ pub(crate) fn json_text(
         // variant's fields kept.
         parts.restart();
         parts.keep_fields.set(true);
-    }
-}
-
-/// The JSON text `text` of a postgres cell decoded into a value of
-/// `expected` by `r`, which does at the parts of a type with a written
-/// impl what the reader of the row says: finding them, after the parts
-/// of the cells before (`Holes::Collect`), or putting in the next of
-/// what the impls gave (`Holes::Supply`), taking one at each part in
-/// the decoder's order up to an impl's `Err`. `Err` of the parser's
-/// error where the text is no document.
-#[cfg(feature = "postgres")]
-pub(crate) fn json_cell(
-    r: &Reader,
-    expected: &FieldType,
-    text: &[u8],
-) -> Result<Outcome, serde_json::Error> {
-    use super::Holes;
-    let Some(impls) = &r.impls else {
-        return json_text(r, expected, text, &NO_KEYS, &Parts::finding());
-    };
-    let finding = Parts::finding();
-    let decoded = json_text(r, expected, text, &NO_KEYS, &finding)?;
-    let (found, keep_fields) = finding.into_found();
-    let mut holes = impls.holes.borrow_mut();
-    match &mut *holes {
-        Holes::Collect(holes) => {
-            holes.extend(found.into_iter().map(|found| found.hole));
-            Ok(decoded)
-        }
-        Holes::Supply(values) => {
-            let numbers: Vec<usize> = found.iter().map(|found| found.number).collect();
-            let mut given = Vec::new();
-            for _ in &numbers {
-                let Some(value) = values.next() else { break };
-                let failed = value.is_err();
-                given.push(value);
-                if failed {
-                    break;
-                }
-            }
-            drop(holes);
-            let supplying = Parts::supplying(&numbers, given, keep_fields);
-            json_text(r, expected, text, &NO_KEYS, &supplying)
-        }
     }
 }
 
@@ -848,8 +801,7 @@ impl<'s> Seed<'s> {
         if !self.cx.rules.family.honours_impls() {
             return None;
         }
-        let impls = self.cx.r.impls.as_ref()?;
-        (impls.written)(*id, &args)
+        (self.cx.r.impls?)(*id, &args)
     }
 
     /// The part of a type with a written impl the reading meets: its

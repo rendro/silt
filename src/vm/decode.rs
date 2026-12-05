@@ -21,7 +21,7 @@ use std::sync::Arc;
 use super::runtime::{Native, Step};
 use super::{Vm, VmError};
 use crate::builtins::decode::seed::{self, Outcome, Parts};
-use crate::builtins::decode::{self, Error, Hole, Holes, Reader, Rules};
+use crate::builtins::decode::{self, Error, Hole, Reader, Rules};
 use crate::bytecode::Globals;
 use crate::typeinfo::{Arguments, FieldType, bv};
 use crate::value::Value;
@@ -97,7 +97,7 @@ impl Reading {
     fn supplied(&mut self, vm: &Vm) -> Result<Value, VmError> {
         let table = self.table.clone();
         let written = move |id, args: &dyn Arguments| table.decoded(id, args);
-        let reader = Reader::with_impls(&vm.runtime, &written, Holes::Collect(Vec::new()));
+        let reader = Reader::with_impls(&vm.runtime, &written);
         let given = std::mem::take(&mut self.decoded);
         let parts = Parts::supplying(&self.numbers, given, self.keep_fields);
         let result = match self.source.read(&reader, &self.expected, &parts) {
@@ -132,7 +132,7 @@ impl Vm {
     ) -> Result<Step, VmError> {
         let table = self.decoding_table();
         let written = |id, args: &dyn Arguments| table.decoded(id, args);
-        let reader = Reader::with_impls(&self.runtime, &written, Holes::Collect(Vec::new()));
+        let reader = Reader::with_impls(&self.runtime, &written);
         let target = decode::Target::Value(expected.clone());
         if let Some(refused) = decode::refused(&reader, rules, &target) {
             return Ok(Step::Done(refused));
@@ -170,7 +170,6 @@ impl Vm {
             };
             return Ok(Step::Done(decode::result(rules, decoded)));
         }
-        drop(reader);
         let (numbers, holes) = found
             .into_iter()
             .map(|found| (found.number, found.hole))
