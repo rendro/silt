@@ -15,7 +15,7 @@
 //! - the [`Effect`] of the instruction on the frame's height, which the
 //!   emitter keeps the height with and the verifier checks it with;
 //! - the [`Operand`]s of a decoded instruction with their kinds, which
-//!   the verifier checks one by one.
+//!   the verifier checks one by one and the disassembler prints.
 //!
 //! # Encoding
 //!
@@ -108,13 +108,17 @@ pub enum ConstKind {
 }
 
 /// An operand of a decoded instruction with its kind, as the verifier
-/// checks it.
+/// checks it and the disassembler prints it.
 #[derive(Debug, Clone, Copy)]
 pub enum Operand {
     /// A count or an index into a value: nothing to check.
-    Plain,
+    Plain(usize),
     Slot(usize),
     Upvalue(usize),
+    /// A global's slot.
+    Global(u16),
+    /// A trait's index.
+    Trait(u16),
     Const(Const, ConstKind),
     Builtin(BuiltinId),
     Target(usize),
@@ -628,34 +632,35 @@ macro_rules! decode_operand {
     };
 }
 
-/// The decoded operand `$v` of the kind, for the verifier.
+/// The decoded operand `$v` of the kind, for the verifier and the
+/// disassembler.
 macro_rules! checked_operand {
     (U8, $v:expr) => {
-        Operand::Plain
+        Operand::Plain($v)
     };
     (Byte, $v:expr) => {
-        Operand::Plain
+        Operand::Plain(usize::from($v))
     };
     (U16, $v:expr) => {
-        Operand::Plain
+        Operand::Plain($v)
     };
     (Slot, $v:expr) => {
         Operand::Slot($v)
     };
     (Cut, $v:expr) => {
-        Operand::Plain
+        Operand::Plain($v)
     };
     (Upvalue, $v:expr) => {
         Operand::Upvalue($v)
     };
     (Global, $v:expr) => {
-        Operand::Plain
+        Operand::Global($v)
     };
     (Trait, $v:expr) => {
-        Operand::Plain
+        Operand::Trait($v)
     };
     (Method, $v:expr) => {
-        Operand::Plain
+        Operand::Plain(usize::from($v))
     };
     (Builtin, $v:expr) => {
         Operand::Builtin($v)
