@@ -1,0 +1,41 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form.silt:22:1
+-- stderr-contains: `Conv` takes 1 type argument here: write `Conv(t)`
+-- stderr-contains: impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form.silt:26:1
+-- stderr-contains: impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form.silt:34:12
+-- stderr-not-contains: expects 1 type argument
+-- stderr-not-contains: type mismatch
+-- stderr-not-contains: Fn(Box)
+-- An impl that gives its trait another number of arguments than the
+-- trait has parameters is told so in the one form of where clauses and
+-- supertraits, with its help, and is refused at its header: its methods
+-- owe nothing more (no mismatch against a trait parameter left unknown),
+-- and a use of it owes no error of its own.
+trait Conv(t) {
+  fn conv(self) -> t
+}
+
+type Box { w: Int }
+type Crate { w: Int }
+
+trait Conv for Box {
+  fn conv(self) -> Int { 1 }
+}
+
+trait Conv(Int, Int) for Crate {
+  fn conv(self) -> Int { 1 }
+}
+
+fn f(x: a) -> Int where a: Conv(Int, Int) {
+  1
+}
+
+trait Sub: Conv {
+  fn sub(self) -> Int
+}
+
+fn main() {
+  let i: Int = Conv.conv(Box { w: 1 })
+  println("{i}")
+}

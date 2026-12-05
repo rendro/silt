@@ -1,0 +1,34 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: where_clause__a_bound_on_a_type_is_refused_at_every_declaration.silt:21:3
+-- stderr-contains: where_clause__a_bound_on_a_type_is_refused_at_every_declaration.silt:24:1
+-- stderr-contains: where_clause__a_bound_on_a_type_is_refused_at_every_declaration.silt:25:3
+-- stderr-contains: where_clause__a_bound_on_a_type_is_refused_at_every_declaration.silt:28:1
+-- stderr-contains: a where clause bounds a type variable; `Int` is a type, not a variable: drop the bound
+-- stderr-not-contains: type variable 'Int'
+-- stderr-not-contains: Box(Int, ...)
+-- `where Int: ..` bounds a type, not a type variable: refused in the one
+-- form at a trait's method (with a body or without: a bodiless one was
+-- accepted, its bound never asked), an impl's header and method, and a
+-- function.
+type Box { w: Int }
+
+trait Shape {
+  fn area(self) -> Int
+}
+
+trait Show2 {
+  fn show2(self) -> Int where Int: Shape
+}
+
+trait Show2 for Box where Int: Display {
+  fn show2(self) -> Int where Int: Display { self.w }
+}
+
+fn f(x: a) -> Int where Int: Display {
+  1
+}
+
+fn main() {
+  println("{Show2.show2(Box { w: 1 })}")
+}
