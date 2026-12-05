@@ -283,7 +283,6 @@ src/bytecode/mod.rs: pub fn closure
 src/bytecode/mod.rs: pub fn code
 src/bytecode/mod.rs: pub fn constant
 src/bytecode/mod.rs: pub fn constants
-src/bytecode/mod.rs: pub fn decoded
 src/bytecode/mod.rs: pub fn decoded_any
 src/bytecode/mod.rs: pub fn def
 src/bytecode/mod.rs: pub fn default_for
@@ -1147,7 +1146,6 @@ src/typeinfo.rs: pub fn builtin_type_named
 src/typeinfo.rs: pub fn extend
 src/typeinfo.rs: pub fn field_index
 src/typeinfo.rs: pub fn fields
-src/typeinfo.rs: pub fn fits
 src/typeinfo.rs: pub fn get
 src/typeinfo.rs: pub fn insert
 src/typeinfo.rs: pub fn instances

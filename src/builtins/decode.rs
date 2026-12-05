@@ -14,7 +14,9 @@ use super::registry::registry;
 use super::time::{LEAP_SECOND, is_leap_second, leap_datetime_message, out_of_range};
 use super::typed::Type;
 use crate::defs::TypeId;
-use crate::typeinfo::{Arguments, BuiltinVariant, FieldType, Shape, TypeInfo, bv, ty};
+use crate::typeinfo::{
+    Arguments, BuiltinVariant, FieldType, Fitted, Shape, Shaped, TypeInfo, bv, ty,
+};
 use crate::value::Value;
 use crate::vm::{Runtime, VmError};
 
@@ -1367,26 +1369,6 @@ impl Seen {
         rt.written(ty, &(self, args))
     }
 
-    /// Whether the type `id` is one `pattern` stands for
-    /// (`FieldType::fits`).
-    fn fits(&self, pattern: &FieldType, id: u32) -> bool {
-        let all = |patterns: &[FieldType], ids: &[u32]| {
-            patterns.len() == ids.len()
-                && (patterns.iter().zip(ids)).all(|(pattern, id)| self.fits(pattern, *id))
-        };
-        match (pattern, self.node(id)) {
-            (FieldType::Param(_), _) => true,
-            (FieldType::List(p), Node::List(t))
-            | (FieldType::Option(p), Node::Option(t))
-            | (FieldType::Map(p), Node::Map(t)) => self.fits(p, *t),
-            (FieldType::Tuple(ps), Node::Tuple(ts)) => all(ps, ts),
-            (FieldType::Applied(p, ps), Node::Applied(t, ts)) => p == t && all(ps, ts),
-            (FieldType::KeyedMap(..), Node::KeyedMap(..)) => *pattern == self.field(id),
-            (pattern, Node::Leaf(leaf)) => pattern == leaf,
-            _ => false,
-        }
-    }
-
     /// The record and enum types the type `id` names, each with the type
     /// arguments it is given (`FieldType::instances`), added to `out`.
     fn instances(&self, id: u32, out: &mut Vec<(TypeId, Box<[u32]>)>) {
@@ -1413,7 +1395,24 @@ impl Arguments for (&Seen, &[u32]) {
     }
 
     fn fit(&self, i: usize, pattern: &FieldType) -> bool {
-        self.0.fits(pattern, self.1[i])
+        pattern.fits((self.0, self.1[i]))
+    }
+}
+
+/// A type of a walk, by its id in it.
+impl<'t> Fitted<'t> for (&'t Seen, u32) {
+    fn shaped(self) -> Shaped<'t, Self> {
+        let (seen, id) = self;
+        let at = |t: &u32| (seen, *t);
+        match seen.node(id) {
+            Node::List(t) => Shaped::List(at(t)),
+            Node::Option(t) => Shaped::Option(at(t)),
+            Node::Map(t) => Shaped::Map(at(t)),
+            Node::Tuple(ts) => Shaped::Tuple(ts.iter().map(at).collect()),
+            Node::Applied(ty, ts) => Shaped::Applied(*ty, ts.iter().map(at).collect()),
+            Node::Leaf(leaf) => Shaped::Whole(std::borrow::Cow::Borrowed(leaf)),
+            Node::KeyedMap(..) => Shaped::Whole(std::borrow::Cow::Owned(seen.field(id))),
+        }
     }
 }
 
@@ -2292,8 +2291,8 @@ mod tests {
         }
     }
 
-    /// The walk fits a written impl's pattern to an instance's arguments
-    /// by their ids as `FieldType::fits` fits it to the types.
+    /// A written impl's pattern fits the walk's view of an instance's
+    /// arguments, by their ids, as it fits the types themselves.
     #[test]
     fn a_pattern_fits_the_walks_ids_as_it_fits_the_types() {
         use crate::defs::DefId;
