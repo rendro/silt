@@ -40,7 +40,6 @@
 //! - Integer overflow: TOML integers are `i64` per spec, which matches silt's
 //!   `Int` exactly; no demotion risk.
 
-use std::sync::Arc;
 
 use chrono::{NaiveDate, NaiveTime};
 
@@ -56,21 +55,14 @@ use crate::typeinfo::FieldType;
 
 // ── TomlError helpers ────────────────────────────────────────────────
 //
-// Phase 1 of the stdlib error redesign: every fallible toml.* call now
-// surfaces a typed `TomlError` variant wrapped in `Err(...)` instead of
-// a bare `Err(String)`. Mirrors `json_*_err` in `src/builtins/json.rs`.
-//
-// `TomlError` variants, each with the byte offset of where it is and
+// Every fallible toml.* call gives a `TomlError` variant in `Err(...)`;
+// it reads as json's errors do (`decode::error_text`). `TomlError` variants, each with the byte offset of where it is and
 // that byte's line and column (`decode::place`):
 //   Syntax(message, byte_offset, line, column)
 //   TypeMismatch(expected, actual, byte_offset, line, column)
 //   MissingField(name, byte_offset, line, column)
 //   Other(message, byte_offset, line, column)
 //   UnknownField(path, expected_keys, byte_offset, line, column)
-
-fn toml_err_wrap(inner: Value) -> Value {
-    Value::variant(bv::ERR, [inner])
-}
 
 /// Classify a `toml::de::Error` into one of the `TomlError` variants.
 /// The `toml` crate exposes a `span()` method that yields a byte range
@@ -104,84 +96,7 @@ fn syntax(err: &::toml::de::Error, text: &str, at: usize, s: &str, offset: usize
 
 /// Build a full `Err(TomlError)` from a `toml::de::Error`.
 pub(crate) fn toml_de_result_err(err: &::toml::de::Error, text: &str) -> Value {
-    toml_err_wrap(toml_de_error_to_variant(err, text))
-}
-
-/// Build `Err(Other(msg))` for ad-hoc failures (unknown type,
-/// serialization errors, document-shape violations, etc.).
-pub(crate) fn toml_unknown_err<S: Into<Arc<str>>>(msg: S) -> Value {
-    let [offset, line, column] = decode::NO_PLACE;
-    toml_err_wrap(Value::variant(
-        bv::TOML_OTHER,
-        [Value::string(msg), offset, line, column],
-    ))
-}
-
-/// How `TomlError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    use super::json::at_place;
-    Some(match (tag, fields) {
-        (
-            "Syntax",
-            [
-                Value::String(m, _),
-                Value::Int(_),
-                Value::Int(line),
-                Value::Int(column),
-            ],
-        ) => {
-            format!("toml syntax error{}: {m}", at_place(*line, *column))
-        }
-        (
-            "TypeMismatch",
-            [
-                Value::String(exp, _),
-                Value::String(act, _),
-                Value::Int(_),
-                Value::Int(line),
-                Value::Int(column),
-            ],
-        ) => {
-            let at = at_place(*line, *column);
-            format!("toml type mismatch{at}: expected {exp}, got {act}")
-        }
-        (
-            "MissingField",
-            [
-                Value::String(n, _),
-                Value::Int(_),
-                Value::Int(line),
-                Value::Int(column),
-            ],
-        ) => {
-            format!("toml missing field{}: {n}", at_place(*line, *column))
-        }
-        // (Its place is in fields of its own: the message is the text.)
-        (
-            "Other",
-            [
-                Value::String(m, _),
-                Value::Int(_),
-                Value::Int(_),
-                Value::Int(_),
-            ],
-        ) => m.to_string(),
-        (
-            "UnknownField",
-            [
-                Value::String(n, _),
-                Value::List(expected),
-                Value::Int(_),
-                Value::Int(line),
-                Value::Int(column),
-            ],
-        ) => {
-            let at = at_place(*line, *column);
-            format!("toml unknown field{at}: {n}, {}", expected_keys(expected))
-        }
-        _ => return None,
-    })
+    Value::variant(bv::ERR, [toml_de_error_to_variant(err, text)])
 }
 
 /// What an `UnknownField` says of the keys its table takes: `expected
@@ -189,7 +104,7 @@ pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
 /// that is no bare key of TOML (one of `json.parse_with`'s map, such as
 /// `user.id`) is quoted as TOML writes it, `"user.id"`: bare, it would
 /// read as a dotted key.
-fn expected_keys(keys: &crate::value::List) -> String {
+pub(crate) fn expected_keys(keys: &crate::value::List) -> String {
     let keys: Vec<String> = keys
         .iter()
         .map(|key| key_as_written(&key.to_string()))
@@ -382,7 +297,7 @@ fn from_impl(error: &Value, at: &str) -> Value {
         _ if json.is(bv::JSON_OTHER) => bv::TOML_OTHER,
         _ if json.is(bv::JSON_SYNTAX) => {
             let message =
-                super::json::error_text(json.name(), &fields).unwrap_or_else(|| error.to_string());
+                decode::error_text("json", json.name(), &fields).unwrap_or_else(|| error.to_string());
             let [offset, line, column] = decode::NO_PLACE;
             return Value::variant(
                 bv::TOML_OTHER,
@@ -472,7 +387,7 @@ fn least_len(data: &Data) -> usize {
 fn text(caller: &str, data: Result<Data, VmError>, pretty: bool) -> Result<Value, VmError> {
     let data = match data.and_then(|d| top_level(caller, d)) {
         Ok(data) => data,
-        Err(e) => return Ok(toml_unknown_err(e.message)),
+        Err(e) => return Ok(decode::other_err(&RULES, e.message)),
     };
     super::common::text_fits(caller, least_len(&data))?;
     match toml_text(&data, pretty) {
@@ -480,7 +395,7 @@ fn text(caller: &str, data: Result<Data, VmError>, pretty: bool) -> Result<Value
             let s = super::common::text_within(caller, s)?;
             Ok(Value::variant(bv::OK, [Value::string(s)]))
         }
-        Err(e) => Ok(toml_unknown_err(format!("{caller}: {e}"))),
+        Err(e) => Ok(decode::other_err(&RULES, format!("{caller}: {e}"))),
     }
 }
 
@@ -782,13 +697,10 @@ fn marking<T>(
                         .filter(|(end, _)| *end <= at)
                         .map(|(_, by)| by)
                         .sum();
-                    return Err(toml_err_wrap(syntax(
-                        &e,
-                        &text,
-                        at,
-                        s,
-                        at.saturating_sub(growth),
-                    )));
+                    return Err(Value::variant(
+                        bv::ERR,
+                        [syntax(&e, &text, at, s, at.saturating_sub(growth))],
+                    ));
                 };
                 first.get_or_insert(e);
                 let source = marked().replace('\u{0}', "\\u0000");
@@ -998,7 +910,9 @@ mod tests {
     /// says the line and the column, not the byte.
     #[test]
     fn an_error_says_its_line_and_column() {
-        let text = |name: &str, fields: Vec<Value>| error_text(name, &fields).expect(name);
+        let text = |name: &str, fields: Vec<Value>| {
+            decode::error_text("toml", name, &fields).expect(name)
+        };
         let place = |offset, line, column| decode::place(offset, line, column).to_vec();
         let keys = Value::list(vec![Value::string("match"), Value::string("account")]);
         let unknown = [
@@ -1047,7 +961,7 @@ mod tests {
         );
         // (The old shape, without a line and a column, is no TomlError.)
         assert_eq!(
-            error_text("Syntax", &[Value::string("bad"), Value::Int(9)]),
+            decode::error_text("toml", "Syntax", &[Value::string("bad"), Value::Int(9)]),
             None
         );
     }

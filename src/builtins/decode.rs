@@ -1847,6 +1847,44 @@ pub(crate) fn result(rules: &Rules, decoded: Result<Value, Error>) -> Value {
     }
 }
 
+/// `Err` of the `Other` of `message` in the format of `rules`, of no
+/// place in a text (`toml.stringify`'s, or one of a `json.Value`).
+pub(crate) fn other_err(rules: &Rules, message: impl Into<std::string::String>) -> Value {
+    result(rules, Err(Error::Other(message.into(), Where::default())))
+}
+
+/// How the error of the format `format` (json's `JsonError`, toml's
+/// `TomlError`) shows the variant `tag` with `fields`: `None` if they
+/// are no variant of it. (Only a `TomlError` is an `UnknownField`.)
+pub(crate) fn error_text(format: &str, tag: &str, fields: &[Value]) -> Option<std::string::String> {
+    // Where the error is: ` at line 2, column 5`, nothing for one of no
+    // place in a text (line 0).
+    let at = |line: &i64, column: &i64| match line {
+        0 => std::string::String::new(),
+        line => format!(" at line {line}, column {column}"),
+    };
+    use Value::{Int, List, String};
+    Some(match (tag, fields) {
+        ("Syntax", [String(m, _), Int(_), Int(line), Int(column)]) => {
+            format!("{format} syntax error{}: {m}", at(line, column))
+        }
+        ("TypeMismatch", [String(exp, _), String(act, _), Int(_), Int(line), Int(column)]) => {
+            let at = at(line, column);
+            format!("{format} type mismatch{at}: expected {exp}, got {act}")
+        }
+        ("MissingField", [String(n, _), Int(_), Int(line), Int(column)]) => {
+            format!("{format} missing field{}: {n}", at(line, column))
+        }
+        // (Its place is in fields of its own: the message is the text.)
+        ("Other", [String(m, _), Int(_), Int(_), Int(_)]) => m.to_string(),
+        ("UnknownField", [String(n, _), List(expected), Int(_), Int(line), Int(column)]) => {
+            let expected = super::toml::expected_keys(expected);
+            format!("{format} unknown field{}: {n}, {expected}", at(line, column))
+        }
+        _ => return None,
+    })
+}
+
 /// What the type argument of a decoding builtin names, as its decoder
 /// decodes it.
 pub(crate) enum Target<'a> {
