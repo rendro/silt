@@ -1189,20 +1189,15 @@ impl TypeChecker {
             // A decoder the bound's body hands the type to (`toml.parse`,
             // `postgres.query`) refused it here: that refusal, with the
             // note naming the function that passes it on, is the one
-            // error.
+            // error. (So is a refusal of the use as one that needs its
+            // type in full, `twice([Box { v: x }], s)`.)
             let whole = self.decoded_whole(gap.asker, gap.origin.header, &ty);
-            if (self.lacking).contains(&self.refused_argument(gap.origin.span, &ty))
-                || (whole.as_ref()).is_some_and(|whole| {
-                    (self.lacking).contains(&self.refused_argument(gap.origin.span, whole))
-                })
+            let at = gap.origin.span;
+            let mut said = [Some(&ty), whole.as_ref()].into_iter().flatten();
+            if said.any(|ty| self.refused.contains(&self.refused_argument(at, ty)))
+                || self.refused.contains(&(at, Refused::InFull))
             {
-                self.refused_calls.push(gap.origin.span);
-                continue;
-            }
-            // (A use refused as one that needs its type in full,
-            // `twice([Box { v: x }], s)`, is refused once.)
-            if self.full_type_refused.contains(&gap.origin.span) {
-                self.refused_calls.push(gap.origin.span);
+                self.refused_calls.push(at);
                 continue;
             }
             let decoder = self.asking_decoder(gap.asker);
@@ -1291,11 +1286,8 @@ impl TypeChecker {
                 reported = whole;
             }
             self.refused_calls.push(gap.origin.span);
-            if !self.lacking.insert((
-                gap.origin.span,
-                // (A key of `lacking`, never shown. own name)
-                format!("json.Decode {}", self.show_type(reported)),
-            )) {
+            let key = (gap.origin.span, Refused::Decode(self.show_type(reported)));
+            if !self.refused.insert(key) {
                 continue;
             }
             if let (Some(decoder), Some(passer)) = (decoder, passer) {

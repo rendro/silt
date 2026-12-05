@@ -347,7 +347,7 @@ impl TypeChecker {
             return;
         }
         let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(subject));
-        if self.lacking.contains(&self.refused_argument(span, &ty)) {
+        if self.refused.contains(&self.refused_argument(span, &ty)) {
             self.refused_calls.push(span);
         }
     }
@@ -883,16 +883,14 @@ impl TypeChecker {
                         // { f: Slot(List(Rec)), g: Slot(Bad) }` asks
                         // `List(Rec)` again, and its error is this one's.)
                         let reported = self.errors.len();
-                        let before = (origin.span, self.show_type(&subject));
-                        let said = self.lacking.contains(&before);
+                        let before = (origin.span, Refused::Trait(self.show_type(&subject)));
+                        let said = self.refused.contains(&before);
                         let ev = Some(self.wanted[i].ev);
                         self.verify_trait_obligation(tr, &args, &subject, origin, asker, ev);
                         if self.errors.len() > reported {
-                            let key = (origin.span, self.show_type(&subject));
-                            if said || (key != before && self.lacking.contains(&key)) {
+                            let key = (origin.span, Refused::Trait(self.show_type(&subject)));
+                            if said || (!self.refused.insert(key.clone()) && key != before) {
                                 self.errors.truncate(reported);
-                            } else {
-                                self.lacking.insert(key);
                             }
                         }
                         self.note_trait_outcome(tr, &subject, reported);
@@ -1538,7 +1536,7 @@ impl TypeChecker {
     /// Report `refusal`, an opaque type's encoding or decoding at
     /// `span`, once.
     pub(super) fn refuse_opaque(&mut self, span: Span, refusal: Diagnostic) {
-        if (self.lacking).insert((span, format!("opaque {}", refusal.message))) {
+        if (self.refused).insert((span, Refused::Opaque(refusal.message.clone()))) {
             self.errors.push(refusal);
         }
     }

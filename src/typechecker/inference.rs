@@ -867,7 +867,7 @@ impl TypeChecker {
         span: Span,
     ) {
         if !self.carries_full_type(key)
-            || self.full_type_refused.contains(&span)
+            || self.refused.contains(&(span, Refused::InFull))
             || (self.undecided_decodes.iter()).any(|(at, _)| *at == span)
         {
             return;
@@ -884,7 +884,7 @@ impl TypeChecker {
         if names.is_empty() {
             return;
         }
-        self.full_type_refused.insert(span);
+        self.refused.insert((span, Refused::InFull));
         // (A variable of an impl's header has no `type a` parameter to
         // be given by.)
         let takeable: Vec<Symbol> = (names.iter().copied())

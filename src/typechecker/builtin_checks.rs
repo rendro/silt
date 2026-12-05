@@ -224,19 +224,19 @@ pub(super) fn passes_note(passer: Symbol, links: &[Symbol], builtin: Symbol) -> 
 }
 
 impl TypeChecker {
-    /// The key in `lacking` of a builtin's refusal of the type `ty` at
+    /// The key in `refused` of a builtin's refusal of the type `ty` at
     /// `span`: a type given to a function whose body hands it to a decoder
     /// that refused it owes no `json.Decode` refusal of its bound there
     /// (`settle_decode_gaps`). (A generic type written with its arguments
     /// open is the generic type, `Box`.)
-    pub(super) fn refused_argument(&self, span: Span, ty: &Type) -> (Span, String) {
+    pub(super) fn refused_argument(&self, span: Span, ty: &Type) -> (Span, Refused) {
         let ty = match ty {
             Type::Generic(head, _) if self.open_type_arguments.contains(&span) => {
                 Type::Generic(*head, Vec::new())
             }
             ty => ty.clone(),
         };
-        (span, format!("builtin argument {}", shown(&ty)))
+        (span, Refused::Argument(shown(&ty)))
     }
 
     /// The decoder a `json.Decode` bound's `asker` leads to through the
@@ -393,7 +393,7 @@ impl TypeChecker {
         // One refusal for one type at one place: a definition that gives
         // its type parameter to two decoders that both refuse the type
         // says the first.
-        if !self.lacking.insert(self.refused_argument(span, &ty)) {
+        if !self.refused.insert(self.refused_argument(span, &ty)) {
             return;
         }
         if let Some(passer) = passer {
@@ -403,8 +403,9 @@ impl TypeChecker {
         }
         // (The bound that passes it on refused the same encoding there:
         // this one, which names the encoder, takes its place.)
-        let bound = (span, format!("opaque {}", diagnostic.message));
-        if self.lacking.contains(&bound)
+        if self
+            .refused
+            .contains(&(span, Refused::Opaque(diagnostic.message.clone())))
             && let Some(earlier) = (self.errors.iter_mut())
                 .find(|e| e.span == span && e.message == diagnostic.message && e.notes.is_empty())
         {
