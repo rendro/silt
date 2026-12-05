@@ -329,12 +329,24 @@ impl Tables {
             }
         }
         let pattern = (type_args.iter())
-            .map(|arg| {
-                (self.decoded_field_type(arg, &params, &mut Vec::new()))
-                    .unwrap_or_else(|part| FieldType::Unsupported(part.to_string()))
-            })
+            .map(|arg| self.decoded_argument(arg, &params, &mut Vec::new()))
             .collect();
         Some(pattern)
+    }
+
+    /// The type argument `arg` of a generic type with a written
+    /// `json.Decode` impl as the decoders see it (`decoded_field_type`):
+    /// one with a part no decoder exists for is the text of that part,
+    /// which an impl for that instantiation is fitted to by
+    /// (`D(Map(Int, String))`), in an impl's pattern and in a field alike.
+    fn decoded_argument(
+        &self,
+        arg: &Type,
+        params: &[Type],
+        records: &mut Vec<(TypeRef, Vec<Type>)>,
+    ) -> FieldType {
+        (self.decoded_field_type(arg, params, records))
+            .unwrap_or_else(|part| FieldType::Unsupported(part.to_string()))
     }
 
     /// The type `ty` of a record field as the decoders see it, each type
@@ -393,8 +405,14 @@ impl Tables {
                     .is_none()
                     && self.is_generic(*t) =>
             {
-                let parts: Result<Vec<_>, _> = args.iter().map(part).collect();
-                let parts = parts?;
+                let written = !(self.impl_args_of(TraitKey::builtin("Decode"), *t)).is_empty();
+                let mut parts = Vec::with_capacity(args.len());
+                for arg in args {
+                    parts.push(match written {
+                        true => self.decoded_argument(arg, params, records),
+                        false => self.decoded_field_type(arg, params, records)?,
+                    });
+                }
                 records.push((*t, args.clone()));
                 Ok(FieldType::Applied(t.id, parts))
             }

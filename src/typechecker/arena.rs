@@ -521,6 +521,9 @@ impl TypeChecker {
         }
         let found = match self.field_kind(arena, id) {
             Kind::Lacking => Some(id),
+            // (A type a written impl decodes is the impl's, its parts not
+            // looked into, as at the top: `D(Map(Int, String))`.)
+            Kind::Applied if self.decode_impl_at(arena, id) => None,
             _ => {
                 let parts = self.parts_of(arena, id);
                 (parts.iter()).find_map(|part| self.no_decoder_in(arena, *part))
