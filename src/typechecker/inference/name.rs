@@ -71,12 +71,11 @@ impl TypeChecker {
             );
             Type::Error
         } else {
-            let (message, mut help) = format_undefined_variable_message(name, env, "");
-            if let Some((at, tuple)) = &self.tuple_spelling
-                && *at == span
-            {
-                help = Some(format!("a tuple type before a dot is written `{tuple}`"));
-            }
+            // (A name the resolver found that has no value here.)
+            let help = (self.tuple_spelling.as_ref())
+                .filter(|(at, _)| *at == span)
+                .map(|(_, tuple)| format!("a tuple type before a dot is written `{tuple}`"));
+            let message = format!("undefined variable '{name}'");
             self.error_help(Code::UndefinedVariable, (message, help), span);
             self.fresh_var()
         }

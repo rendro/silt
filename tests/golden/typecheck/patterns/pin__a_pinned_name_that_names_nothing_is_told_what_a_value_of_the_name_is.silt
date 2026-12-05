@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+fn main() {
+  let name = 1
+  let v = 2
+  match v {
+    ^nme -> println("a")
+    ^null -> println("b")
+    ^nil -> println("c")
+    ^self -> println("d")
+    _ -> println("{name}")
+  }
+}

@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+type MyBox { w: Int }
+
+type Box { w: Int }
+
+fn f(x: Mybox) -> Int { 1 }
+
+fn g(x: My_box) -> Int { 1 }
+
+fn h(x: Boxx) -> Int { 1 }
+
+fn k(x: Strng) -> Int { 1 }
+
+fn main() {
+  println("x")
+}

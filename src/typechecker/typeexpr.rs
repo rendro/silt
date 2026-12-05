@@ -159,18 +159,15 @@ impl TypeChecker {
         ))
     }
 
-    /// What is wrong with `shown`, a use of the type `ty` with type
-    /// arguments it does not take: none, or the number it takes (`Box()`
-    /// of a generic `Box`, `Bytes()`, `Bytes(Int)`). A type is written
-    /// one way: without parentheses when it takes no arguments.
     /// `type_arguments_message` for the header of an impl of a trait of
     /// type constructors, which writes `_` for the first type argument:
     /// `W(_)`, `W(_, b)`.
-    pub(super) fn constructor_arguments_message(&self, shown: &str, ty: TypeRef) -> String {
+    pub(super) fn constructor_arguments_message(&self, ty: TypeRef) -> String {
         let mut params = self.type_param_names(ty);
         let Some(first) = params.first_mut() else {
-            return self.type_arguments_message(shown, ty);
+            return self.type_arguments_message(ty);
         };
+        let shown = self.written_type(ty);
         *first = "_".to_string();
         format!(
             "`{shown}` takes {} {} here: write `{shown}({})`",
@@ -180,8 +177,14 @@ impl TypeChecker {
         )
     }
 
-    pub(super) fn type_arguments_message(&self, shown: &str, ty: TypeRef) -> String {
-        (self.bare_generic_message(shown, ty))
+    /// What is wrong with a use of the type `ty` with type arguments it
+    /// does not take: none, or the number it takes (`Box()` of a generic
+    /// `Box`, `Bytes()`, `Bytes(Int)`), the type named as this file
+    /// writes it (`g.Box` after `import geo as g`). A type is written
+    /// one way: without parentheses when it takes no arguments.
+    pub(super) fn type_arguments_message(&self, ty: TypeRef) -> String {
+        let shown = self.written_type(ty);
+        (self.bare_generic_message(&shown, ty))
             .unwrap_or_else(|| format!("`{shown}` takes no type arguments: write `{shown}`"))
     }
 
@@ -795,7 +798,6 @@ impl TypeChecker {
                     self.error(Code::UnknownType, message, te.span);
                     return Type::Error;
                 }
-                let shown = Qualifier::written(*module, *name);
                 if let Some(ty) = ty
                     && let Some(builtin) = builtin_type_name(ty)
                 {
@@ -808,7 +810,7 @@ impl TypeChecker {
                             if n == arity {
                                 return Type::Generic(ty, resolved_args);
                             }
-                            let message = self.type_arguments_message(&shown, ty);
+                            let message = self.type_arguments_message(ty);
                             self.error(Code::ArityMismatch, message, te.span);
                             return Type::Error;
                         }
@@ -830,7 +832,7 @@ impl TypeChecker {
                     && builtin_type_name(ty).is_some()
                     && self.type_arity(ty).is_none()
                 {
-                    let message = self.type_arguments_message(&shown, ty);
+                    let message = self.type_arguments_message(ty);
                     self.error(Code::ArityMismatch, message, te.span);
                     return Type::Error;
                 }
@@ -844,7 +846,7 @@ impl TypeChecker {
                     return Type::Error;
                 };
                 if expected != resolved_args.len() {
-                    let message = self.type_arguments_message(&shown, ty);
+                    let message = self.type_arguments_message(ty);
                     self.error(Code::ArityMismatch, message, te.span);
                     // Return Error so the subsequent unify doesn't
                     // cascade a second "arity mismatch" diagnostic
@@ -886,7 +888,7 @@ impl TypeChecker {
 /// only in the header of an impl (`trait T for Tuple`, `trait T for
 /// Fn`), written in a type: a tuple type and a function type are
 /// written with their parts.
-fn impl_only_type_message(ty: TypeRef) -> Option<String> {
+pub(super) fn impl_only_type_message(ty: TypeRef) -> Option<String> {
     let written = match builtin_type_name(ty)? {
         "Tuple" => "a tuple type is written with its parts: `(Int, String)`",
         "Fn" => "a function type is written with its parts: `Fn(Int) -> String`",

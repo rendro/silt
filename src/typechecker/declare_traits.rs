@@ -471,12 +471,35 @@ impl TypeChecker {
         (names, named, mapping)
     }
 
+    /// The error of `written`, a trait name (resolved to `res`) that
+    /// names no trait, at `span`, as `message` says where: with what
+    /// the name is where it is something else (`: \`Box\` is a type`),
+    /// else with the trait it is closest to (`similar_trait_help`).
+    pub(super) fn unknown_trait(
+        &mut self,
+        message: String,
+        (module, name): (Option<Qualifier>, Symbol),
+        res: Option<crate::defs::Res>,
+        span: Span,
+    ) {
+        let (message, help) = match self.what_the_name_is(res, (module, name), true) {
+            Some(is) => (format!("{message}: {is}"), None),
+            None => {
+                let help = module
+                    .is_none()
+                    .then(|| self.similar_trait_help(name, true));
+                (message, help.flatten())
+            }
+        };
+        self.error_help(Code::UnknownTrait, (message, help), span);
+    }
+
     /// The help for a trait name `name` that names no trait: the trait
-    /// it is closest to, of those an impl can name: the program's own,
-    /// the prelude's but the sealed ones (`Equal`, `Compare`, `Hash`,
-    /// `Number` are derived), and a module's, written with its module
-    /// (`json.Decode`).
-    fn similar_trait_help(&self, name: Symbol) -> Option<String> {
+    /// it is closest to, of those the place can name: the program's own,
+    /// the prelude's (for an impl, `bound` false, but the sealed ones:
+    /// `Equal`, `Compare`, `Hash`, `Number` are derived), and a
+    /// module's, written with its module (`json.Decode`).
+    fn similar_trait_help(&self, name: Symbol, bound: bool) -> Option<String> {
         let written = resolve(name);
         // (Each candidate: the name compared, and how the help writes it.)
         // (A trait of another module, as this one writes it: bare when
@@ -523,7 +546,7 @@ impl TypeChecker {
             }
         }
         for prelude in crate::defs::PRELUDE_TRAITS {
-            if !crate::defs::SEALED_TRAITS.contains(prelude) {
+            if bound || !crate::defs::SEALED_TRAITS.contains(prelude) {
                 candidates.push((prelude.to_string(), format!("`{prelude}`")));
             }
         }
@@ -741,7 +764,7 @@ impl TypeChecker {
 
             // Check that the trait exists first.
             let Some(trait_info) = self.tables.traits.get(trait_name).cloned() else {
-                let help = self.similar_trait_help(trait_name.name);
+                let help = self.similar_trait_help(trait_name.name, false);
                 self.error_help(
                     Code::UnknownTrait,
                     (format!("trait '{trait_name}' is not declared"), help),
@@ -1290,19 +1313,16 @@ impl TypeChecker {
             match self.named_trait(r.res, r.name) {
                 Some(sup) => supertraits.push((sup, r.args.clone())),
                 None if r.res == Some(crate::defs::Res::Error) => {}
-                None => {
-                    let is = (self.what_the_name_is(r.res, (r.module, r.name), true))
-                        .map_or_else(String::new, |is| format!(": {is}"));
-                    self.error(
-                        Code::UnknownTrait,
-                        format!(
-                            "trait '{}' lists unknown supertrait '{}'{is}",
-                            t.name,
-                            Qualifier::written(r.module, r.name)
-                        ),
-                        r.span,
-                    )
-                }
+                None => self.unknown_trait(
+                    format!(
+                        "trait '{}' lists unknown supertrait '{}'",
+                        t.name,
+                        Qualifier::written(r.module, r.name)
+                    ),
+                    (r.module, r.name),
+                    r.res,
+                    r.span,
+                ),
             }
         }
         // A method name written twice in a trait declaration is an
@@ -1993,10 +2013,9 @@ impl TypeChecker {
             && !ti.target_type_args.is_empty()
             && expected != ti.target_type_args.len()
         {
-            let shown = Qualifier::written(ti.target_module, ti.target_type);
             let message = match constructor {
-                true => self.constructor_arguments_message(&shown, written),
-                false => self.type_arguments_message(&shown, written),
+                true => self.constructor_arguments_message(written),
+                false => self.type_arguments_message(written),
             };
             let span = Span {
                 start: ti.target_type_span.start,
@@ -2497,7 +2516,7 @@ impl TypeChecker {
             // module's own and the prelude's, as an unknown value gets.)
             let help = help.or_else(|| {
                 (ti.trait_module.is_none())
-                    .then(|| self.similar_trait_help(ti.trait_name))
+                    .then(|| self.similar_trait_help(ti.trait_name, false))
                     .flatten()
             });
             self.error_help(Code::UnknownTrait, (message, help), ti.span);
@@ -2790,18 +2809,14 @@ impl TypeChecker {
             .named_trait(wc.trait_res, wc.trait_name)
             .filter(|t| self.tables.traits.contains_key(t))
         else {
-            let is = (self.what_the_name_is(wc.trait_res, (wc.trait_module, wc.trait_name), true))
-                .map_or_else(String::new, |is| format!(": {is}"));
-            self.error(
-                Code::UnknownTrait,
-                format!(
-                    "unknown trait '{}' in where clause on trait impl '{} for {}'{is}",
-                    Qualifier::written(wc.trait_module, wc.trait_name),
-                    self.impl_trait_name(ti),
-                    resolve(ti.target_type)
-                ),
-                wc.trait_name_span,
+            let message = format!(
+                "unknown trait '{}' in where clause on trait impl '{} for {}'",
+                Qualifier::written(wc.trait_module, wc.trait_name),
+                self.impl_trait_name(ti),
+                resolve(ti.target_type)
             );
+            let written = (wc.trait_module, wc.trait_name);
+            self.unknown_trait(message, written, wc.trait_res, wc.trait_name_span);
             return;
         };
         let trait_name = &trait_key;
@@ -3403,17 +3418,13 @@ impl TypeChecker {
     /// clause of a function, a trait's header, a trait's or an impl's
     /// method or a host function: at the trait's name.
     pub(super) fn unknown_bound(&mut self, wc: &WhereClause) {
-        let is = (self.what_the_name_is(wc.trait_res, (wc.trait_module, wc.trait_name), true))
-            .map_or_else(String::new, |is| format!(": {is}"));
-        self.error(
-            Code::UnknownTrait,
-            format!(
-                "unknown trait '{}' in where clause for '{}'{is}",
-                Qualifier::written(wc.trait_module, wc.trait_name),
-                wc.type_param
-            ),
-            wc.trait_name_span,
+        let message = format!(
+            "unknown trait '{}' in where clause for '{}'",
+            Qualifier::written(wc.trait_module, wc.trait_name),
+            wc.type_param
         );
+        let written = (wc.trait_module, wc.trait_name);
+        self.unknown_trait(message, written, wc.trait_res, wc.trait_name_span);
     }
 
     /// One `where` clause of the impl method `method` in `declare_impl_method`:
@@ -4071,8 +4082,7 @@ impl TypeChecker {
             if let Some(expected) = expected_arity
                 && expected != ti.target_type_args.len()
             {
-                let shown = Qualifier::written(ti.target_module, ti.target_type);
-                let message = self.type_arguments_message(&shown, written);
+                let message = self.type_arguments_message(written);
                 let span = Span {
                     start: ti.target_type_span.start,
                     ..ti.header_span

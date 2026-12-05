@@ -1,0 +1,1 @@
+pub type Box(a) { v: a }
