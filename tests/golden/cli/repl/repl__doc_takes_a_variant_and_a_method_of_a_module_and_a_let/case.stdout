@@ -5,7 +5,7 @@ pub trait Describe {
   fn describe(self) -> String
 }
 Describe it.
-trait Encode { fn encode(self) -> Value }
+trait json.Encode { fn encode(self) -> json.Value }
 What `json.stringify` and `json.pretty` need of the value they write.
 k: Int
 The count.

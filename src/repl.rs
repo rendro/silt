@@ -2138,7 +2138,7 @@ mod tests {
         // (A method of a trait of a module.)
         let text = doc_text("json.Encode.encode").expect(":doc json.Encode.encode");
         assert!(
-            text.starts_with("trait Encode { fn encode(self) -> Value }\n"),
+            text.starts_with("trait json.Encode { fn encode(self) -> json.Value }\n"),
             "{text}"
         );
         assert_eq!(doc_text("json.Encode.decode"), None);

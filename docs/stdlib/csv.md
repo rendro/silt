@@ -23,9 +23,9 @@ back, quoting what needs it.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `join_line` | `(List(String)) -> String` | The fields as one line: a field with a comma, a quote or a line break quoted, its quotes doubled |
-| `parse` | `(String, type a) -> Result(List(a), CsvError)` | Every row of a text with a header as a record of the type, its fields by their columns' names |
-| `parse_with` | `(String, Map(String, String), type a) -> Result(List(a), CsvError)` | As `csv.parse`, each field the map names read from the column the map gives for it |
-| `split_line` | `(String) -> Result(List(String), CsvError)` | The fields of one line: quoted fields and `""` escapes as RFC 4180 writes them |
+| `parse` | `(String, type a) -> Result(List(a), csv.CsvError)` | Every row of a text with a header as a record of the type, its fields by their columns' names |
+| `parse_with` | `(String, Map(String, String), type a) -> Result(List(a), csv.CsvError)` | As `csv.parse`, each field the map names read from the column the map gives for it |
+| `split_line` | `(String) -> Result(List(String), csv.CsvError)` | The fields of one line: quoted fields and `""` escapes as RFC 4180 writes them |
 | `stringify` | `(List(a)) -> String` | A header of the field names, then a line for each record: the text `csv.parse` reads back |
 
 ## Errors
@@ -67,7 +67,7 @@ fn main() {
 ## `csv.parse`
 
 ```
-csv.parse(text: String, type a) -> Result(List(a), CsvError)
+csv.parse(text: String, type a) -> Result(List(a), csv.CsvError)
 ```
 
 Reads a CSV text whose first line is a header (the names of the columns)
@@ -150,7 +150,7 @@ fn main() {
 ## `csv.parse_with`
 
 ```
-csv.parse_with(text: String, columns: Map(String, String), type a) -> Result(List(a), CsvError)
+csv.parse_with(text: String, columns: Map(String, String), type a) -> Result(List(a), csv.CsvError)
 ```
 
 Reads a CSV text as `csv.parse` does, but each field that `columns` names
@@ -205,7 +205,7 @@ fn main() {
 ## `csv.split_line`
 
 ```
-csv.split_line(line: String) -> Result(List(String), CsvError)
+csv.split_line(line: String) -> Result(List(String), csv.CsvError)
 ```
 
 The fields of one line, in order. A field is taken as it is written:

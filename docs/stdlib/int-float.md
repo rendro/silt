@@ -25,8 +25,8 @@ the bits of an integer, and the limits of `Int`.
 | `clamp` | `(Int, Int, Int) -> Int` | Clamp value to `[lo, hi]` |
 | `max` | `(Int, Int) -> Int` | Larger of two values |
 | `min` | `(Int, Int) -> Int` | Smaller of two values |
-| `parse` | `(String) -> Result(Int, IntError)` | Parse string to integer |
-| `parse_radix` | `(String, Int) -> Result(Int, IntError)` | Parse string to integer in a radix from 2 to 36 |
+| `parse` | `(String) -> Result(Int, int.IntError)` | Parse string to integer |
+| `parse_radix` | `(String, Int) -> Result(Int, int.IntError)` | Parse string to integer in a radix from 2 to 36 |
 | `pow` | `(Int, Int) -> Int` | Power; overflow is a runtime error |
 | `shift_left` | `(Int, Int) -> Int` | Bits moved up by count; bits past the top are gone |
 | `shift_right` | `(Int, Int) -> Int` | Bits moved down by count, the sign kept |
@@ -174,7 +174,7 @@ fn main() {
 ## `int.parse`
 
 ```
-int.parse(s: String) -> Result(Int, IntError)
+int.parse(s: String) -> Result(Int, int.IntError)
 ```
 
 Parses a string as an integer. Leading/trailing whitespace is trimmed. Returns
@@ -213,7 +213,7 @@ fn main() {
 ## `int.parse_radix`
 
 ```
-int.parse_radix(s: String, radix: Int) -> Result(Int, IntError)
+int.parse_radix(s: String, radix: Int) -> Result(Int, int.IntError)
 ```
 
 Parses a string as an integer written in `radix`, from 2 to 36: the digits
@@ -381,7 +381,7 @@ Functions for parsing, rounding, converting, and comparing floats.
 | `format` | `(Float, Int) -> String` | Decimal text with that many decimal places |
 | `max` | `(Float, Float) -> Float` | Larger of two values |
 | `min` | `(Float, Float) -> Float` | Smaller of two values |
-| `parse` | `(String) -> Result(Float, FloatError)` | Parse string to float |
+| `parse` | `(String) -> Result(Float, float.FloatError)` | Parse string to float |
 | `round` | `(Float) -> Float` | Round to nearest integer (as Float) |
 | `to_int` | `(Float) -> Int` | Truncate to integer |
 | **Constants** | | |
@@ -529,7 +529,7 @@ fn main() {
 ## `float.parse`
 
 ```
-float.parse(s: String) -> Result(Float, FloatError)
+float.parse(s: String) -> Result(Float, float.FloatError)
 ```
 
 Parses a string as a float. Leading/trailing whitespace is trimmed. Returns

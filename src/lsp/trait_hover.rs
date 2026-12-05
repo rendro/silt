@@ -4,12 +4,13 @@
 //! which no file declares: its declaration and its documentation.
 
 use crate::ast::{
-    Decl, FnDecl, PatternKind, Qualifier, TraitDecl, TraitRef, TypeBody, TypeDecl, TypeExpr,
-    TypeExprKind, WhereClause,
+    Decl, FnDecl, PatternKind, TraitDecl, TypeBody, TypeDecl, TypeExpr, TypeExprKind,
+};
+use crate::builtins::registry::docs::{
+    Qualify, opaque_declaration, signature, trait_declaration, type_declaration, type_expr,
 };
 use crate::defs::{TraitId, TypeId};
 use crate::intern::resolve;
-use crate::session::assemble;
 
 use super::Server;
 use super::state::Document;
@@ -26,7 +27,7 @@ impl Server {
             let (decl, q) = self.trait_decl(doc, id)?;
             match q {
                 // A trait of the prelude: the checker's declaration.
-                None => (written(&decl, None), decl.doc.clone()),
+                None => (trait_declaration(&decl, None, true), decl.doc.clone()),
                 // A builtin module's (`json.Encode`): the declaration of
                 // the registry, and its section of the module's page.
                 // It is written as a program names it: the trait and the
@@ -36,7 +37,7 @@ impl Server {
                         .builtin_docs
                         .get(&format!("{}.{}", q.module, decl.name));
                     (
-                        written(&decl, Some(&q)),
+                        trait_declaration(&decl, Some(&q), true),
                         section.map(|s| below_signature(s)),
                     )
                 }
@@ -190,29 +191,7 @@ fn takes_self(f: &FnDecl) -> bool {
 
 /// The method `f` as `method` writes it, with where each parameter is.
 fn trait_method(q: Option<&Qualify>, f: &FnDecl) -> TraitMethod {
-    let mut label = format!("fn {}(", f.name);
-    let mut params = Vec::new();
-    for (k, p) in f.params.iter().enumerate() {
-        if k > 0 {
-            label.push_str(", ");
-        }
-        let name = match &p.pattern.kind {
-            PatternKind::Ident(name) => resolve(*name),
-            _ => "_".to_string(),
-        };
-        let text = match &p.ty {
-            Some(ty) => format!("{name}: {}", type_expr(q, ty)),
-            None => name,
-        };
-        let start = label.len() as u32;
-        label.push_str(&text);
-        params.push([start, label.len() as u32]);
-    }
-    label.push(')');
-    if let Some(ret) = &f.return_type {
-        label.push_str(&format!(" -> {}", type_expr(q, ret)));
-    }
-    label.push_str(&where_clauses(q, &f.where_clauses));
+    let (label, params) = signature("fn ", f, q);
     TraitMethod {
         name: f.name,
         label,
@@ -242,17 +221,11 @@ impl Server {
             Decl::Type(td) if resolve(td.name) == name => Some(td),
             _ => None,
         }) {
-            Some(td) => type_declaration(td, Some(&q)),
+            Some(td) => type_declaration(td, Some(&q), true),
             // An opaque handle: its name and its type arguments.
             None => {
                 let (_, arity) = of.opaque.iter().find(|(opaque, _)| *opaque == name)?;
-                let params: Vec<String> = (0..*arity)
-                    .map(|k| char::from(b'a' + k as u8).to_string())
-                    .collect();
-                match params.is_empty() {
-                    true => format!("type {module}.{name}"),
-                    false => format!("type {module}.{name}({})", params.join(", ")),
-                }
+                opaque_declaration(&format!("{module}.{name}"), *arity)
             }
         };
         let mut value = super::conversions::code_block(&declaration);
@@ -277,7 +250,7 @@ fn prelude_type_declaration(name: &str) -> Option<String> {
         Decl::Type(td) if resolve(td.name) == name => Some(td),
         _ => None,
     }) {
-        return Some(type_declaration(td, None));
+        return Some(type_declaration(td, None, true));
     }
     let params = match crate::types::builtins::lookup(name)?.arity? {
         0 => "",
@@ -312,29 +285,6 @@ pub(super) fn builtin_variant_fields(qualified: &str) -> Option<Vec<String>> {
     })
 }
 
-/// The declaration of a builtin type `td`, one variant or field a line,
-/// its names written as `q` qualifies them (a builtin module's), or as
-/// they are (the prelude's).
-fn type_declaration(td: &TypeDecl, q: Option<&Qualify>) -> String {
-    let mut header = format!("type {}", named(q, None, td.name));
-    if !td.params.is_empty() {
-        let params: Vec<String> = td.params.iter().map(|p| resolve(*p)).collect();
-        header.push_str(&format!("({})", params.join(", ")));
-    }
-    let members: Vec<String> = match &td.body {
-        TypeBody::Enum(variants) => variants
-            .iter()
-            .map(|v| format!("  {}{},", v.name, args(q, &v.fields)))
-            .collect(),
-        TypeBody::Record(fields) => fields
-            .iter()
-            .map(|f| format!("  {}: {},", f.name, type_expr(q, &f.ty)))
-            .collect(),
-        TypeBody::Alias(target) => return format!("{header} = {}", type_expr(q, target)),
-    };
-    assemble(&header, members.into_iter())
-}
-
 /// The trait of `decls` that `is` picks.
 fn declared(decls: &[Decl], is: impl Fn(&TraitDecl) -> bool) -> Option<&TraitDecl> {
     decls.iter().find_map(|decl| match decl {
@@ -354,122 +304,4 @@ fn below_signature(section: &str) -> String {
         Some((_, below)) => below.trim().to_string(),
         None => section.to_string(),
     }
-}
-
-/// The names of a builtin module that a program writes with the module
-/// (`json.Value`), and the module.
-struct Qualify {
-    module: &'static str,
-    names: Vec<&'static str>,
-}
-
-impl Qualify {
-    /// The names of the builtin module `of`: its types, its opaque
-    /// handles and its traits.
-    fn of(of: &'static crate::builtins::registry::Module) -> Qualify {
-        let names = (of.type_decls.iter().map(|t| t.name))
-            .chain(of.opaque.iter().map(|(name, _)| *name))
-            .chain(of.trait_names.iter().copied())
-            .collect();
-        Qualify {
-            module: of.name,
-            names,
-        }
-    }
-}
-
-/// The name `name`, after the qualifier `module`, as a program writes
-/// it: with the module of `q` if it is one of its names, with its own
-/// module if it is a type of another builtin module.
-fn named(q: Option<&Qualify>, module: Option<Qualifier>, name: crate::intern::Symbol) -> String {
-    let Some(q) = q.filter(|_| module.is_none()) else {
-        return Qualifier::written(module, name);
-    };
-    let text = resolve(name);
-    if q.names.contains(&text.as_str()) {
-        return format!("{}.{text}", q.module);
-    }
-    // A type of another builtin module (`DateTime` in `fs.FileStat`).
-    match crate::defs::builtin_types()
-        .iter()
-        .find(|(ty, _)| *ty == text)
-    {
-        Some((_, Some(other))) => format!("{other}.{text}"),
-        _ => text,
-    }
-}
-
-/// The signature of the trait `t` from its declaration alone, its names
-/// qualified as `q` says.
-fn written(t: &TraitDecl, q: Option<&Qualify>) -> String {
-    let mut header = format!("trait {}", named(q, None, t.name));
-    if !t.params.is_empty() {
-        let params: Vec<String> = t.params.iter().map(|p| resolve(*p)).collect();
-        header.push_str(&format!("({})", params.join(", ")));
-    }
-    if !t.supertraits.is_empty() {
-        let supers: Vec<String> = t.supertraits.iter().map(|r| trait_ref(q, r)).collect();
-        header.push_str(&format!(": {}", supers.join(" + ")));
-    }
-    header.push_str(&where_clauses(q, &t.param_where_clauses));
-    let members = t.methods.iter().map(|f| format!("  {}", method(q, f)));
-    assemble(&header, members)
-}
-
-/// `fn name(params) -> ret where ...` of the method `f`.
-fn method(q: Option<&Qualify>, f: &FnDecl) -> String {
-    let params: Vec<String> = f
-        .params
-        .iter()
-        .map(|p| {
-            let name = match &p.pattern.kind {
-                PatternKind::Ident(name) => resolve(*name),
-                _ => "_".to_string(),
-            };
-            match &p.ty {
-                Some(ty) => format!("{name}: {}", type_expr(q, ty)),
-                None => name,
-            }
-        })
-        .collect();
-    let mut out = format!("fn {}({})", f.name, params.join(", "));
-    if let Some(ret) = &f.return_type {
-        out.push_str(&format!(" -> {}", type_expr(q, ret)));
-    }
-    out.push_str(&where_clauses(q, &f.where_clauses));
-    out
-}
-
-fn where_clauses(q: Option<&Qualify>, clauses: &[WhereClause]) -> String {
-    if clauses.is_empty() {
-        return String::new();
-    }
-    let clauses: Vec<String> = clauses
-        .iter()
-        .map(|c| {
-            let name = named(q, c.trait_module, c.trait_name);
-            format!("{}: {name}{}", c.type_param, args(q, &c.trait_args))
-        })
-        .collect();
-    format!(" where {}", clauses.join(", "))
-}
-
-fn trait_ref(q: Option<&Qualify>, r: &TraitRef) -> String {
-    format!("{}{}", named(q, r.module, r.name), args(q, &r.args))
-}
-
-/// `(a, b)` of the type arguments `args`; nothing for none.
-fn args(q: Option<&Qualify>, args: &[TypeExpr]) -> String {
-    match args.is_empty() {
-        true => String::new(),
-        false => {
-            let args: Vec<String> = args.iter().map(|a| type_expr(q, a)).collect();
-            format!("({})", args.join(", "))
-        }
-    }
-}
-
-/// The type expression `te`, its names qualified as `q` says.
-fn type_expr(q: Option<&Qualify>, te: &TypeExpr) -> String {
-    crate::typechecker::typeexpr::type_expr_written(te, &|module, name| named(q, module, name))
 }

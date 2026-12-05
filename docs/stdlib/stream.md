@@ -36,11 +36,11 @@ and [channel / task](channel-task.md) for the primitive channel operations.
 | `repeat` | `(a) -> Channel(a)` | Infinite — pair with `take` |
 | `unfold` | `(a, Fn(a) -> Option((b, a))) -> Channel(b)` | Generator (closes on `None`) |
 | `from_fn` | `(Fn(Channel(a)) -> ()) -> Channel(a)` | Emit what `feed` sends on its channel; close when it returns |
-| `file_chunks` | `(String, Int) -> Channel(Result(Bytes, IoError))` | Read file in chunks |
-| `file_lines` | `(String) -> Channel(Result(String, IoError))` | Read file line-by-line |
-| `stdin_lines` | `() -> Channel(Result(String, IoError))` | Read stdin line-by-line |
-| `tcp_chunks` | `(TcpStream, Int) -> Channel(Result(Bytes, TcpError))` | Read TCP in chunks |
-| `tcp_lines` | `(TcpStream) -> Channel(Result(String, TcpError))` | Read TCP line-by-line |
+| `file_chunks` | `(String, Int) -> Channel(Result(Bytes, io.IoError))` | Read file in chunks |
+| `file_lines` | `(String) -> Channel(Result(String, io.IoError))` | Read file line-by-line |
+| `stdin_lines` | `() -> Channel(Result(String, io.IoError))` | Read stdin line-by-line |
+| `tcp_chunks` | `(tcp.TcpStream, Int) -> Channel(Result(Bytes, tcp.TcpError))` | Read TCP in chunks |
+| `tcp_lines` | `(tcp.TcpStream) -> Channel(Result(String, tcp.TcpError))` | Read TCP line-by-line |
 
 A stream's channel is only read: a send into it (`channel.send`,
 `channel.try_send`, a `Send` arm of `channel.select`) is a runtime error,
@@ -112,8 +112,8 @@ may hold) is a runtime error.
 | `length` | `(Channel(a)) -> Int` |
 | `first` | `(Channel(a)) -> Option(a)` |
 | `last` | `(Channel(a)) -> Option(a)` |
-| `write_to_file` | `(Channel(Bytes), String) -> Result((), IoError)` |
-| `write_to_tcp` | `(Channel(Bytes), TcpStream) -> Result((), TcpError)` |
+| `write_to_file` | `(Channel(Bytes), String) -> Result((), io.IoError)` |
+| `write_to_tcp` | `(Channel(Bytes), tcp.TcpStream) -> Result((), tcp.TcpError)` |
 
 ## Examples
 
@@ -583,7 +583,7 @@ fn main() {
 ## `stream.file_chunks`
 
 ```
-stream.file_chunks(path: String, size: Int) -> Channel(Result(Bytes, IoError))
+stream.file_chunks(path: String, size: Int) -> Channel(Result(Bytes, io.IoError))
 ```
 
 The bytes of the file at `path`, in pieces of at most `size` bytes. A failure to open or read it is an `Err` element, and the stream ends there. A `size` below 1 is a runtime error, "stream.file_chunks: size must be positive".
@@ -610,7 +610,7 @@ fn main() {
 ## `stream.file_lines`
 
 ```
-stream.file_lines(path: String) -> Channel(Result(String, IoError))
+stream.file_lines(path: String) -> Channel(Result(String, io.IoError))
 ```
 
 The lines of the file at `path`, without their line ends, as UTF-8 text. A failure to open or read it, or text that is no UTF-8, is an `Err` element, and the stream ends there.
@@ -629,7 +629,7 @@ fn main() {
 ## `stream.stdin_lines`
 
 ```
-stream.stdin_lines() -> Channel(Result(String, IoError))
+stream.stdin_lines() -> Channel(Result(String, io.IoError))
 ```
 
 The lines of stdin, without their line ends, until it ends. See [The lines of stdin](#the-lines-of-stdin).
@@ -647,7 +647,7 @@ fn main() {
 ## `stream.tcp_chunks`
 
 ```
-stream.tcp_chunks(stream: TcpStream, size: Int) -> Channel(Result(Bytes, TcpError))
+stream.tcp_chunks(stream: tcp.TcpStream, size: Int) -> Channel(Result(Bytes, tcp.TcpError))
 ```
 
 The bytes that come on a TCP connection, in pieces of at most `size` bytes, until the other end closes it. A failure is an `Err` element, and the stream ends there.
@@ -675,7 +675,7 @@ fn main() -> Result((), tcp.TcpError) {
 ## `stream.tcp_lines`
 
 ```
-stream.tcp_lines(stream: TcpStream) -> Channel(Result(String, TcpError))
+stream.tcp_lines(stream: tcp.TcpStream) -> Channel(Result(String, tcp.TcpError))
 ```
 
 The lines that come on a TCP connection, without their line ends, until the other end closes it. A failure, or text that is no UTF-8, is an `Err` element, and the stream ends there.
@@ -1070,7 +1070,7 @@ fn main() {
 ## `stream.write_to_file`
 
 ```
-stream.write_to_file(ch: Channel(Bytes), path: String) -> Result((), IoError)
+stream.write_to_file(ch: Channel(Bytes), path: String) -> Result((), io.IoError)
 ```
 
 Writes the bytes of `ch` to the file at `path`, which it creates or empties, until `ch` closes. A failure to write is an `Err`: into a folder that does not
@@ -1092,7 +1092,7 @@ fn main() {
 ## `stream.write_to_tcp`
 
 ```
-stream.write_to_tcp(ch: Channel(Bytes), stream: TcpStream) -> Result((), TcpError)
+stream.write_to_tcp(ch: Channel(Bytes), stream: tcp.TcpStream) -> Result((), tcp.TcpError)
 ```
 
 Writes the bytes of `ch` to a TCP connection until `ch` closes. A failure to write is an `Err`, and leaves the rest of `ch` to whoever holds it, as for `stream.write_to_file`.
