@@ -1,0 +1,22 @@
+-- The helps of ending__the_help_keeps_the_call_as_written applied: it
+-- checks, and prints the literals as they were written.
+fn spaced(n: Int) {
+  match n {
+    0 -> return println("a  b")
+    _ -> spaced(n - 1)
+  }
+}
+
+fn lines(n: Int) {
+  match n {
+    0 -> return println(
+      "c  d",
+    )
+    _ -> lines(n - 1)
+  }
+}
+
+fn main() {
+  spaced(2)
+  lines(2)
+}
