@@ -13,7 +13,9 @@
 //! - [`Instr`], the instruction as [`decode`] reads it back, for the VM
 //!   loop, the disassembler and the verifier;
 //! - the [`Effect`] of the instruction on the frame's height, which the
-//!   emitter keeps the height with and the verifier checks it with;
+//!   emitter keeps the height with and the verifier checks it with, and
+//!   what it does with the values it takes ([`Takes`]), which the reading
+//!   ahead follows them by;
 //! - the [`Operand`]s of a decoded instruction with their kinds, which
 //!   the verifier checks one by one and the disassembler prints.
 //!
@@ -50,6 +52,9 @@
 //!
 //! # Effects
 //!
+//! A first word says what the instruction does with the values it takes
+//! ([`Takes`]): `reads` them, `looks` at the top one, `passes` them
+//! on, or `other`.
 //! `pops P, pushes Q` says the instruction takes `P` values off the top
 //! of the frame and leaves `Q` there; an instruction that only looks at
 //! the top value pops and pushes it. `cut C` between the two says that,
@@ -90,6 +95,22 @@ pub enum Flow {
     Jump,
     /// Nowhere in this function.
     End,
+}
+
+/// What an instruction does with the values it takes off the frame, as
+/// the reading ahead (`super::ahead`) follows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Takes {
+    /// Only reads them.
+    Reads,
+    /// Looks at the top one, puts it back, and pushes a part of it (a
+    /// pattern's test and part) or a copy (`Dup`).
+    Looks,
+    /// May hand them on: to a call, into a value it makes.
+    Passes,
+    /// Reads or sets the frame's places (beyond what it takes), sets a
+    /// global, or ends the frame: each reading has its own rule for it.
+    Other,
 }
 
 /// The kind of constant an operand names.
@@ -721,6 +742,21 @@ macro_rules! cut {
     };
 }
 
+macro_rules! takes {
+    (reads) => {
+        Takes::Reads
+    };
+    (looks) => {
+        Takes::Looks
+    };
+    (passes) => {
+        Takes::Passes
+    };
+    (other) => {
+        Takes::Other
+    };
+}
+
 macro_rules! flow {
     () => {
         Flow::Next
@@ -753,7 +789,7 @@ macro_rules! ops {
     ($(
         $(#[$doc:meta])*
         $name:ident $( { $( $field:ident : $kind:ident $( ( $what:literal ) )? ),* } )?
-            => pops $pops:expr, $( cut $cut:expr, )? pushes $pushes:expr $( , $flow:ident )? ;
+            => $takes:ident, pops $pops:expr, $( cut $cut:expr, )? pushes $pushes:expr $( , $flow:ident )? ;
     )*) => {
         /// An opcode: the first byte of an encoded instruction.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -775,6 +811,13 @@ macro_rules! ops {
             pub fn name(self) -> &'static str {
                 match self {
                     $( Op::$name => op_name!($name), )*
+                }
+            }
+
+            /// What the instruction does with the values it takes.
+            pub(crate) fn takes(self) -> Takes {
+                match self {
+                    $( Op::$name => takes!($takes), )*
                 }
             }
         }
@@ -887,38 +930,38 @@ macro_rules! ops {
 ops! {
     // ── Constants & literals ────────────────────────────────────
     /// Push the constant.
-    Constant { k: Const } => pops 0, pushes 1;
+    Constant { k: Const } => reads, pops 0, pushes 1;
     /// Push `()`, the unit value.
-    Unit => pops 0, pushes 1;
+    Unit => reads, pops 0, pushes 1;
     /// Push true.
-    True => pops 0, pushes 1;
+    True => reads, pops 0, pushes 1;
     /// Push false.
-    False => pops 0, pushes 1;
+    False => reads, pops 0, pushes 1;
 
     // ── Arithmetic ─────────────────────────────────────────────
-    Add => pops 2, pushes 1;
-    Sub => pops 2, pushes 1;
-    Mul => pops 2, pushes 1;
-    Div => pops 2, pushes 1;
-    Mod => pops 2, pushes 1;
+    Add => reads, pops 2, pushes 1;
+    Sub => reads, pops 2, pushes 1;
+    Mul => reads, pops 2, pushes 1;
+    Div => reads, pops 2, pushes 1;
+    Mod => reads, pops 2, pushes 1;
     /// `Constant k; Add` of an Int constant, as one instruction: TOS
     /// plus the constant. (The emitter fuses the two.)
-    AddConst { k: Int } => pops 1, pushes 1;
+    AddConst { k: Int } => reads, pops 1, pushes 1;
     /// `Constant k; Sub` of an Int constant, as one instruction: TOS
     /// minus the constant.
-    SubConst { k: Int } => pops 1, pushes 1;
+    SubConst { k: Int } => reads, pops 1, pushes 1;
 
     // ── Comparison ─────────────────────────────────────────────
-    Eq => pops 2, pushes 1;
-    Neq => pops 2, pushes 1;
-    Lt => pops 2, pushes 1;
-    Gt => pops 2, pushes 1;
-    Leq => pops 2, pushes 1;
-    Geq => pops 2, pushes 1;
+    Eq => reads, pops 2, pushes 1;
+    Neq => reads, pops 2, pushes 1;
+    Lt => reads, pops 2, pushes 1;
+    Gt => reads, pops 2, pushes 1;
+    Leq => reads, pops 2, pushes 1;
+    Geq => reads, pops 2, pushes 1;
 
     // ── Unary ──────────────────────────────────────────────────
-    Negate => pops 1, pushes 1;
-    Not => pops 1, pushes 1;
+    Negate => reads, pops 1, pushes 1;
+    Not => reads, pops 1, pushes 1;
 
     // ── String interpolation ───────────────────────────────────
     /// The String of the segments, in their order: a literal segment
@@ -927,143 +970,143 @@ ops! {
     /// on the stack, which it takes off: a String, an Int, a Float or a
     /// Bool, as `DisplayValue` left it. A lone segment that is a String
     /// is the String itself.
-    Interpolate { segments: Segments("segments of a string interpolation") } => pops segments.values(), pushes 1;
+    Interpolate { segments: Segments("segments of a string interpolation") } => passes, pops segments.values(), pushes 1;
     /// Make TOS a segment of `Interpolate`: a String, an Int, a Float
     /// or a Bool stays as it is, any other value becomes its Display
     /// string.
-    DisplayValue => pops 1, pushes 1;
+    DisplayValue => passes, pops 1, pushes 1;
 
     // ── Variables ──────────────────────────────────────────────
     /// Push the value in the frame's slot.
-    GetLocal { slot: Slot } => pops 0, pushes 1;
+    GetLocal { slot: Slot } => other, pops 0, pushes 1;
     /// Store TOS into the frame's slot. Does NOT pop.
-    SetLocal { slot: Slot } => pops 1, pushes 1;
+    SetLocal { slot: Slot } => other, pops 1, pushes 1;
     /// Push the value of the global slot (see [`Globals`](super::Globals)).
-    GetGlobal { slot: Global } => pops 0, pushes 1;
+    GetGlobal { slot: Global } => reads, pops 0, pushes 1;
     /// Store TOS into the global slot. Does NOT pop.
-    SetGlobal { slot: Global } => pops 1, pushes 1;
+    SetGlobal { slot: Global } => other, pops 1, pushes 1;
 
     // ── Upvalues (closures) ────────────────────────────────────
     /// Push the captured upvalue.
-    GetUpvalue { index: Upvalue("values a closure captures") } => pops 0, pushes 1;
+    GetUpvalue { index: Upvalue("values a closure captures") } => reads, pops 0, pushes 1;
     /// Push the closure the frame runs: a closure that calls itself
     /// by the name its `let` gives it (`let f = { … f(…) … }`) has
     /// itself in a local.
-    GetClosure => pops 0, pushes 1;
+    GetClosure => reads, pops 0, pushes 1;
 
     // ── Function calls ─────────────────────────────────────────
     /// Call the function under the top `argc` values with them.
-    Call { argc: U8("arguments of a call") } => pops argc + 1, pushes 1;
+    Call { argc: U8("arguments of a call") } => passes, pops argc + 1, pushes 1;
     /// Tail-call: reuse current frame. Followed by `Return`, which
     /// returns the result of a callee that is not a closure.
-    TailCall { argc: U8("arguments of a call") } => pops argc + 1, pushes 1;
+    TailCall { argc: U8("arguments of a call") } => passes, pops argc + 1, pushes 1;
     /// `TailCall` of a function whose first `keep` arguments are the
     /// frame's first `keep` values, which stay where they are (a
     /// function with bounds that calls itself, or another, with the
     /// dictionaries it was passed): the top `argc` values follow them.
-    TailCallKeep { argc: U8("arguments of a call"), keep: U8("arguments of a call") } => pops argc + 1, pushes 1;
+    TailCallKeep { argc: U8("arguments of a call"), keep: U8("arguments of a call") } => other, pops argc + 1, pushes 1;
     /// Return TOS to caller.
-    Return => pops 1, pushes 0, end;
+    Return => other, pops 1, pushes 0, end;
     /// Call the builtin, a row of the builtin registry, with the top
     /// `argc` values.
-    CallBuiltin { builtin: Builtin, argc: U8("arguments of a call") } => pops argc, pushes 1;
+    CallBuiltin { builtin: Builtin, argc: U8("arguments of a call") } => passes, pops argc, pushes 1;
 
     // ── Closures ───────────────────────────────────────────────
     /// Create a closure of the function with the captured values.
-    MakeClosure { f: Func, captures: Captures("values a closure captures") } => pops 0, pushes 1;
+    MakeClosure { f: Func, captures: Captures("values a closure captures") } => other, pops 0, pushes 1;
 
     // ── Data constructors ──────────────────────────────────────
     /// Create a tuple from the top `count` values.
-    MakeTuple { count: U8("elements of a tuple") } => pops count, pushes 1;
+    MakeTuple { count: U8("elements of a tuple") } => passes, pops count, pushes 1;
     /// Create a list from the top `count` values.
-    MakeList { count: U16("elements of a list literal") } => pops count, pushes 1;
+    MakeList { count: U16("elements of a list literal") } => passes, pops count, pushes 1;
     /// Create a map from the top `pairs` key-value pairs.
-    MakeMap { pairs: U16("entries of a map literal") } => pops pairs * 2, pushes 1;
+    MakeMap { pairs: U16("entries of a map literal") } => passes, pops pairs * 2, pushes 1;
     /// Create a set from the top `count` values.
-    MakeSet { count: U16("elements of a set literal") } => pops count, pushes 1;
+    MakeSet { count: U16("elements of a set literal") } => passes, pops count, pushes 1;
     /// Create a record of the type whose descriptor the constant is,
     /// with the top values as the named fields, in the order they are
     /// written in: each goes where the type declares its field.
-    MakeRecord { ty: Type, fields: Strs("fields of a record") } => pops fields.len(), pushes 1;
+    MakeRecord { ty: Type, fields: Strs("fields of a record") } => passes, pops fields.len(), pushes 1;
     /// The value of the type whose descriptor the constant is (`List`,
     /// `Tuple`, `Box`) applied to the top `count` values of types: a
     /// type argument written in full with a type variable in it
     /// (`List(a)`).
-    MakeType { ty: Type, count: U8("arguments of a type") } => pops count, pushes 1;
+    MakeType { ty: Type, count: U8("arguments of a type") } => passes, pops count, pushes 1;
     /// Functional record update: the record under the top values with
     /// them as the named fields. The result has the base's type.
-    RecordUpdate { fields: Strs("fields of a record update") } => pops fields.len() + 1, pushes 1;
+    RecordUpdate { fields: Strs("fields of a record update") } => other, pops fields.len() + 1, pushes 1;
     /// The list of the Ints from the first to the second of the two Ints on the stack, both included.
-    MakeRange => pops 2, pushes 1;
+    MakeRange => passes, pops 2, pushes 1;
     /// Concatenate two lists on the stack into a single list.
-    ListConcat => pops 2, pushes 1;
+    ListConcat => passes, pops 2, pushes 1;
 
     // ── Field access ───────────────────────────────────────────
     /// The field at `index` of TOS, a record of a declared type: the
     /// field the type declares there.
-    GetField { index: U16("fields of a record") } => pops 1, pushes 1;
+    GetField { index: U16("fields of a record") } => reads, pops 1, pushes 1;
 
     // ── Control flow ───────────────────────────────────────────
     /// Jump, forward or back.
-    Jump { to: Rel } => pops 0, pushes 0, jump;
+    Jump { to: Rel } => reads, pops 0, pushes 0, jump;
     /// Pop TOS; jump forward if falsy.
-    JumpIfFalse { to: Fwd } => pops 1, pushes 0, branch;
+    JumpIfFalse { to: Fwd } => reads, pops 1, pushes 0, branch;
     /// Pop TOS; jump forward if truthy.
-    JumpIfTrue { to: Fwd } => pops 1, pushes 0, branch;
+    JumpIfTrue { to: Fwd } => reads, pops 1, pushes 0, branch;
     /// `Lt; JumpIfFalse` as one instruction: pop two values, and jump
     /// forward unless the first is less than the second. (The emitter
     /// fuses a comparison with the conditional jump after it; `Geq;
     /// JumpIfTrue` is this one too.)
-    JumpIfNotLt { to: Fwd } => pops 2, pushes 0, branch;
+    JumpIfNotLt { to: Fwd } => reads, pops 2, pushes 0, branch;
     /// `Gt; JumpIfFalse`, and `Leq; JumpIfTrue`.
-    JumpIfNotGt { to: Fwd } => pops 2, pushes 0, branch;
+    JumpIfNotGt { to: Fwd } => reads, pops 2, pushes 0, branch;
     /// `Leq; JumpIfFalse`, and `Gt; JumpIfTrue`.
-    JumpIfNotLeq { to: Fwd } => pops 2, pushes 0, branch;
+    JumpIfNotLeq { to: Fwd } => reads, pops 2, pushes 0, branch;
     /// `Geq; JumpIfFalse`, and `Lt; JumpIfTrue`.
-    JumpIfNotGeq { to: Fwd } => pops 2, pushes 0, branch;
+    JumpIfNotGeq { to: Fwd } => reads, pops 2, pushes 0, branch;
     /// `Eq; JumpIfFalse`, and `Neq; JumpIfTrue`.
-    JumpIfNotEq { to: Fwd } => pops 2, pushes 0, branch;
+    JumpIfNotEq { to: Fwd } => reads, pops 2, pushes 0, branch;
     /// `Neq; JumpIfFalse`, and `Eq; JumpIfTrue`.
-    JumpIfNotNeq { to: Fwd } => pops 2, pushes 0, branch;
+    JumpIfNotNeq { to: Fwd } => reads, pops 2, pushes 0, branch;
     /// Discard TOS.
-    Pop => pops 1, pushes 0;
+    Pop => other, pops 1, pushes 0;
     /// Duplicate TOS.
-    Dup => pops 1, pushes 2;
+    Dup => looks, pops 1, pushes 2;
 
     // ── Pattern matching ───────────────────────────────────────
     /// Test if TOS is the variant whose constructor the constant is.
     /// Peek, push bool.
-    TestTag { tag: Tag } => pops 1, pushes 2;
+    TestTag { tag: Tag } => looks, pops 1, pushes 2;
     /// Test if TOS equals the constant. Peek, push bool.
-    TestEqual { k: Const } => pops 1, pushes 2;
+    TestEqual { k: Const } => looks, pops 1, pushes 2;
     /// Test if TOS tuple has length `len`. Peek, push bool.
-    TestTupleLen { len: U8("elements of a tuple pattern") } => pops 1, pushes 2;
+    TestTupleLen { len: U8("elements of a tuple pattern") } => looks, pops 1, pushes 2;
     /// Test if TOS list has length >= `len`. Peek, push bool.
-    TestListMin { len: U8("elements of a list pattern") } => pops 1, pushes 2;
+    TestListMin { len: U8("elements of a list pattern") } => looks, pops 1, pushes 2;
     /// Test if TOS list has length == `len`. Peek, push bool.
-    TestListExact { len: U8("elements of a list pattern") } => pops 1, pushes 2;
+    TestListExact { len: U8("elements of a list pattern") } => looks, pops 1, pushes 2;
     /// Test if TOS int is in range [lo, hi]. Peek, push bool.
-    TestIntRange { lo: Int, hi: Int } => pops 1, pushes 2;
+    TestIntRange { lo: Int, hi: Int } => looks, pops 1, pushes 2;
     /// Test if TOS float is in range. Peek, push bool.
-    TestFloatRange { lo: Float, hi: Float } => pops 1, pushes 2;
+    TestFloatRange { lo: Float, hi: Float } => looks, pops 1, pushes 2;
     /// Extract the tuple element at `index`. Peek tuple, push element.
-    DestructTuple { index: U8("elements of a tuple pattern") } => pops 1, pushes 2;
+    DestructTuple { index: U8("elements of a tuple pattern") } => looks, pops 1, pushes 2;
     /// Extract the variant field at `index`. Peek variant, push field.
-    DestructVariant { index: U8("fields of a variant pattern") } => pops 1, pushes 2;
+    DestructVariant { index: U8("fields of a variant pattern") } => looks, pops 1, pushes 2;
     /// Extract the list element at `index`. Peek list, push element.
-    DestructList { index: U8("elements of a list pattern") } => pops 1, pushes 2;
+    DestructList { index: U8("elements of a list pattern") } => looks, pops 1, pushes 2;
     /// Extract the list's tail from `start`. Peek list, push rest.
-    DestructListRest { start: U8("elements of a list pattern") } => pops 1, pushes 2;
+    DestructListRest { start: U8("elements of a list pattern") } => looks, pops 1, pushes 2;
     /// Extract the field at `index` of a record of a declared type.
     /// Peek record, push value.
-    DestructRecordField { index: U16("fields of a record") } => pops 1, pushes 2;
+    DestructRecordField { index: U16("fields of a record") } => looks, pops 1, pushes 2;
     /// Test if TOS is a record of the type whose descriptor the
     /// constant is. Peek, push bool.
-    TestRecordTag { ty: Type } => pops 1, pushes 2;
+    TestRecordTag { ty: Type } => looks, pops 1, pushes 2;
     /// Test if TOS map contains the key. Peek, push bool.
-    TestMapHasKey { key: Str } => pops 1, pushes 2;
+    TestMapHasKey { key: Str } => looks, pops 1, pushes 2;
     /// Extract the map value of the key. Peek map, push value.
-    DestructMapValue { key: Str } => pops 1, pushes 2;
+    DestructMapValue { key: Str } => looks, pops 1, pushes 2;
 
     // ── Self tail call ─────────────────────────────────────────
     /// Store the top `argc` values in the slots from `first` on, cut
@@ -1071,13 +1114,13 @@ ops! {
     /// tail call of a function to itself, whose parameters those slots
     /// are, with `to` the start of its code. (The count is a `Byte`, so
     /// that the decoded instruction of three operands stays three words.)
-    Recur { argc: Byte("parameters of a self tail call"), first: Cut, to: Rel } => pops usize::from(argc), cut first, pushes usize::from(argc), jump;
+    Recur { argc: Byte("parameters of a self tail call"), first: Cut, to: Rel } => other, pops usize::from(argc), cut first, pushes usize::from(argc), jump;
 
     // ── Error handling ─────────────────────────────────────────
     /// Unwrap Ok/Some or early-return Err/None.
-    QuestionMark => pops 1, pushes 1;
+    QuestionMark => passes, pops 1, pushes 1;
     /// Panic with message string on TOS.
-    Panic => pops 1, pushes 0, end;
+    Panic => other, pops 1, pushes 0, end;
 
     /// Runtime method dispatch: the method whose name `method` is the
     /// id of ([`Globals::method_id`](super::Globals::method_id)), of the
@@ -1087,58 +1130,58 @@ ops! {
     /// with the top `argc` values. The receiver is the argument `at` of
     /// them (the first of type `Self`: the first, but for a method whose
     /// `Self` parameter comes later).
-    CallMethod { method: Method, argc: U8("arguments of a method call, the receiver included"), of: Trait, at: U8("the argument a method call finds its method by") } => pops argc, pushes 1;
+    CallMethod { method: Method, argc: U8("arguments of a method call, the receiver included"), of: Trait, at: U8("the argument a method call finds its method by") } => passes, pops argc, pushes 1;
     /// `CallMethod` in tail position: a method that is a closure runs
     /// in the current frame. Followed by `Return`, which returns the
     /// result of any other.
-    TailCallMethod { method: Method, argc: U8("arguments of a method call, the receiver included"), of: Trait, at: U8("the argument a method call finds its method by") } => pops argc, pushes 1;
+    TailCallMethod { method: Method, argc: U8("arguments of a method call, the receiver included"), of: Trait, at: U8("the argument a method call finds its method by") } => passes, pops argc, pushes 1;
 
     // ── Dictionaries (`super::dict`) ───────────────────────────
     /// Pop `n` dictionaries, the header's of the impl whose dictionary
     /// the constant `k` is (with none), and push the impl's dictionary
     /// of them.
-    MakeDict { k: Const, n: U8("predicates of an impl's header") } => pops n, pushes 1;
+    MakeDict { k: Const, n: U8("predicates of an impl's header") } => passes, pops n, pushes 1;
     /// Call the method `method` (its place among the trait's methods) of
     /// the dictionary below the top `argc` values, with those values: the
     /// dictionary stays in the slot of the callee, where the method takes
     /// it from (`FrameDict`). The argument `at` of them is the receiver,
     /// which must be of the dictionary's type (none: `u8::MAX`).
-    CallDict { method: U16("methods of a trait"), argc: U8("arguments of a method call, its dictionaries included"), at: Byte("the argument a method call finds its method by") } => pops argc + 1, pushes 1;
+    CallDict { method: U16("methods of a trait"), argc: U8("arguments of a method call, its dictionaries included"), at: Byte("the argument a method call finds its method by") } => passes, pops argc + 1, pushes 1;
     /// `CallDict` in tail position: a method that is a closure runs in
     /// the current frame. Followed by `Return`.
-    TailCallDict { method: U16("methods of a trait"), argc: U8("arguments of a method call, its dictionaries included"), at: Byte("the argument a method call finds its method by") } => pops argc + 1, pushes 1;
+    TailCallDict { method: U16("methods of a trait"), argc: U8("arguments of a method call, its dictionaries included"), at: Byte("the argument a method call finds its method by") } => passes, pops argc + 1, pushes 1;
     /// `Call` of an impl's method through the dictionary of the impl,
     /// whose header asks nothing (the program's `template`th): the
     /// argument `at` is the receiver, which must be of the impl's type.
-    CallChecked { argc: U8("arguments of a method call, its dictionaries included"), at: Byte("the argument a method call finds its method by"), template: U16("impls of a program's traits") } => pops argc + 1, pushes 1;
+    CallChecked { argc: U8("arguments of a method call, its dictionaries included"), at: Byte("the argument a method call finds its method by"), template: U16("impls of a program's traits") } => passes, pops argc + 1, pushes 1;
     /// `CallChecked` in tail position. Followed by `Return`.
-    TailCallChecked { argc: U8("arguments of a method call, its dictionaries included"), at: Byte("the argument a method call finds its method by"), template: U16("impls of a program's traits") } => pops argc + 1, pushes 1;
+    TailCallChecked { argc: U8("arguments of a method call, its dictionaries included"), at: Byte("the argument a method call finds its method by"), template: U16("impls of a program's traits") } => passes, pops argc + 1, pushes 1;
     /// Push the dictionary of the impl whose method the frame runs: what
     /// the slot of its callee holds (`CallDict`).
-    FrameDict => pops 0, pushes 1;
+    FrameDict => reads, pops 0, pushes 1;
     /// Pop a dictionary; push its method `method` and the dictionary.
-    DictMethod { method: U16("methods of a trait"), of: Trait } => pops 1, pushes 2;
+    DictMethod { method: U16("methods of a trait"), of: Trait } => passes, pops 1, pushes 2;
     /// Pop a dictionary; push the dictionary of the `k`th predicate of
     /// its impl's header.
-    DictSub { k: U8("predicates of an impl's header") } => pops 1, pushes 1;
+    DictSub { k: U8("predicates of an impl's header") } => passes, pops 1, pushes 1;
     /// Pop a dictionary; push the dictionary of the `index`th supertrait
     /// of its trait.
-    SuperDict { index: U8("supertraits of a trait") } => pops 1, pushes 1;
+    SuperDict { index: U8("supertraits of a trait") } => passes, pops 1, pushes 1;
     /// Pop a dictionary; push the dictionary of the `index`th `where`
     /// clause its trait declares on its parameters.
-    WhereDict { index: U8("where clauses of a trait's parameters") } => pops 1, pushes 1;
+    WhereDict { index: U8("where clauses of a trait's parameters") } => passes, pops 1, pushes 1;
     /// Pop a dictionary; push the descriptor of its impl's type: `Self`
     /// given to a call in a trait's default method (`json.parse(s, Self)`).
-    DictType => pops 1, pushes 1;
+    DictType => passes, pops 1, pushes 1;
     /// Pop the descriptor of a type applied to types (`Box(Int)`); push
     /// the descriptor of its `k`th type argument (`Int`): a type
     /// parameter of a written `json.Decode` impl for a generic type, as
     /// the descriptor its `decode` is called with gives it.
-    TypeArg { k: U8("type parameters of a type") } => pops 1, pushes 1;
+    TypeArg { k: U8("type parameters of a type") } => passes, pops 1, pushes 1;
     /// Pop `n` values and the closure below them; push the closure that,
     /// called, is called with those values before its arguments: a
     /// definition with bounds as a value, with its dictionaries.
-    Bind { n: U8("dictionaries of a definition") } => pops n + 1, pushes 1;
+    Bind { n: U8("dictionaries of a definition") } => passes, pops n + 1, pushes 1;
 
     /// Move TOS down to the frame's slot `slot` and drop every value
     /// that was above that slot: pop TOS, cut the frame back to `slot`
@@ -1146,7 +1189,7 @@ ops! {
     /// scope ends with its locals still under the result, and where a
     /// failed pattern test lands, so that the frame again holds exactly
     /// the values the compiler has accounted for.
-    Slide { slot: Cut } => pops 1, cut slot, pushes 1;
+    Slide { slot: Cut } => other, pops 1, cut slot, pushes 1;
 }
 
 #[cfg(test)]

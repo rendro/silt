@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 use crate::builtins::registry::registry;
 use crate::defs::BuiltinId;
 
-use super::ops::{Flow, Instr, Operand, decode};
+use super::ops::{Flow, Instr, Operand, Takes, decode};
 
 /// The most instructions the reading ahead reads, on all paths.
 const AHEAD: usize = 64;
@@ -319,7 +319,17 @@ impl Follow {
                     return Some(());
                 }
                 Instr::Panic => return Some(()),
-                _ if takes_what_it_pops(&instr) => {
+                // An instruction that reads no value of the frame but
+                // those it takes off it (each counted as read: one it
+                // looks at and puts back, too), and goes to no place but
+                // the next instruction or its target. (`QuestionMark`
+                // may end the frame instead, with the value it took.) A
+                // call sees the values it takes and nothing of the frame;
+                // a closure that holds a value of the frame captured it,
+                // a read, when it was made. `FrameDict` reads the
+                // dictionary below the frame, which is none of the
+                // frame's values.
+                _ if instr.op().takes() != Takes::Other => {
                     let effect = instr.effect();
                     for _ in 0..effect.pops {
                         self.reads(stack.pop()?);
@@ -348,98 +358,6 @@ impl Follow {
             ip = next;
         }
     }
-}
-
-/// Whether the instruction reads no value of the frame but those it
-/// takes off it (each counted as read: one it looks at and puts back,
-/// as a pattern's test does, too), and goes to no place but the next
-/// instruction or its target. (`QuestionMark` may end the frame
-/// instead, with the value it took.) A call of a function, a method or
-/// a builtin sees the values it takes and nothing of the frame; a
-/// closure that holds a value of the frame captured it, a read, when it
-/// was made. `FrameDict` reads the dictionary below the frame, which is
-/// none of the frame's values.
-fn takes_what_it_pops(instr: &Instr) -> bool {
-    matches!(
-        instr,
-        Instr::Constant { .. }
-            | Instr::Unit
-            | Instr::True
-            | Instr::False
-            | Instr::Add
-            | Instr::Sub
-            | Instr::Mul
-            | Instr::Div
-            | Instr::Mod
-            | Instr::AddConst { .. }
-            | Instr::SubConst { .. }
-            | Instr::Eq
-            | Instr::Neq
-            | Instr::Lt
-            | Instr::Gt
-            | Instr::Leq
-            | Instr::Geq
-            | Instr::Negate
-            | Instr::Not
-            | Instr::Interpolate { .. }
-            | Instr::DisplayValue
-            | Instr::GetGlobal { .. }
-            | Instr::GetUpvalue { .. }
-            | Instr::GetClosure
-            | Instr::Call { .. }
-            | Instr::TailCall { .. }
-            | Instr::CallBuiltin { .. }
-            | Instr::MakeTuple { .. }
-            | Instr::MakeList { .. }
-            | Instr::MakeMap { .. }
-            | Instr::MakeSet { .. }
-            | Instr::MakeRecord { .. }
-            | Instr::MakeRange
-            | Instr::ListConcat
-            | Instr::GetField { .. }
-            | Instr::Jump { .. }
-            | Instr::JumpIfFalse { .. }
-            | Instr::JumpIfTrue { .. }
-            | Instr::JumpIfNotLt { .. }
-            | Instr::JumpIfNotGt { .. }
-            | Instr::JumpIfNotLeq { .. }
-            | Instr::JumpIfNotGeq { .. }
-            | Instr::JumpIfNotEq { .. }
-            | Instr::JumpIfNotNeq { .. }
-            | Instr::Dup
-            | Instr::TestTag { .. }
-            | Instr::TestEqual { .. }
-            | Instr::TestTupleLen { .. }
-            | Instr::TestListMin { .. }
-            | Instr::TestListExact { .. }
-            | Instr::TestIntRange { .. }
-            | Instr::TestFloatRange { .. }
-            | Instr::DestructTuple { .. }
-            | Instr::DestructVariant { .. }
-            | Instr::DestructList { .. }
-            | Instr::DestructListRest { .. }
-            | Instr::DestructRecordField { .. }
-            | Instr::TestRecordTag { .. }
-            | Instr::TestMapHasKey { .. }
-            | Instr::DestructMapValue { .. }
-            | Instr::QuestionMark
-            | Instr::CallMethod { .. }
-            | Instr::TailCallMethod { .. }
-            | Instr::CallDict { .. }
-            | Instr::TailCallDict { .. }
-            | Instr::CallChecked { .. }
-            | Instr::TailCallChecked { .. }
-            | Instr::MakeType { .. }
-            | Instr::MakeDict { .. }
-            | Instr::DictMethod { .. }
-            | Instr::DictSub { .. }
-            | Instr::SuperDict { .. }
-            | Instr::WhereDict { .. }
-            | Instr::DictType
-            | Instr::TypeArg { .. }
-            | Instr::Bind { .. }
-            | Instr::FrameDict
-    )
 }
 
 /// What the code from `ip`, just after a call of a builtin with
@@ -680,22 +598,7 @@ impl Pass {
                     return Some(());
                 }
                 // A pattern's test and part, a copy: the value stays.
-                Instr::TestTag { .. }
-                | Instr::TestEqual { .. }
-                | Instr::TestTupleLen { .. }
-                | Instr::TestListMin { .. }
-                | Instr::TestListExact { .. }
-                | Instr::TestIntRange { .. }
-                | Instr::TestFloatRange { .. }
-                | Instr::TestRecordTag { .. }
-                | Instr::TestMapHasKey { .. }
-                | Instr::DestructTuple { .. }
-                | Instr::DestructVariant { .. }
-                | Instr::DestructList { .. }
-                | Instr::DestructListRest { .. }
-                | Instr::DestructRecordField { .. }
-                | Instr::DestructMapValue { .. }
-                | Instr::Dup => {
+                _ if instr.op().takes() == Takes::Looks => {
                     let was = stack.pop()?;
                     stack.push(was)?;
                     stack.push(match instr {
@@ -704,39 +607,7 @@ impl Pass {
                     })?;
                 }
                 // What only reads the values it takes.
-                Instr::Constant { .. }
-                | Instr::Unit
-                | Instr::True
-                | Instr::False
-                | Instr::Add
-                | Instr::Sub
-                | Instr::Mul
-                | Instr::Div
-                | Instr::Mod
-                | Instr::AddConst { .. }
-                | Instr::SubConst { .. }
-                | Instr::Eq
-                | Instr::Neq
-                | Instr::Lt
-                | Instr::Gt
-                | Instr::Leq
-                | Instr::Geq
-                | Instr::Negate
-                | Instr::Not
-                | Instr::GetGlobal { .. }
-                | Instr::GetUpvalue { .. }
-                | Instr::GetClosure
-                | Instr::FrameDict
-                | Instr::GetField { .. }
-                | Instr::Jump { .. }
-                | Instr::JumpIfFalse { .. }
-                | Instr::JumpIfTrue { .. }
-                | Instr::JumpIfNotLt { .. }
-                | Instr::JumpIfNotGt { .. }
-                | Instr::JumpIfNotLeq { .. }
-                | Instr::JumpIfNotGeq { .. }
-                | Instr::JumpIfNotEq { .. }
-                | Instr::JumpIfNotNeq { .. } => {
+                _ if instr.op().takes() == Takes::Reads => {
                     for _ in 0..effect.pops {
                         stack.pop()?;
                     }
