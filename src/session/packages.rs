@@ -205,24 +205,18 @@ pub(super) fn modules_named_like_builtins(
         let Ok(entries) = std::fs::read_dir(src) else {
             continue;
         };
-        let mut paths: Vec<PathBuf> = entries
+        let mut paths: Vec<(PathBuf, String)> = entries
             .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| {
-                p.extension().is_some_and(|ext| ext == "silt")
-                    && p.file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .is_some_and(|stem| {
-                            crate::module::is_builtin_module(stem)
-                                || !crate::module::is_module_name(stem)
-                        })
+            .filter(|p| crate::file_discovery::is_silt_file(p))
+            .filter_map(|p| {
+                let name = p.file_name()?.to_str()?.strip_suffix(".silt")?.to_string();
+                let bad = crate::module::is_builtin_module(&name)
+                    || !crate::module::is_module_name(&name);
+                bad.then_some((p, name))
             })
             .collect();
         paths.sort();
-        for path in paths {
-            let name = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default();
+        for (path, name) in paths {
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             let file = sources.add(SourceName::Path(path.clone()), text.into());
             errors.push(file_name_problem(&name, file));
