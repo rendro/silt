@@ -1446,26 +1446,24 @@ impl<'a, 'd> Walk<'a, 'd> {
 
     // ── Text ────────────────────────────────────────────────────────
 
-    /// The text `span` is in: the program's, or an earlier REPL
-    /// entry's.
-    fn text_of(&self, span: Span) -> Option<&'a str> {
-        match self.earlier_texts.get(&span.file) {
-            Some(text) => Some(text),
+    /// The text of `span` as it is written, in the program or in an
+    /// earlier REPL entry.
+    fn written(&self, span: Span) -> Option<&'a str> {
+        let text = match self.earlier_texts.get(&span.file) {
+            Some(text) => Some(*text),
             // (Of a file it has no text of, none: not the entry's.)
             None if self.file.is_some_and(|file| file != span.file) => None,
             None => self.text,
-        }
+        };
+        text?.get(span.start as usize..span.end as usize)
     }
 
     /// The text of `span` on one line, cut short when it is long.
     fn shown(&self, span: Span) -> String {
-        let Some(text) = self.text_of(span) else {
-            return String::new();
-        };
-        let raw = text
-            .get(span.start as usize..span.end as usize)
-            .unwrap_or("");
-        let one_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let one_line = (self.written(span).unwrap_or(""))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         if one_line.chars().count() > 50 {
             let cut: String = one_line.chars().take(47).collect();
             format!("{cut}...")
@@ -2012,10 +2010,7 @@ impl<'a, 'd> Walk<'a, 'd> {
     /// The `n` of an argument `n - 1` (an Int counted down), written as
     /// it is.
     fn counted_down(&self, span: Span) -> Option<String> {
-        let text = self
-            .text_of(span)?
-            .get(span.start as usize..span.end as usize)?;
-        let (n, k) = text.split_once('-')?;
+        let (n, k) = self.written(span)?.split_once('-')?;
         let (n, k) = (n.trim(), k.trim());
         let is_name = n.chars().all(|c| c.is_alphanumeric() || c == '_')
             && n.starts_with(|c: char| c.is_lowercase() || c == '_');
@@ -2038,11 +2033,13 @@ impl<'a, 'd> Walk<'a, 'd> {
         let place = if in_arm { "the arm" } else { "it" };
         let go_on = format!("to go on, end {place} with a call of `{name}`");
         let stop = match ending {
-            Ending::Call => match self.shown(span) {
-                text if text.ends_with("...") => {
-                    "to stop here, write `return` before it".to_string()
+            // (The call as it is written, so that the help changes nothing
+            // in it: one over several lines, or a long one, is pointed at.)
+            Ending::Call => match self.written(span) {
+                Some(text) if !text.contains('\n') && text.chars().count() <= 50 => {
+                    format!("to stop here, write `return {text}`")
                 }
-                text => format!("to stop here, write `return {text}`"),
+                _ => "to stop here, write `return` before it".to_string(),
             },
             Ending::Let => "to stop here, end the block with `()`".to_string(),
         };
