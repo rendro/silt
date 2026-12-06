@@ -1,15 +1,19 @@
 -- A stream whose rows the program's `json.Decode` impls finish, read by
 -- a function that `task.deadline` ends after one row: the deadline's
--- `None`, and the pool answers the next statement. Then a helper reads
--- one row of such a stream and is stopped (its body returned), and
--- `main` returns. Nobody closed either channel; the streams' senders
--- wait for room in them and stop when their channels are let go, and
--- the program ends. With a sender that went on waiting the
--- program would never exit, and the suite would report that it did not
--- exit within its 60 seconds.
+-- `None`, and the pool answers the next statement. The function hands
+-- the row on to a channel, and the program waits for that row, not for
+-- a time: a deadline that passed before the row came (a loaded machine)
+-- took no row, and the read is tried again with twice the time. Then a
+-- helper reads one row of such a stream and is stopped (its body
+-- returned), and `main` returns. Nobody closed any of the channels; the
+-- streams' senders wait for room in them and stop when their channels
+-- are let go, and the program ends. With a sender that went on waiting
+-- the program would never exit, and the suite would report that it did
+-- not exit within its 60 seconds.
 import channel
 import env
 import json
+import list
 import postgres
 import task
 import time
@@ -47,15 +51,19 @@ fn first(rows: Channel(Result(R, postgres.PostgresError))) -> String {
   }
 }
 
-fn main() {
-  let sql = "SELECT g AS n, to_jsonb(g::text) AS code FROM generate_series(1, 300000) g"
-  match postgres.connect(url()) {
-    Ok(pool) -> {
+-- The first row of a stream read under a deadline that ends the reader,
+-- and what the deadline gave; tried with each time in turn until the
+-- row came before the deadline.
+fn under_deadline(pool: postgres.PgPool, sql: String, limits: List(Int)) -> List(String) {
+  match limits {
+    [] -> ["no row came before the last deadline"]
+    [limit, ..rest] -> {
+      let seen: Channel(String) = channel.new(1)
       let never: Channel(String) = channel.new(1)
-      let late = task.deadline(time.ms(200)) { ->
+      let late = task.deadline(time.ms(limit)) { ->
         match postgres.stream(pool, sql, (), R) {
           Ok(rows) -> {
-            println(first(rows))
+            channel.send(seen, first(rows))
             -- Waits until the deadline ends it.
             let _ = channel.receive(never)
             "the function ended"
@@ -63,14 +71,26 @@ fn main() {
           Err(e) -> "{e}"
         }
       }
-      match late {
-        Some(said) -> println(said)
-        None -> println("task.deadline: None")
+      match (late, channel.try_receive(seen)) {
+        (Some(said), _) -> [said]
+        (None, channel.Message(row)) -> [row, "task.deadline: None"]
+        (None, _) -> under_deadline(pool, sql, rest)
       }
+    }
+  }
+}
+
+fn main() {
+  let sql = "SELECT g AS n, to_jsonb(g::text) AS code FROM generate_series(1, 300000) g"
+  match postgres.connect(url()) {
+    Ok(pool) -> {
+      let limits = [200, 400, 800, 1600, 3200, 6400, 12800]
+      list.each(under_deadline(pool, sql, limits)) { line -> println(line) }
       match postgres.query(pool, "SELECT 1 AS n, to_jsonb('1'::text) AS code", (), R) {
         Ok(rows) -> println("the next statement: {rows}")
         Err(e) -> println("{e}")
       }
+      let never: Channel(String) = channel.new(1)
       let got: Channel(String) = channel.new(1)
       let reader = { ->
         match postgres.stream(pool, sql, (), R) {

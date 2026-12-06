@@ -1,0 +1,29 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: to stop here, write `return println("a  b")`
+-- stderr-contains: to stop here, write `return` before it
+-- The help that stops a loop writes the call as it is written, so that
+-- applying it changes nothing in it: the spaces in a string literal stay
+-- as they are (ending__the_help_keeps_the_call_as_written_applied is
+-- this program with the help applied). A call over several lines is
+-- pointed at instead of written on one.
+fn spaced(n: Int) {
+  match n {
+    0 -> println("a  b")
+    _ -> spaced(n - 1)
+  }
+}
+
+fn lines(n: Int) {
+  match n {
+    0 -> println(
+      "c  d",
+    )
+    _ -> lines(n - 1)
+  }
+}
+
+fn main() {
+  spaced(2)
+  lines(2)
+}
