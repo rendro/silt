@@ -522,24 +522,8 @@ impl TypeChecker {
         let found = match self.field_kind(arena, id) {
             Kind::Lacking => Some(id),
             // (A type a written impl decodes is the impl's, its parts not
-            // looked into, as at the top: `D(Map(Int, String))`; one in
-            // full, if the run time's fit finds the impl.)
-            Kind::Applied
-                if self.decode_impl_at(arena, id)
-                    && match arena.to_type(id) {
-                        Type::Generic(head, args)
-                            if (args.iter()).all(|arg| {
-                                crate::types::free_vars_in(arg).is_empty()
-                                    && super::inference::rigid_vars(arg).is_empty()
-                            }) =>
-                        {
-                            self.tables.written_impl_fits(head, &args)
-                        }
-                        _ => true,
-                    } =>
-            {
-                None
-            }
+            // looked into, as at the top: `D(Map(Int, String))`.)
+            Kind::Applied if self.impl_decodes(arena, id) => None,
             _ => {
                 let parts = self.parts_of(arena, id);
                 (parts.iter()).find_map(|part| self.no_decoder_in(arena, *part))
@@ -569,6 +553,16 @@ impl TypeChecker {
         let found: Rc<[Id]> = match self.field_kind(arena, id) {
             Kind::Record | Kind::Enum => Rc::new([id]),
             Kind::Leaf(_) | Kind::Param | Kind::Lacking => Rc::new([]),
+            // (A type a written impl decodes is the impl's: its parts are
+            // built by the impl, looked into only where an impl's header
+            // asks something of them, `where a: json.Decode`, as at the
+            // top: `B(..)` of `D(List(B(Map(Int, String))))`.)
+            Kind::Applied
+                if self.impl_decodes(arena, id)
+                    && !self.asks_parts(TraitKey::builtin("Decode"), arena.generic_parts(id).0) =>
+            {
+                Rc::new([id])
+            }
             kind => {
                 let parts = self.parts_of(arena, id);
                 let parts = (parts.iter())
@@ -666,6 +660,26 @@ impl TypeChecker {
         };
         arena.outer.insert(id, found.clone());
         found
+    }
+
+    /// Whether a written `json.Decode` impl decodes `id`, a generic type
+    /// of the program at its arguments, as the run time's fit finds it
+    /// (`written_impl_fits`) where they are known in full: not
+    /// `K(Map(Int, Bool), Int)` by `K(Map(Int, a), b)`, whose keys no
+    /// decoder reads.
+    pub(super) fn impl_decodes(&self, arena: &mut Arena, id: Id) -> bool {
+        self.decode_impl_at(arena, id)
+            && match arena.to_type(id) {
+                Type::Generic(head, args)
+                    if (args.iter()).all(|arg| {
+                        crate::types::free_vars_in(arg).is_empty()
+                            && super::inference::rigid_vars(arg).is_empty()
+                    }) =>
+                {
+                    self.tables.written_impl_fits(head, &args)
+                }
+                _ => true,
+            }
     }
 
     /// Whether a written `json.Decode` impl decodes `id`, a named type

@@ -1,0 +1,13 @@
+error[type]: `json.parse` cannot decode `W`: field `v` of `B(Set(Int))`, a record type nested in it, has type `Set(Int)`, which has no decoder
+ --> full_type__a_record_in_a_type_an_impl_decodes_by_its_bound_is_looked_into.silt:30:46
+    |
+ 30 |   println(json.parse("""{"p": {"v": []}}""", W))
+    |                                              ^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `Pair.decode` cannot decode `B(Set(Int))`: field `v` has type `Set(Int)`, which has no decoder
+ --> full_type__a_record_in_a_type_an_impl_decodes_by_its_bound_is_looked_into.silt:31:39
+    |
+ 31 |   println(json.parse("""{"v": []}""", Pair(B(Set(Int)))))
+    |                                       ^^^^^^^^^^^^^^^^^ `Pair.decode` cannot decode `B(Set(Int))`: field `v` has type `Set(Int)`, which has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

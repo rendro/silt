@@ -1,0 +1,32 @@
+-- cmd: check
+-- exit: 1
+-- An impl whose `where` asks `json.Decode` of its type variable decodes
+-- what the variable is given: a record type there is looked into, in a
+-- field as at the top, and one whose field has no decoder is refused.
+import json
+
+type B(a) {
+  v: a,
+}
+
+type Pair(a) {
+  l: a,
+}
+
+trait json.Decode for Pair(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(v) -> Ok(Pair { l: v })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+type W {
+  p: Pair(B(Set(Int))),
+}
+
+fn main() {
+  println(json.parse("""{"p": {"v": []}}""", W))
+  println(json.parse("""{"v": []}""", Pair(B(Set(Int)))))
+}
