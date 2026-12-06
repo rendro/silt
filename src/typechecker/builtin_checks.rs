@@ -693,15 +693,23 @@ impl TypeChecker {
                 // (Of impls for some instantiations, none for this one,
                 // known in full: a parameter holding a type gave it,
                 // `boxed(Bool)` of `json.parse(s, Box(t))`.)
-                let lacks = free_vars_in(ty).is_empty()
-                    && super::inference::rigid_vars(ty).is_empty()
-                    && !self.has_decode_impl_at(head, args);
+                if !free_vars_in(ty).is_empty() || !super::inference::rigid_vars(ty).is_empty() {
+                    return None;
+                }
                 // (As a decode of it through its trait says: the one impl
                 // there is, if one.)
-                return lacks.then(|| {
+                if !self.has_decode_impl_at(head, args) {
                     let message = self.not_decoding(ty, head);
-                    Diagnostic::error(Code::MissingTraitImpl, span, message)
-                });
+                    return Some(Diagnostic::error(Code::MissingTraitImpl, span, message));
+                }
+                // (An impl whose header the run time's fit cannot find, a
+                // part no decoder reads in the way, `Map(Int, Bool)` of
+                // `K(Map(Int, Bool), Int)` by `K(Map(Int, a), b)`: that
+                // part, as in a field.)
+                let id = counted.arena.intern(ty);
+                let part = self.no_decoder_in(&mut counted.arena, id)?;
+                let part = counted.arena.to_type(part);
+                return self.part_refusal(builtin_name, decoding, ty, &part, owner, span, counted);
             }
             // (An opaque type with impls for some instantiations, written
             // alone: refused as a generic type, below.)

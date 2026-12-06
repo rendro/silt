@@ -515,7 +515,7 @@ impl TypeChecker {
 
     /// The part of `id`, a field's type, that no decoder has, if one
     /// (`Tables::decoded_field_type`'s `Err`).
-    fn no_decoder_in(&self, arena: &mut Arena, id: Id) -> Option<Id> {
+    pub(super) fn no_decoder_in(&self, arena: &mut Arena, id: Id) -> Option<Id> {
         if let Some(known) = arena.no_decoder.get(&id) {
             return *known;
         }
