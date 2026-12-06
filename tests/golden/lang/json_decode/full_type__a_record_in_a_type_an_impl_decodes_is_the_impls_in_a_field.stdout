@@ -1,0 +1,6 @@
+Err(impl D(List(B)) at b)
+Err(impl D(List(C)) at c)
+Err(impl D(B(a)) at g)
+Err(impl D(List(B)))
+Err(impl D(List(C)))
+Err(impl D(B(a)))

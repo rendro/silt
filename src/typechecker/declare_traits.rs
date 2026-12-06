@@ -573,6 +573,16 @@ impl TypeChecker {
         Some(format!("did you mean {shown}?"))
     }
 
+    /// Whether `tr` of a type whose head is `head` asks something of
+    /// the type's parts: by its structure, or by the header of an impl
+    /// written for it (`where a: Greet`).
+    pub(super) fn asks_parts(&self, tr: TraitKey, head: TypeRef) -> bool {
+        self.by_structure(tr, head)
+            || (self.tables.impl_args_of(tr, head).iter()).any(|at| {
+                (self.tables.impl_preds.get(&(tr, head, *at))).is_some_and(|p| !p.is_empty())
+            })
+    }
+
     /// The innermost part of `ty` (itself, or a type argument of it at
     /// any depth) that lacks the trait `tr` at `args` (`trait_needs`),
     /// for a message to name it. None where `ty` has it.
@@ -584,13 +594,7 @@ impl TypeChecker {
         // asks something of its parts, by its header or by structure:
         // `Box(Int)` lacks `Conv(a)` itself when `Conv(a) for Box(a)` asks
         // nothing of `Int`.)
-        let asks_parts = self.type_name_for_impl(ty).is_some_and(|head| {
-            self.by_structure(tr, head)
-                || (self.tables.impl_args_of(tr, head).iter()).any(|at| {
-                    (self.tables.impl_preds.get(&(tr, head, *at))).is_some_and(|p| !p.is_empty())
-                })
-        });
-        if !asks_parts {
+        if !(self.type_name_for_impl(ty)).is_some_and(|head| self.asks_parts(tr, head)) {
             return Some(ty.clone());
         }
         let parts: Vec<&Type> = match ty {

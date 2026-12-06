@@ -1,0 +1,40 @@
+-- cmd: check
+-- exit: 1
+-- An impl for `K(Map(Int, a), b)` fits `K(Map(Int, Bool), Int)` only
+-- through a map whose keys are no Strings, which no decoder reads: the
+-- run time cannot find the impl. Given to a decoder at the top, in a
+-- list or through a function's bound, the type is refused as a field of
+-- it is, by that map. The impl itself is no error.
+import json
+import toml
+
+type K(a, b) {
+  x: a,
+  y: b,
+}
+
+trait json.Decode for K(Map(Int, a), b) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Err(json.Other("impl K", 0, 0, 0))
+  }
+}
+
+type KK = K(Map(Int, Bool), Int)
+
+type WK {
+  g: K(Map(Int, Bool), Map(Int, Int)),
+}
+
+fn load(s: String, type a) -> Result(a, json.JsonError) where a: json.Decode {
+  json.parse(s, a)
+}
+
+fn main() {
+  println(json.parse("""{}""", K(Map(Int, Bool), Map(Int, Int))))
+  println(json.decode(json.Int(5), K(Map(Int, Bool), Map(Int, Int))))
+  println(toml.parse("x = 1", K(Map(Int, Bool), Map(Int, Int))))
+  println(json.parse("""[]""", List(K(Map(Int, Set(Int)), Int))))
+  println(json.parse("""{}""", KK))
+  println(load("""{}""", K(Map(Int, Bool), Map(Int, Int))))
+  println(json.parse("""{"g": 1}""", WK))
+}

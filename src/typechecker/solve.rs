@@ -1812,12 +1812,16 @@ impl TypeChecker {
         // by neither its structure nor its written impl: the decoder's
         // refusal, once the module's bodies are checked. (So is one
         // written alone, `json.parse(s, Box)`, whose arguments a later
-        // use decides: the decoder is given the type as written.)
+        // use decides: the decoder is given the type as written. And one
+        // whose impl the run time's fit cannot find, `K(Map(Int, Bool),
+        // Int)` of an impl for `K(Map(Int, a), b)`: the decoder's.)
         if Self::is_decode(trait_name)
             && self.tables.is_generic(type_name)
             && !self.by_structure(trait_name, type_name)
             && (!free_vars_in(&resolved).is_empty()
-                || self.open_type_arguments.contains(&origin.span))
+                || self.open_type_arguments.contains(&origin.span)
+                || (super::inference::rigid_vars(&resolved).is_empty()
+                    && !(self.tables).written_impl_fits(type_name, &self.type_args_of(&resolved))))
         {
             let owners = self.owners_at(ev);
             self.want_decode(&resolved, origin, asker, owners);
