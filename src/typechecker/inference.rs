@@ -3480,7 +3480,9 @@ impl TypeChecker {
             }
         }
         let alone = matches!(arg.kind, ExprKind::Ident(_) | ExprKind::FieldAccess(..));
-        let Some(part) = part(self, ty, !alone, !decoder) else {
+        // (An alias written alone given to a decoder is judged by the
+        // type it stands for: `BF` of `type BF = B(F)`.)
+        let Some(part) = part(self, ty, !alone || decoder, !decoder) else {
             return false;
         };
         let shown = self.show_type(part);

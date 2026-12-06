@@ -1,24 +1,36 @@
 error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
- --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:35:40
+ --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:40:40
     |
- 35 |   println(ok(json.parse("\{\"v\": 1}", B(F))))
+ 40 |   println(ok(json.parse("\{\"v\": 1}", B(F))))
     |                                        ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
 
 error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
- --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:36:37
+ --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:41:37
     |
- 36 |   println(ok(json.decode(json.Null, B(F))))
+ 41 |   println(ok(json.decode(json.Null, B(F))))
     |                                     ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
 
 error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
- --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:37:34
+ --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:42:34
     |
- 37 |   println(ok(toml.parse("v = 1", B(F))))
+ 42 |   println(ok(toml.parse("v = 1", B(F))))
     |                                  ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
 
 error[type]: `json.parse` cannot decode `C(Fn(Int) -> Int)`: field `v` has type `Fn(Int) -> Int`, which has no decoder
- --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:38:40
+ --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:43:40
     |
- 38 |   println(ok(json.parse("\{\"v\": 1}", C(F))))
+ 43 |   println(ok(json.parse("\{\"v\": 1}", C(F))))
     |                                        ^^^^ `json.parse` cannot decode `C(Fn(Int) -> Int)`: field `v` has type `Fn(Int) -> Int`, which has no decoder
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:44:40
+    |
+ 44 |   println(ok(json.parse("\{\"v\": 1}", BF)))
+    |                                        ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_an_impl_decodes_has_no_value_as_a_type.silt:45:34
+    |
+ 45 |   println(ok(toml.parse("v = 1", BFn)))
+    |                                  ^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
