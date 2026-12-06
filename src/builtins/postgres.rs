@@ -42,9 +42,9 @@ use super::data;
 use super::decode::Decoder;
 use super::typed::{Arg, Map, Ret, Type, builtins};
 use crate::runtime::handle::TaskHandle;
-use crate::runtime::sync::{Arm, Outcome, Wait};
+use crate::runtime::sync::{Arm, Cell, Fired, Outcome, Wait, Wake};
 use crate::runtime::sync::{Channel, Close, TrySend};
-use crate::scheduler::Scheduler;
+use crate::scheduler::{Blocks, Scheduler};
 use crate::typeinfo::{BuiltinVariant, bv, ty};
 use crate::value::Value;
 use crate::vm::{IoOp, Leave, Limit, Native, Runtime, Step, Vm, VmError, Wanted};
@@ -822,7 +822,7 @@ struct Holder {
     held: bool,
     /// The stream that holds it waits for room in this channel, its
     /// own.
-    stream_waits: Option<Arc<Channel>>,
+    stream_waits: Option<Weak<Channel>>,
 }
 
 impl TxCell {
@@ -832,7 +832,7 @@ impl TxCell {
 
     /// The stream that holds the connection waits for room in its
     /// channel `waits`, or (`None`) no longer does.
-    fn stream_waits(&self, waits: Option<Arc<Channel>>) {
+    fn stream_waits(&self, waits: Option<Weak<Channel>>) {
         self.holder().stream_waits = waits;
         self.changed.notify_all();
     }
@@ -978,10 +978,12 @@ fn tx_conn<'a>(cell: &'a TxCell, wanted: Option<&Wanted>) -> Result<TxGuard<'a>,
             holder.held = true;
             break;
         }
-        // (A stream whose channel was closed is about to stop.)
+        // (A stream whose channel was closed, or let go of, is about to
+        // stop.)
         if holder
             .stream_waits
             .as_ref()
+            .and_then(Weak::upgrade)
             .is_some_and(|ch| !ch.is_closed())
         {
             return Err(other_error(STREAM_STILL_OPEN));
@@ -1604,7 +1606,7 @@ fn open_stream(
     // Arc while the worker holds its own clone.
     let ch_id = vm.next_channel_id();
     let channel = Channel::new(ch_id, STREAM_CHANNEL_CAPACITY);
-    let worker_channel = channel.clone();
+    let feed = Feed::of(&channel, vm.scheduler());
 
     // A stream opened in a transaction ends with it.
     if let Some(tx) = TxHandle::take(conn) {
@@ -1636,14 +1638,7 @@ fn open_stream(
         vm.runtime.io_pool.background(pg_timeout_err, move || {
             let _running = scheduler.enter();
             drop(starting);
-            do_stream_worker(
-                target,
-                sql,
-                params,
-                decode,
-                worker_channel,
-                scheduler.clone(),
-            );
+            do_stream_worker(target, sql, params, decode, feed, scheduler.clone());
             Value::Unit
         });
     }
@@ -2594,8 +2589,9 @@ fn do_execute(target: ExecutorRef, sql: String, params: Vec<TextParam>, wanted: 
 // a mid-iteration DB error we send a final `Err(pg_error)` before
 // closing the channel. The channel's `is_closed` flag is checked
 // between rows, and a send that finds the channel closed fails, so a
-// silt-side `channel.close` stops the stream; so does the end of the
-// program, which drops a worker that waits for room.
+// silt-side `channel.close` stops the stream; so do its readers when
+// they let it go (`Feed`), and so does the end of the program, which
+// drops a worker that waits for room.
 //
 // A stream stopped early leaves its statement with rows unread. On a
 // pool the worker then asks the server to cancel the statement and
@@ -2617,15 +2613,15 @@ struct Helper {
 }
 
 impl Helper {
-    /// Start the task that finishes the rows `rows` of the stream `ch`,
-    /// of a result `plan` decodes, and sends them; `waits`, the
-    /// transaction of a stream of one.
+    /// Start the task that finishes the rows `rows` of the stream
+    /// `feed`, of a result `plan` decodes, and sends them; `waits`,
+    /// the transaction of a stream of one.
     fn start(
         &mut self,
         scheduler: &Scheduler,
         (rt, plan): (&Arc<Runtime>, &Plan),
         rows: Vec<Row>,
-        ch: &Arc<Channel>,
+        feed: &Feed,
         waits: Option<Arc<TxCell>>,
     ) -> Result<Arc<TaskHandle>, VmError> {
         let id = self.vm.next_task_id();
@@ -2634,7 +2630,7 @@ impl Helper {
         child.spawned = true;
         child.push_native_frame(Box::new(Finisher {
             filling: Filling::new(rt.clone(), plan.impls().clone(), rows, None),
-            ch: ch.clone(),
+            feed: feed.clone(),
             waits,
             ready: std::collections::VecDeque::new(),
             next: None,
@@ -2675,11 +2671,11 @@ impl Helper {
 /// is `Ok(())`, or `Err` of a row that has none (the worker sends it).
 struct Finisher {
     filling: Filling,
-    ch: Arc<Channel>,
+    feed: Feed,
     /// The transaction of a stream of one: while the task waits for
     /// room, the transaction's statements fail rather than wait for it.
     waits: Option<Arc<TxCell>>,
-    /// The rows finished and not yet sent.
+    /// The rows finished and not yet sent, each as the stream's `Ok`.
     ready: std::collections::VecDeque<Value>,
     /// What comes after them.
     next: Option<Fill>,
@@ -2711,23 +2707,27 @@ impl Native for Finisher {
                 if let Some(cell) = &self.waits {
                     cell.stream_waits(None);
                 }
-                if let crate::runtime::sync::Fired::Arm(_, Outcome::Closed(_)) = vm.woken()? {
+                if !Feed::has_room(&vm.woken()?) {
                     return Ok(Step::Done(ok(Value::Unit)));
                 }
             }
         }
+        let wrap = |row| Value::variant(bv::OK, [row]);
         loop {
             while let Some(row) = self.ready.pop_front() {
-                let row = Value::variant(bv::OK, [row]);
-                match self.ch.try_send(row, vm.scheduler().wake()) {
+                match self.feed.try_send(row, vm.scheduler().wake()) {
                     TrySend::Sent => {}
                     TrySend::Closed(_) => return Ok(Step::Done(ok(Value::Unit))),
                     TrySend::Full(row) => {
+                        self.ready.push_front(row);
+                        let Some(room) = self.feed.room() else {
+                            return Ok(Step::Done(ok(Value::Unit)));
+                        };
                         if let Some(cell) = &self.waits {
-                            cell.stream_waits(Some(self.ch.clone()));
+                            cell.stream_waits(Some(self.feed.ch.clone()));
                         }
                         self.state = Finishing::Sending;
-                        return Ok(Step::park(Wait::new(vec![Arm::Send(self.ch.clone(), row)])));
+                        return Ok(Step::park(room));
                     }
                 }
             }
@@ -2735,14 +2735,15 @@ impl Native for Finisher {
                 Some(next) => next,
                 None => self.filling.next(None),
             };
-            self.ready.extend(self.filling.take_done());
+            self.ready
+                .extend(self.filling.take_done().into_iter().map(wrap));
             if !self.ready.is_empty() {
                 self.next = Some(next);
                 continue;
             }
             match next {
                 Fill::Call(slot, ty, json) => {
-                    if self.filling.starts_row() && self.ch.is_closed() {
+                    if self.filling.starts_row() && !self.feed.is_open() {
                         return Ok(Step::Done(ok(Value::Unit)));
                     }
                     self.state = Finishing::Calling;
@@ -2750,7 +2751,7 @@ impl Native for Finisher {
                 }
                 Fill::Done(Ok(rows)) if rows.is_empty() => return Ok(Step::Done(ok(Value::Unit))),
                 Fill::Done(Ok(rows)) => {
-                    self.ready.extend(rows);
+                    self.ready.extend(rows.into_iter().map(wrap));
                     self.next = Some(Fill::Done(Ok(Vec::new())));
                 }
                 Fill::Done(Err(error)) => return Ok(Step::Done(err(error))),
@@ -2764,6 +2765,101 @@ impl Native for Finisher {
 /// in-flight buffer at steady state.
 const STREAM_CHANNEL_CAPACITY: usize = 256;
 
+/// The channel of a stream as what feeds it holds it (the worker, and
+/// the tasks that finish its rows): weakly, so that the channel goes
+/// when its readers let it go, however their reading ends (they stop
+/// early, or a deadline, a cancel or a failure ends them). Its going
+/// is the stream's stop (`stopped`), which a feeder that waits for room
+/// waits for too: it stops then, as at a close, and the worker gives
+/// the statement and its connection up.
+#[derive(Clone)]
+struct Feed {
+    ch: Weak<Channel>,
+    stopped: Arc<Cell<()>>,
+}
+
+impl Feed {
+    /// What feeds `ch`, which its readers stop by letting it go.
+    fn of(ch: &Arc<Channel>, scheduler: &Arc<Scheduler>) -> Feed {
+        let stopped = Cell::new();
+        let (stop, scheduler) = (stopped.clone(), Arc::downgrade(scheduler));
+        // (Deferred: the channel is dropped wherever its last reader
+        // lets it go, maybe under a lock that the wake takes.)
+        ch.let_go_with(move || {
+            let (stop, scheduler) = (stop.clone(), scheduler.clone());
+            crate::scheduler::defer(move || {
+                if let Some(scheduler) = scheduler.upgrade() {
+                    let _ = stop.complete((), scheduler.wake());
+                }
+            });
+        });
+        Feed {
+            ch: Arc::downgrade(ch),
+            stopped,
+        }
+    }
+
+    /// Whether the stream is still read: its channel is there, open.
+    fn is_open(&self) -> bool {
+        self.ch.upgrade().is_some_and(|ch| !ch.is_closed())
+    }
+
+    fn try_send(&self, value: Value, wake: &dyn Wake) -> TrySend {
+        match self.ch.upgrade() {
+            Some(ch) => ch.try_send(value, wake),
+            None => TrySend::Closed(Close::default()),
+        }
+    }
+
+    /// The wait for room in the channel, which the stream's stop ends
+    /// too; `None` once the channel is gone.
+    fn room(&self) -> Option<Wait> {
+        let ch = self.ch.upgrade()?;
+        Some(Wait::new(vec![
+            Arm::Demand(ch, None),
+            Arm::Cell(self.stopped.clone()),
+        ]))
+    }
+
+    /// Whether a wait for room ([`Feed::room`]) ended with room.
+    fn has_room(fired: &Fired) -> bool {
+        matches!(fired, Fired::Arm(0, Outcome::Asked))
+    }
+
+    /// Send `value`, waiting for room on this thread; `false` when the
+    /// stream ended. A stream of the transaction `waits` that waits for
+    /// room says so meanwhile: the transaction's statements fail rather
+    /// than wait for it.
+    fn send(&self, scheduler: &Scheduler, mut value: Value, waits: Option<&TxCell>) -> bool {
+        loop {
+            value = match self.try_send(value, scheduler.wake()) {
+                TrySend::Sent => return true,
+                TrySend::Closed(_) => return false,
+                TrySend::Full(value) => value,
+            };
+            let Some(room) = self.room() else {
+                return false;
+            };
+            if let Some(cell) = waits {
+                cell.stream_waits(Some(self.ch.clone()));
+            }
+            let fired = scheduler.block_thread(room, Blocks::Thread);
+            if let Some(cell) = waits {
+                cell.stream_waits(None);
+            }
+            if !fired.is_ok_and(|fired| Feed::has_room(&fired)) {
+                return false;
+            }
+        }
+    }
+
+    fn close(&self, close: Close, wake: &dyn Wake) {
+        if let Some(ch) = self.ch.upgrade() {
+            ch.close(close, wake);
+        }
+    }
+}
+
 /// Run the streaming query inside the io_pool. Owns the executor for
 /// its whole lifetime — for tx executors that means the transaction's
 /// connection is held here until the stream finishes, so concurrent tx
@@ -2774,39 +2870,24 @@ fn do_stream_worker(
     sql: String,
     (params, unsendable): (Vec<TextParam>, Option<Unsendable>),
     (decoding, mut helper): (Decoding, Option<Helper>),
-    ch: Arc<Channel>,
+    feed: Feed,
     scheduler: Arc<Scheduler>,
 ) {
     let rt = decoding.1.clone();
     // If the consumer already cancelled before we even started, bail
     // without touching the DB.
-    if ch.is_closed() {
+    if !feed.is_open() {
         return;
     }
     let bind = binding(&params);
 
-    // Helper: send a single wrapped row or error; stop if the channel
-    // was closed by the consumer. Returns `true` to keep going. A
-    // stream of a transaction that waits for room says so meanwhile:
-    // the transaction's statements fail rather than wait for it.
+    // Send a single wrapped row or error; `false` when the stream
+    // ended.
     let waits = match &target {
         ExecutorRef::Tx(cell) => Some(cell.clone()),
         ExecutorRef::Pool(_) => None,
     };
-    let send_or_stop = |v: Value| -> bool {
-        let Some(cell) = &waits else {
-            return scheduler.send_wait(&ch, v);
-        };
-        let v = match ch.try_send(v, scheduler.wake()) {
-            TrySend::Sent => return true,
-            TrySend::Closed(_) => return false,
-            TrySend::Full(v) => v,
-        };
-        cell.stream_waits(Some(ch.clone()));
-        let sent = scheduler.send_wait(&ch, v);
-        cell.stream_waits(None);
-        sent
-    };
+    let send_or_stop = |v: Value| feed.send(&scheduler, v, waits.as_deref());
 
     // `false` when the stream stopped with rows of the statement unread.
     let mut pump = |conn: &Conn, sql: &str, bind: &[&(dyn ToSql + Sync)]| {
@@ -2846,7 +2927,7 @@ fn do_stream_worker(
                         // program ended meanwhile.)
                         Some(Err(failure)) => {
                             let failure = failure.map(Arc::new);
-                            ch.close(
+                            feed.close(
                                 Close {
                                     failure,
                                     stage: None,
@@ -2876,7 +2957,7 @@ fn do_stream_worker(
                     }
                     let started = match &mut helper {
                         Some(helper) => {
-                            helper.start(&scheduler, (&rt, &plan), rows, &ch, waits.clone())
+                            helper.start(&scheduler, (&rt, &plan), rows, &feed, waits.clone())
                         }
                         // (A row waits for impls only in a stream that
                         // has a helper: a guard.)
@@ -2889,7 +2970,7 @@ fn do_stream_worker(
                         }
                         Err(failure) => {
                             let failure = Some(Arc::new(failure));
-                            ch.close(
+                            feed.close(
                                 Close {
                                     failure,
                                     stage: None,
@@ -2901,7 +2982,7 @@ fn do_stream_worker(
                     }
                 };
                 let read_all = loop {
-                    if ch.is_closed() {
+                    if !feed.is_open() {
                         break false;
                     }
                     let next = match batch.len() {
@@ -2985,7 +3066,7 @@ fn do_stream_worker(
             // (Without the connection: nothing for a statement to fail
             // on while the error waits for room.)
             Err(e) => {
-                let _ = scheduler.send_wait(&ch, Value::variant(bv::ERR, [e]));
+                let _ = feed.send(&scheduler, Value::variant(bv::ERR, [e]), None);
             }
         },
     }
@@ -2993,7 +3074,7 @@ fn do_stream_worker(
     // End of stream: always close, even if we already sent an Err
     // (close after Err signals "no more items" so the consumer's
     // channel.receive returns Closed on the next pull).
-    ch.close(Close::default(), scheduler.wake());
+    feed.close(Close::default(), scheduler.wake());
 }
 
 // ── Cursor workers (postgres.cursor / .cursor_next / .cursor_close) ─

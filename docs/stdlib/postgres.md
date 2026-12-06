@@ -743,8 +743,11 @@ pumps the rows into the channel and closes it when the query completes
 server side via the channel capacity.
 
 A receiver that has read enough closes the channel (`channel.close`),
-and the worker stops. On a pool, a stream that stops before its last
-row (closed, or dropped as the program ends) has its statement
+and the worker stops. So it does when nobody holds the channel any
+more: its reader returned, failed or was stopped (by a deadline, say)
+without closing it, and kept it nowhere. On a pool, a stream that stops
+before its last row (closed, let go of, or dropped as the program ends)
+has its statement
 cancelled in the server, and its connection is closed rather than given
 back to the pool with rows unread. On a `PgTx` the connection is the
 transaction's: the rest of the rows is read and dropped before the
@@ -753,8 +756,8 @@ transaction).
 
 The worker counts as a task of the program. While it fetches rows the
 program does not end. When the program ends while the worker waits for
-room in the channel (nobody reads it, or its reader was stopped), the
-worker is dropped there, as a task that waits to send is. A stream
+room in the channel (nobody reads it), the worker is dropped there, as
+a task that waits to send is. A stream
 opened on a `PgTx` ends with the transaction: its channel is closed
 when the transaction commits or rolls back, and the rows it holds can
 still be received. While it is open it holds the transaction's
@@ -766,9 +769,9 @@ that would read the stream is the one that waits for the statement:
 it is `Err(Other("postgres: a stream of this transaction is still
 open; read or close it first"))` at once. So is a statement that comes
 while a reader slower than the stream (another task, say) leaves the
-channel full: read the stream to its end, or close it, first. A stream on a `PgTx` whose
-reader is gone (stopped, say) without closing the channel therefore
-holds the connection until the transaction ends or the program does.
+channel full: read the stream to its end, or close it, first. A stream
+on a `PgTx` that nobody holds any more stops as a closed one does, and
+the transaction's statements run again.
 
 `postgres.cursor(tx, sql, params, batch_size, T)` is the lower-level
 primitive: it `DECLARE`s a server-side cursor inside an open

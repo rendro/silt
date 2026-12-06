@@ -1,0 +1,47 @@
+-- A stream of a transaction whose reader lets it go after one row (it
+-- returns, or a deadline ends it) ends: the rest of its rows is read
+-- and dropped, and the transaction's next statement runs, rather than
+-- fail for a stream that nobody can read or close any more.
+import channel
+import env
+import postgres
+import task
+import time
+
+type N { n: Int }
+
+fn url() -> String {
+  match env.get("SILT_TEST_POSTGRES_URL") {
+    Some(url) -> url
+    None -> ""
+  }
+}
+
+fn first(tx: postgres.PgTx) -> String {
+  match postgres.stream(tx, "SELECT g::int8 AS n FROM generate_series(1, 100000) g", (), N) {
+    Ok(rows) -> "{channel.receive(rows)}"
+    Err(e) -> "{e}"
+  }
+}
+
+fn main() {
+  match postgres.connect(url()) {
+    Ok(db) -> {
+      let done = postgres.transact(db) { tx ->
+        println("returned: {first(tx)}")
+        println("next: {postgres.query(tx, "SELECT 1::int8 AS n", (), N)}")
+        let never: Channel(Int) = channel.new(1)
+        let late = task.deadline(time.ms(300)) { ->
+          let said = first(tx)
+          let _ = channel.receive(never)
+          said
+        }
+        println("deadline: {late}")
+        postgres.query(tx, "SELECT 2::int8 AS n", (), N)
+      }
+      println("transact: {done}")
+      postgres.close(db)
+    }
+    Err(e) -> println("connect: {e}")
+  }
+}
