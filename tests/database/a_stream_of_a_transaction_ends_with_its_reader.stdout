@@ -1,0 +1,4 @@
+returned: Some(Ok(N { n: 1 }))
+next: Ok([N { n: 1 }])
+deadline: None
+transact: Ok([N { n: 2 }])

@@ -1070,23 +1070,6 @@ impl Scheduler {
         group
     }
 
-    /// Send `value` on `channel` from a thread, which waits while there
-    /// is no receiver and no room. `false` when the channel is closed,
-    /// or the program has ended: the value was not sent.
-    #[cfg(feature = "postgres")]
-    pub(crate) fn send_wait(&self, channel: &Arc<Channel>, value: Value) -> bool {
-        let value = match channel.try_send(value, self.wake()) {
-            sync::TrySend::Sent => return true,
-            sync::TrySend::Closed(_) => return false,
-            sync::TrySend::Full(value) => value,
-        };
-        let wait = Wait::new(vec![sync::Arm::Send(channel.clone(), value)]);
-        matches!(
-            self.block_thread(wait, Blocks::Thread),
-            Ok(Fired::Arm(_, sync::Outcome::Sent))
-        )
-    }
-
     /// The calling thread waits for `wait` and gets how it ended. It
     /// counts as a task while it waits, if it does not already (a
     /// thread after [`Scheduler::enter`], a worker in a slice). `who`
@@ -1127,6 +1110,10 @@ impl Scheduler {
                 resumed
             }
             None => {
+                // What its wait let go of as it parked (the last hold of
+                // the stream it feeds) is stopped too: the thread runs
+                // no more until its wait ends, which the stop may do.
+                run_deferred();
                 if timed {
                     inner.timer_armed();
                 }
@@ -2825,9 +2812,15 @@ fn waits_of_the_others(own: &[&Waiting<'_, Sleeper>], main: TaskId) -> Vec<(Stri
                 Sleeper::Task(task) => task.handle.stage_of(),
                 Sleeper::Thread(_) => None,
             };
+            // What feeds the stream of a builtin waits for its stop too,
+            // which comes when the readers let the stream go: no task's
+            // doing, not named.
+            let feeds =
+                stage.is_none() && waiting.on.iter().any(|s| matches!(s, Source::Demand(..)));
             let mut on: Vec<String> = waiting
                 .on
                 .iter()
+                .filter(|source| !(feeds && matches!(source, Source::Cell(_))))
                 .map(|source| match source {
                     // A stream stage receives from its inputs; a channel
                     // that its function receives from is named.
@@ -2845,8 +2838,12 @@ fn waits_of_the_others(own: &[&Waiting<'_, Sleeper>], main: TaskId) -> Vec<(Stri
                     {
                         "for its output to be read".to_string()
                     }
-                    // (Only what feeds a channel waits to be asked: a
-                    // stage, on its output.)
+                    // What feeds the stream of a builtin waits for room
+                    // as a send does (`postgres.stream`).
+                    Source::Demand(channel, ..) if stage.is_none() => match channel.upgrade() {
+                        Some(channel) => format!("to send to <channel:{}>", channel.id()),
+                        None => "for its output to be read".to_string(),
+                    },
                     Source::Demand(..) => "for its output to be read".to_string(),
                     Source::Send(channel) => format!("to send to <channel:{}>", channel.id()),
                     Source::Cell(cell) => match cell.label() {

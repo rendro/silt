@@ -625,8 +625,8 @@ impl Channel {
     /// What is done at once where the channel is let go of with the
     /// stream it feeds (`Channel::let_go_of_feeders`), or dropped, for a
     /// channel whose feeder has no stop of its own here: the channel that
-    /// the function of `stream.from_fn` sends into. Set once, when the
-    /// channel is made.
+    /// the function of `stream.from_fn` sends into, and the stream of
+    /// `postgres.stream`. Set once, when the channel is made.
     pub(crate) fn let_go_with(&self, let_go: impl Fn() + Send + Sync + 'static) {
         let _ = self.on_let_go.set(Box::new(move || {
             let_go();

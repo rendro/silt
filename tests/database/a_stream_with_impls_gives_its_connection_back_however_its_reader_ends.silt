@@ -1,0 +1,116 @@
+-- A stream whose rows the program's `json.Decode` impls finish (a task
+-- of the stream sends each row), on a pool of one connection, whose
+-- reader reads one row and then ends without reading the rest or
+-- closing the channel: a deadline ends it, it returns, the body of its
+-- `task.background` returns and stops it, or it fails. Its stream ends
+-- as its reader lets it go, and gives the connection up, so the next
+-- statement on the pool runs.
+import channel
+import env
+import json
+import postgres
+import task
+import time
+
+type Code { digits: String }
+
+trait json.Decode for Code {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match value {
+      json.String(text) -> Ok(Code { digits: text })
+      _ -> Err(json.Other("no code here", 0, 0, 0))
+    }
+  }
+}
+
+type R { n: Int, code: Code }
+
+fn url() -> String {
+  match env.get("SILT_TEST_POSTGRES_URL") {
+    Some(url) -> url
+    None -> ""
+  }
+}
+
+fn sql() -> String {
+  "SELECT g AS n, to_jsonb(g::text) AS code FROM generate_series(1, 300000) g"
+}
+
+-- The first row of a stream on `pool`.
+fn first(pool: postgres.PgPool) -> String {
+  match postgres.stream(pool, sql(), (), R) {
+    Ok(rows) -> "{channel.receive(rows)}"
+    Err(e) -> "{e}"
+  }
+}
+
+fn under_deadline(pool: postgres.PgPool) -> String {
+  let never: Channel(String) = channel.new(1)
+  let late = task.deadline(time.ms(300)) { ->
+    match postgres.stream(pool, sql(), (), R) {
+      Ok(rows) -> {
+        let _ = channel.receive(rows)
+        let _ = channel.receive(never)
+        "the reader ended"
+      }
+      Err(e) -> "{e}"
+    }
+  }
+  "{late}"
+}
+
+fn stopped(pool: postgres.PgPool) -> String {
+  let never: Channel(String) = channel.new(1)
+  let got: Channel(String) = channel.new(1)
+  let reader = { ->
+    match postgres.stream(pool, sql(), (), R) {
+      Ok(rows) -> {
+        channel.send(got, "{channel.receive(rows)}")
+        let _ = channel.receive(never)
+        ()
+      }
+      Err(e) -> channel.send(got, "{e}")
+    }
+  }
+  task.background([reader]) { ->
+    match channel.receive(got) {
+      Some(said) -> said
+      None -> "the reader said nothing"
+    }
+  }
+}
+
+fn failed(pool: postgres.PgPool) -> String {
+  let caught = task.guard({ ->
+    match postgres.stream(pool, sql(), (), R) {
+      Ok(rows) -> {
+        let _ = channel.receive(rows)
+        panic("the reader failed")
+      }
+      Err(e) -> "{e}"
+    }
+  })
+  match caught {
+    Ok(said) -> said
+    Err(e) -> e.message
+  }
+}
+
+fn round(name: String, read: Fn(postgres.PgPool) -> String) -> () {
+  match postgres.connect_with(url(), #{ "max_pool_size": 1 }) {
+    Ok(pool) -> {
+      let said = read(pool)
+      let next = postgres.query(pool, "SELECT 1 AS n, to_jsonb('1'::text) AS code", (), R)
+      println("{name}: {said}, the next statement: {next}")
+      postgres.close(pool)
+    }
+    Err(e) -> println("{e}")
+  }
+}
+
+fn main() {
+  round("a deadline", under_deadline)
+  round("a return", first)
+  round("a stop", stopped)
+  round("a failure", failed)
+}
