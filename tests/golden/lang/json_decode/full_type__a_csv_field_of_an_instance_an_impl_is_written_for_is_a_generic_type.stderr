@@ -1,0 +1,13 @@
+error[type]: `csv.parse` cannot decode `Row`: field `d` has type `D(Map(Int, String))`, and a generic type has no decoder
+ --> full_type__a_csv_field_of_an_instance_an_impl_is_written_for_is_a_generic_type.silt:46:34
+    |
+ 46 |   println(ok(csv.parse("d\n1\n", Row)))
+    |                                  ^^^ `csv.parse` cannot decode `Row`: field `d` has type `D(Map(Int, String))`, and a generic type has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, Option(T) of these (an empty cell is None), and aliases of these
+
+error[type]: `csv.parse` cannot decode `Row2`: field `e` has type `E(Int)`, and a generic type has no decoder
+ --> full_type__a_csv_field_of_an_instance_an_impl_is_written_for_is_a_generic_type.silt:47:34
+    |
+ 47 |   println(ok(csv.parse("e\n1\n", Row2)))
+    |                                  ^^^^ `csv.parse` cannot decode `Row2`: field `e` has type `E(Int)`, and a generic type has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, Option(T) of these (an empty cell is None), and aliases of these

@@ -1124,15 +1124,10 @@ impl TypeChecker {
                                 (true, _) => format!(", as {MAP_KEY}"),
                                 // (As a decode of it at the top says.)
                                 (false, Type::Generic(head, _)) if no_instance => {
-                                    (self.only_decode_impl(*head)).map_or_else(
-                                        String::new,
-                                        |only| {
-                                            format!(
-                                                ": {}",
-                                                super::solve::only_impl(&self.show_type(&only))
-                                            )
-                                        },
-                                    )
+                                    match self.decode_impls_shown(*head).as_slice() {
+                                        [] => String::new(),
+                                        impls => format!(": {}", super::solve::impls_named(impls)),
+                                    }
                                 }
                                 (false, _) => String::new(),
                             }

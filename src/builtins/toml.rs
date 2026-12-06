@@ -329,7 +329,7 @@ fn parse_text(
     let keys = match keys {
         Some(keys) => {
             let table = vm.decoding_table();
-            let written = |id, args: &[FieldType]| table.decoded(id, &args).is_some();
+            let written = |id, args: &dyn crate::typeinfo::Arguments| table.decoded(id, args);
             decode::Keys::of(&vm.runtime, decoder.name, &expected, keys, &written)?
         }
         None => decode::Keys::default(),

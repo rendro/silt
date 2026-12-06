@@ -1,0 +1,50 @@
+-- A record field whose type is an instance a written impl is for
+-- (`D(Map(Int, String))`, `B(Fn(Int) -> Int)`) is decoded by the
+-- impl, as the same type is at the top and in a list: no part of it is
+-- looked into.
+import json
+
+type B(a) {
+  v: a,
+}
+
+trait json.Decode for B(Fn(Int) -> Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Err(json.Other("impl B(Fn(Int) -> Int)", 0, 0, 0))
+  }
+}
+
+type D(a) {
+  v: a,
+}
+
+trait json.Decode for D(Map(Int, String)) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(D { v: #{1: "one"} })
+  }
+}
+
+type Wrap {
+  b: B(Fn(Int) -> Int),
+}
+
+type Wd {
+  d: D(Map(Int, String)),
+  l: List(D(Map(Int, String))),
+  o: Option(D(Map(Int, String))),
+}
+
+fn main() {
+  match json.parse("\{\"b\": 1}", Wrap) {
+    Ok(_) -> println("Wrap ok")
+    Err(e) -> println("Wrap: {e}")
+  }
+  match json.parse("\{\"d\": 1, \"l\": [1, 2], \"o\": 3}", Wd) {
+    Ok(w) -> println("{w.d.v} {w.l} {w.o}")
+    Err(e) -> println("Wd: {e}")
+  }
+  match json.parse("1", D(Map(Int, String))) {
+    Ok(d) -> println("{d.v}")
+    Err(e) -> println("D: {e}")
+  }
+}

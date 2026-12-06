@@ -95,21 +95,28 @@ impl Goal {
 }
 
 /// That the type shown `ty` does not implement the trait shown `tr`:
-/// with the one impl there is at other arguments, shown `only`, if one.
-pub(super) fn not_implemented(ty: &str, tr: &str, only: Option<&str>) -> String {
-    match only {
-        Some(only) => format!(
+/// with the impls there are at other arguments, shown `impls`, if any.
+pub(super) fn not_implemented(ty: &str, tr: &str, impls: &[String]) -> String {
+    match impls {
+        [] => format!("type '{ty}' does not implement trait '{tr}'"),
+        _ => format!(
             "type `{ty}` does not implement trait `{tr}`: {}",
-            only_impl(only)
+            impls_named(impls)
         ),
-        None => format!("type '{ty}' does not implement trait '{tr}'"),
     }
 }
 
-/// The clause that names the one impl a type has, shown `only`: "the
-/// only impl is for `Box(Int)`".
-pub(super) fn only_impl(only: &str) -> String {
-    format!("the only impl is for `{only}`")
+/// The clause that names the impls a type has, shown `impls` (one or
+/// more): "the only impl is for `Box(Int)`", "the impls are for
+/// `Box(Int)` and `Box(List(a))`".
+pub(super) fn impls_named(impls: &[String]) -> String {
+    let quoted: Vec<String> = impls.iter().map(|i| format!("`{i}`")).collect();
+    match quoted.as_slice() {
+        [init @ .., last] if !init.is_empty() => {
+            format!("the impls are for {} and {last}", init.join(", "))
+        }
+        _ => format!("the only impl is for {}", quoted.concat()),
+    }
 }
 
 /// `ty` with each part that is `part` taken to be an error type, which
@@ -493,6 +500,20 @@ impl TypeChecker {
         let ty = self.tables.impl_self_types.get(key)?;
         let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
         self.is_instance(&ty).then_some(ty)
+    }
+
+    /// The instantiations of `head` the impls of `tr` are for, shown
+    /// (`Box(Int)`), where each impl is for one of its own; none else
+    /// (`not_implemented`).
+    pub(super) fn impls_shown(&self, tr: TraitKey, head: TypeRef) -> Vec<String> {
+        let mut shown: Vec<String> = Vec::new();
+        for at in self.tables.impl_args_of(tr, head) {
+            match (self.impl_instance(&(tr, head, *at))).map(|ty| self.show_type(&ty)) {
+                Some(one) if !shown.contains(&one) => shown.push(one),
+                _ => return Vec::new(),
+            }
+        }
+        shown
     }
 
     /// Whether the types `a` and `b` could be one: unified each with a
@@ -2053,7 +2074,7 @@ impl TypeChecker {
             );
         }
         match (gap.path.is_empty(), gap.why) {
-            (true, None) => not_implemented(&gap.full, &tr, None),
+            (true, None) => not_implemented(&gap.full, &tr, &[]),
             (true, Some(why)) => {
                 format!("type '{}' does not implement trait '{tr}': {why}", gap.full)
             }
@@ -2554,7 +2575,7 @@ impl TypeChecker {
                         not_implemented(
                             &self.show_subject(&resolved, type_name, trait_name),
                             &self.show_bound(trait_name, bound_trait_args),
-                            None,
+                            &[],
                         )
                     }),
             };
@@ -2593,7 +2614,7 @@ impl TypeChecker {
                 not_implemented(
                     &subject,
                     &checker.show_bound(trait_name, bound_trait_args),
-                    None,
+                    &checker.impls_shown(trait_name, type_name),
                 )
             });
             return;
@@ -2645,7 +2666,7 @@ impl TypeChecker {
             let only_one = |checker: &Self| {
                 let (obligated, only) = checker.show_apart(&resolved, &impl_self);
                 let bound = checker.show_bound(trait_name, bound_trait_args);
-                not_implemented(&obligated, &bound, Some(&only))
+                not_implemented(&obligated, &bound, &[only])
             };
             if obligated_args.len() == impl_args.len() {
                 if !self.impl_self_args_consistent(&obligated_args, &impl_args) {

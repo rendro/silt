@@ -125,9 +125,9 @@ impl TypeChecker {
         // (A type with impls for other instantiations of it only: what a
         // decode of it says, the impl there is.)
         let only = match reason.is_empty() {
-            true => Some(match self.only_decode_impl(head) {
-                Some(only) => super::solve::only_impl(&self.show_type(&only)),
-                None => format!("it has no `{}` impl", self.written_builtin("json.Decode")),
+            true => Some(match self.decode_impls_shown(head).as_slice() {
+                [] => format!("it has no `{}` impl", self.written_builtin("json.Decode")),
+                impls => super::solve::impls_named(impls),
             }),
             false => None,
         };
@@ -143,28 +143,17 @@ impl TypeChecker {
         Some(Diagnostic::error(Code::InvalidTraitImpl, span, message))
     }
 
-    /// The one instantiation of `head` with a `json.Decode` impl, where
-    /// the program wrote impls for some instantiations of it and that is
-    /// the one (`Box(Int)`).
     /// That `ty`, a type of `head`, does not implement `json.Decode`: with
-    /// the one impl `head` has, if one (`solve::not_implemented`).
+    /// the impls `head` has, if any (`solve::not_implemented`).
     pub(super) fn not_decoding(&self, ty: &Type, head: TypeRef) -> String {
-        let only = self
-            .only_decode_impl(head)
-            .map(|only| self.show_type(&only));
         let decode = self.written_builtin("json.Decode");
-        super::solve::not_implemented(&self.show_type(ty), &decode, only.as_deref())
+        super::solve::not_implemented(&self.show_type(ty), &decode, &self.decode_impls_shown(head))
     }
 
-    pub(super) fn only_decode_impl(&self, head: TypeRef) -> Option<Type> {
-        let tr = TraitKey::builtin("Decode");
-        let instances: Vec<Type> = (self.tables.impl_args_of(tr, head).iter())
-            .filter_map(|at| self.impl_instance(&(tr, head, *at)))
-            .collect();
-        match instances.as_slice() {
-            [only] => Some(only.clone()),
-            _ => None,
-        }
+    /// The instantiations of `head` with a `json.Decode` impl, where the
+    /// program wrote impls for some instantiations of it (`Box(Int)`).
+    pub(super) fn decode_impls_shown(&self, head: TypeRef) -> Vec<String> {
+        self.impls_shown(TraitKey::builtin("Decode"), head)
     }
 
     /// Whether the program wrote a `json.Decode` impl for `head`: every

@@ -1,0 +1,48 @@
+-- cmd: check
+-- exit: 1
+-- A CSV row's field whose type is an instance a written impl is for
+-- (`D(Map(Int, String))`) is judged as any instance an impl decodes
+-- (`E(Int)`): a cell has no form for a generic type. Its parts are not
+-- looked into.
+import csv
+import json
+
+type D(a) {
+  v: a,
+}
+
+trait json.Decode for D(Map(Int, String)) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(D { v: #{1: "one"} })
+  }
+}
+
+type E(a) {
+  v: a,
+}
+
+trait json.Decode for E(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(E { v: 1 })
+  }
+}
+
+type Row {
+  d: D(Map(Int, String)),
+}
+
+type Row2 {
+  e: E(Int),
+}
+
+fn ok(r: Result(a, e)) -> Bool {
+  match r {
+    Ok(_) -> true
+    Err(_) -> false
+  }
+}
+
+fn main() {
+  println(ok(csv.parse("d\n1\n", Row)))
+  println(ok(csv.parse("e\n1\n", Row2)))
+}

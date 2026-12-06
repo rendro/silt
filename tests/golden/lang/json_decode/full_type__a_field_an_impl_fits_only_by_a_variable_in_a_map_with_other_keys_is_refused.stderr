@@ -1,0 +1,6 @@
+error[type]: `json.parse` cannot decode `WK`: field `g` has type `K(Map(Int, Bool), Map(Int, Int))`, and `Map(Int, Bool)` has no decoder, as a decoded map's key type must be String
+ --> full_type__a_field_an_impl_fits_only_by_a_variable_in_a_map_with_other_keys_is_refused.silt:31:43
+    |
+ 31 |   tell("field", json.parse("\{\"g\": 1}", WK))
+    |                                           ^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
