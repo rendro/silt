@@ -1,0 +1,90 @@
+error[type]: `json.parse` cannot decode `WMap`: field `p` has type `Pair(Map(Int, Int))`, and `Map(Int, Int)` has no decoder, as a decoded map's key type must be String
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:111:45
+     |
+ 111 |   println(json.parse("""{"p": {"1": 2}}""", WMap))
+     |                                             ^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `WSet`: field `p` has type `Pair(Set(Int))`, and `Set(Int)` has no decoder
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:112:40
+     |
+ 112 |   println(json.parse("""{"p": [1]}""", WSet))
+     |                                        ^^^^ `json.parse` cannot decode `WSet`: field `p` has type `Pair(Set(Int))`, and `Set(Int)` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `WList`: field `p` has type `List(Pair(Map(Int, Int)))`, and `Map(Int, Int)` has no decoder, as a decoded map's key type must be String
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:113:47
+     |
+ 113 |   println(json.parse("""{"p": [{"1": 2}]}""", WList))
+     |                                               ^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `WOption`: field `p` has type `Option(Pair(Set(Int)))`, and `Set(Int)` has no decoder
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:114:40
+     |
+ 114 |   println(json.parse("""{"p": [1]}""", WOption))
+     |                                        ^^^^^^^ `json.parse` cannot decode `WOption`: field `p` has type `Option(Pair(Set(Int)))`, and `Set(Int)` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `WTuple`: field `p` has type `Pair((Int, Set(Int)))`, and `Set(Int)` has no decoder
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:115:45
+     |
+ 115 |   println(json.parse("""{"p": [1, [2]]}""", WTuple))
+     |                                             ^^^^^^ `json.parse` cannot decode `WTuple`: field `p` has type `Pair((Int, Set(Int)))`, and `Set(Int)` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `WPairs`: field `p` has type `Pair(Pair(Map(Int, Int)))`, and `Map(Int, Int)` has no decoder, as a decoded map's key type must be String
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:116:45
+     |
+ 116 |   println(json.parse("""{"p": {"1": 2}}""", WPairs))
+     |                                             ^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `WK`: field `p` has type `Pair(K(Map(Int, Bool), Int))`, and `Map(Int, Bool)` has no decoder, as a decoded map's key type must be String
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:117:54
+     |
+ 117 |   println(json.parse("""{"p": {"x": {}, "y": 1}}""", WK))
+     |                                                      ^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Out`: field `p` of `In`, a record type nested in it, has type `Pair(Set(Int))`, and `Set(Int)` has no decoder
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:118:47
+     |
+ 118 |   println(json.parse("""{"i": {"p": [1]}}""", Out))
+     |                                               ^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `WShape`: variant `Dot` of `Shape`, an enum type nested in it, has a field of type `Pair(Set(Int))`, and `Set(Int)` has no decoder
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:119:44
+     |
+ 119 |   println(json.parse("""{"s": "None_"}""", WShape))
+     |                                            ^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `WTwo`: field `t` has type `Two(Set(Int), Int)`, and `Set(Int)` has no decoder
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:120:40
+     |
+ 120 |   println(json.parse("""{"t": [1]}""", WTwo))
+     |                                        ^^^^ `json.parse` cannot decode `WTwo`: field `t` has type `Two(Set(Int), Int)`, and `Set(Int)` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `G(Map(Int, Int))`: field `p` has type `Pair(Map(Int, Int))`, and `Map(Int, Int)` has no decoder, as a decoded map's key type must be String
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:121:45
+     |
+ 121 |   println(json.parse("""{"p": {"1": 2}}""", G(Map(Int, Int))))
+     |                                             ^^^^^^^^^^^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `toml.parse` cannot decode `WSet`: field `p` has type `Pair(Set(Int))`, and `Set(Int)` has no decoder
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:122:33
+     |
+ 122 |   println(toml.parse("p = [1]", WSet))
+     |                                 ^^^^ `toml.parse` cannot decode `WSet`: field `p` has type `Pair(Set(Int))`, and `Set(Int)` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.decode` cannot decode `WSet`: field `p` has type `Pair(Set(Int))`, and `Set(Int)` has no decoder
+ --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:123:36
+     |
+ 123 |   println(json.decode(json.Int(1), WSet))
+     |                                    ^^^^ `json.decode` cannot decode `WSet`: field `p` has type `Pair(Set(Int))`, and `Set(Int)` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

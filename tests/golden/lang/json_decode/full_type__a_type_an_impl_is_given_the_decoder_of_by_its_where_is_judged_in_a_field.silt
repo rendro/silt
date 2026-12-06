@@ -1,0 +1,126 @@
+-- cmd: check
+-- exit: 1
+-- An impl whose `where` asks `json.Decode` of its type variable is
+-- given the decoder of what the variable stands for. In a field, as at
+-- the top, a type there that no decoder has is refused at check: the
+-- program never runs the impl without it. What the impl's `where` asks
+-- nothing of, or only `Display`, is not looked into.
+import json
+import toml
+
+type Pair(a) {
+  l: a,
+}
+
+trait json.Decode for Pair(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(v) -> Ok(Pair { l: v })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+type Two(a, b) {
+  l: a,
+  r: b,
+}
+
+trait json.Decode for Two(a, b) where a: json.Decode, b: Display {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(_) -> Err(json.Other("no r", 0, 0, 0))
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+type K(a, b) {
+  x: a,
+  y: b,
+}
+
+trait json.Decode for K(Map(Int, a), b) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Err(json.Other("impl K", 0, 0, 0))
+  }
+}
+
+type WMap {
+  p: Pair(Map(Int, Int)),
+}
+
+type WSet {
+  p: Pair(Set(Int)),
+}
+
+type WList {
+  p: List(Pair(Map(Int, Int))),
+}
+
+type WOption {
+  p: Option(Pair(Set(Int))),
+}
+
+type WTuple {
+  p: Pair((Int, Set(Int))),
+}
+
+type WPairs {
+  p: Pair(Pair(Map(Int, Int))),
+}
+
+type WK {
+  p: Pair(K(Map(Int, Bool), Int)),
+}
+
+type In {
+  p: Pair(Set(Int)),
+}
+
+type Out {
+  i: In,
+}
+
+type Shape {
+  Dot(Pair(Set(Int))),
+  None_,
+}
+
+type WShape {
+  s: Shape,
+}
+
+type WTwo {
+  t: Two(Set(Int), Int),
+}
+
+type G(t) {
+  p: Pair(t),
+}
+
+type WFine {
+  a: Pair(List(Int)),
+  b: Pair(Option(Int)),
+  c: Pair(Map(String, Int)),
+  d: Pair(Pair(Int)),
+  e: Two(Int, Set(Int)),
+}
+
+fn main() {
+  println(json.parse("""{"p": {"1": 2}}""", WMap))
+  println(json.parse("""{"p": [1]}""", WSet))
+  println(json.parse("""{"p": [{"1": 2}]}""", WList))
+  println(json.parse("""{"p": [1]}""", WOption))
+  println(json.parse("""{"p": [1, [2]]}""", WTuple))
+  println(json.parse("""{"p": {"1": 2}}""", WPairs))
+  println(json.parse("""{"p": {"x": {}, "y": 1}}""", WK))
+  println(json.parse("""{"i": {"p": [1]}}""", Out))
+  println(json.parse("""{"s": "None_"}""", WShape))
+  println(json.parse("""{"t": [1]}""", WTwo))
+  println(json.parse("""{"p": {"1": 2}}""", G(Map(Int, Int))))
+  println(toml.parse("p = [1]", WSet))
+  println(json.decode(json.Int(1), WSet))
+  println(json.parse("""{"a": [1], "b": 2, "c": {}, "d": 3, "e": 4}""", WFine))
+  println(json.parse("""{"p": 3}""", G(Int)))
+}
