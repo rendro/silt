@@ -1,0 +1,30 @@
+error[type]: trait `Shown` cannot be implemented for `B(Bool)`: it has `json.Decode` as a supertrait, and `B(Bool)` cannot be decoded: the impls are for `B(Int)` and `B(List(_))`
+ --> full_type__several_impls_for_other_instances_are_named.silt:48:1
+    |
+ 48 | trait Shown for B(Bool) {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+
+error[type]: type `B(String)` does not implement trait `json.Decode`: the impls are for `B(Int)` and `B(List(_))`
+ --> full_type__several_impls_for_other_instances_are_named.silt:58:44
+    |
+ 58 |   println(ok(json.parse("\{\"v\": \"s\"}", B(String))))
+    |                                            ^^^^^^^^^ type `B(String)` does not implement trait `json.Decode`: the impls are for `B(Int)` and `B(List(_))`
+
+error[type]: type `One(String)` does not implement trait `json.Decode`: the only impl is for `One(Int)`
+ --> full_type__several_impls_for_other_instances_are_named.silt:59:44
+    |
+ 59 |   println(ok(json.parse("\{\"v\": \"s\"}", One(String))))
+    |                                            ^^^^^^^^^^^ type `One(String)` does not implement trait `json.Decode`: the only impl is for `One(Int)`
+
+error[type]: `json.parse` cannot decode `List(B(String))`: `B(String)` has no decoder: the impls are for `B(Int)` and `B(List(_))`
+ --> full_type__several_impls_for_other_instances_are_named.silt:60:31
+    |
+ 60 |   println(ok(json.parse("[]", List(B(String)))))
+    |                               ^^^^^^^^^^^^^^^ `json.parse` cannot decode `List(B(String))`: `B(String)` has no decoder: the impls are for `B(Int)` and `B(List(_))`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: type `B(String)` does not implement trait `Named`: the impls are for `B(Int)` and `B(Bool)`
+ --> full_type__several_impls_for_other_instances_are_named.silt:61:22
+    |
+ 61 |   println(Named.name(B { v: "s" }))
+    |                      ^^^^^^^^^^^^ type `B(String)` does not implement trait `Named`: the impls are for `B(Int)` and `B(Bool)`

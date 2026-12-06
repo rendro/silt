@@ -740,8 +740,8 @@ impl Keys {
     }
 
     /// The keys `map`, given to `caller` for values of `expected`,
-    /// says; `written`: whether the program wrote a `json.Decode` impl
-    /// for a type at its arguments. A path that is no field's, one into
+    /// says; `written`: the slot of the `json.Decode` impl the program
+    /// wrote for a type at its arguments, if one. A path that is no field's, one into
     /// a type that decodes itself with such an impl, and two fields of a
     /// record read from one key, are runtime errors of `caller`: the map
     /// is the program's, not the document's.
@@ -750,7 +750,7 @@ impl Keys {
         caller: &str,
         expected: &FieldType,
         map: &crate::value::Map,
-        written: &dyn Fn(TypeId, &[FieldType]) -> bool,
+        written: &Written,
     ) -> Result<Keys, VmError> {
         let mut keys = std::collections::BTreeMap::new();
         for (path, key) in map.iter() {
@@ -804,7 +804,7 @@ impl Keys {
 /// path goes no further into it, and its name is put in `own`.
 fn records_at(
     rt: &Runtime,
-    written: &dyn Fn(TypeId, &[FieldType]) -> bool,
+    written: &Written,
     expected: &FieldType,
     path: &[&str],
     own: &mut Vec<std::string::String>,
@@ -830,7 +830,7 @@ fn records_at(
 /// What [`records_at`] walks the types with.
 struct Walk<'w> {
     rt: &'w Runtime,
-    written: &'w dyn Fn(TypeId, &[FieldType]) -> bool,
+    written: &'w Written<'w>,
     own: &'w mut Vec<std::string::String>,
 }
 
@@ -866,7 +866,7 @@ impl Walk<'_> {
                 let Some(info) = self.rt.type_info(*id) else {
                     return;
                 };
-                if (self.written)(*id, args) {
+                if (self.written)(*id, &args).is_some() {
                     self.own.push(info.name.clone());
                     return;
                 }

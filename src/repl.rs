@@ -1419,7 +1419,9 @@ mod tests {
             (evaluation.diagnostics.iter())
                 .map(|d| d.message.clone())
                 .collect::<Vec<_>>(),
-            ["type 'Box(Bool)' does not implement trait 'json.Decode'"]
+            [
+                "type `Box(Bool)` does not implement trait `json.Decode`: the impls are for `Box(Int)` and `Box(String)`"
+            ]
         );
     }
 

@@ -1,0 +1,3 @@
+Wrap: impl B(Fn(Int) -> Int) at b
+#{ 1: "one" } [D { v: #{ 1: "one" } }, D { v: #{ 1: "one" } }] Some(D { v: #{ 1: "one" } })
+#{ 1: "one" }

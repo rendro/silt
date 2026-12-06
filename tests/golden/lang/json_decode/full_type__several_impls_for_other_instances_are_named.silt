@@ -1,0 +1,62 @@
+-- cmd: check
+-- exit: 1
+-- A type with impls for other instantiations of it is refused naming
+-- them, however many: one impl or two, through the trait, as a part
+-- of a decoded type, and as a supertrait's impl.
+import json
+
+type B(a) {
+  v: a,
+}
+
+trait json.Decode for B(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Err(json.Other("impl B(Int)", 0, 0, 0))
+  }
+}
+
+trait json.Decode for B(List(a)) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Err(json.Other("impl B(List(a))", 0, 0, 0))
+  }
+}
+
+type One(a) {
+  v: a,
+}
+
+trait json.Decode for One(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Err(json.Other("impl One(Int)", 0, 0, 0))
+  }
+}
+
+trait Named {
+  fn name(self) -> String
+}
+
+trait Named for B(Int) {
+  fn name(self) -> String { "B(Int)" }
+}
+
+trait Named for B(Bool) {
+  fn name(self) -> String { "B(Bool)" }
+}
+
+trait Shown: json.Decode {}
+
+trait Shown for B(Bool) {}
+
+fn ok(r: Result(a, e)) -> Bool {
+  match r {
+    Ok(_) -> true
+    Err(_) -> false
+  }
+}
+
+fn main() {
+  println(ok(json.parse("\{\"v\": \"s\"}", B(String))))
+  println(ok(json.parse("\{\"v\": \"s\"}", One(String))))
+  println(ok(json.parse("[]", List(B(String)))))
+  println(Named.name(B { v: "s" }))
+}
