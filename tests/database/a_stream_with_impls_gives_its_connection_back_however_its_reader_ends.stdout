@@ -1,0 +1,4 @@
+a deadline: None, the next statement: Ok([R { n: 1, code: Code { digits: "1" } }])
+a return: Some(Ok(R { n: 1, code: Code { digits: "1" } })), the next statement: Ok([R { n: 1, code: Code { digits: "1" } }])
+a stop: Some(Ok(R { n: 1, code: Code { digits: "1" } })), the next statement: Ok([R { n: 1, code: Code { digits: "1" } }])
+a failure: panic: the reader failed, the next statement: Ok([R { n: 1, code: Code { digits: "1" } }])
