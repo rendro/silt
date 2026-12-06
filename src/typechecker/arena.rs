@@ -522,8 +522,24 @@ impl TypeChecker {
         let found = match self.field_kind(arena, id) {
             Kind::Lacking => Some(id),
             // (A type a written impl decodes is the impl's, its parts not
-            // looked into, as at the top: `D(Map(Int, String))`.)
-            Kind::Applied if self.decode_impl_at(arena, id) => None,
+            // looked into, as at the top: `D(Map(Int, String))`; one in
+            // full, if the run time's fit finds the impl.)
+            Kind::Applied
+                if self.decode_impl_at(arena, id)
+                    && match arena.to_type(id) {
+                        Type::Generic(head, args)
+                            if (args.iter()).all(|arg| {
+                                crate::types::free_vars_in(arg).is_empty()
+                                    && super::inference::rigid_vars(arg).is_empty()
+                            }) =>
+                        {
+                            self.tables.written_impl_fits(head, &args)
+                        }
+                        _ => true,
+                    } =>
+            {
+                None
+            }
             _ => {
                 let parts = self.parts_of(arena, id);
                 (parts.iter()).find_map(|part| self.no_decoder_in(arena, *part))
