@@ -1,0 +1,4 @@
+Ok(Box { n: 7 })
+Ok([Box { n: 7 }])
+Ok(Wf { p: Box { n: 7 } })
+Ok(Box { n: 7 })
