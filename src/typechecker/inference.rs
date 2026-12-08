@@ -3482,14 +3482,6 @@ impl TypeChecker {
         let Some(part) = part(ty) else {
             return false;
         };
-        let shown = self.show_type(part);
-        let message = match takes {
-            Some((who, param)) => format!(
-                "`{who}` takes a type as `{param}`, but `{shown}` is a function type, which has \
-                 no value as a type"
-            ),
-            None => format!("`{shown}` is a function type, which has no value as a type"),
-        };
         if let Some((module, name)) = decoder
             && let Some(module) = module.builtin_name()
             && let Some(row) = crate::builtins::registry::registry().row(module, &resolve(name))
@@ -3498,25 +3490,19 @@ impl TypeChecker {
             let module = [self.module];
             let refusal = self.decode_refusal(&row.qualified(), decoding, None, ty, &module, span);
             if matches!(ty, Type::Fun(..)) || refusal.is_some() {
-                // (Unless the decoder's check refuses it after all, this
-                // refusal is given there: `report_valueless_left`.)
-                self.valueless_left.push((span, message));
                 return false;
             }
         }
+        let shown = self.show_type(part);
+        let message = match takes {
+            Some((who, param)) => format!(
+                "`{who}` takes a type as `{param}`, but `{shown}` is a function type, which has \
+                 no value as a type"
+            ),
+            None => format!("`{shown}` is a function type, which has no value as a type"),
+        };
         self.error(Code::TypeMismatch, message, span);
         true
-    }
-
-    /// Of the types `valueless_type` left to a decoder's refusal, each
-    /// the decoder did not refuse: refused as a function type has no
-    /// value as a type, so that none reaches the compiler.
-    pub(super) fn report_valueless_left(&mut self) {
-        for (span, message) in std::mem::take(&mut self.valueless_left) {
-            if !(self.errors.iter()).any(|e| e.span == span && e.is_error()) {
-                self.error(Code::TypeMismatch, message, span);
-            }
-        }
     }
 
     /// The name `callee` is called by and the name of its type parameter
