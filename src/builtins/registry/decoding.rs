@@ -275,6 +275,10 @@ impl Unfilled {
 /// ([`shown_short`]).
 pub(crate) const SHORT_TYPE: usize = 200;
 
+/// How many characters a type takes at most that [`shown_short`] writes
+/// in full.
+const FULL_TYPE: usize = 60;
+
 /// The types of one representation as [`shown_short`] writes them: the
 /// checker's (`Type`, a type by the name a message gives it) and the run
 /// time's (`FieldType`, a type by its name).
@@ -292,15 +296,19 @@ pub(crate) trait Shortens {
     fn parts<'t>(&self, ty: &'t Self::Type) -> Result<(String, Vec<&'t Self::Type>), String>;
 }
 
-/// `ty` written short, for the message of a type past a decoder's limit:
+/// `ty` as a decoder's refusal writes it: in full where that takes at
+/// most [`FULL_TYPE`] characters (`List(List(List(Bytes)))`), else short:
 /// a run of three or more of one wrapper (`W(W(W(..)))`,
 /// `List(List(List(..)))`) as `W^3(..)`, and the text cut after
 /// [`SHORT_TYPE`] characters with `…`, so a type that doubles with every
 /// level makes no long message (nor a long walk to write it). The checker
 /// and the run time write a type so, each with its own names.
 pub(crate) fn shown_short<S: Shortens>(s: &S, ty: &S::Type) -> String {
-    fn write<S: Shortens>(s: &S, ty: &S::Type, out: &mut String) {
-        if out.len() > SHORT_TYPE {
+    // (`short`: runs counted, cut after `SHORT_TYPE`; else each wrapper
+    // written, cut past `FULL_TYPE`.)
+    fn write<S: Shortens>(s: &S, ty: &S::Type, out: &mut String, short: bool) {
+        let limit = if short { SHORT_TYPE } else { FULL_TYPE };
+        if out.len() > limit {
             return;
         }
         if let Some((wrapper, held)) = s.wrapper(ty) {
@@ -314,11 +322,12 @@ pub(crate) fn shown_short<S: Shortens>(s: &S, ty: &S::Type) -> String {
             out.push_str(&s.name(&wrapper));
             match run {
                 // (Too short a run to count: each written.)
+                _ if !short => inner = held,
                 1 | 2 => inner = held,
                 run => out.push_str(&format!("^{run}")),
             }
             out.push('(');
-            write(s, inner, out);
+            write(s, inner, out, short);
             out.push(')');
             return;
         }
@@ -329,8 +338,8 @@ pub(crate) fn shown_short<S: Shortens>(s: &S, ty: &S::Type) -> String {
                     if at > 0 {
                         out.push_str(", ");
                     }
-                    write(s, part, out);
-                    if out.len() > SHORT_TYPE {
+                    write(s, part, out, short);
+                    if out.len() > limit {
                         return;
                     }
                 }
@@ -340,7 +349,12 @@ pub(crate) fn shown_short<S: Shortens>(s: &S, ty: &S::Type) -> String {
         }
     }
     let mut out = String::new();
-    write(s, ty, &mut out);
+    write(s, ty, &mut out, false);
+    if out.len() <= FULL_TYPE {
+        return out;
+    }
+    out.clear();
+    write(s, ty, &mut out, true);
     if out.len() > SHORT_TYPE {
         let mut end = SHORT_TYPE;
         while !out.is_char_boundary(end) {
@@ -867,6 +881,20 @@ mod tests {
         for (at, family) in Family::ALL.into_iter().enumerate() {
             assert_eq!(family as usize, at, "{family:?}");
         }
+    }
+
+    /// A type in a decoder's refusal is written in full up to
+    /// `FULL_TYPE` characters (`List(List(List(Bytes)))`), a longer one
+    /// short, a run of one wrapper with its count.
+    #[test]
+    fn a_type_is_written_short_only_when_it_is_long() {
+        let vm = crate::vm::Vm::new(crate::vm::HostIo::process());
+        let lists = |n| (0..n).fold(FieldType::Bytes, |t, _| FieldType::List(Box::new(t)));
+        assert_eq!(
+            shown_short(&*vm.runtime, &lists(3)),
+            "List(List(List(Bytes)))"
+        );
+        assert_eq!(shown_short(&*vm.runtime, &lists(12)), "List^12(Bytes)");
     }
 
     /// What a program imports: `postgres` where it is built.

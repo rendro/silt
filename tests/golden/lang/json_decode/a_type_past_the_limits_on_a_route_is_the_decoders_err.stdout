@@ -8,5 +8,5 @@ Ok
 Err cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 Ok 1
 Err cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
-Err cannot decode `T(Int)`: variant `Node` of `T`, an enum type nested in it, has a field of type `T(List^8(Int))`, which grows with every level
+Err cannot decode `T(Int)`: variant `Node` of `T`, an enum type nested in it, has a field of type `T(List(List(List(List(List(List(List(List(Int)))))))))`, which grows with every level
 Err cannot decode `T0x(Int)`: it holds more than 4,096 types at their arguments, and a decoder reads 4,096 in one decoded type; the count passes 4,096 at field `v` of `L^3(R^7(L^14(Int)))`
