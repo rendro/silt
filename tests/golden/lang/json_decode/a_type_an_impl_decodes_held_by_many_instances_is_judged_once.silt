@@ -1,9 +1,9 @@
 -- cmd: check
--- A type a written impl decodes is judged once in a decoded type, with
--- what its impl's `where` asks of its parts: here each of the 1,023
--- instances of the tree holds `D^10(Int)`, and `P(x, x)` asks `x`
--- twice at each of its 10 levels. Judged again at every instance and
--- every part asked, the check takes ten times as long.
+-- A type a written impl decodes is judged in a decoded type with what
+-- its impl's `where` asks of its parts: here each of the 63 instances
+-- of the tree holds `D^10(Int)`, and `P(x, x)` asks `x` twice at
+-- each of its 10 levels. (That each is judged once, the lib test
+-- what_an_impl_asks_is_judged_once_in_a_decoded_type counts.)
 import json
 
 type P(a, b) {
@@ -57,30 +57,6 @@ type T4(a) {
 }
 
 type T5(a) {
-  l: T6(L(a)),
-  r: T6(R(a)),
-  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
-}
-
-type T6(a) {
-  l: T7(L(a)),
-  r: T7(R(a)),
-  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
-}
-
-type T7(a) {
-  l: T8(L(a)),
-  r: T8(R(a)),
-  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
-}
-
-type T8(a) {
-  l: T9(L(a)),
-  r: T9(R(a)),
-  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
-}
-
-type T9(a) {
   v: a,
   p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
 }
