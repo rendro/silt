@@ -1099,27 +1099,10 @@ impl Decoded for Part<'_> {
     }
 }
 
-/// Whether the type `id` names an enum type that no written impl decodes
-/// (not counting the fields of the record types it names).
-fn names_enum(rt: &Reader, seen: &Seen, id: u32) -> bool {
-    match seen.node(id) {
-        Node::Leaf(FieldType::Enum(ty)) => seen.written(rt, *ty, &[]).slot().is_none(),
-        Node::Applied(ty, args) => {
-            seen.written(rt, *ty, args).slot().is_none()
-                && rt.type_info(*ty).is_some_and(|ty| decodable_enum(&ty))
-        }
-        Node::List(t) | Node::Option(t) | Node::Map(t) => names_enum(rt, seen, *t),
-        Node::Tuple(ts) => ts.iter().any(|t| names_enum(rt, seen, *t)),
-        _ => false,
-    }
-}
-
 /// Whether the type `id`, not counting the fields of the record and enum
 /// types it names, holds a part that `family` has no decoder for: it is
-/// a type no decoder has, or it holds a leaf the family does not decode,
-/// or an enum type where the family decodes none (one with a written
-/// impl is the impl's).
-fn lacks_here(rt: &Reader, family: Family, seen: &mut Seen, id: u32) -> bool {
+/// a type no decoder has, or it holds a leaf the family does not decode.
+fn lacks_here(family: Family, seen: &mut Seen, id: u32) -> bool {
     if let Some(&known) = seen.lacks.get(&(id, family)) {
         return known;
     }
@@ -1127,8 +1110,7 @@ fn lacks_here(rt: &Reader, family: Family, seen: &mut Seen, id: u32) -> bool {
         seen.node(id),
         Node::Leaf(FieldType::Unsupported(_) | FieldType::NoDecoder(..) | FieldType::Param(_))
             | Node::KeyedMap(..)
-    ) || family.lacks(Part(seen, id)).is_some()
-        || (!family.decodes_enums() && names_enum(rt, seen, id));
+    ) || family.lacks(Part(seen, id)).is_some();
     seen.lacks.insert((id, family), found);
     found
 }
@@ -1147,24 +1129,19 @@ struct Seen {
     index: std::collections::HashMap<Node, u32>,
     /// Of each type met and family, [`lacks_here`].
     lacks: std::collections::HashMap<(u32, Family), bool>,
-    looked: std::collections::HashSet<(TypeId, Box<[u32]>, Family)>,
-    way: Vec<(TypeId, usize)>,
     /// Of each type met, whether its definition gives it ever larger
     /// type arguments (`type_grows`).
     growing: std::collections::HashMap<TypeId, bool>,
     /// Of each type met, which of its parameters a decoder reads
-    /// (`too_deep_where_read`).
+    /// (`Types::reached`).
     read: std::collections::HashMap<TypeId, std::rc::Rc<[bool]>>,
-    /// The walk is in a field whose declared type names no parameter of
-    /// its type (`f: Option(T(W(Int)))`), whose instances do not grow.
-    constant: bool,
 }
 
 // (The decoders' limits: a type nested past them is refused here,
 // wherever it comes from; the checker keeps them of a type written at a
 // decoder's call.)
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, Decoded, INSTANCE_LIMIT, Kind, grows_at, grows_from,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Decoded, Instances, Kind, Types, grows_from,
 };
 
 impl Seen {
@@ -1196,6 +1173,11 @@ impl Seen {
             }
             leaf => Node::Leaf(leaf.clone()),
         };
+        self.add(node)
+    }
+
+    /// The id of `node`.
+    fn add(&mut self, node: Node) -> u32 {
         if let Some(&id) = self.index.get(&node) {
             return id;
         }
@@ -1256,12 +1238,6 @@ impl Seen {
             .fold(0, |all, size| (all + size).min(ARGUMENT_SIZE_LIMIT + 1))
     }
 
-    /// Whether `args` are past the decoders' limits (`decoding::too_deep`).
-    fn too_deep(&self, args: &[u32]) -> bool {
-        self.size_of(args) > ARGUMENT_SIZE_LIMIT
-            || (args.iter()).any(|arg| self.counts[*arg as usize].1 > ARGUMENT_DEPTH_LIMIT)
-    }
-
     /// What the written impls of `rt` say of values of the type `ty` at
     /// the type arguments `args`.
     fn written(&self, rt: &Reader, ty: TypeId, args: &[u32]) -> Impl {
@@ -1279,11 +1255,6 @@ impl Seen {
             Node::Leaf(_) => {}
             _ => (self.parts(id).iter()).for_each(|part| self.instances(*part, out)),
         }
-    }
-
-    /// Whether `id` at `args` for `family` was looked into.
-    fn looked_at(&self, id: TypeId, args: &[u32], family: Family) -> bool {
-        self.looked.contains(&(id, args.into(), family))
     }
 }
 
@@ -1323,48 +1294,11 @@ pub(crate) fn counted(field_type: &FieldType) -> (usize, usize, bool) {
     let mut seen = Seen::default();
     let id = seen.at(field_type, &[]);
     let (size, depth) = seen.counts[id as usize];
-    (size, depth, seen.too_deep(&[id]))
-}
-
-/// Whether `id` at `args`, met on the way of `seen`, grows there
-/// (`decoding::grows_at`), `id` being a type whose definition gives
-/// itself ever larger arguments: the checker's rule, over its types.
-fn grows(rt: &Reader, seen: &mut Seen, id: TypeId, args: &[u32]) -> bool {
-    type_grows(rt, seen, id) && grows_at(&seen.way, id, seen.size_of(args))
-}
-
-/// Whether the arguments `args` of the type `id` that a decoder reaches
-/// are past the decoders' limits: those its fields put where a decoder
-/// reads them (`decoding::read_params`), as the checker counts them
-/// (`TypeChecker::reached_args`). What a type reads is asked once per
-/// type and walk.
-fn too_deep_where_read(rt: &Reader, seen: &mut Seen, id: TypeId, args: &[u32]) -> bool {
-    let read = match seen.read.get(&id) {
-        Some(read) => read.clone(),
-        None => {
-            let fields = |at: TypeId| {
-                if seen.written(rt, at, &[]) != Impl::None {
-                    return None;
-                }
-                Some(match rt.type_info(at).as_deref().map(|info| &info.shape) {
-                    Some(Shape::Record(fields)) => fields.iter().map(|(_, f)| f.clone()).collect(),
-                    Some(Shape::Enum(variants)) => (variants.iter())
-                        .flat_map(|v| v.fields.iter().cloned())
-                        .collect(),
-                    _ => Vec::new(),
-                })
-            };
-            let read: std::rc::Rc<[bool]> =
-                crate::builtins::registry::decoding::read_params(id, args.len(), &fields).into();
-            seen.read.insert(id, read.clone());
-            read
-        }
-    };
-    let reached: Vec<u32> = (args.iter().zip(read.iter()))
-        .filter(|(_, read)| **read)
-        .map(|(arg, _)| *arg)
-        .collect();
-    seen.too_deep(&reached)
+    (
+        size,
+        depth,
+        size > ARGUMENT_SIZE_LIMIT || depth > ARGUMENT_DEPTH_LIMIT,
+    )
 }
 
 /// Whether the definition of the type `id` gives it ever larger type
@@ -1428,79 +1362,196 @@ fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
     grows
 }
 
+/// The run-time decoder's types as the one walk of a decoded type reads
+/// them (`decoding::Types`), by their ids in `seen`.
+struct Walked<'a> {
+    rt: &'a Reader<'a>,
+    seen: &'a mut Seen,
+    /// The decoded type, if the walk starts at one (it may be none of
+    /// the program's types the run time knows).
+    top: Option<&'a TypeInfo>,
+}
+
+impl Walked<'_> {
+    /// `f` of the record or enum type `id`.
+    fn with_info<R>(&self, id: TypeId, f: impl FnOnce(&TypeInfo) -> R) -> Option<R> {
+        match self.top.filter(|top| top.id == id) {
+            Some(top) => Some(f(top)),
+            None => self.rt.type_info(id).map(|info| f(&info)),
+        }
+    }
+
+    /// The instance `at` is: a type of the program at its arguments.
+    fn instance(&self, at: u32) -> (TypeId, &[u32]) {
+        match self.seen.node(at) {
+            Node::Applied(ty, args) => (*ty, args),
+            _ => unreachable!("an instance is a type at its arguments"),
+        }
+    }
+}
+
+impl Types for Walked<'_> {
+    type Id = u32;
+
+    fn step(&self, at: u32) -> (TypeId, usize) {
+        let (ty, args) = self.instance(at);
+        (ty, self.seen.size_of(args))
+    }
+
+    fn fields(&mut self, at: u32) -> Vec<(u32, bool)> {
+        let (ty, args) = self.instance(at);
+        let args = args.to_vec();
+        let declared: Vec<FieldType> = (self.with_info(ty, |info| {
+            (fields_of(info).into_iter())
+                .map(|(_, declared)| declared.clone())
+                .collect()
+        }))
+        .unwrap_or_default();
+        (declared.iter())
+            .map(|declared| (self.seen.at(declared, &args), !declared.has_param()))
+            .collect()
+    }
+
+    fn judge(&mut self, ty: u32, family: Family) -> Result<std::rc::Rc<[u32]>, Lack> {
+        let (rt, seen) = (self.rt, &mut *self.seen);
+        let mut named = Vec::new();
+        seen.instances(ty, &mut named);
+        // (An enum type no written impl decodes, where the family decodes
+        // none.)
+        let lacking_enum = |(id, args): &(TypeId, Box<[u32]>)| {
+            seen.written(rt, *id, args).slot().is_none()
+                && rt.type_info(*id).is_some_and(|info| decodable_enum(&info))
+        };
+        if (!family.decodes_enums() && named.iter().any(lacking_enum))
+            || lacks_here(family, seen, ty)
+        {
+            // (A leaf the family does not decode by its name, as the
+            // checker names it: `Bytes` of `List(Bytes)`.)
+            let part = match family.lacks(Part(seen, ty)) {
+                Some(leaf) => leaf.to_string(),
+                None => shown_short(&**rt, &seen.field(ty)),
+            };
+            return Err(Lack::Part(part, false));
+        }
+        Ok((named.into_iter())
+            .filter(|(ty, _)| rt.type_info(*ty).is_some())
+            .map(|(ty, args)| seen.add(Node::Applied(ty, args)))
+            .collect())
+    }
+
+    fn by_impl(&mut self, at: u32) -> ByImpl {
+        let (ty, args) = self.instance(at);
+        match self.seen.written(self.rt, ty, args) {
+            Impl::None => ByImpl::None,
+            Impl::Slot(_) => ByImpl::Fits,
+            Impl::Unfit => ByImpl::Unfit,
+        }
+    }
+
+    fn unfit(&mut self, _at: u32, field: u32) -> Lack {
+        Lack::Part(shown_short(&**self.rt, &self.seen.field(field)), false)
+    }
+
+    fn grows(&mut self, at: u32) -> bool {
+        type_grows(self.rt, self.seen, self.instance(at).0)
+    }
+
+    /// What a type reads is asked once per type and walk.
+    fn past(&mut self, at: u32) -> (bool, bool) {
+        let (id, args) = self.instance(at);
+        let (rt, args) = (self.rt, args.to_vec());
+        let seen = &mut *self.seen;
+        let read = match seen.read.get(&id) {
+            Some(read) => read.clone(),
+            None => {
+                let fields = |at: TypeId| {
+                    if seen.written(rt, at, &[]) != Impl::None {
+                        return None;
+                    }
+                    let info = rt.type_info(at)?;
+                    Some(
+                        fields_of(&info)
+                            .into_iter()
+                            .map(|(_, f)| f.clone())
+                            .collect(),
+                    )
+                };
+                let read: std::rc::Rc<[bool]> =
+                    crate::builtins::registry::decoding::read_params(id, args.len(), &fields)
+                        .into();
+                seen.read.insert(id, read.clone());
+                read
+            }
+        };
+        let reached: Vec<u32> = (args.iter().zip(read.iter()))
+            .filter(|(_, read)| **read)
+            .map(|(arg, _)| *arg)
+            .collect();
+        let large = seen.size_of(&reached) > ARGUMENT_SIZE_LIMIT;
+        let deep = (reached.iter()).any(|arg| seen.counts[*arg as usize].1 > ARGUMENT_DEPTH_LIMIT);
+        (large, large || deep)
+    }
+
+    fn unfilled(&mut self, at: u32, field: usize, ty: u32, why: Lack) -> Unfilled {
+        let (id, args) = self.instance(at);
+        let (rt, seen) = (self.rt, &*self.seen);
+        let field_type = shown_short(&**rt, &seen.field(ty));
+        let unfilled = |info: &TypeInfo| Unfilled {
+            record: match &why {
+                Lack::Grows => info.name.clone(),
+                _ => shown_at(rt, seen, info, args),
+            },
+            field: fields_of(info)[field].0.clone(),
+            in_variant: matches!(info.shape, Shape::Enum(_)),
+            field_type,
+            why,
+            nested: false,
+        };
+        (self.with_info(id, unfilled)).expect("a type with fields")
+    }
+}
+
+/// The fields of the record or enum type `ty`, each by its name or by its
+/// variant's, in the order it declares them (each variant's in turn).
+fn fields_of(ty: &TypeInfo) -> Vec<(&std::string::String, &FieldType)> {
+    match &ty.shape {
+        Shape::Record(fields) => fields.iter().map(|(name, field)| (name, field)).collect(),
+        Shape::Enum(variants) => (variants.iter())
+            .flat_map(|v| v.fields.iter().map(move |field| (&v.name, field)))
+            .collect(),
+        Shape::Opaque | Shape::Applied(_) => Vec::new(),
+    }
+}
+
 /// The first field of a field of type `field_type` that `family` has no
-/// decoder for: the field itself (`Err`, why), or a field of a record or
-/// enum type it names (which `family.nested()` decodes). `seen` are the
-/// types looked into.
+/// decoder for (`decoding::in_field`): the field itself (`Err`, why), or
+/// a field of a record or enum type it names.
 fn lacking(
     rt: &Reader,
     family: Family,
     field_type: u32,
     seen: &mut Seen,
 ) -> Option<Result<Unfilled, Lack>> {
-    if lacks_here(rt, family, seen, field_type) {
-        // (A leaf the family does not decode by its name, as the checker
-        // names it: `Bytes` of `List(Bytes)`.)
-        let part = match family.lacks(Part(seen, field_type)) {
-            Some(leaf) => leaf.to_string(),
-            None => shown_short(&**rt, &seen.field(field_type)),
-        };
-        return Some(Err(Lack::Part(part, false)));
-    }
-    let mut named = Vec::new();
-    seen.instances(field_type, &mut named);
-    for (id, args) in named {
-        let Some(info) = rt.type_info(id) else {
-            continue;
-        };
-        // (A type nested in another whose arguments are past what a
-        // decoder reads, or that grows on the way, as the checker
-        // judges a type written at the call: no decoder fills it. Nor
-        // one past the types at their arguments a decoder looks into,
-        // as the checker counts them. Here the limits are kept of a type
-        // that reached the decoder through a function, an impl or a
-        // bound too, `Decoding::routed`; and of a type a written impl
-        // decodes, all of whose arguments count.)
-        let family_in = family.nested();
-        let written = seen.written(rt, id, &args);
-        // (Impls written for the type, none for these arguments: no
-        // decoder has it.)
-        if written == Impl::Unfit {
-            return Some(Err(Lack::Part(
-                shown_short(&**rt, &seen.field(field_type)),
-                false,
-            )));
-        }
-        if !seen.way.is_empty() {
-            // (Growth first, as the checker names it: past the depth,
-            // a type that grows is so for growing.)
-            let limit =
-                if seen.looked.len() >= INSTANCE_LIMIT && !seen.looked_at(id, &args, family_in) {
-                    Some(Lack::Many)
-                } else if !seen.constant && grows(rt, seen, id, &args) {
-                    Some(Lack::Grows)
-                } else if too_deep_where_read(rt, seen, id, &args) {
-                    Some(Lack::Deep)
-                } else {
-                    None
-                };
-            if let Some(limit) = limit {
-                return Some(Err(limit));
-            }
-        }
-        if let Some(found) = lacking_in(rt, family.nested(), &info, &args, seen) {
-            return Some(Ok(Unfilled {
-                nested: true,
-                ..found
-            }));
-        }
-    }
-    None
+    let types = &mut Walked {
+        rt,
+        seen,
+        top: None,
+    };
+    let walk = &mut Instances::default();
+    let judged = (false, false);
+    crate::builtins::registry::decoding::in_field(
+        types,
+        (field_type, false),
+        family,
+        judged,
+        walk,
+        &mut Vec::new(),
+    )
 }
 
 /// The first field of the record or enum type `ty` at its type
-/// arguments `args` (in the order it declares them, each variant's in
-/// turn), or of a type a field names, that `family` has no decoder for.
+/// arguments `args`, or of a type a field names, that `family` has no
+/// decoder for (`decoding::unfilled`).
 fn lacking_in(
     rt: &Reader,
     family: Family,
@@ -1508,59 +1559,24 @@ fn lacking_in(
     args: &[u32],
     seen: &mut Seen,
 ) -> Option<Unfilled> {
-    // (However deep the decoded type itself is written, its fields are
-    // looked into: `lacking` refuses what is too deep below it.)
-    if seen.looked_at(ty.id, args, family) || seen.written(rt, ty.id, args).slot().is_some() {
+    if seen.written(rt, ty.id, args).slot().is_some() {
         return None;
     }
-    seen.looked.insert((ty.id, args.into(), family));
-    seen.way.push((ty.id, seen.size_of(args)));
-    let found = lacking_fields(rt, family, ty, args, seen);
-    seen.way.pop();
-    found
-}
-
-/// [`lacking_in`] of an instance not looked into before, the walk's way
-/// ending with it.
-fn lacking_fields(
-    rt: &Reader,
-    family: Family,
-    ty: &TypeInfo,
-    args: &[u32],
-    seen: &mut Seen,
-) -> Option<Unfilled> {
-    // (Each field by its name, or by its variant's.)
-    let fields: Vec<(&std::string::String, &FieldType)> = match &ty.shape {
-        Shape::Record(fields) => fields.iter().map(|(name, field)| (name, field)).collect(),
-        Shape::Enum(variants) => (variants.iter())
-            .flat_map(|v| v.fields.iter().map(move |field| (&v.name, field)))
-            .collect(),
-        Shape::Opaque | Shape::Applied(_) => Vec::new(),
+    let at = seen.add(Node::Applied(ty.id, args.into()));
+    let types = &mut Walked {
+        rt,
+        seen,
+        top: Some(ty),
     };
-    let around = seen.constant;
-    for (name, declared_type) in fields {
-        let field = seen.at(declared_type, args);
-        seen.constant = !declared_type.has_param();
-        if let Some(found) = lacking(rt, family, field, seen) {
-            seen.constant = around;
-            return Some(found.unwrap_or_else(|why| {
-                let record = match &why {
-                    Lack::Grows => ty.name.clone(),
-                    _ => shown_at(rt, seen, ty, args),
-                };
-                Unfilled {
-                    record,
-                    field: name.clone(),
-                    in_variant: matches!(ty.shape, Shape::Enum(_)),
-                    field_type: shown_short(&**rt, &seen.field(field)),
-                    why,
-                    nested: false,
-                }
-            }));
-        }
-    }
-    seen.constant = around;
-    None
+    let walk = &mut Instances::default();
+    crate::builtins::registry::decoding::unfilled(
+        types,
+        at,
+        family,
+        (false, false),
+        walk,
+        &mut Vec::new(),
+    )
 }
 
 /// The record or enum type `ty` at its type arguments `args` (none for

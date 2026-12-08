@@ -14,7 +14,7 @@ use super::solve::Origin;
 use super::*;
 use crate::builtins::registry::decoding::{
     Decoding, Family, JSON_VALUE_ELSEWHERE, Lack, MAP_KEY, OPTION_IN_OPTION, ROW_TYPE_HELP,
-    Unfilled, grows_at, shown_short,
+    Unfilled, shown_short,
 };
 use crate::types::canonical::canonicalize;
 
@@ -796,11 +796,17 @@ impl TypeChecker {
                 );
             }
             let args: Vec<Id> = args.iter().map(|arg| counted.arena.intern(arg)).collect();
-            let found = self.undecodable_field(
-                (head, &args),
+            let at = counted.arena.generic(head, &args);
+            let found = crate::builtins::registry::decoding::unfilled(
+                &mut super::arena::Walked {
+                    checker: self,
+                    arena: &mut counted.arena,
+                    impls: HashMap::new(),
+                },
+                at,
                 family,
-                decoding.routed,
-                (&mut counted.arena, &mut counted.seen),
+                (decoding.routed, false),
+                &mut counted.seen,
                 &mut Vec::new(),
             )?;
             let help = match &found.why {
@@ -1210,226 +1216,6 @@ impl TypeChecker {
                 .with_help(family.help(|n| self.written_builtin(n))),
         )
     }
-
-    /// The first field that `family` cannot decode, in the record or
-    /// enum type `record` at its type arguments `args` (none for a type
-    /// without parameters) or in a record or enum type nested in it
-    /// (which `family.nested()` decodes). `None` if there is none. A
-    /// type variable in a field is what a use gives (it owes the check
-    /// of what it stands for). A nested type with a written
-    /// `json.Decode` impl is the impl's to decode: it is not looked
-    /// into, and an enum type with one is decoded where a family
-    /// decodes no enum (a postgres row's field).
-    /// `way`: the instances the walk is inside (`decodable::Way`).
-    /// Of a type that came on a route (`routed`), a part past the
-    /// decoder's limits is not looked into and not refused: the
-    /// decoder refuses it at run time.
-    fn undecodable_field(
-        &self,
-        (record, args): (TypeRef, &[Id]),
-        family: Family,
-        routed: bool,
-        (arena, seen): (&mut Arena, &mut super::decodable::Instances),
-        way: &mut super::decodable::Way,
-    ) -> Option<Unfilled> {
-        let at = arena.generic(record, args);
-        if !seen.insert(at, family) {
-            return None;
-        }
-        way.push((record.id, arena.size_of(args)));
-        let found = self.undecodable_field_in((record, args), family, routed, (arena, seen), way);
-        way.pop();
-        found
-    }
-
-    /// [`Self::undecodable_field`] of an instance not looked into before,
-    /// `way` ending with it.
-    fn undecodable_field_in(
-        &self,
-        (record, args): (TypeRef, &[Id]),
-        family: Family,
-        routed: bool,
-        (arena, seen): (&mut Arena, &mut super::decodable::Instances),
-        way: &mut super::decodable::Way,
-    ) -> Option<Unfilled> {
-        let declared = self.declared_fields(arena, record);
-        let in_variant = declared.in_variant;
-        let fields = self.fields_at(arena, &declared, args);
-        // (A generic type by its arguments: `Box(Set(Int))`.)
-        // (Shown only for a refusal: a type may hold thousands.)
-        let record_shown = |arena: &Arena| match args.is_empty() {
-            true => resolve(record.name),
-            false => shown_short(self, &Type::Generic(record, arena.to_types(args))),
-        };
-        for ((field, declared, constant), ty) in declared.fields.iter().zip(fields) {
-            let (field, constant) = (*field, *constant);
-            let refused = |arena: &Arena, why| {
-                Some(Unfilled {
-                    record: record_shown(arena),
-                    field: resolve(field),
-                    in_variant,
-                    field_type: shown_short(self, &arena.to_type(ty)),
-                    why,
-                    nested: false,
-                })
-            };
-            // (A field whose declared type names no parameter, `f:
-            // Option(T(W(Int)))`, holds the same instances at every
-            // argument: they do not grow, however many such fields.)
-            // A type that is unknown where the field writes it is that
-            // error alone.
-            if arena.holds_error(ty) {
-                continue;
-            }
-            let (lacking, map_key, nested) = self.judged_field(arena, ty, family, seen);
-            if let Some(part) = lacking {
-                return refused(arena, Lack::Part(part, map_key));
-            }
-            // (With the parts the impls of types in it are given the
-            // decoders of, and what those build, as they come.)
-            let mut nested = nested.to_vec();
-            let mut next = 0;
-            while let Some(&nested_at) = nested.get(next) {
-                next += 1;
-                let (nested_record, nested_args) = arena.generic_parts(nested_at);
-                let family = family.nested();
-                let has_impl =
-                    seen.has_impl(nested_record.id, || self.has_decode_impl(nested_record));
-                let fits = has_impl && self.decode_impl_at(arena, nested_at);
-                // (A type with impls for some instantiations only, none
-                // of them this one: no decoder has it.)
-                if has_impl && !fits {
-                    let part = shown_short(self, &arena.to_type(nested_at));
-                    let impls = super::solve::impls_named(&self.decode_impls_shown(nested_record));
-                    return refused(arena, Lack::NoImpl(part, impls));
-                }
-                let grows = !constant
-                    && self.type_grows(nested_record)
-                    && grows_at(way, nested_record.id, arena.size_of(&nested_args));
-                // (The limits count the arguments a decoder reaches, those
-                // its fields put where it reads them: none of `Ph(W(W(..)))`
-                // of `type Ph(a) { n: Int }`; all of a type a written impl
-                // decodes, as the run time counts them.)
-                let reached = self.reached_args(arena, nested_record, &nested_args);
-                let deep = arena.too_deep(&reached);
-                let many = seen.len() >= super::decodable::INSTANCE_LIMIT
-                    && !seen.contains(nested_at, family);
-                // (Past the decoder's limits, a type that came on a route
-                // is the run-time decoder's to refuse. What the decoder
-                // would reach of it is still judged, not counted, for what
-                // no decoder has, each instance once, up to a type that
-                // grows or arguments of more types than the limit: an
-                // `Option(Option(Int))` in `W(W(..))` is refused, though
-                // the decoder meets the limits first.)
-                let judging = seen.is_judging() || (routed && (many || deep || grows));
-                if judging {
-                    let judged = seen.judged();
-                    let past = grows
-                        || arena.too_large(&reached)
-                        || (judged.len() >= super::decodable::INSTANCE_LIMIT
-                            && !judged.contains(nested_at, family));
-                    if past {
-                        continue;
-                    }
-                    let found = match fits {
-                        true => None,
-                        false => self.undecodable_field(
-                            (nested_record, &nested_args),
-                            family,
-                            true,
-                            (arena, judged),
-                            way,
-                        ),
-                    };
-                    if let Some(found) = found {
-                        return Some(Unfilled {
-                            nested: true,
-                            ..found
-                        });
-                    }
-                }
-                // A type holding more types at their arguments than a
-                // decoder looks into: the field that passed the count.
-                if many && !judging {
-                    return refused(arena, Lack::Many);
-                }
-                // A type written deeper than a decoder looks: the field
-                // at the type's arguments.
-                if deep && !grows && !judging {
-                    return refused(arena, Lack::Deep);
-                }
-                // This field gives a type ever deeper arguments: the type
-                // that declares it, the field as it declares it.
-                if grows && !judging {
-                    // (A field whose declared type is a parameter, `v: a`,
-                    // does not grow: it holds the growing type, named as it
-                    // holds it there.)
-                    // (Written short: where the arguments double with
-                    // every level, it holds thousands of types.)
-                    let field_type = match declared {
-                        Type::Var(_) | Type::Rigid(_) => arena.to_type(ty),
-                        _ => self.with_names(declared, &self.tables.named_type_params(record)),
-                    };
-                    let field_type = shown_short(self, &field_type);
-                    return Some(Unfilled {
-                        record: resolve(record.name),
-                        field: resolve(field),
-                        in_variant,
-                        field_type,
-                        why: Lack::Grows,
-                        nested: false,
-                    });
-                }
-                // (A type a written impl decodes: what that impl's header
-                // asks of its parts. A part it is given the decoder of is
-                // judged as a field's type is, `Option(Option(Int))` of
-                // `Pair(Option(Option(Int)))` by `Pair(a) where a:
-                // json.Decode`; another trait, as the solver judges it.)
-                // (Each once in a decoded type: `P(x, x)` asks `x` twice, and
-                // thousands of instances may hold the same type.)
-                if fits {
-                    if !seen.ask(nested_at, family) {
-                        continue;
-                    }
-                    let Some((key, asked)) = self.asked_of(arena, nested_at) else {
-                        continue;
-                    };
-                    for (bound, bound_args, part) in asked {
-                        if !Self::is_decode(bound) {
-                            let part = arena.to_type(part);
-                            match self.unmet_clause(key, bound, &bound_args, &part) {
-                                Some(clause) => return refused(arena, Lack::Unmet(clause)),
-                                None => continue,
-                            }
-                        }
-                        let (lacking, map_key, built) =
-                            self.judged_field(arena, part, family, seen);
-                        if let Some(part) = lacking {
-                            return refused(arena, Lack::Part(part, map_key));
-                        }
-                        nested.extend(built.iter().copied());
-                    }
-                    continue;
-                }
-                if judging {
-                    continue;
-                }
-                if let Some(found) = self.undecodable_field(
-                    (nested_record, &nested_args),
-                    family,
-                    routed,
-                    (arena, seen),
-                    way,
-                ) {
-                    return Some(Unfilled {
-                        nested: true,
-                        ..found
-                    });
-                }
-            }
-        }
-        None
-    }
 }
 
 /// `check` with its decoding put through `route`: `Decoding::routed`
@@ -1542,7 +1328,7 @@ pub(super) fn decoded_parts(ty: &Type) -> Option<Vec<&Type>> {
 /// passing the count names.
 #[derive(Default)]
 struct Counted {
-    seen: super::decodable::Instances,
+    seen: crate::builtins::registry::decoding::Instances<Id>,
     /// The types its walks met.
     arena: Arena,
     whole: Option<Type>,

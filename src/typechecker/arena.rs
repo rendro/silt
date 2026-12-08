@@ -12,7 +12,8 @@
 
 use super::*;
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, Decoded, Family, Kind, Leaf, named_leaf,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Decoded, Family, Kind, Lack, Leaf, Types,
+    Unfilled, named_leaf, shown_short,
 };
 use crate::defs::TypeId;
 use crate::typeinfo::{FieldType, Fitted, Shaped};
@@ -904,50 +905,142 @@ impl TypeChecker {
         arena.impl_at.insert(id, found);
         found
     }
+}
 
-    /// What a decoder of `family` lacks of `id`, the type of a field: the
-    /// part no decoder has (shown, and whether it is a map with other
-    /// keys than strings), or a leaf or an enum type the family has none
-    /// for; and the record and enum types decoding it builds, each once.
-    /// `seen`: the walk's, which knows the types with written impls.
-    pub(super) fn judged_field(
-        &self,
-        arena: &mut Arena,
-        id: Id,
-        family: Family,
-        seen: &mut super::decodable::Instances,
-    ) -> (Option<String>, bool, Rc<[Id]>) {
-        if let Some(part) = self.no_decoder_in(arena, id) {
-            let part = arena.to_type(part);
-            let map_key = super::builtin_checks::map_with_other_keys(&part);
-            let part = crate::builtins::registry::decoding::shown_short(self, &part);
-            return (Some(part), map_key, Rc::new([]));
-        }
-        let nested = self.decoded_nested(arena, id);
-        let lacking = (family.lacks(Field(self, arena, id)))
-            .map(|leaf| self.written_builtin(leaf))
-            .or_else(|| self.lacking_enum(arena, &nested, family, seen));
-        (lacking, false, nested)
+/// The checker's types as the one walk of a decoded type reads them
+/// (`decoding::Types`), by their ids in `arena`.
+pub(super) struct Walked<'a> {
+    pub(super) checker: &'a TypeChecker,
+    pub(super) arena: &'a mut Arena,
+    /// Of each type met, whether it has a written `json.Decode` impl.
+    pub(super) impls: HashMap<TypeId, bool>,
+}
+
+impl Walked<'_> {
+    fn has_impl(&mut self, head: TypeRef) -> bool {
+        let checker = self.checker;
+        *(self.impls.entry(head.id)).or_insert_with(|| checker.has_decode_impl(head))
+    }
+}
+
+impl Types for Walked<'_> {
+    type Id = Id;
+
+    fn step(&self, at: Id) -> (TypeId, usize) {
+        let (head, args) = self.arena.generic_parts(at);
+        (head.id, self.arena.size_of(&args))
     }
 
-    /// The first enum type of `nested` that no written impl decodes, as
-    /// a family that decodes no enum names it.
-    fn lacking_enum(
-        &self,
-        arena: &mut Arena,
-        nested: &[Id],
-        family: Family,
-        seen: &mut super::decodable::Instances,
-    ) -> Option<String> {
-        for at in nested {
-            let (head, _) = arena.generic_parts(*at);
-            if self.tables.is_enum(head)
-                && !(seen.has_impl(head.id, || self.has_decode_impl(head))
-                    && self.decode_impl_at(arena, *at))
-            {
-                return (!family.decodes_enums()).then(|| self.written_type(head));
+    fn fields(&mut self, at: Id) -> Vec<(Id, bool)> {
+        let (head, args) = self.arena.generic_parts(at);
+        let declared = self.checker.declared_fields(self.arena, head);
+        let fields = self.checker.fields_at(self.arena, &declared, &args);
+        (fields.into_iter().zip(declared.fields.iter()))
+            .map(|(ty, (_, _, constant))| (ty, *constant))
+            .collect()
+    }
+
+    fn unknown(&self, ty: Id) -> bool {
+        self.arena.holds_error(ty)
+    }
+
+    fn judge(&mut self, ty: Id, family: Family) -> Result<Rc<[Id]>, Lack> {
+        let checker = self.checker;
+        if let Some(part) = checker.no_decoder_in(self.arena, ty) {
+            let part = self.arena.to_type(part);
+            let map_key = super::builtin_checks::map_with_other_keys(&part);
+            return Err(Lack::Part(shown_short(checker, &part), map_key));
+        }
+        let nested = checker.decoded_nested(self.arena, ty);
+        if let Some(leaf) = family.lacks(Field(checker, self.arena, ty)) {
+            return Err(Lack::Part(checker.written_builtin(leaf), false));
+        }
+        // (The first enum type no written impl decodes, where the family
+        // decodes none.)
+        for at in nested.iter() {
+            let (head, _) = self.arena.generic_parts(*at);
+            if checker.tables.is_enum(head) && self.by_impl(*at) != ByImpl::Fits {
+                match family.decodes_enums() {
+                    true => break,
+                    false => return Err(Lack::Part(checker.written_type(head), false)),
+                }
             }
         }
-        None
+        Ok(nested)
+    }
+
+    fn by_impl(&mut self, at: Id) -> ByImpl {
+        match self.has_impl(self.arena.generic_parts(at).0) {
+            false => ByImpl::None,
+            true if self.checker.decode_impl_at(self.arena, at) => ByImpl::Fits,
+            true => ByImpl::Unfit,
+        }
+    }
+
+    fn unfit(&mut self, at: Id, _field: Id) -> Lack {
+        let impls = self
+            .checker
+            .decode_impls_shown(self.arena.generic_parts(at).0);
+        let part = shown_short(self.checker, &self.arena.to_type(at));
+        Lack::NoImpl(part, super::solve::impls_named(&impls))
+    }
+
+    fn grows(&mut self, at: Id) -> bool {
+        self.checker.type_grows(self.arena.generic_parts(at).0)
+    }
+
+    fn past(&mut self, at: Id) -> (bool, bool) {
+        let (head, args) = self.arena.generic_parts(at);
+        let reached = self.checker.reached_args(self.arena, head, &args);
+        (
+            self.arena.too_large(&reached),
+            self.arena.too_deep(&reached),
+        )
+    }
+
+    fn asked(&mut self, at: Id, family: Family) -> Result<Vec<Id>, Lack> {
+        let checker = self.checker;
+        let Some((key, asked)) = checker.asked_of(self.arena, at) else {
+            return Ok(Vec::new());
+        };
+        let mut built = Vec::new();
+        for (bound, bound_args, part) in asked {
+            if TypeChecker::is_decode(bound) {
+                built.extend(self.judge(part, family)?.iter().copied());
+                continue;
+            }
+            let part = self.arena.to_type(part);
+            if let Some(clause) = checker.unmet_clause(key, bound, &bound_args, &part) {
+                return Err(Lack::Unmet(clause));
+            }
+        }
+        Ok(built)
+    }
+
+    fn unfilled(&mut self, at: Id, field: usize, ty: Id, why: Lack) -> Unfilled {
+        let checker = self.checker;
+        let (head, args) = self.arena.generic_parts(at);
+        let declared = checker.declared_fields(self.arena, head);
+        let (field, declared_type, _) = &declared.fields[field];
+        // (Of a type that grows: the type that declares the field, the
+        // field as it declares it; but a field whose declared type is a
+        // parameter, `v: a`, holds the growing type, named as it holds it.)
+        let grows = matches!(why, Lack::Grows);
+        let record = match grows || args.is_empty() {
+            true => resolve(head.name),
+            false => shown_short(checker, &Type::Generic(head, self.arena.to_types(&args))),
+        };
+        let field_type = match (grows, declared_type) {
+            (true, Type::Var(_) | Type::Rigid(_)) | (false, _) => self.arena.to_type(ty),
+            (true, _) => checker.with_names(declared_type, &checker.tables.named_type_params(head)),
+        };
+        Unfilled {
+            record,
+            field: resolve(*field),
+            in_variant: declared.in_variant,
+            field_type: shown_short(checker, &field_type),
+            why,
+            nested: false,
+        }
     }
 }
