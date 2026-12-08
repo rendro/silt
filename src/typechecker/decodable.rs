@@ -94,6 +94,12 @@ pub(crate) struct Instances {
     )>,
     /// Of each type met, whether it has a written `json.Decode` impl.
     impls: HashMap<crate::defs::TypeId, bool>,
+    /// The types a written impl decodes whose impl's `where` asks were
+    /// judged (`asked_of`), each for a family.
+    asked: std::collections::HashSet<(
+        super::arena::Id,
+        crate::builtins::registry::decoding::Family,
+    )>,
     /// The instances a walk past the decoder's limits judged, not
     /// counted with these (`judged`).
     judged: Option<Box<Instances>>,
@@ -109,6 +115,16 @@ impl Instances {
         family: crate::builtins::registry::decoding::Family,
     ) -> bool {
         self.seen.contains(&(id, family))
+    }
+
+    /// Note that what the impl decoding `id` asks of its parts is judged
+    /// for `family`: whether it was not before.
+    pub(crate) fn ask(
+        &mut self,
+        id: super::arena::Id,
+        family: crate::builtins::registry::decoding::Family,
+    ) -> bool {
+        self.asked.insert((id, family))
     }
 
     /// Add the instance `id` for `family`: whether it is new.

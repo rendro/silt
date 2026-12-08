@@ -1,0 +1,38 @@
+-- A type a written impl decodes counts every type argument toward the
+-- decoders' limits on a route too: given through a function's `type`
+-- parameter, the run-time decoder refuses `Q(W^40(Int))` and `Wp`, as
+-- the checker refuses them where they are written. `Ph(W^40(Int))`
+-- itself is decoded by its impl.
+import json
+
+type Ph(a) {
+  n: Int,
+}
+
+trait json.Decode for Ph(a) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Ph { n: 7 })
+  }
+}
+
+type W(a) {
+  w: a,
+}
+
+type Q(a) {
+  g: Ph(a),
+}
+
+type Wp {
+  p: Ph(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))))))))),
+}
+
+fn get(text: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(text, t)
+}
+
+fn main() {
+  println(get("""{"g": 1}""", Q(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))))))))))
+  println(get("""{"p": 1}""", Wp))
+  println(get("""1""", Ph(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))))))))))
+}

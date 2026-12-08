@@ -1,0 +1,97 @@
+-- cmd: check
+-- A type a written impl decodes is judged once in a decoded type, with
+-- what its impl's `where` asks of its parts: here each of the 1,023
+-- instances of the tree holds `D^10(Int)`, and `P(x, x)` asks `x`
+-- twice at each of its 10 levels. Judged again at every instance and
+-- every part asked, the check takes ten times as long.
+import json
+
+type P(a, b) {
+  n: Int,
+}
+
+trait json.Decode for P(a, b) where a: json.Decode, b: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(P { n: 3 })
+  }
+}
+
+type D(x) = P(x, x)
+
+type L(a) {
+  v: a,
+}
+
+type R(a) {
+  v: a,
+}
+
+type T0(a) {
+  l: T1(L(a)),
+  r: T1(R(a)),
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type T1(a) {
+  l: T2(L(a)),
+  r: T2(R(a)),
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type T2(a) {
+  l: T3(L(a)),
+  r: T3(R(a)),
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type T3(a) {
+  l: T4(L(a)),
+  r: T4(R(a)),
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type T4(a) {
+  l: T5(L(a)),
+  r: T5(R(a)),
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type T5(a) {
+  l: T6(L(a)),
+  r: T6(R(a)),
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type T6(a) {
+  l: T7(L(a)),
+  r: T7(R(a)),
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type T7(a) {
+  l: T8(L(a)),
+  r: T8(R(a)),
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type T8(a) {
+  l: T9(L(a)),
+  r: T9(R(a)),
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type T9(a) {
+  v: a,
+  p: D(D(D(D(D(D(D(D(D(D(Int)))))))))),
+}
+
+type Wf {
+  t: T0(Int),
+}
+
+fn main() {
+  match json.parse("1", Wf) {
+    Ok(_) -> println("Ok")
+    Err(e) -> println("Err {e}")
+  }
+}

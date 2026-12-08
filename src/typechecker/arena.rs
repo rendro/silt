@@ -20,6 +20,10 @@ use crate::typeinfo::{FieldType, Fitted, Shaped};
 /// A type in an [`Arena`]: two equal types have one id.
 pub(crate) type Id = u32;
 
+/// A trait a `where` clause of an impl asks, at its trait arguments,
+/// of the part of a type its variable stands for ([`TypeChecker::asked_of`]).
+pub(super) type Asked = (TraitKey, Vec<Type>, Id);
+
 /// A type with its parts by their ids.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Node {
@@ -206,7 +210,6 @@ pub(crate) struct Arena {
     other_index: HashMap<u64, Vec<u32>>,
     declared: HashMap<TypeId, Rc<Declared>>,
     no_decoder: HashMap<Id, Option<Id>>,
-    no_decoder_given: HashMap<Id, Option<Id>>,
     nested: HashMap<Id, Rc<[Id]>>,
     read_params: HashMap<TypeId, Rc<[bool]>>,
     outer: HashMap<Id, Rc<[Id]>>,
@@ -631,15 +634,9 @@ impl TypeChecker {
             // (A type a written impl decodes is the impl's, its parts not
             // looked into, as at the top: `D(Map(Int, String))`; but for
             // a function type, which no decoded type holds, as no type
-            // value does, and those its header asks `json.Decode` of,
-            // whose decoders the impl is given: `Map(Int, Int)` of
-            // `Pair(Map(Int, Int))` by `Pair(a) where a: json.Decode`.)
-            Kind::Applied if self.impl_decodes(arena, id) => {
-                self.function_in(arena, id).or_else(|| {
-                    (self.asked_to_decode(arena, id).iter())
-                        .find_map(|part| self.no_decoder_given(arena, *part))
-                })
-            }
+            // value does. What its header asks of its parts is judged
+            // where the walk meets it, `asked_of`.)
+            Kind::Applied if self.impl_decodes(arena, id) => self.function_in(arena, id),
             _ => {
                 let parts = self.parts_of(arena, id);
                 (parts.iter()).find_map(|part| self.no_decoder_in(arena, *part))
@@ -649,56 +646,42 @@ impl TypeChecker {
         found
     }
 
-    /// The part of `id`, a type an impl is given the decoder of, that no
-    /// decoder has, if one: as in a field (`no_decoder_in`), but a record
-    /// or an enum type of the program that no written impl decodes is
-    /// looked into by its fields, on the walk into the types decoding
-    /// builds (`decoded_nested`), as at the top: field `v` of
-    /// `B(Set(Int))` in `Pair(B(Set(Int)))`.
-    fn no_decoder_given(&self, arena: &mut Arena, id: Id) -> Option<Id> {
-        if let Some(known) = arena.no_decoder_given.get(&id) {
-            return *known;
-        }
-        let found = match self.field_kind(arena, id) {
-            Kind::Applied if self.decode_impl_at(arena, id) => self.no_decoder_in(arena, id),
-            Kind::Lacking => Some(id),
-            Kind::Applied | Kind::Record | Kind::Enum | Kind::Leaf(_) | Kind::Param => None,
-            _ => {
-                let parts = self.parts_of(arena, id);
-                (parts.iter()).find_map(|part| self.no_decoder_given(arena, *part))
-            }
-        };
-        arena.no_decoder_given.insert(id, found);
-        found
-    }
-
-    /// The parts of `id`, a type a written impl decodes, that the header
-    /// of an impl fitting it asks `json.Decode` of (`where a:
-    /// json.Decode`), each where its variable stands.
-    fn asked_to_decode(&self, arena: &mut Arena, id: Id) -> Vec<Id> {
+    /// What the header of the impl that decodes `id` (a named type at
+    /// arguments a written `json.Decode` impl fits) asks of its parts:
+    /// that impl, and each trait of its `where` clauses, at its trait
+    /// arguments, with the part the clause's variable stands for there
+    /// (`json.Decode` of `Set(Int)` in `Pair(Set(Int))` by `Pair(a)
+    /// where a: json.Decode`). Of the impl that fits `id` (as the run
+    /// time's fit finds it, else as unification does), not of another
+    /// impl of the type.
+    pub(super) fn asked_of(&self, arena: &mut Arena, id: Id) -> Option<(ImplKey, Vec<Asked>)> {
         let tr = TraitKey::builtin("Decode");
         let (head, _) = arena.generic_parts(id);
-        if !self.asks_parts(tr, head) {
-            return Vec::new();
-        }
-        let ty = arena.to_type(id);
+        // (Made a type only where the fit by ids leaves it open, or the
+        // header asks something: an instance may hold thousands of types.)
+        let key = match self.fitting_by_id(arena, id).1 {
+            Some(at) => (tr, head, *self.tables.impl_args_of(tr, head).get(at)?),
+            None => *(self.impls_fitting(tr, head, Some(&arena.to_type(id)), &[])).first()?,
+        };
+        let preds = (self.tables.impl_preds.get(&key)).filter(|preds| !preds.is_empty())?;
+        let mapping = self.impl_vars_at(key, &arena.to_type(id), &[]);
         let mut asked = Vec::new();
-        for key in self.impls_fitting(tr, head, Some(&ty), &[]) {
-            let mapping = self.impl_vars_at(key, &ty, &[]);
-            for pred in self.tables.impl_preds.get(&key).into_iter().flatten() {
-                if let Pred::Trait {
-                    tr: bound,
-                    subject: Type::Var(v),
-                    ..
-                } = pred
-                    && Self::is_decode(*bound)
-                    && let Some(part) = mapping.get(v)
-                {
-                    asked.push(arena.intern(part));
-                }
+        for pred in preds {
+            if let Pred::Trait {
+                tr: bound,
+                subject: Type::Var(v),
+                args,
+                ..
+            } = pred
+                && let Some(part) = mapping.get(v)
+            {
+                let args = (args.iter())
+                    .map(|arg| substitute_vars(arg, &mapping))
+                    .collect();
+                asked.push((*bound, args, arena.intern(part)));
             }
         }
-        asked
+        Some((key, asked))
     }
 
     /// The first function type `id` holds, if one: none is a part of a
@@ -736,15 +719,10 @@ impl TypeChecker {
             // fields, which build what they read of its arguments.)
             Kind::Applied if !self.has_decode_impl(arena.generic_parts(id).0) => Rc::new([id]),
             // (A type a written impl decodes is the impl's: its parts are
-            // built by the impl, looked into only where an impl's header
-            // asks something of them, `where a: json.Decode`, as at the
-            // top: `B(..)` of `D(List(B(Map(Int, String))))`.)
-            Kind::Applied
-                if self.impl_decodes(arena, id)
-                    && !self.asks_parts(TraitKey::builtin("Decode"), arena.generic_parts(id).0) =>
-            {
-                Rc::new([id])
-            }
+            // built by the impl, `B(..)` of `D(List(B(Map(Int, String))))`;
+            // what its header asks of them is judged where the walk meets
+            // it, `asked_of`.)
+            Kind::Applied if self.impl_decodes(arena, id) => Rc::new([id]),
             kind => {
                 let parts = self.parts_of(arena, id);
                 let parts = (parts.iter())

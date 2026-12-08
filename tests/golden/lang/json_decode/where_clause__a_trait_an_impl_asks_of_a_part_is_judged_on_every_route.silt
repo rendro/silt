@@ -1,0 +1,37 @@
+-- cmd: check
+-- exit: 1
+-- An impl whose `where` asks another trait of its type variable, here
+-- `json.Encode`, runs only where the part the variable stands for has
+-- it: `Set(Int)` has no `json.Encode`, in a field, a list, a tuple or
+-- an option at the top, and in a toml field, as at the top. A part
+-- that has it is decoded by the impl.
+import json
+import toml
+
+type Two(a, b) {
+  l: a,
+  r: b,
+}
+
+trait json.Decode for Two(a, b) where a: json.Decode, b: json.Encode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Err(json.Other("impl Two", 0, 0, 0))
+  }
+}
+
+type WField {
+  p: Two(Int, Set(Int)),
+}
+
+type WFine {
+  p: Two(Int, List(Int)),
+}
+
+fn main() {
+  println(json.parse("""{"p": 1}""", WField))
+  println(json.parse("""[1]""", List(Two(Int, Set(Int)))))
+  println(json.parse("""[1, 2]""", (Two(Int, Set(Int)), Int)))
+  println(json.parse("""1""", Option(Two(Int, Set(Int)))))
+  println(toml.parse("p = 1", WField))
+  println(json.parse("""{"p": 1}""", WFine))
+}
