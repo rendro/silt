@@ -2890,9 +2890,24 @@ fn a_function_type_given_to_a_decoder_has_no_value_as_a_type_where_an_impl_fits(
     let mut source = String::from("import json\nimport toml\n");
     source += "type F = Fn(Int) -> Int\ntype B(a) { n: Int }\ntype V(a) { n: Int }\n";
     source += "type BF = B(F)\ntype BFn = B(Fn(Int) -> Int)\ntype VF = V(F)\n";
-    source += &failing_decode_impls(&["B(Fn(Int) -> Int)", "V(Fn(a) -> b)"]);
+    source += "type D(a) { n: Int }\ntype DF = D(F)\n";
+    source += &failing_decode_impls(&["B(Fn(Int) -> Int)", "V(Fn(a) -> b)", "D(a)"]);
     source += "type W { p: B(F) }\n";
+    source += "fn get(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {\n";
+    source += "  json.parse(s, t)\n}\n";
     let given = [
+        "json.parse(\"1\", D(F))",
+        "json.decode(json.Null, D(F))",
+        "json.parse(\"1\", DF)",
+        "toml.parse(\"\", D(F))",
+        "json.parse(\"1\", List(D(F)))",
+        "json.parse(\"1\", Option(D(F)))",
+        "json.parse(\"1\", Option(B(F)))",
+        "json.parse(\"1\", (Int, B(F)))",
+        "B(F).decode(json.Null)",
+        "BF.decode(json.Null)",
+        "get(\"1\", B(F))",
+        "get(\"1\", DF)",
         "json.parse(\"1\", B(F))",
         "json.decode(json.Null, B(F))",
         "toml.parse(\"\", B(F))",
@@ -2910,7 +2925,8 @@ fn a_function_type_given_to_a_decoder_has_no_value_as_a_type_where_an_impl_fits(
     let errors = check_errors(&source);
     let valueless = (errors.iter())
         .filter(|e| {
-            e.message == "`Fn(Int) -> Int` is a function type, which has no value as a type"
+            (e.message)
+                .ends_with("`Fn(Int) -> Int` is a function type, which has no value as a type")
         })
         .count();
     assert_eq!(valueless, given.len(), "{errors:#?}");
