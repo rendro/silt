@@ -1279,11 +1279,18 @@ impl TypeChecker {
             if !self.refused.insert(key) {
                 continue;
             }
+            // (A part a written impl asks of a type a function hands on:
+            // the route's note, `get` passes it to `json.parse`.)
+            let route = (gap.origin.header.filter(|_| passer.is_none()))
+                .and_then(|_| self.header_routes.get(&gap.origin.span).copied());
+            let (asker, decoder, passer) = route.map_or((gap.asker, decoder, passer), |route| {
+                (Some(route), self.asking_decoder(Some(route)), route.passer)
+            });
             if let (Some(decoder), Some(passer)) = (decoder, passer) {
                 // (Of an opaque type, the route that refuses it.)
                 let refused =
                     (self.opaque_module_in(&ty)).filter(|module| !owners.contains(module));
-                let mut links = self.passed_through_refused(gap.asker, refused);
+                let mut links = self.passed_through_refused(asker, refused);
                 if let Some(before) = self.passed_to.get(&gap.origin.span) {
                     links.splice(0..0, before.iter().copied());
                 }

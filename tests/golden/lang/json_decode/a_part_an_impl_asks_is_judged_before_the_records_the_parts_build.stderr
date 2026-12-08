@@ -1,0 +1,34 @@
+error[type]: `json.parse` cannot decode `P(BadRec, Bytes)`: `Bytes` has no decoder
+ --> a_part_an_impl_asks_is_judged_before_the_records_the_parts_build.silt:43:25
+    |
+ 43 |   show(json.parse("[]", List(P(BadRec, Bytes))))
+    |                         ^^^^^^^^^^^^^^^^^^^^^^ `json.parse` cannot decode `P(BadRec, Bytes)`: `Bytes` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `P(BadRec, Bytes)`: `Bytes` has no decoder
+ --> a_part_an_impl_asks_is_judged_before_the_records_the_parts_build.silt:44:25
+    |
+ 44 |   show(json.parse("[]", (Int, P(BadRec, Bytes))))
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^ `json.parse` cannot decode `P(BadRec, Bytes)`: `Bytes` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `P(BadRec, Bytes)`: `Bytes` has no decoder
+ --> a_part_an_impl_asks_is_judged_before_the_records_the_parts_build.silt:45:18
+    |
+ 45 |   show(get("[]", List(P(BadRec, Bytes))))
+    |                  ^^^^^^^^^^^^^^^^^^^^^^ `json.parse` cannot decode `P(BadRec, Bytes)`: `Bytes` has no decoder
+  = note: `get` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Holder`: field `f` has type `P(BadRec, Bytes)`, and `Bytes` has no decoder
+ --> a_part_an_impl_asks_is_judged_before_the_records_the_parts_build.silt:46:25
+    |
+ 46 |   show(json.parse("[]", Holder))
+    |                         ^^^^^^ `json.parse` cannot decode `Holder`: field `f` has type `P(BadRec, Bytes)`, and `Bytes` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Q3(BadRec, Map(String, Int))`: `Map(String, Int)` does not implement `Compare`, which the impl for `Q3(a, b)` asks of it
+ --> a_part_an_impl_asks_is_judged_before_the_records_the_parts_build.silt:47:25
+    |
+ 47 |   show(json.parse("[]", List(Q3(BadRec, Map(String, Int)))))
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here

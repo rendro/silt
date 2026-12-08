@@ -266,7 +266,7 @@ impl Tables {
     }
 
     /// The type argument `arg` of a generic type with a written
-    /// `json.Decode` impl as the decoders see it (`decoded_field_type`),
+    /// `json.Decode` impl as the decoders see it (`decoded_type`),
     /// kept down to a part no decoder exists for, which is kept as its
     /// type and its parts (`List(Map(Int, String))`: a list of the map
     /// type at `Int` and `String`, [`FieldType::NoDecoder`]): what an impl
@@ -309,19 +309,9 @@ impl Tables {
     /// `Err` carries the part of `ty` no decoder exists for. The record
     /// and enum types the field type refers to are added to `records`,
     /// each with the type arguments it is given (`Box(Int)`: `[Int]`).
-    pub(crate) fn decoded_field_type(
-        &self,
-        ty: &Type,
-        params: &[Type],
-        records: &mut Vec<(TypeRef, Vec<Type>)>,
-    ) -> Result<FieldType, Type> {
-        self.decoded_type(ty, params, records, false)
-    }
-
-    /// [`Self::decoded_field_type`]; `kept`: a part no decoder exists for
-    /// is kept (`decoded_argument`), not an `Err`, as is each argument of
-    /// a generic type of the program.
-    fn decoded_type(
+    /// `kept`: a part no decoder exists for is kept (`decoded_argument`),
+    /// not an `Err`, as is each argument of a generic type of the program.
+    pub(super) fn decoded_type(
         &self,
         ty: &Type,
         params: &[Type],
