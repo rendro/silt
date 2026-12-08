@@ -166,6 +166,11 @@ pub(crate) struct TypeChecker {
     /// call that refused returns is no error of its own
     /// (`drop_errors_of_refused_calls`).
     pub(super) refused_calls: Vec<Span>,
+    /// Each type given to json's or toml's decoder as a value that holds
+    /// a function type, left by `valueless_type` to the decoder's
+    /// refusal: its place and the refusal of the type as a value, given
+    /// there where the decoder gave none (`report_valueless_left`).
+    pub(super) valueless_left: Vec<(Span, String)>,
     /// Each call, by its place, with the type it returns.
     pub(super) call_results: Vec<(Span, Type)>,
     /// Each missing structural trait reported, by its place and
@@ -2524,6 +2529,7 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
     checker.settle_in_full_refusals();
     checker.settle_decodes_through_calls();
     checker.refuse_undecided_decoder_types();
+    checker.report_valueless_left();
     checker.record_def_owners(program, &env);
     checker.drop_errors_of_refused_calls();
     checker.drop_ambiguities_over_errors();

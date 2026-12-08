@@ -1,0 +1,93 @@
+-- cmd: check
+-- exit: 1
+-- A type given as a value to a decoder, an impl's method or a function's
+-- `type` parameter is refused where it holds a function type, as a
+-- function type has no value as a type, also where a written impl fits
+-- the type: of `D(a)`, an impl for every instantiation, or `B(Fn(Int) ->
+-- Int)`, given in full, through an alias of the function type or of the
+-- whole type, alone, in a list, an option, a tuple or an instance
+-- another impl decodes, to json's and toml's decoders. A field of such a type is refused by the decoder,
+-- which names the function type.
+import json
+import toml
+
+type B(a) {
+  v: Int,
+}
+
+trait json.Decode for B(Fn(Int) -> Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(B { v: 8 })
+  }
+}
+
+type D(a) {
+  v: Int,
+}
+
+trait json.Decode for D(a) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(D { v: 7 })
+  }
+}
+
+type Ex(a) {
+  v: Int,
+}
+
+trait json.Decode for Ex(Fn(Int) -> Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Ex { v: 8 })
+  }
+}
+
+type F = Fn(Int) -> Int
+
+type BF = B(F)
+
+type DF = D(F)
+
+type W {
+  p: B(F),
+}
+
+type W2 {
+  p: BF,
+}
+
+fn get(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+
+fn getl(s: String, type t) -> Result(List(t), json.JsonError) where t: json.Decode {
+  json.parse(s, List(t))
+}
+
+fn main() {
+  let _ = json.parse("1", D(F))
+  let _ = json.parse("1", Ex(F))
+  let _ = json.parse("[1]", List(D(F)))
+  let _ = json.parse("1", Option(D(F)))
+  let _ = json.decode(json.Null, D(F))
+  let _ = json.decode(json.Null, B(F))
+  let _ = json.parse("[1]", List(B(F)))
+  let _ = B(F).decode(json.Null)
+  let _ = json.parse("1", Option(B(F)))
+  let _ = json.parse("1", B(F))
+  let _ = get("1", B(F))
+  let _ = toml.parse("v = 1", B(F))
+  let _ = json.parse("[1, 2]", (Int, B(F)))
+  let _ = json.decode(json.Null, BF)
+  let _ = BF.decode(json.Null)
+  let _ = json.parse("1", BF)
+  let _ = get("1", BF)
+  let _ = toml.parse("v = 1", BF)
+  let _ = json.parse("1", DF)
+  let _ = toml.parse("v = 1", D(F))
+  let _ = json.parse("1", W)
+  let _ = json.parse("1", W2)
+  let _ = getl("[1]", BF)
+  let _ = json.parse("1", D(B(F)))
+  let _ = json.parse_with("1", #{}, BF)
+  let _ = toml.parse_with("v = 1", #{}, B(F))
+}
