@@ -1,0 +1,31 @@
+-- exit: 1
+-- A function type in a type given to a decoder as a value, in a part
+-- the decoder reads nothing of (`F` of `Ph(F)`, `Ph` with no field
+-- of its parameter), is refused where it is given: a function type has
+-- no value as a type. In a list, an option, a map or a tuple too, and
+-- given to toml's decoder or to `json.decode`.
+import json
+import toml
+
+type F = Fn(Int) -> Int
+
+type Ph(a) {
+  n: Int,
+}
+
+fn ok(r: Result(a, e)) -> Bool {
+  match r {
+    Ok(_) -> true
+    Err(_) -> false
+  }
+}
+
+fn main() {
+  println(ok(json.parse("\{\"n\": 1}", Ph(F))))
+  println(ok(json.parse("[\{\"n\": 1}]", List(Ph(F)))))
+  println(ok(json.parse("\{\"n\": 1}", Option(Ph(F)))))
+  println(ok(json.parse("[\{\"n\": 1}, 1]", (Ph(F), Int))))
+  println(ok(json.parse("\{\"k\": \{\"n\": 1}}", Map(String, Ph(F)))))
+  println(ok(json.decode(json.Null, Ph(F))))
+  println(ok(toml.parse("n = 1", Ph(F))))
+}
