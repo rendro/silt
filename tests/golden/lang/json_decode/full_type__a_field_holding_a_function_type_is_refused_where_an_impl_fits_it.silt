@@ -4,8 +4,9 @@
 -- type a written impl decodes: a field of `Box(Fn(Int) -> Bool)` is
 -- refused though the impl for `Box(Fn(a) -> b)` fits it, as is one of
 -- `Ex(Fn(Int) -> Int)` under an impl for that type, as the type is
--- at the top (a function type has no value as a type), at any depth and
--- for every decoder.
+-- at the top, at any depth and for every decoder. At the top, given as
+-- a value, the type is refused first as a function type has no value as
+-- a type, by an alias of the function type or of the whole type alike.
 import json
 import toml
 
@@ -43,6 +44,10 @@ type Deep {
 
 type Pick = Fn(String) -> (Int, Int)
 
+type FI = Fn(Int) -> Int
+
+type ExF = Ex(FI)
+
 type Aliased {
   p: Box(Pick),
 }
@@ -53,4 +58,9 @@ fn main() {
   let _ = json.parse("1", We)
   let _ = json.parse("1", Deep)
   let _ = json.parse("1", Aliased)
+  let _ = json.parse("1", Ex(FI))
+  let _ = json.decode(json.Null, Ex(FI))
+  let _ = toml.parse("", Ex(FI))
+  let _ = json.parse("1", ExF)
+  let _ = toml.parse("", ExF)
 }

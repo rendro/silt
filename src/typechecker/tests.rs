@@ -2879,3 +2879,45 @@ fn an_impls_pattern_tells_two_modules_types_of_one_name_apart() {
         assert_eq!(refuses(&errors, i), !fits, "W{i} {{ f: {ty} }}\n{errors:?}");
     }
 }
+
+/// A type given to a decoder as a value that holds a function type is
+/// refused as one with no value as a type, first, where a written impl
+/// fits it as where none does: given in full, through an alias of the
+/// function type or of the whole type, to `json.parse`, `json.decode`
+/// and `toml.parse`; in a field the decoder names the function type.
+#[test]
+fn a_function_type_given_to_a_decoder_has_no_value_as_a_type_where_an_impl_fits() {
+    let mut source = String::from("import json\nimport toml\n");
+    source += "type F = Fn(Int) -> Int\ntype B(a) { n: Int }\ntype V(a) { n: Int }\n";
+    source += "type BF = B(F)\ntype BFn = B(Fn(Int) -> Int)\ntype VF = V(F)\n";
+    source += &failing_decode_impls(&["B(Fn(Int) -> Int)", "V(Fn(a) -> b)"]);
+    source += "type W { p: B(F) }\n";
+    let given = [
+        "json.parse(\"1\", B(F))",
+        "json.decode(json.Null, B(F))",
+        "toml.parse(\"\", B(F))",
+        "json.parse(\"1\", BF)",
+        "toml.parse(\"\", BFn)",
+        "json.parse(\"1\", V(F))",
+        "json.parse(\"1\", VF)",
+        "json.parse(\"1\", List(BF))",
+    ];
+    source += "fn main() {\n";
+    for call in given {
+        source += &format!("  let _ = {call}\n");
+    }
+    source += "  let _ = json.parse(\"1\", W)\n}\n";
+    let errors = check_errors(&source);
+    let valueless = (errors.iter())
+        .filter(|e| {
+            e.message == "`Fn(Int) -> Int` is a function type, which has no value as a type"
+        })
+        .count();
+    assert_eq!(valueless, given.len(), "{errors:#?}");
+    let field = "cannot decode `W`: field `p` has type `B(Fn(Int) -> Int)`, and `Fn(Int) -> Int` has no decoder";
+    assert!(
+        errors.iter().any(|e| e.message.contains(field)),
+        "{errors:#?}"
+    );
+    assert_eq!(errors.len(), given.len() + 1, "{errors:#?}");
+}

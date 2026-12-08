@@ -370,6 +370,11 @@ impl Arena {
         ids.iter().map(|id| self.to_type(*id)).collect()
     }
 
+    /// Whether `id` holds a function type.
+    pub(crate) fn holds_function(&self, id: Id) -> bool {
+        self.counts[id as usize].function
+    }
+
     /// The type and the type arguments of `id`, a named type.
     pub(crate) fn generic_parts(&self, id: Id) -> (TypeRef, Box<[Id]>) {
         match self.node(id) {

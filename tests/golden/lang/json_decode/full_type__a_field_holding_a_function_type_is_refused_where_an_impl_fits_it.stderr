@@ -1,34 +1,64 @@
 error[type]: `json.parse` cannot decode `W`: field `p` has type `Box(Fn(Int) -> Bool)`, and `Fn(Int) -> Bool` has no decoder
- --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:51:27
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:56:27
     |
- 51 |   let _ = json.parse("1", W)
+ 56 |   let _ = json.parse("1", W)
     |                           ^ `json.parse` cannot decode `W`: field `p` has type `Box(Fn(Int) -> Bool)`, and `Fn(Int) -> Bool` has no decoder
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
 error[type]: `toml.parse` cannot decode `W`: field `p` has type `Box(Fn(Int) -> Bool)`, and `Fn(Int) -> Bool` has no decoder
- --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:52:26
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:57:26
     |
- 52 |   let _ = toml.parse("", W)
+ 57 |   let _ = toml.parse("", W)
     |                          ^ `toml.parse` cannot decode `W`: field `p` has type `Box(Fn(Int) -> Bool)`, and `Fn(Int) -> Bool` has no decoder
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
 error[type]: `json.parse` cannot decode `We`: field `p` has type `Ex(Fn(Int) -> Int)`, and `Fn(Int) -> Int` has no decoder
- --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:53:27
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:58:27
     |
- 53 |   let _ = json.parse("1", We)
+ 58 |   let _ = json.parse("1", We)
     |                           ^^ `json.parse` cannot decode `We`: field `p` has type `Ex(Fn(Int) -> Int)`, and `Fn(Int) -> Int` has no decoder
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
 error[type]: `json.parse` cannot decode `Deep`: field `p` has type `List(Option(Box(Fn(Int) -> Bool)))`, and `Fn(Int) -> Bool` has no decoder
- --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:54:27
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:59:27
     |
- 54 |   let _ = json.parse("1", Deep)
+ 59 |   let _ = json.parse("1", Deep)
     |                           ^^^^ here
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
 error[type]: `json.parse` cannot decode `Aliased`: field `p` has type `Box(Fn(String) -> (Int, Int))`, and `Fn(String) -> (Int, Int)` has no decoder
- --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:55:27
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:60:27
     |
- 55 |   let _ = json.parse("1", Aliased)
+ 60 |   let _ = json.parse("1", Aliased)
     |                           ^^^^^^^ here
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:61:27
+    |
+ 61 |   let _ = json.parse("1", Ex(FI))
+    |                           ^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:62:34
+    |
+ 62 |   let _ = json.decode(json.Null, Ex(FI))
+    |                                  ^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:63:26
+    |
+ 63 |   let _ = toml.parse("", Ex(FI))
+    |                          ^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:64:27
+    |
+ 64 |   let _ = json.parse("1", ExF)
+    |                           ^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:65:26
+    |
+ 65 |   let _ = toml.parse("", ExF)
+    |                          ^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
