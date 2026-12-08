@@ -1,4 +1,4 @@
-error[type]: trait `Dec` cannot be implemented for `V`: it has `json.Decode` as a supertrait, and `V` cannot be decoded: field `b` has type `Box(Set(Int))`, and `Set(Int)` has no decoder
+error[type]: trait `Dec` cannot be implemented for `V`: it has `json.Decode` as a supertrait, and `V` cannot be decoded: field `v` of `Box(Set(Int))`, a record type nested in it, has type `Set(Int)`, which has no decoder
  --> a_generic_type_through_a_supertrait_bound.silt:44:1
     |
  44 | trait Dec for V {}

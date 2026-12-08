@@ -1,0 +1,30 @@
+-- A type argument no field of its type puts anywhere is no part of
+-- what a decoder reads, nor of what its limits count: `Set(Int)` of
+-- `Ph(Set(Int))`, `Q(Set(Int))` whose field holds a `Ph` of it, and a
+-- type past the depth a decoder reads in `Ph(W(W(..)))`. Each route
+-- decodes them alike: at the top, in a list, in a field, in a tuple,
+-- through a generic function, and through toml.
+import json
+import toml
+type Ph(a) { n: Int }
+type Q(a) { g: Ph(a) }
+type W(a) { w: a }
+type Box(a) { b: a }
+type Wf { p: Ph(Set(Int)), q: Q(Set(Int)), t: (Int, Ph(Set(Int))), d: Ph(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))))))))) }
+type Wt { p: Ph(Set(Int)), q: Q(Set(Int)), d: Ph(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))))))))) }
+fn get(text: String, type t) -> Result(t, json.JsonError) where t: json.Decode { json.parse(text, t) }
+fn main() {
+  println(json.parse("""{"n": 1}""", Ph(Set(Int))))
+  println(json.parse("""[{"g": {"n": 2}}]""", List(Q(Set(Int)))))
+  println(json.parse("""{"p": {"n": 1}, "q": {"g": {"n": 2}}, "t": [3, {"n": 4}], "d": {"n": 5}}""", Wf))
+  println(get("""{"n": 6}""", Ph(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))))))))))
+  println(get("""{"b": {"n": 7}}""", Box(Ph(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))))))))))))
+  println(toml.parse("""
+[p]
+n = 1
+[q.g]
+n = 2
+[d]
+n = 3
+""", Wt))
+}
