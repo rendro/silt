@@ -914,12 +914,14 @@ pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
     };
     match (id, field_type) {
         (Some(id), FieldType::Bytes | FieldType::Url) => info(id),
-        (Some(id), _) => Value::TypeDescriptor(Arc::new(TypeInfo {
-            id,
+        // (A part no decoder has, `Set(Int)` of `Ph(Set(Int))`, which an
+        // impl entered later in the REPL may ask with its where clause, is
+        // of a type with no impl: its `a.decode(v)` is the decoders' `Err`.)
+        (id, _) => Value::TypeDescriptor(Arc::new(TypeInfo {
+            id: id.unwrap_or(crate::types::canonical::kind_types().unit),
             name: shown(rt, field_type),
             shape: Shape::Applied(field_type.clone()),
         })),
-        (None, _) => Value::Unit,
     }
 }
 
