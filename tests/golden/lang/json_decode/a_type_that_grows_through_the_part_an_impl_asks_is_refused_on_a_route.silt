@@ -4,7 +4,8 @@
 -- `GI(a) where a: json.Decode`) is refused where it is checked, given
 -- on a route too: the run-time decoder looks into no part an impl
 -- decodes, and each call of the impl decodes the part anew, so no
--- limit of one decode would ever end it.
+-- limit of one decode would ever end it. (Refused as the impl's part,
+-- `GI(R(Int))`, with the route's note too.)
 import json
 type GI(a) { n: Int }
 trait json.Decode for GI(a) where a: json.Decode {
@@ -27,6 +28,10 @@ fn main() {
     Err(e) -> println("RUN-ERR {e}")
   }
   match get("""{"r": {"v": 1, "g": null}}""", Wf) {
+    Ok(_) -> println("RUN-OK")
+    Err(e) -> println("RUN-ERR {e}")
+  }
+  match get("1", GI(R(Int))) {
     Ok(_) -> println("RUN-OK")
     Err(e) -> println("RUN-ERR {e}")
   }
