@@ -11,11 +11,7 @@ use crate::types::canonical::canonicalize;
 
 // (The one set of limits every walk of a decoded type's fields uses,
 // the checker's and the run-time decoder's.)
-pub(crate) use crate::builtins::registry::decoding::{INSTANCE_LIMIT, size_of, too_deep};
-
-/// The instances a walk through the fields of a type is inside, the
-/// outermost first: each type with the size of its arguments.
-pub(crate) type Way = Vec<(crate::defs::TypeId, usize)>;
+pub(crate) use crate::builtins::registry::decoding::{INSTANCE_LIMIT, Way, size_of, too_deep};
 
 /// The step of a [`Way`] into `head` at the type arguments `args`.
 pub(crate) fn step(head: crate::defs::TypeId, args: &[Type]) -> (crate::defs::TypeId, usize) {
@@ -81,91 +77,6 @@ pub(crate) const WALK_LIMIT: usize = 2 * INSTANCE_LIMIT;
 /// has met a type the decoder refuses whole, and an opaque type it then
 /// leaves unseen is never decoded.
 pub(crate) const PAST_LIMIT: usize = 1024;
-
-/// The instances a walk for the field a decoder has no decoder for
-/// looked into (`undecodable_field`), each a type at its arguments for a
-/// family, by its id in the walk's `arena::Arena`: a type may hold
-/// thousands ([`INSTANCE_LIMIT`]).
-#[derive(Default)]
-pub(crate) struct Instances {
-    seen: std::collections::HashSet<(
-        super::arena::Id,
-        crate::builtins::registry::decoding::Family,
-    )>,
-    /// Of each type met, whether it has a written `json.Decode` impl.
-    impls: HashMap<crate::defs::TypeId, bool>,
-    /// The types a written impl decodes whose impl's `where` asks were
-    /// judged (`asked_of`), each for a family.
-    asked: std::collections::HashSet<(
-        super::arena::Id,
-        crate::builtins::registry::decoding::Family,
-    )>,
-    /// The instances a walk past the decoder's limits judged, not
-    /// counted with these (`judged`).
-    judged: Option<Box<Instances>>,
-    /// These are the instances of a walk past the limits.
-    judging: bool,
-}
-
-impl Instances {
-    /// Whether the instance `id` for `family` is in it.
-    pub(crate) fn contains(
-        &self,
-        id: super::arena::Id,
-        family: crate::builtins::registry::decoding::Family,
-    ) -> bool {
-        self.seen.contains(&(id, family))
-    }
-
-    /// Note that what the impl decoding `id` asks of its parts is judged
-    /// for `family`: whether it was not before.
-    pub(crate) fn ask(
-        &mut self,
-        id: super::arena::Id,
-        family: crate::builtins::registry::decoding::Family,
-    ) -> bool {
-        self.asked.insert((id, family))
-    }
-
-    /// Add the instance `id` for `family`: whether it is new.
-    pub(crate) fn insert(
-        &mut self,
-        id: super::arena::Id,
-        family: crate::builtins::registry::decoding::Family,
-    ) -> bool {
-        self.seen.insert((id, family))
-    }
-
-    /// How many it holds.
-    pub(crate) fn len(&self) -> usize {
-        self.seen.len()
-    }
-
-    /// The instances of the walk past the decoder's limits (these, on
-    /// that walk): one for the whole decoded type, each looked into once.
-    pub(crate) fn judged(&mut self) -> &mut Instances {
-        if self.judging {
-            return self;
-        }
-        self.judged.get_or_insert_with(|| {
-            Box::new(Instances {
-                judging: true,
-                ..Instances::default()
-            })
-        })
-    }
-
-    /// Whether these are the instances of the walk past the limits.
-    pub(crate) fn is_judging(&self) -> bool {
-        self.judging
-    }
-
-    /// Whether the type `id` has a written `json.Decode` impl, `ask`ed
-    /// once.
-    pub(crate) fn has_impl(&mut self, id: crate::defs::TypeId, ask: impl FnOnce() -> bool) -> bool {
-        *self.impls.entry(id).or_insert_with(ask)
-    }
-}
 
 impl TypeChecker {
     /// Whether the definition of the record or enum type `head` gives

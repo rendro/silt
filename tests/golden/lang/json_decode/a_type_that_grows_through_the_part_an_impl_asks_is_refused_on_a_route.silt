@@ -1,0 +1,33 @@
+-- exit: 1
+-- A type whose field gives it ever deeper arguments through the part
+-- a written impl's `where` asks the decoder of (`GI(R(L(a)))` with
+-- `GI(a) where a: json.Decode`) is refused where it is checked, given
+-- on a route too: the run-time decoder looks into no part an impl
+-- decodes, and each call of the impl decodes the part anew, so no
+-- limit of one decode would ever end it.
+import json
+type GI(a) { n: Int }
+trait json.Decode for GI(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(_) -> Ok(GI { n: 1 })
+      Err(e) -> Err(e)
+    }
+  }
+}
+type L(a) { v: a }
+type R(a) { v: a, g: Option(GI(R(L(a)))) }
+type Wf { r: R(Int) }
+fn get(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+fn main() {
+  match get("""{"v": 1, "g": null}""", R(Int)) {
+    Ok(_) -> println("RUN-OK")
+    Err(e) -> println("RUN-ERR {e}")
+  }
+  match get("""{"r": {"v": 1, "g": null}}""", Wf) {
+    Ok(_) -> println("RUN-OK")
+    Err(e) -> println("RUN-ERR {e}")
+  }
+}
