@@ -1,1 +1,1 @@
-Err cannot decode field `kids` of `G`: its type List(G(List^8(W^24(Int)))) grows with every level
+Err cannot decode `G(W^24(Int))`: field `kids` of `G`, a record type nested in it, has type `List(G(List^8(W^24(Int))))`, which grows with every level
