@@ -2634,3 +2634,46 @@ fn a_module_gets_guesses_for_fifty_misspelt_names() {
     assert_eq!(guesses.len(), 60, "{guesses:?}");
     assert_eq!(guesses.iter().filter(|g| **g).count(), 50, "{guesses:?}");
 }
+
+/// The impls a program wrote for some instantiations of a type are fitted
+/// to the decoder walk's types by their ids: with the type of the golden
+/// `a_type_at_the_decoders_bounds_is_checked_in_a_moment` (2,047
+/// instances) at arguments of 2,047 types, and impls for `T10(L(a))`,
+/// `L((a, b))`, ... that each instance is fitted to, a check costs about
+/// what it costs at arguments of 31 types, where making every instance's
+/// arguments into types to fit them cost seconds.
+#[test]
+fn instance_impls_at_the_decoders_bounds_are_fitted_in_a_moment() {
+    let program = |depth: usize| {
+        let mut source = String::from("import json\ntype L(a) { v: a }\ntype R(a) { v: a }\n");
+        for k in 0..10 {
+            let next = k + 1;
+            source += &format!("type T{k}(a) {{ l: T{next}(L(a)), r: T{next}(R(a)) }}\n");
+        }
+        source += "type T10(a) { v: a }\ntype D2(a) = (a, a)\n";
+        let impls = ["T10(L(a))", "T10(R(a))", "L((a, b))", "L(L(a))", "L(R(a))"];
+        for ty in impls.into_iter().chain(["R((a, b))", "R(L(a))", "R(R(a))"]) {
+            source += &format!("trait json.Decode for {ty} {{\n");
+            source += "  fn decode(v: json.Value) -> Result(Self, json.JsonError) {\n";
+            source += "    Err(json.Other(\"no\", 0, 0, 0))\n  }\n}\n";
+        }
+        let arg = (0..depth).fold("Int".to_string(), |t, _| format!("D2({t})"));
+        source + &format!("fn main() {{\n  let _ = json.parse(\"[]\", T0({arg}))\n}}\n")
+    };
+    let cost = |depth| {
+        let source = program(depth);
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert_no_errors(&source);
+                start.elapsed()
+            })
+            .min()
+            .expect("three checks")
+    };
+    let (small, large) = (cost(4), cost(10));
+    assert!(
+        large < small * 4,
+        "{large:?} at arguments of 2,047 types, {small:?} at 31"
+    );
+}

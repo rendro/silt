@@ -328,47 +328,16 @@ impl Tables {
                 params.push(Type::Var(var));
             }
         }
+        // (Each argument kept down to a part no decoder exists for, which
+        // is its text: `List(Map(Int, String))`, a list of `Map(Int,
+        // String)`.)
         let pattern = (type_args.iter())
-            .map(|arg| self.decoded_argument(arg, &params, &mut Vec::new()))
+            .map(|arg| {
+                (self.decoded_type(arg, &params, &mut Vec::new(), true))
+                    .unwrap_or_else(|part| FieldType::Unsupported(part.to_string()))
+            })
             .collect();
         Some(pattern)
-    }
-
-    /// The type argument `arg` of a generic type with a written
-    /// `json.Decode` impl as the decoders see it (`decoded_field_type`),
-    /// kept down to a part no decoder exists for, which is its text
-    /// (`List(Map(Int, String))`: a list of `Map(Int, String)`): what an
-    /// impl for that instantiation is fitted to, in an impl's pattern and
-    /// in a field alike.
-    fn decoded_argument(
-        &self,
-        arg: &Type,
-        params: &[Type],
-        records: &mut Vec<(TypeRef, Vec<Type>)>,
-    ) -> FieldType {
-        (self.decoded_type(arg, params, records, true))
-            .unwrap_or_else(|part| FieldType::Unsupported(part.to_string()))
-    }
-
-    /// Whether a `json.Decode` impl written for `head` fits it at the
-    /// type arguments `args` (no type variable in them) as the run time
-    /// fits it (`FieldType::fits`): a type variable of the impl's in a
-    /// part no decoder exists for (`Map(Int, a)`) fits nothing there.
-    pub(super) fn written_impl_fits(&self, head: TypeRef, args: &[Type]) -> bool {
-        use crate::typeinfo::Arguments;
-        let actual: Vec<FieldType> = (args.iter())
-            .map(|arg| self.decoded_argument(arg, &[], &mut Vec::new()))
-            .collect();
-        let actual = actual.as_slice();
-        (self.impl_args_of(TraitKey::builtin("Decode"), head).iter()).any(|at| {
-            match self.decoded_instance(head.id, *at) {
-                None => true,
-                Some(pattern) => {
-                    pattern.len() == actual.count()
-                        && (pattern.iter().enumerate()).all(|(i, p)| actual.fit(i, p))
-                }
-            }
-        })
     }
 
     /// The type `ty` of a record field as the decoders see it, each type
@@ -388,7 +357,7 @@ impl Tables {
     }
 
     /// [`Self::decoded_field_type`]; `kept`: a part no decoder exists for
-    /// is its text (`decoded_argument`), not an `Err`, as is each argument
+    /// is its text, not an `Err`, as is each argument
     /// of a type with a written impl.
     fn decoded_type(
         &self,
