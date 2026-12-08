@@ -1,3 +1,4 @@
+use super::arena::Step;
 use super::inference::*;
 use super::*;
 use crate::builtins::registry::decoding::grows_at;
@@ -149,24 +150,20 @@ const TOO_MANY: &str = "it holds too many types at their arguments";
 /// What one structural judgement has gathered so far.
 #[derive(Default)]
 pub(super) struct Walk {
-    /// The nominal types looked at, each at its arguments: a type that
-    /// comes up again is not looked at twice.
-    seen: std::collections::HashSet<super::arena::Id>,
+    /// The nominal types looked at, each at its arguments (a type that
+    /// comes up again is not looked at twice), those it is inside, and
+    /// whether it is in a field whose instances are the same at every
+    /// argument (`f: Option(T(W(Int)))`), which do not grow.
+    state: super::arena::WalkState,
     /// The types the judgement met.
     arena: super::arena::Arena,
     /// Of each type of containers and primitive types alone that holds
     /// the trait, the largest depth it was met at.
     plain: HashMap<(super::arena::Id, TraitKey), usize>,
-    /// The nominal types the judgement is inside (`decodable::Way`).
-    way: super::decodable::Way,
     /// The parts whose type is unknown, or an annotation variable.
     pub(super) open: Vec<Type>,
     /// The parts that have a written `Display` impl.
     pub(super) written: Vec<Type>,
-    /// The judgement is in a field whose declared type names no
-    /// parameter of its type (`f: Option(T(W(Int)))`): the instances in
-    /// it are the same at every argument, and do not grow.
-    constant: bool,
 }
 
 /// The part of a type that lacks a structural trait.
@@ -2265,21 +2262,18 @@ impl TypeChecker {
         // (Found by its id: a type may hold thousands. Past the types a
         // decoder looks into, as one nested too deeply.)
         let at = walk.arena.generic(head, args);
-        if !walk.seen.insert(at) {
-            return None;
-        }
-        if walk.seen.len() > super::decodable::INSTANCE_LIMIT {
-            return leaf(self, walk, Some(TOO_MANY));
+        match walk.state.note(at, super::decodable::INSTANCE_LIMIT) {
+            Step::Seen => return None,
+            Step::Many => return leaf(self, walk, Some(TOO_MANY)),
+            _ => {}
         }
         // (Arguments that grew past a size no type the program
         // writes has, `T(Pair(a, a))` round after round: as one
         // past the depth.)
-        let size = walk.arena.size_of(args);
-        if walk.arena.too_large(args)
-            || (!walk.constant && self.type_grows(head) && grows_at(&walk.way, head.id, size))
-        {
+        if (walk.state).past_limits(self, &walk.arena, (head, args), (true, false)) {
             return leaf(self, walk, Some(TOO_DEEP));
         }
+        let size = walk.arena.size_of(args);
         // The type's parts at its arguments (none given to its parameters
         // of a type given other than as many arguments as it has), each
         // with its label; which are constant: of a type of the program,
@@ -2294,8 +2288,8 @@ impl TypeChecker {
         let builtin = crate::defs::builtin_types()
             .get(head.id.0.0 as usize)
             .is_some();
-        walk.way.push((head.id, size));
-        let around = walk.constant;
+        walk.state.way.push((head.id, size));
+        let around = walk.state.constant;
         let mut payload: Option<(Symbol, usize)> = None;
         let gap = (declared.fields.iter().zip(parts)).find_map(|(&(field, _, constant), part)| {
             let what = match declared.in_variant {
@@ -2309,7 +2303,7 @@ impl TypeChecker {
                 }
                 false => format!("field '{field}'"),
             };
-            walk.constant = if builtin { around } else { constant };
+            walk.state.constant = if builtin { around } else { constant };
             self.structure_gap_at(tr, part, walk, depth + 1)
                 .map(|mut gap| {
                     if gap.why != Some(TOO_DEEP) && gap.why != Some(TOO_MANY) {
@@ -2318,8 +2312,8 @@ impl TypeChecker {
                     gap
                 })
         });
-        walk.constant = around;
-        walk.way.pop();
+        walk.state.constant = around;
+        walk.state.way.pop();
         gap
     }
 

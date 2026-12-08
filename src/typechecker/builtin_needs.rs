@@ -2120,7 +2120,7 @@ impl TypeChecker {
     /// with impls for some instantiations only (`Box(c)` beside an impl
     /// for `Box(Int)`) is none of them.
     fn refuse_held_at_variable(&mut self, use_: &GivenUse, check: BuiltinCheck, whole: &Type) {
-        let Some(part) = self.held_lacking(whole, &mut Default::default()) else {
+        let Some(part) = self.held_lacking(whole) else {
             return;
         };
         let Type::Generic(head, _) = &part else {
@@ -2151,30 +2151,17 @@ impl TypeChecker {
     /// some instantiations only and none at its arguments, which name an
     /// annotation variable (`held_instance_in` of a caller's variable),
     /// also in a field: `Box(c)` of `Outer(c)` whose field is `b: Box(a)`.
-    fn held_lacking(&self, ty: &Type, seen: &mut super::json_decode::FieldWalk) -> Option<Type> {
+    fn held_lacking(&self, ty: &Type) -> Option<Type> {
         let tr = TraitKey::builtin("Decode");
-        match ty {
-            Type::Generic(head, args) => {
-                if self.has_instances(tr, *head)
-                    && !super::inference::rigid_vars(ty).is_empty()
-                    && !self.has_decode_impl_at(*head, args)
-                {
-                    return Some(ty.clone());
-                }
-                let top = seen.at_top();
-                let in_arg = |arg: &Type, seen: &mut super::json_decode::FieldWalk| match top {
-                    true => self.held_lacking(arg, &mut Default::default()),
-                    false => self.held_lacking(arg, seen),
-                };
-                (args.iter().find_map(|arg| in_arg(arg, seen))).or_else(|| {
-                    self.through_structure(*head, args, seen, |field, seen| {
-                        self.held_lacking(field, seen)
-                    })
-                })
-            }
-            Type::Container(c) => c.parts().find_map(|part| self.held_lacking(part, seen)),
-            _ => None,
-        }
+        let arena = &mut super::arena::Arena::default();
+        let id = arena.intern(ty);
+        let walk = &mut super::arena::WalkState::default();
+        self.in_decoded(arena, id, walk, true, &mut |this, arena, id| {
+            (arena.head_of(id)).filter(|head| this.has_instances(tr, *head))?;
+            let ty = arena.to_type(id);
+            (!super::inference::rigid_vars(&ty).is_empty() && !this.decode_impl_at(arena, id))
+                .then_some(ty)
+        })
     }
 
     /// The decoded type of the held need `stand` (`held_needs`) at the

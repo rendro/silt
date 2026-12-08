@@ -11,54 +11,7 @@ use crate::types::canonical::canonicalize;
 
 // (The one set of limits every walk of a decoded type's fields uses,
 // the checker's and the run-time decoder's.)
-pub(crate) use crate::builtins::registry::decoding::{INSTANCE_LIMIT, Way, size_of, too_deep};
-
-/// The step of a [`Way`] into `head` at the type arguments `args`.
-pub(crate) fn step(head: crate::defs::TypeId, args: &[Type]) -> (crate::defs::TypeId, usize) {
-    (head, size_of(args))
-}
-
-/// The types a walk through the fields of decoded types looked into,
-/// each found by its shape (`builtin_needs::shape_hash`): a wide type
-/// has thousands.
-/// (The first few are looked through in turn: most walks meet a handful.)
-#[derive(Default)]
-pub(crate) struct TypeSet {
-    few: Vec<Type>,
-    by_shape: HashMap<u64, Vec<Type>>,
-    len: usize,
-}
-
-/// How many types a [`TypeSet`] looks through in turn.
-const FEW_TYPES: usize = 32;
-
-impl TypeSet {
-    /// Add `ty`: whether it is new.
-    pub(crate) fn insert(&mut self, ty: Type) -> bool {
-        if self.few.contains(&ty) {
-            return false;
-        }
-        if self.few.len() < FEW_TYPES {
-            self.few.push(ty);
-            self.len += 1;
-            return true;
-        }
-        let bucket = (self.by_shape)
-            .entry(super::builtin_needs::shape_hash(&[&ty]))
-            .or_default();
-        if bucket.contains(&ty) {
-            return false;
-        }
-        bucket.push(ty);
-        self.len += 1;
-        true
-    }
-
-    /// How many types it holds.
-    pub(crate) fn len(&self) -> usize {
-        self.len
-    }
-}
+pub(crate) use crate::builtins::registry::decoding::{INSTANCE_LIMIT, Way};
 
 /// How many types at their arguments a walk through the fields of a
 /// decoded type other than `undecodable_field` looks into: past
@@ -119,18 +72,6 @@ impl TypeChecker {
         let grows = crate::builtins::registry::decoding::grows_from(head, |at| at.id, edges);
         self.growing_types.borrow_mut().insert(head.id, grows);
         grows
-    }
-}
-
-/// Whether `ty` names a type variable (one the checker may know more of
-/// too): a type that names none has no part a use gives.
-pub(crate) fn holds_variable(ty: &Type) -> bool {
-    match ty {
-        Type::Var(_) | Type::Rigid(_) | Type::App(..) => true,
-        Type::Generic(_, ts) => ts.iter().any(holds_variable),
-        Type::Container(c) => c.parts().any(holds_variable),
-        Type::Fun(..) => true,
-        _ => false,
     }
 }
 

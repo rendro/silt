@@ -6,9 +6,8 @@
 //! module of the code at hand, the use, whatever module wrote the
 //! function the value goes through.
 
-use super::arena::{Arena, Id};
+use super::arena::{Arena, Id, Step, WalkState};
 use super::*;
-use crate::builtins::registry::decoding::grows_at;
 use std::collections::HashSet;
 
 impl TypeChecker {
@@ -135,15 +134,7 @@ impl TypeChecker {
         walk: &mut OpaqueWalk,
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
-        // (A type that grows with every level, or at arguments holding
-        // more types than a decoder reads, which may double with every
-        // level, is not looked into: refused so where the type is decoded,
-        // by the checker or, on a route, the run time. The walk goes on
-        // with the fields beside it: an opaque type there is still found.
-        // However deep, an opaque type is still found.)
-        // (After `PAST_LIMIT` such parts, a type whose fields grow every
-        // way, the walk ends: it would take every way of taking them.)
-        if walk.past >= super::decodable::PAST_LIMIT {
+        if walk.state.ended() {
             return None;
         }
         let at = arena.generic(head, args);
@@ -156,32 +147,27 @@ impl TypeChecker {
             if !walk.impls.insert(at) {
                 return None;
             }
-            walk.way.push((head.id, arena.size_of(args)));
-            let found = self.opaque_decoded_in((head, args, at), arena, walk, viewer);
-            walk.way.pop();
-            return found;
+        } else {
+            // (A type that grows with every level, or at arguments holding
+            // more types than a decoder reads, which may double with every
+            // level, is not looked into: refused so where the type is
+            // decoded, by the checker or, on a route, the run time. The walk
+            // goes on with the fields beside it: an opaque type there is
+            // still found. However deep, an opaque type is still found.)
+            match walk.state.enter(self, arena, (head, args, at), false) {
+                Step::New => {}
+                // (Past the types a decoder looks into, refused where it
+                // is decoded: a while past the count, a type met is not
+                // looked into, but for being an opaque type itself.)
+                Step::Many => {
+                    return (self.opaque_outside_of(head, viewer)).map(|module| (head, module));
+                }
+                Step::Past | Step::Seen => return None,
+            }
         }
-        if (!walk.way.is_empty() && arena.too_large(args))
-            || (!walk.constant
-                && self.type_grows(head)
-                && grows_at(&walk.way, head.id, arena.size_of(args)))
-        {
-            walk.past += 1;
-            return None;
-        }
-        if !walk.seen.insert(at) {
-            return None;
-        }
-        // (Past the types a decoder looks into, refused where it is
-        // decoded: a while past the count, a type met is not looked
-        // into, but for being an opaque type itself.)
-        if walk.seen.len() > super::decodable::WALK_LIMIT {
-            walk.past += 1;
-            return (self.opaque_outside_of(head, viewer)).map(|module| (head, module));
-        }
-        walk.way.push((head.id, arena.size_of(args)));
+        walk.state.way.push((head.id, arena.size_of(args)));
         let found = self.opaque_decoded_in((head, args, at), arena, walk, viewer);
-        walk.way.pop();
+        walk.state.way.pop();
         found
     }
 
@@ -210,9 +196,8 @@ impl TypeChecker {
             return (self.decode_impl_open_args(at, arena).into_iter()).find_map(|part| {
                 let outer = self.outer_in(arena, part);
                 let walk = &mut OpaqueWalk {
-                    way: walk.way.clone(),
+                    state: walk.state.on_way(),
                     impls: walk.impls.clone(),
-                    ..OpaqueWalk::default()
                 };
                 first(self, arena, walk, &outer)
             });
@@ -220,15 +205,15 @@ impl TypeChecker {
         if let Some(module) = self.opaque_outside_of(head, viewer) {
             return Some((head, module));
         }
-        let around = walk.constant;
+        let around = walk.state.constant;
         let declared = self.declared_fields(arena, head);
         let fields = self.fields_at(arena, &declared, args);
         let found = (declared.fields.iter().zip(fields)).find_map(|((_, _, constant), ty)| {
             let outer = self.outer_in(arena, ty);
-            walk.constant = *constant;
+            walk.state.constant = *constant;
             first(self, arena, walk, &outer)
         });
-        walk.constant = around;
+        walk.state.constant = around;
         found
     }
 
@@ -480,20 +465,12 @@ impl TypeChecker {
     }
 }
 
-/// A walk of `TypeChecker::opaque_decoded`: the instances it looked
-/// into, those it is inside on its way down (`decodable::Way`), and how
-/// many parts past a decoder's limits it passed over.
-/// `constant`: the walk is in a field whose declared type names no
-/// parameter of its type (`f: Option(T(W(Int)))`), whose instances do
-/// not grow.
+/// A walk of `TypeChecker::opaque_decoded`, with the instances with a
+/// written `json.Decode` impl it met.
 #[derive(Default)]
 struct OpaqueWalk {
-    seen: HashSet<Id>,
-    /// The instances with a written `json.Decode` impl it met.
+    state: WalkState,
     impls: HashSet<Id>,
-    way: super::decodable::Way,
-    past: usize,
-    constant: bool,
 }
 
 /// `ty` of `module`, as the opaque errors name it: `mail.User`.
