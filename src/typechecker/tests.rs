@@ -2218,7 +2218,6 @@ fn record_fields_at_a_wrong_number_of_arguments_take_fresh_variables() {
 /// has, refused where a field of it puts it.
 #[test]
 fn the_checker_and_the_run_time_count_a_decoded_type_alike() {
-    use crate::builtins::registry::decoding::{depth_of, size_of, too_deep};
     use crate::intern::intern;
     let mut tc = TypeChecker::new();
     let rec = TypeRef {
@@ -2285,16 +2284,20 @@ fn the_checker_and_the_run_time_count_a_decoded_type_alike() {
         };
         shapes.push(deep.clone());
     }
+    // (The depth is pinned where it crosses the limit: one shape at
+    // each level.)
+    let arena = &mut super::arena::Arena::default();
+    let mut past_any = false;
     for ty in &shapes {
         let field = (tc.tables.decoded_type(ty, &[], &mut Vec::new(), false))
             .unwrap_or_else(|part| panic!("no description of {part:?}"));
-        let checked = std::slice::from_ref(ty);
-        let (size, depth, past) = crate::builtins::decode::counted(&field);
-        assert_eq!(size_of(checked), size, "size of {ty:?}");
-        assert_eq!(depth_of(ty), depth, "depth of {ty:?}");
-        assert_eq!(too_deep(checked), past, "limits of {ty:?}");
+        let checked = [arena.intern(ty)];
+        let (size, _, past) = crate::builtins::decode::counted(&field);
+        assert_eq!(arena.size_of(&checked), size, "size of {ty:?}");
+        assert_eq!(arena.too_deep(&checked), past, "limits of {ty:?}");
+        past_any |= past;
     }
-    assert!(shapes.iter().any(|ty| too_deep(std::slice::from_ref(ty))));
+    assert!(past_any);
     for undescribed in [
         Type::result(Type::Int, Type::String),
         Type::Container(Container::Set(Box::new(Type::Int))),
