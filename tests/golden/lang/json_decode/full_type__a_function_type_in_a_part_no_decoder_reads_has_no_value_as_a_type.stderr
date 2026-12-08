@@ -1,0 +1,53 @@
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_part_no_decoder_reads_has_no_value_as_a_type.silt:32:40
+    |
+ 32 |   println(ok(json.parse("\{\"n\": 1}", Ph(F))))
+    |                                        ^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_part_no_decoder_reads_has_no_value_as_a_type.silt:33:42
+    |
+ 33 |   println(ok(json.parse("[\{\"n\": 1}]", List(Ph(F)))))
+    |                                          ^^^^^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_part_no_decoder_reads_has_no_value_as_a_type.silt:34:40
+    |
+ 34 |   println(ok(json.parse("\{\"n\": 1}", Option(Ph(F)))))
+    |                                        ^^^^^^^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_part_no_decoder_reads_has_no_value_as_a_type.silt:35:45
+    |
+ 35 |   println(ok(json.parse("[\{\"n\": 1}, 1]", (Ph(F), Int))))
+    |                                             ^^^^^^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_part_no_decoder_reads_has_no_value_as_a_type.silt:36:50
+    |
+ 36 |   println(ok(json.parse("\{\"k\": \{\"n\": 1}}", Map(String, Ph(F)))))
+    |                                                  ^^^^^^^^^^^^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_part_no_decoder_reads_has_no_value_as_a_type.silt:37:37
+    |
+ 37 |   println(ok(json.decode(json.Null, Ph(F))))
+    |                                     ^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_part_no_decoder_reads_has_no_value_as_a_type.silt:38:34
+    |
+ 38 |   println(ok(toml.parse("n = 1", Ph(F))))
+    |                                  ^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_part_no_decoder_reads_has_no_value_as_a_type.silt:39:40
+    |
+ 39 |   println(ok(json.parse("\{\"A\": 1}", En(F))))
+    |                                        ^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_part_no_decoder_reads_has_no_value_as_a_type.silt:40:40
+    |
+ 40 |   println(ok(json.parse("\{\"n\": 1}", PA(F))))
+    |                                        ^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
