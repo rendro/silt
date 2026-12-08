@@ -256,7 +256,9 @@ impl Vm {
             Value::TypeDescriptor(info) => match (&info.shape, k) {
                 (
                     crate::typeinfo::Shape::Applied(
-                        FieldType::Applied(_, args) | FieldType::Tuple(args),
+                        FieldType::Applied(_, args)
+                        | FieldType::Tuple(args)
+                        | FieldType::NoDecoder(_, args),
                     ),
                     k,
                 ) => args.get(k).cloned(),

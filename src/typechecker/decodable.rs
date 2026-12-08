@@ -340,6 +340,43 @@ impl Tables {
         Some(pattern)
     }
 
+    /// The type argument `arg` of a generic type with a written
+    /// `json.Decode` impl as the decoders see it (`decoded_field_type`),
+    /// kept down to a part no decoder exists for, which is kept as its
+    /// type and its parts (`List(Map(Int, String))`: a list of the map
+    /// type at `Int` and `String`, [`FieldType::NoDecoder`]): what an impl
+    /// for that instantiation is fitted to, in an impl's pattern and in a
+    /// field alike.
+    pub(super) fn decoded_argument(
+        &self,
+        arg: &Type,
+        params: &[Type],
+        records: &mut Vec<(TypeRef, Vec<Type>)>,
+    ) -> FieldType {
+        (self.decoded_type(arg, params, records, true))
+            .unwrap_or_else(|part| self.no_decoder(&part, params))
+    }
+
+    /// The type `ty`, which no decoder has, as an impl's pattern is
+    /// fitted to it: its type, with each type it holds as a type argument
+    /// (`decoded_argument`); one with no type to know it by (a type
+    /// variable no parameter is) fits a type parameter only.
+    fn no_decoder(&self, ty: &Type, params: &[Type]) -> FieldType {
+        let builtin = |name| TypeRef::builtin(name).id;
+        let (head, parts): (_, Vec<&Type>) = match ty {
+            Type::Unit => (builtin("()"), Vec::new()),
+            Type::Container(Container::Tuple(ts)) if ts.is_empty() => (builtin("()"), Vec::new()),
+            Type::Container(c) => (builtin(c.name()), c.parts().collect()),
+            Type::Fun(ps, result) => (builtin("Fn"), ps.iter().chain([&**result]).collect()),
+            Type::Generic(t, args) => (t.id, args.iter().collect()),
+            _ => return FieldType::Unsupported(ty.to_string()),
+        };
+        let parts = parts
+            .into_iter()
+            .map(|part| self.decoded_argument(part, params, &mut Vec::new()));
+        FieldType::NoDecoder(head, parts.collect())
+    }
+
     /// The type `ty` of a record field as the decoders see it, each type
     /// variable among `params` the parameter at its place (a generic
     /// type's field, `v: a` of `type Box(a)`).
@@ -357,8 +394,8 @@ impl Tables {
     }
 
     /// [`Self::decoded_field_type`]; `kept`: a part no decoder exists for
-    /// is its text, not an `Err`, as is each argument
-    /// of a type with a written impl.
+    /// is kept (`decoded_argument`), not an `Err`, as is each argument of
+    /// a type with a written impl.
     fn decoded_type(
         &self,
         ty: &Type,
@@ -368,7 +405,7 @@ impl Tables {
     ) -> Result<FieldType, Type> {
         use crate::typeinfo::ty as bt;
         let lack = |ty: &Type| match kept {
-            true => Ok(FieldType::Unsupported(ty.to_string())),
+            true => Ok(self.no_decoder(ty, params)),
             false => Err(ty.clone()),
         };
         let mut part = |ty: &Type| self.decoded_type(ty, params, records, kept);

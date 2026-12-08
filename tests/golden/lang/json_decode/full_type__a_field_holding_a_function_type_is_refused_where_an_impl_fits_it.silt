@@ -1,0 +1,66 @@
+-- cmd: check
+-- exit: 1
+-- No decoded type holds a function type, not even as an argument of a
+-- type a written impl decodes: a field of `Box(Fn(Int) -> Bool)` is
+-- refused though the impl for `Box(Fn(a) -> b)` fits it, as is one of
+-- `Ex(Fn(Int) -> Int)` under an impl for that type, as the type is
+-- at the top, at any depth and for every decoder. At the top, given as
+-- a value, the type is refused first as a function type has no value as
+-- a type, by an alias of the function type or of the whole type alike.
+import json
+import toml
+
+type Box(a) {
+  n: Int,
+}
+
+trait json.Decode for Box(Fn(a) -> b) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Box { n: 1 })
+  }
+}
+
+type Ex(a) {
+  n: Int,
+}
+
+trait json.Decode for Ex(Fn(Int) -> Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Ex { n: 1 })
+  }
+}
+
+type W {
+  p: Box(Fn(Int) -> Bool),
+}
+
+type We {
+  p: Ex(Fn(Int) -> Int),
+}
+
+type Deep {
+  p: List(Option(Box(Fn(Int) -> Bool))),
+}
+
+type Pick = Fn(String) -> (Int, Int)
+
+type FI = Fn(Int) -> Int
+
+type ExF = Ex(FI)
+
+type Aliased {
+  p: Box(Pick),
+}
+
+fn main() {
+  let _ = json.parse("1", W)
+  let _ = toml.parse("", W)
+  let _ = json.parse("1", We)
+  let _ = json.parse("1", Deep)
+  let _ = json.parse("1", Aliased)
+  let _ = json.parse("1", Ex(FI))
+  let _ = json.decode(json.Null, Ex(FI))
+  let _ = toml.parse("", Ex(FI))
+  let _ = json.parse("1", ExF)
+  let _ = toml.parse("", ExF)
+}

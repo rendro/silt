@@ -1,0 +1,35 @@
+-- An impl for `K(Map(k, v), b)`, a map keyed by its variable, is the impl
+-- of `K(Map(String, Int), Int)`: at the top, in a list, in a record
+-- field, in a TOML table's field and through a function's bound the
+-- decoder calls it (its `Err` is the result), and does not decode the
+-- type by its fields.
+import json
+import toml
+
+type K(a, b) {
+  x: a,
+  y: b,
+}
+
+trait json.Decode for K(Map(k, v), b) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Err(json.Other("the impl for K", 0, 0, 0))
+  }
+}
+
+type Wf {
+  p: K(Map(String, Int), Int),
+}
+
+fn load(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+
+fn main() {
+  let doc = """{"x": {"a": 1}, "y": 2}"""
+  println(json.parse(doc, K(Map(String, Int), Int)))
+  println(json.parse("[{doc}]", List(K(Map(String, Int), Int))))
+  println(json.parse("""{"p": {"x": {"a": 1}, "y": 2}}""", Wf))
+  println(toml.parse("p = 1", Wf))
+  println(load(doc, K(Map(String, Int), Int)))
+}

@@ -1,0 +1,29 @@
+-- An impl for `Box(Set(a))` decodes `Box(Set(Int))`, as it is the impl
+-- of that type to the checker: at the top, in a list, in a record field
+-- and through a function's bound.
+import json
+
+type Box(t) {
+  n: Int,
+}
+
+trait json.Decode for Box(Set(a)) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Box { n: 7 })
+  }
+}
+
+type Wf {
+  p: Box(Set(Int)),
+}
+
+fn load(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+
+fn main() {
+  println(json.parse("1", Box(Set(Int))))
+  println(json.parse("[1]", List(Box(Set(String)))))
+  println(json.parse("""{"p": 1}""", Wf))
+  println(load("1", Box(Set(Bool))))
+}

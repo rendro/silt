@@ -1,0 +1,63 @@
+-- Impls for `Box(Set(a.T))` and for `Box(Set(b.T))`, two types of one
+-- name in two modules, are two impls: at the top, in a list, in a record
+-- field, in a TOML table's field and through a function's bound, a
+-- decoder calls the one for `b.T`.
+import a
+import b
+import json
+import list
+import set
+import toml
+
+type Box(t) {
+  v: t,
+}
+
+trait json.Decode for Box(Set(a.T)) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    println("  the impl for a.T")
+    Ok(Box { v: set.from_list([a.T { x: 42 }]) })
+  }
+}
+
+trait json.Decode for Box(Set(b.T)) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    println("  the impl for b.T")
+    Ok(Box { v: set.from_list([b.T { y: "right" }]) })
+  }
+}
+
+type Wf {
+  p: Box(Set(b.T)),
+}
+
+fn shown(p: Box(Set(b.T))) -> List(String) {
+  list.map(set.to_list(p.v), { t -> t.y })
+}
+
+fn load(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+
+fn main() {
+  match json.parse("1", Box(Set(b.T))) {
+    Ok(p) -> println("top: {shown(p)}")
+    Err(e) -> println("top: {e}")
+  }
+  match json.parse("[1]", List(Box(Set(b.T)))) {
+    Ok(ps) -> println("list: {list.map(ps, shown)}")
+    Err(e) -> println("list: {e}")
+  }
+  match json.parse("""{"p": 1}""", Wf) {
+    Ok(w) -> println("field: {shown(w.p)}")
+    Err(e) -> println("field: {e}")
+  }
+  match toml.parse("p = 1", Wf) {
+    Ok(w) -> println("toml: {shown(w.p)}")
+    Err(e) -> println("toml: {e}")
+  }
+  match load("1", Box(Set(b.T))) {
+    Ok(p) -> println("bound: {shown(p)}")
+    Err(e) -> println("bound: {e}")
+  }
+}

@@ -8,9 +8,12 @@
 //! and `let` annotations, the impls a builtin runs, tuples counted
 //! part by part. A program here is built from types down: first its
 //! declarations (generic records and enums, recursive ones, nested type
-//! arguments, aliases, some declared after the enum that uses them),
-//! then impls of a trait of the program (`Show`, generic ones with
-//! bounds), of `Display`, `json.Decode` and `json.Encode`, then
+//! arguments, aliases, some declared after the enum that uses them; in
+//! half the programs a record type of a second module with the name of
+//! the first declaration, which the decoders and the impls must tell
+//! apart from it), then impls of a trait of the program (`Show`,
+//! generic ones with bounds), of `Display`, `json.Decode` and
+//! `json.Encode`, then
 //! generic functions with bounds whose bodies annotate with their type
 //! variables, and last `main`, whose statements print values of the
 //! declared types: built, passed through closures, `as` and generic
@@ -86,6 +89,10 @@ enum Ty {
     /// The type parameter of this number of the declaration, impl or
     /// function it is written in: `a`, `b`, `c`.
     Param(usize),
+    /// The record type of the program's second module, `twin.silt`,
+    /// that has the name of its first declaration (`twin.Box0`): what
+    /// the decoders and the impls must tell apart from that one.
+    Other,
 }
 
 fn list(t: Ty) -> Ty {
@@ -377,16 +384,27 @@ fn toml_trip(x: a, type b) -> Result(b, toml.TomlError) where a: json.Encode, b:
 }
 "#;
 
-/// The text of the program the choices `bytes` make.
-pub fn program(bytes: &[u8]) -> String {
+/// The files of the program the choices `bytes` make, each a name and
+/// a text: `main.silt` first, then the module it imports, if it does.
+pub fn program(bytes: &[u8]) -> Vec<(String, String)> {
     let mut generator = Gen {
         ch: Choices::new(bytes),
         decls: Vec::new(),
         aliases: Vec::new(),
         funcs: Vec::new(),
         fresh: 0,
+        other: false,
     };
-    generator.program()
+    let main = generator.program();
+    let mut files = vec![("main.silt".to_string(), main)];
+    if generator.other {
+        let name = &generator.decls[0].name;
+        files.push((
+            "twin.silt".to_string(),
+            format!("pub type {name} {{\n  o: Int,\n}}\n"),
+        ));
+    }
+    files
 }
 
 struct Gen<'a> {
@@ -396,6 +414,9 @@ struct Gen<'a> {
     funcs: Vec<Func>,
     /// The count of the names made so far.
     fresh: usize,
+    /// Whether the program has a second module, and types use
+    /// [`Ty::Other`].
+    other: bool,
 }
 
 const NAMES: &[&str] = &["Box", "Cell", "Node", "Pair", "Item", "Wrap", "Bag", "Slot"];
@@ -514,6 +535,8 @@ impl Gen<'_> {
                     }
                 }
             }
+            (Ty::Other, Cap::Show) => false,
+            (Ty::Other, _) => true,
             (Ty::Alias(_), _) => unreachable!("an alias is replaced"),
         }
     }
@@ -544,6 +567,7 @@ impl Gen<'_> {
             Ty::Named(j, args) => format!("{}({})", self.decls[*j].name, each(args)),
             Ty::Alias(k) => self.aliases[*k].name.clone(),
             Ty::Param(i) => param_name(*i).into(),
+            Ty::Other => format!("twin.{}", self.decls[0].name),
         }
     }
 
@@ -628,6 +652,7 @@ impl Gen<'_> {
                 0 => Ty::Int,
                 _ => Ty::Param(0),
             })),
+            16 if self.other && self.ch.one_in(2) => Ty::Other,
             16 => Ty::Value,
             _ => Ty::Int,
         }
@@ -678,6 +703,7 @@ impl Gen<'_> {
                 }
             }
             14 if depth > 0 => Ty::Set(Box::new(inner(self))),
+            15 if self.other && self.ch.one_in(2) => Ty::Other,
             15 => Ty::Value,
             _ => Ty::Int,
         }
@@ -760,6 +786,10 @@ impl Gen<'_> {
             Ty::Value => self.json_value(depth.min(2)),
             Ty::JsonError => format!("json.Other({}, 0, 0, 0)", self.pick(STRINGS)),
             Ty::TomlError => format!("toml.Other({}, 0, 0, 0)", self.pick(STRINGS)),
+            Ty::Other => {
+                let o = self.pick(INTS);
+                format!("twin.{} {{ o: {o} }}", self.decls[0].name)
+            }
             Ty::List(t) => match depth == 0 || self.below(4) == 0 {
                 true => "[]".into(),
                 false => {
@@ -870,7 +900,7 @@ impl Gen<'_> {
     /// `json.Value`, or a parameter (which the bound vouches for).
     fn toml_ok(&self, ty: &Ty) -> bool {
         match self.norm(ty) {
-            Ty::Value | Ty::Param(_) => true,
+            Ty::Value | Ty::Param(_) | Ty::Other => true,
             Ty::Named(j, _) => {
                 let decl = &self.decls[j];
                 decl.decode.is_some()
@@ -1747,6 +1777,9 @@ impl Gen<'_> {
     }
 
     fn program(&mut self) -> String {
+        // (A second module, with a type of the name of the first
+        // declaration.)
+        self.other = self.ch.one_in(2);
         self.declare();
         let mut decls = String::new();
         for j in 0..self.decls.len() {
@@ -1789,7 +1822,11 @@ impl Gen<'_> {
             }
             cx.vars.push((c, ty));
         }
-        let mut out = String::from(LIBRARY);
+        let mut out = match self.other {
+            true => String::from("import twin\n"),
+            false => String::new(),
+        };
+        out.push_str(LIBRARY);
         for part in [&early, &decls, &functions, &late] {
             out.push_str(part);
         }
@@ -1861,25 +1898,26 @@ mod tests {
     fn input(seed: u64, number: usize) -> Input {
         Input {
             name: format!("typed/{seed}/{number}"),
-            source: Source::Memory(vec![(
-                "main.silt".to_string(),
-                program(&choices(seed, number)),
-            )]),
+            source: Source::Memory(program(&choices(seed, number))),
             real_time: false,
             expect: Expect::default(),
         }
     }
 
-    /// The text of the program of a generated input.
-    fn source_of(input: &Input) -> &str {
+    /// The text of the program of a generated input: its files, each
+    /// after a line with its name.
+    fn source_of(input: &Input) -> String {
         match &input.source {
-            Source::Memory(files) => &files[0].1,
+            Source::Memory(files) => (files.iter())
+                .map(|(name, text)| format!("-- {name}\n{text}"))
+                .collect(),
             _ => unreachable!("a generated program is in memory"),
         }
     }
 
     /// `SILT_ORACLE_TYPED_DUMP=<dir>` writes the programs there
-    /// instead, to be checked by hand.
+    /// instead, each in a directory of its own (`typed_3/main.silt`),
+    /// to be checked by hand.
     #[test]
     fn typed_programs_check_clean_and_run_alike() {
         let seed = match std::env::var("SILT_ORACLE_SEED") {
@@ -1890,8 +1928,14 @@ mod tests {
         let all: Vec<Input> = (0..count).map(|number| input(seed, number)).collect();
         if let Ok(dir) = std::env::var("SILT_ORACLE_TYPED_DUMP") {
             for (number, input) in all.iter().enumerate() {
-                let path = std::path::Path::new(&dir).join(format!("typed_{number}.silt"));
-                std::fs::write(path, source_of(input)).expect("write a program");
+                let Source::Memory(files) = &input.source else {
+                    unreachable!("a generated program is in memory");
+                };
+                let program = std::path::Path::new(&dir).join(format!("typed_{number}"));
+                std::fs::create_dir_all(&program).expect("make a program's directory");
+                for (name, text) in files {
+                    std::fs::write(program.join(name), text).expect("write a program");
+                }
             }
             return;
         }
