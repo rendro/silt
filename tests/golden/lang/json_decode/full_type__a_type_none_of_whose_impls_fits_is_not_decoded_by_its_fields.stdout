@@ -1,0 +1,4 @@
+Silt REPL (type :quit to exit, :help for commands)
+Ok(K { x: 1 })
+Err(a value of type K(String) cannot be decoded)
+Err(the impl for K(Int))

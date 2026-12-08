@@ -667,6 +667,11 @@ impl TypeChecker {
                 // `K(Map(Int, Bool), Int)` by `K(Map(Int, a), b)`: that
                 // part, as in a field.)
                 let id = counted.arena.intern(ty);
+                // (A function type in it has no value as a type: where the
+                // type is given, that refusal comes first, `valueless_type`.)
+                if counted.arena.holds_function(id) {
+                    return None;
+                }
                 let part = self.no_decoder_in(&mut counted.arena, id)?;
                 let part = counted.arena.to_type(part);
                 return self.part_refusal(builtin_name, decoding, ty, &part, owner, span, counted);

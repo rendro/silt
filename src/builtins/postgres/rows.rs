@@ -280,12 +280,12 @@ impl RowType {
         impls: &Globals,
     ) -> Result<RowType, VmError> {
         if let Type::Named(info) = &ty
-            && let Some(slot) = impls.decoded(info.id, &[].as_slice())
+            && let Some(slot) = impls.decoded(info.id, &[].as_slice()).slot()
         {
             return Ok(RowType::Decoded(slot, Value::Unit));
         }
         if let Type::Field(field @ FieldType::Applied(id, args)) = &ty
-            && let Some(slot) = impls.decoded(*id, &args.as_slice())
+            && let Some(slot) = impls.decoded(*id, &args.as_slice()).slot()
         {
             return Ok(RowType::Decoded(slot, decode::descriptor(rt, field)));
         }
@@ -552,6 +552,14 @@ impl Plan {
                 // guard.)
                 if let Some(message) = decode::record_refusal(r, Family::Postgres, ty, args) {
                     return Err(super::other_error(message));
+                }
+                // (Impls written for the type, none for these arguments:
+                // no decoder has it, nor do its fields make it.)
+                if r.written(ty.id, &args.as_slice()) == decode::Impl::Unfit {
+                    let shown = decode::shown(rt, &FieldType::Applied(ty.id, args.clone()));
+                    return Err(super::other_error(format!(
+                        "a value of type {shown} cannot be decoded"
+                    )));
                 }
                 let mut fields = Vec::with_capacity(declared.len());
                 for (name, field) in &declared {
@@ -1181,7 +1189,7 @@ fn dynamic(rt: &Runtime, c: &ColumnPlan, col: &Col, raw: &[u8]) -> Result<Value,
         Col::Json | Col::Jsonb => {
             let malformed = || Mismatch::new(rt, &field, of_a_document(c, MALFORMED.into()));
             let text = document(col, raw).map_err(|_| malformed())?;
-            let none = |_, _: &dyn Arguments| None;
+            let none = |_, _: &dyn Arguments| decode::Impl::None;
             let reader = Reader::with_impls(rt, &none);
             // A document is a json.Value, save one with a number beyond
             // `Float`: that is the column's mismatch, as of a plain column.

@@ -853,7 +853,7 @@ impl Walk<'_> {
                 let Some(info) = self.rt.type_info(*id) else {
                     return;
                 };
-                if (self.written)(*id, &args).is_some() {
+                if (self.written)(*id, &args).slot().is_some() {
                     self.own.push(info.name.clone());
                     return;
                 }
@@ -897,6 +897,8 @@ pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
         FieldType::Map(_) => head("Map"),
         FieldType::Tuple(_) => head("Tuple"),
         FieldType::Applied(id, _) => Some(*id),
+        FieldType::NoDecoder(id, ts) if ts.is_empty() => return info(*id),
+        FieldType::NoDecoder(id, _) => Some(*id),
         FieldType::Param(_) | FieldType::KeyedMap(..) | FieldType::Unsupported(_) => None,
     };
     match (id, field_type) {
@@ -933,9 +935,31 @@ pub(crate) struct Reader<'a> {
     impls: Option<&'a Written<'a>>,
 }
 
-/// The slot of the `decode` the program wrote for a type at its type
-/// arguments.
-pub(crate) type Written<'a> = dyn Fn(TypeId, &dyn Arguments) -> Option<u16> + 'a;
+/// What the program wrote to decode a type at its type arguments.
+pub(crate) type Written<'a> = dyn Fn(TypeId, &dyn Arguments) -> Impl + 'a;
+
+/// What decodes a type at its type arguments, of the `json.Decode`
+/// impls a program wrote.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Impl {
+    /// No impl is written for the type: its structure decodes it.
+    None,
+    /// The `decode` in this slot.
+    Slot(u16),
+    /// Impls are written for some instantiations of the type and none
+    /// fits these arguments: no decoder has it.
+    Unfit,
+}
+
+impl Impl {
+    /// The slot of the impl that decodes the type, if one does.
+    pub(crate) fn slot(self) -> Option<u16> {
+        match self {
+            Impl::Slot(slot) => Some(slot),
+            Impl::None | Impl::Unfit => None,
+        }
+    }
+}
 
 /// A part of a document of a type with a written `decode`.
 pub(crate) struct Hole {
@@ -971,10 +995,10 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Whether a written impl decodes values of the type `id` at the type
+    /// What the written impls say of values of the type `id` at the type
     /// arguments `args`.
-    fn written(&self, id: TypeId, args: &dyn Arguments) -> bool {
-        self.impls.and_then(|f| f(id, args)).is_some()
+    pub(crate) fn written(&self, id: TypeId, args: &dyn Arguments) -> Impl {
+        self.impls.map_or(Impl::None, |f| f(id, args))
     }
 }
 
@@ -1079,9 +1103,10 @@ impl Decoded for Part<'_> {
 /// (not counting the fields of the record types it names).
 fn names_enum(rt: &Reader, seen: &Seen, id: u32) -> bool {
     match seen.node(id) {
-        Node::Leaf(FieldType::Enum(ty)) => !seen.written(rt, *ty, &[]),
+        Node::Leaf(FieldType::Enum(ty)) => seen.written(rt, *ty, &[]).slot().is_none(),
         Node::Applied(ty, args) => {
-            !seen.written(rt, *ty, args) && rt.type_info(*ty).is_some_and(|ty| decodable_enum(&ty))
+            seen.written(rt, *ty, args).slot().is_none()
+                && rt.type_info(*ty).is_some_and(|ty| decodable_enum(&ty))
         }
         Node::List(t) | Node::Option(t) | Node::Map(t) => names_enum(rt, seen, *t),
         Node::Tuple(ts) => ts.iter().any(|t| names_enum(rt, seen, *t)),
@@ -1100,7 +1125,8 @@ fn lacks_here(rt: &Reader, family: Family, seen: &mut Seen, id: u32) -> bool {
     }
     let found = matches!(
         seen.node(id),
-        Node::Leaf(FieldType::Unsupported(_) | FieldType::Param(_)) | Node::KeyedMap(..)
+        Node::Leaf(FieldType::Unsupported(_) | FieldType::NoDecoder(..) | FieldType::Param(_))
+            | Node::KeyedMap(..)
     ) || family.lacks(Part(seen, id)).is_some()
         || (!family.decodes_enums() && names_enum(rt, seen, id));
     seen.lacks.insert((id, family), found);
@@ -1145,12 +1171,17 @@ impl Seen {
     fn at(&mut self, ty: &FieldType, args: &[u32]) -> u32 {
         let node = match ty {
             FieldType::Param(i) if let Some(arg) = args.get(usize::from(*i)) => return *arg,
-            FieldType::KeyedMap(i, t) if !args.is_empty() => {
-                let key = args.get(usize::from(*i)).map(|arg| self.node(*arg));
-                match key == Some(&Node::Leaf(FieldType::String)) {
-                    true => Node::Map(self.at(t, args)),
-                    false => Node::Leaf(FieldType::Unsupported(std::string::String::new())),
-                }
+            FieldType::KeyedMap(i, t)
+                if args.get(usize::from(*i)).map(|arg| self.node(*arg))
+                    == Some(&Node::Leaf(FieldType::String)) =>
+            {
+                Node::Map(self.at(t, args))
+            }
+            // (A type no decoder has, its parts at `args`: a map of
+            // other keys too.)
+            FieldType::KeyedMap(..) | FieldType::NoDecoder(..) if !args.is_empty() => {
+                let args: Vec<FieldType> = args.iter().map(|arg| self.field(*arg)).collect();
+                Node::Leaf(ty.instantiated(&args).into_owned())
             }
             FieldType::KeyedMap(i, t) => Node::KeyedMap(*i, self.at(t, args)),
             FieldType::List(t) => Node::List(self.at(t, args)),
@@ -1228,9 +1259,9 @@ impl Seen {
             || (args.iter()).any(|arg| self.counts[*arg as usize].1 > ARGUMENT_DEPTH_LIMIT)
     }
 
-    /// Whether a written impl of `rt` decodes values of the type `ty` at
+    /// What the written impls of `rt` say of values of the type `ty` at
     /// the type arguments `args`.
-    fn written(&self, rt: &Reader, ty: TypeId, args: &[u32]) -> bool {
+    fn written(&self, rt: &Reader, ty: TypeId, args: &[u32]) -> Impl {
         rt.written(ty, &(self, args))
     }
 
@@ -1393,7 +1424,16 @@ fn lacking(
         // that reached the decoder through a function, an impl or a
         // bound too, `Decoding::routed`.)
         let family_in = family.nested();
-        if !seen.way.is_empty() && !seen.written(rt, id, &args) {
+        let written = seen.written(rt, id, &args);
+        // (Impls written for the type, none for these arguments: no
+        // decoder has it.)
+        if written == Impl::Unfit {
+            return Some(Err(Lack::Part(
+                shown_short(&**rt, &seen.field(field_type)),
+                false,
+            )));
+        }
+        if !seen.way.is_empty() && written == Impl::None {
             // (Growth first, as the checker names it: past the depth,
             // a type that grows is so for growing.)
             let limit =
@@ -1432,7 +1472,7 @@ fn lacking_in(
 ) -> Option<Unfilled> {
     // (However deep the decoded type itself is written, its fields are
     // looked into: `lacking` refuses what is too deep below it.)
-    if seen.looked_at(ty.id, args, family) || seen.written(rt, ty.id, args) {
+    if seen.looked_at(ty.id, args, family) || seen.written(rt, ty.id, args).slot().is_some() {
         return None;
     }
     seen.looked.insert((ty.id, args.into(), family));
@@ -2164,7 +2204,7 @@ mod tests {
             rt.types.lock().insert(ty);
         }
         let doubled = |depth| (0..depth).fold(F::Int, |t, _| F::Tuple(vec![t.clone(), t]));
-        let none = |_, _: &dyn Arguments| None;
+        let none = |_, _: &dyn Arguments| Impl::None;
         let with_impls = &Reader::with_impls(&vm.runtime, &none);
         let cost = |rt: &Reader, depth| {
             let target = Target::Value(F::Applied(top, vec![doubled(depth)]));
@@ -2194,6 +2234,9 @@ mod tests {
         use crate::defs::DefId;
         use FieldType as F;
         let b = TypeId(DefId(9130));
+        let c = TypeId(DefId(9131));
+        let set = |t: F| F::NoDecoder(crate::types::TypeRef::builtin("Set").id, vec![t]);
+        let map = |k: F, v: F| F::NoDecoder(F::map_head(), vec![k, v]);
         let one = |t: F| Box::new(t);
         let types = vec![
             F::Int,
@@ -2207,6 +2250,11 @@ mod tests {
             F::Tuple(vec![F::Int, F::String]),
             F::Applied(b, vec![F::Int]),
             F::Applied(b, vec![F::List(one(F::Int))]),
+            set(F::Int),
+            set(F::Record(b)),
+            set(F::Record(c)),
+            map(F::Int, F::Int),
+            F::Applied(b, vec![set(F::Record(c))]),
         ];
         let patterns = (types.iter().cloned()).chain([
             F::List(one(F::Param(0))),
@@ -2214,6 +2262,11 @@ mod tests {
             F::Applied(b, vec![F::Param(0)]),
             F::Applied(b, vec![F::List(one(F::Param(0)))]),
             F::Tuple(vec![F::Param(0), F::String]),
+            set(F::Param(0)),
+            map(F::Int, F::Param(0)),
+            F::KeyedMap(0, one(F::Param(1))),
+            F::Applied(b, vec![set(F::Record(b))]),
+            F::Unsupported("Set(Int)".into()),
         ]);
         let mut seen = Seen::default();
         for actual in &types {
@@ -2223,6 +2276,20 @@ mod tests {
                 assert_eq!(by_id, pattern.fits(actual), "{pattern:?} of {actual:?}");
             }
         }
+        // A part no decoder has is fitted by its type and its parts, as
+        // the checker unifies them: a set of one record type is no set of
+        // another of the same name, a set of a type parameter is a set of
+        // any type, a map keyed by a type parameter is one of any keys.
+        assert!(
+            !F::Applied(b, vec![set(F::Record(b))]).fits(&F::Applied(b, vec![set(F::Record(c))]))
+        );
+        assert!(set(F::Param(0)).fits(&set(F::Record(c))));
+        assert!(!set(F::Int).fits(&map(F::Int, F::Int)));
+        assert!(F::KeyedMap(0, one(F::Param(1))).fits(&map(F::Int, F::Int)));
+        assert!(F::KeyedMap(0, one(F::Param(1))).fits(&F::Map(one(F::Int))));
+        assert!(!map(F::Int, F::Param(0)).fits(&F::Map(one(F::Int))));
+        // (A type known by its text alone fits no type, that text too.)
+        assert!(!F::Unsupported("Set(Int)".into()).fits(&F::Unsupported("Set(Int)".into())));
     }
 
     #[test]

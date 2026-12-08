@@ -1,0 +1,7 @@
+-- cmd: repl
+-- stdin: import json\ntype K(a) { x: Int }\nfn f() { json.parse("""{"x": 1}""", K(String)) }\nf()\ntrait json.Decode for K(Int) {\n  fn decode(value: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("the impl for K(Int)", 0, 0, 0)) }\n}\nf()\njson.parse("1", K(Int))\n:quit\n
+-- A call checked before the program wrote impls for `K` decodes
+-- `K(String)` by its fields. Once impls are written for some of its
+-- instances and none fits `K(String)`, no decoder has it: the call is an
+-- `Err`, never a value made by its fields that the impls would refuse.
+-- An instance an impl fits is decoded by the impl.

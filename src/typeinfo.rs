@@ -96,8 +96,8 @@ impl TypeInfo {
     /// (a `PrimitiveDescriptor` or a `TypeDescriptor`): `List` and
     /// `Int`, `List(Int)`; the head of a tuple of types is `Tuple`.
     pub fn applied(head: &TypeInfo, args: &[Value]) -> Arc<TypeInfo> {
-        let parts: Vec<(&str, FieldType)> = args.iter().map(type_value_parts).collect();
-        let names: Vec<&str> = parts.iter().map(|(name, _)| *name).collect();
+        let (names, fields): (Vec<&str>, Vec<FieldType>) =
+            args.iter().map(type_value_parts).unzip();
         // (The builtin heads the decoders read: any other is a generic
         // type of the program.)
         let builtin = match head.is_builtin() {
@@ -108,22 +108,16 @@ impl TypeInfo {
             "Tuple" => format!("({})", names.join(", ")),
             _ => format!("{}({})", head.name, names.join(", ")),
         };
-        let mut fields = parts.into_iter().map(|(_, field)| field);
-        let field = match (builtin, args.len()) {
-            ("List", 1) => FieldType::List(Box::new(fields.next().expect("an element type"))),
-            ("Option", 1) => FieldType::Option(Box::new(fields.next().expect("a type"))),
-            ("Map", 2) => match fields.next() {
-                Some(FieldType::String) => {
-                    FieldType::Map(Box::new(fields.next().expect("a value type")))
-                }
-                _ => FieldType::Unsupported(name.clone()),
-            },
-            ("Tuple", _) => FieldType::Tuple(fields.collect()),
+        let field = match (builtin, &fields[..]) {
+            ("List", [t]) => FieldType::List(Box::new(t.clone())),
+            ("Option", [t]) => FieldType::Option(Box::new(t.clone())),
+            ("Map", [FieldType::String, t]) => FieldType::Map(Box::new(t.clone())),
+            ("Tuple", _) => FieldType::Tuple(fields),
             // A generic record or enum type of the program.
             ("", _) if matches!(head.shape, Shape::Record(_) | Shape::Enum(_)) => {
-                FieldType::Applied(head.id, fields.collect())
+                FieldType::Applied(head.id, fields)
             }
-            _ => FieldType::Unsupported(name.clone()),
+            _ => FieldType::NoDecoder(head.id, fields),
         };
         Arc::new(TypeInfo {
             id: head.id,
@@ -217,8 +211,13 @@ pub enum FieldType {
     /// `json.Value`: the document as it is. Only the json decoders
     /// have it; to the toml decoders it is a type without a decoder.
     JsonValue,
-    /// A type without a decoder; carries the type as written in the
-    /// record declaration.
+    /// A type no decoder has, by its type and the types it holds
+    /// (`Set(T)`, `Fn(A) -> B`, `Map(Int, T)`, `()`, a builtin enum): an
+    /// impl's pattern is fitted to it part by part, as the checker unifies
+    /// them, so two such types differ where their types do.
+    NoDecoder(TypeId, Vec<FieldType>),
+    /// A field type without a decoder; carries the type as written in
+    /// the record declaration.
     Unsupported(String),
 }
 
@@ -257,6 +256,16 @@ impl FieldType {
                 let parts: Vec<String> = args.iter().map(shown).collect();
                 format!("{}({})", record_name(*id), parts.join(", "))
             }
+            FieldType::NoDecoder(id, ts) => {
+                let parts: Vec<String> = ts.iter().map(shown).collect();
+                match (record_name(*id), parts.split_last()) {
+                    (name, Some((result, params))) if name == "Fn" => {
+                        format!("Fn({}) -> {result}", params.join(", "))
+                    }
+                    (name, None) => name,
+                    (name, Some(_)) => format!("{name}({})", parts.join(", ")),
+                }
+            }
             // (A type parameter no type argument gave.)
             FieldType::Param(_) => "_".into(),
             FieldType::Unsupported(declared) => declared.clone(),
@@ -277,9 +286,25 @@ impl FieldType {
             (FieldType::Param(_), _) => true,
             (FieldType::List(p), Shaped::List(a))
             | (FieldType::Option(p), Shaped::Option(a))
-            | (FieldType::Map(p), Shaped::Map(a)) => p.fits(a),
+            | (FieldType::Map(p) | FieldType::KeyedMap(_, p), Shaped::Map(a)) => p.fits(a),
+            // (Its key a type parameter, a map fits whatever its keys.)
+            (FieldType::KeyedMap(_, p), Shaped::NoDecoder(head, actuals))
+                if head == FieldType::map_head() && actuals.len() == 2 =>
+            {
+                actuals.into_iter().last().is_some_and(|a| p.fits(a))
+            }
             (FieldType::Tuple(ps), Shaped::Tuple(actuals)) => all(ps, actuals),
-            (FieldType::Applied(p, ps), Shaped::Applied(a, actuals)) => *p == a && all(ps, actuals),
+            (FieldType::Applied(p, ps), Shaped::Applied(a, actuals))
+            | (FieldType::NoDecoder(p, ps), Shaped::NoDecoder(a, actuals)) => {
+                *p == a && all(ps, actuals)
+            }
+            // (A walk keeps a type no decoder has whole.)
+            (pattern, Shaped::Whole(actual)) if matches!(*actual, FieldType::NoDecoder(..)) => {
+                pattern.fits(&*actual)
+            }
+            // (A type known by no more than its text fits a type
+            // parameter only.)
+            (FieldType::Unsupported(_), _) => false,
             (pattern, Shaped::Whole(actual)) => *pattern == *actual,
             _ => false,
         }
@@ -304,7 +329,8 @@ impl FieldType {
             FieldType::Map(t) => FieldType::Map(at(t)),
             FieldType::KeyedMap(i, t) => match args.get(*i as usize) {
                 Some(FieldType::String) => FieldType::Map(at(t)),
-                _ => FieldType::Unsupported(String::new()),
+                Some(key) => FieldType::NoDecoder(FieldType::map_head(), vec![key.clone(), *at(t)]),
+                None => FieldType::Unsupported(String::new()),
             },
             FieldType::Tuple(ts) => FieldType::Tuple(
                 ts.iter()
@@ -312,6 +338,12 @@ impl FieldType {
                     .collect(),
             ),
             FieldType::Applied(id, ts) => FieldType::Applied(
+                *id,
+                ts.iter()
+                    .map(|t| t.instantiated(args).into_owned())
+                    .collect(),
+            ),
+            FieldType::NoDecoder(id, ts) => FieldType::NoDecoder(
                 *id,
                 ts.iter()
                     .map(|t| t.instantiated(args).into_owned())
@@ -326,9 +358,16 @@ impl FieldType {
         match self {
             FieldType::Param(_) | FieldType::KeyedMap(..) => true,
             FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => t.has_param(),
-            FieldType::Tuple(ts) | FieldType::Applied(_, ts) => ts.iter().any(Self::has_param),
+            FieldType::Tuple(ts) | FieldType::Applied(_, ts) | FieldType::NoDecoder(_, ts) => {
+                ts.iter().any(Self::has_param)
+            }
             _ => false,
         }
+    }
+
+    /// The id of `Map`, the head of a map type no decoder has.
+    pub(crate) fn map_head() -> TypeId {
+        crate::types::TypeRef::builtin("Map").id
     }
 
     /// The record and enum types the type names, a generic type's type
@@ -356,7 +395,9 @@ impl FieldType {
             | FieldType::Option(t)
             | FieldType::Map(t)
             | FieldType::KeyedMap(_, t) => t.instances(out),
-            FieldType::Tuple(ts) => ts.iter().for_each(|t| t.instances(out)),
+            FieldType::Tuple(ts) | FieldType::NoDecoder(_, ts) => {
+                ts.iter().for_each(|t| t.instances(out))
+            }
             _ => {}
         }
     }
@@ -390,6 +431,7 @@ pub(crate) enum Shaped<'t, A> {
     Map(A),
     Tuple(Vec<A>),
     Applied(TypeId, Vec<A>),
+    NoDecoder(TypeId, Vec<A>),
     /// Any other type, compared whole.
     Whole(std::borrow::Cow<'t, FieldType>),
 }
@@ -408,6 +450,7 @@ impl<'t> Fitted<'t> for &'t FieldType {
             FieldType::Map(t) => Shaped::Map(t),
             FieldType::Tuple(ts) => Shaped::Tuple(ts.iter().collect()),
             FieldType::Applied(id, ts) => Shaped::Applied(*id, ts.iter().collect()),
+            FieldType::NoDecoder(id, ts) => Shaped::NoDecoder(*id, ts.iter().collect()),
             other => Shaped::Whole(std::borrow::Cow::Borrowed(other)),
         }
     }
@@ -423,7 +466,7 @@ fn type_value_parts(value: &Value) -> (&str, FieldType) {
                 "Float" => FieldType::Float,
                 "String" => FieldType::String,
                 "Bool" => FieldType::Bool,
-                other => FieldType::Unsupported(other.to_string()),
+                other => FieldType::NoDecoder(crate::types::TypeRef::builtin(other).id, Vec::new()),
             };
             (name, field)
         }
@@ -442,7 +485,7 @@ fn type_value_parts(value: &Value) -> (&str, FieldType) {
                     FieldType::Record(id)
                 }
                 (Shape::Enum(_), id) if !info.is_builtin() => FieldType::Enum(id),
-                _ => FieldType::Unsupported(info.name.clone()),
+                (_, id) => FieldType::NoDecoder(id, Vec::new()),
             };
             (&info.name, field)
         }

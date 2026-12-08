@@ -350,19 +350,29 @@ impl Globals {
         self.encoded.any()
     }
 
-    /// The slot of the `decode` a program wrote for the type `ty` at the
-    /// type arguments `args`: of its impl for every instantiation, or of
-    /// the one for an instantiation that `args` are.
-    pub(crate) fn decoded(&self, ty: TypeId, args: &dyn crate::typeinfo::Arguments) -> Option<u16> {
+    /// The `decode` a program wrote for the type `ty` at the type
+    /// arguments `args`: of its impl for every instantiation, or of the
+    /// one for an instantiation that `args` are; `Unfit` where it wrote
+    /// impls for some instantiations and none for this one.
+    pub(crate) fn decoded(
+        &self,
+        ty: TypeId,
+        args: &dyn crate::typeinfo::Arguments,
+    ) -> crate::builtins::decode::Impl {
+        use crate::builtins::decode::Impl;
         if let Some(slot) = self.decoded.get(ty) {
-            return Some(slot);
+            return Impl::Slot(slot);
         }
-        self.decoded_instances(ty)
+        let mut instances = self.decoded_instances(ty).peekable();
+        if instances.peek().is_none() {
+            return Impl::None;
+        }
+        instances
             .find(|(pattern, _)| {
                 pattern.len() == args.count()
                     && (pattern.iter().enumerate()).all(|(i, pattern)| args.fit(i, pattern))
             })
-            .map(|(_, slot)| *slot)
+            .map_or(Impl::Unfit, |(_, slot)| Impl::Slot(*slot))
     }
 
     /// The impls of `json.Decode` for instantiations of `ty`, each with

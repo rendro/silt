@@ -40,13 +40,6 @@ error[type]: `json.parse` cannot decode `WPairs`: field `p` has type `Pair(Pair(
      |                                             ^^^^^^ here
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `WK`: field `p` has type `Pair(K(Map(Int, Bool), Int))`, and `Map(Int, Bool)` has no decoder, as a decoded map's key type must be String
- --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:117:54
-     |
- 117 |   println(json.parse("""{"p": {"x": {}, "y": 1}}""", WK))
-     |                                                      ^^ here
-  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
-
 error[type]: `json.parse` cannot decode `Out`: field `p` of `In`, a record type nested in it, has type `Pair(Set(Int))`, and `Set(Int)` has no decoder
  --> full_type__a_type_an_impl_is_given_the_decoder_of_by_its_where_is_judged_in_a_field.silt:118:47
      |
