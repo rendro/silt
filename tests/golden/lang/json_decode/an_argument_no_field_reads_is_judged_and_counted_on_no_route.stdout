@@ -1,0 +1,6 @@
+Ok(Ph { n: 1 })
+Ok([Q { g: Ph { n: 2 } }])
+Ok(Wf { p: Ph { n: 1 }, q: Q { g: Ph { n: 2 } }, t: (3, Ph { n: 4 }), d: Ph { n: 5 } })
+Ok(Ph { n: 6 })
+Ok(Box { b: Ph { n: 7 } })
+Ok(Wt { p: Ph { n: 1 }, q: Q { g: Ph { n: 2 } }, d: Ph { n: 3 } })

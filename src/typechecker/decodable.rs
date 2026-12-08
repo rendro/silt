@@ -94,12 +94,11 @@ pub(crate) struct Instances {
     )>,
     /// Of each type met, whether it has a written `json.Decode` impl.
     impls: HashMap<crate::defs::TypeId, bool>,
-    /// The instances a walk aside looked into: those in a type argument
-    /// of a type a field holds (`G(Int)` of `Q(G(Int))`), looked into
-    /// for what no decoder has, not counted with these (`aside`).
-    aside: Option<Box<Instances>>,
-    /// These are the instances of a walk aside.
-    is_aside: bool,
+    /// The instances a walk past the decoder's limits judged, not
+    /// counted with these (`judged`).
+    judged: Option<Box<Instances>>,
+    /// These are the instances of a walk past the limits.
+    judging: bool,
 }
 
 impl Instances {
@@ -126,18 +125,23 @@ impl Instances {
         self.seen.len()
     }
 
-    /// The instances of the walk aside (these, on a walk aside): one for
-    /// the whole decoded type.
-    pub(crate) fn aside(&mut self) -> &mut Instances {
-        if self.is_aside {
+    /// The instances of the walk past the decoder's limits (these, on
+    /// that walk): one for the whole decoded type, each looked into once.
+    pub(crate) fn judged(&mut self) -> &mut Instances {
+        if self.judging {
             return self;
         }
-        self.aside.get_or_insert_with(|| {
+        self.judged.get_or_insert_with(|| {
             Box::new(Instances {
-                is_aside: true,
+                judging: true,
                 ..Instances::default()
             })
         })
+    }
+
+    /// Whether these are the instances of the walk past the limits.
+    pub(crate) fn is_judging(&self) -> bool {
+        self.judging
     }
 
     /// Whether the type `id` has a written `json.Decode` impl, `ask`ed
@@ -328,14 +332,8 @@ impl Tables {
                 params.push(Type::Var(var));
             }
         }
-        // (Each argument kept down to a part no decoder exists for, which
-        // is its text: `List(Map(Int, String))`, a list of `Map(Int,
-        // String)`.)
         let pattern = (type_args.iter())
-            .map(|arg| {
-                (self.decoded_type(arg, &params, &mut Vec::new(), true))
-                    .unwrap_or_else(|part| FieldType::Unsupported(part.to_string()))
-            })
+            .map(|arg| self.decoded_argument(arg, &params, &mut Vec::new()))
             .collect();
         Some(pattern)
     }
@@ -347,7 +345,7 @@ impl Tables {
     /// type at `Int` and `String`, [`FieldType::NoDecoder`]): what an impl
     /// for that instantiation is fitted to, in an impl's pattern and in a
     /// field alike.
-    pub(super) fn decoded_argument(
+    pub(crate) fn decoded_argument(
         &self,
         arg: &Type,
         params: &[Type],
@@ -395,7 +393,7 @@ impl Tables {
 
     /// [`Self::decoded_field_type`]; `kept`: a part no decoder exists for
     /// is kept (`decoded_argument`), not an `Err`, as is each argument of
-    /// a type with a written impl.
+    /// a generic type of the program.
     fn decoded_type(
         &self,
         ty: &Type,
@@ -452,11 +450,11 @@ impl Tables {
                     .is_none()
                     && self.is_generic(*t) =>
             {
-                let kept = kept || !(self.impl_args_of(TraitKey::builtin("Decode"), *t)).is_empty();
-                let parts: Result<Vec<_>, _> = (args.iter())
-                    .map(|arg| self.decoded_type(arg, params, records, kept))
+                // (Each argument kept: a decoder judges it where a field
+                // puts it, `Set(Int)` of `Ph(Set(Int))` nowhere.)
+                let parts = (args.iter())
+                    .map(|arg| self.decoded_argument(arg, params, records))
                     .collect();
-                let parts = parts?;
                 records.push((*t, args.clone()));
                 Ok(FieldType::Applied(t.id, parts))
             }
