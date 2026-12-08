@@ -1,0 +1,3 @@
+Err(cannot decode `Q(W^40(Int))`: field `g` has type `Ph(W^40(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all)
+Err(cannot decode `Wp`: field `p` of `Wp`, a record type nested in it, has type `Ph(W^40(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all)
+Ok(Ph { n: 7 })

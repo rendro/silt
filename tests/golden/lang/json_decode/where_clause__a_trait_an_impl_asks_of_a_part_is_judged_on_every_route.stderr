@@ -1,0 +1,29 @@
+error[type]: `json.parse` cannot decode `WField`: field `p` has type `Two(Int, Set(Int))`, and `Set(Int)` does not implement `json.Encode`, which the impl for `Two(a, b)` asks of it
+ --> where_clause__a_trait_an_impl_asks_of_a_part_is_judged_on_every_route.silt:31:38
+    |
+ 31 |   println(json.parse("""{"p": 1}""", WField))
+    |                                      ^^^^^^ here
+
+error[type]: `json.parse` cannot decode `Two(Int, Set(Int))`: `Set(Int)` does not implement `json.Encode`, which the impl for `Two(a, b)` asks of it
+ --> where_clause__a_trait_an_impl_asks_of_a_part_is_judged_on_every_route.silt:32:33
+    |
+ 32 |   println(json.parse("""[1]""", List(Two(Int, Set(Int)))))
+    |                                 ^^^^^^^^^^^^^^^^^^^^^^^^ here
+
+error[type]: `json.parse` cannot decode `Two(Int, Set(Int))`: `Set(Int)` does not implement `json.Encode`, which the impl for `Two(a, b)` asks of it
+ --> where_clause__a_trait_an_impl_asks_of_a_part_is_judged_on_every_route.silt:33:36
+    |
+ 33 |   println(json.parse("""[1, 2]""", (Two(Int, Set(Int)), Int)))
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^ here
+
+error[type]: `json.parse` cannot decode `Two(Int, Set(Int))`: `Set(Int)` does not implement `json.Encode`, which the impl for `Two(a, b)` asks of it
+ --> where_clause__a_trait_an_impl_asks_of_a_part_is_judged_on_every_route.silt:34:31
+    |
+ 34 |   println(json.parse("""1""", Option(Two(Int, Set(Int)))))
+    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+
+error[type]: `toml.parse` cannot decode `WField`: field `p` has type `Two(Int, Set(Int))`, and `Set(Int)` does not implement `json.Encode`, which the impl for `Two(a, b)` asks of it
+ --> where_clause__a_trait_an_impl_asks_of_a_part_is_judged_on_every_route.silt:35:31
+    |
+ 35 |   println(toml.parse("p = 1", WField))
+    |                               ^^^^^^ here

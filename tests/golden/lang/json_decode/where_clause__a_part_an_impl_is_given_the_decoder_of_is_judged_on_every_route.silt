@@ -1,0 +1,55 @@
+-- cmd: check
+-- exit: 1
+-- An impl whose `where` asks `json.Decode` of its type variable is
+-- given the decoder of what the variable stands for. An Option in an
+-- Option has none, wherever the type is: in a field, in a list, a tuple
+-- or an option at the top, in a toml field, and in a field of a type
+-- whose field holds it. None of these runs the impl with a decoder that
+-- cannot tell `None` from `Some(None)`.
+import json
+import toml
+
+type Pair(a) {
+  l: a,
+}
+
+trait json.Decode for Pair(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(v) -> Ok(Pair { l: v })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+type Ph(a) {
+  n: Int,
+}
+
+trait json.Decode for Ph(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Ph { n: 7 })
+  }
+}
+
+type Q(a) {
+  g: Ph(a),
+}
+
+type WField {
+  p: Pair(Option(Option(Int))),
+}
+
+type WList {
+  p: List(Pair(Option(Option(Int)))),
+}
+
+fn main() {
+  println(json.parse("""{"p": null}""", WField))
+  println(json.parse("""{"p": [null]}""", WList))
+  println(json.parse("""[null]""", List(Pair(Option(Option(Int))))))
+  println(json.parse("""[null, 1]""", (Pair(Option(Option(Int))), Int)))
+  println(json.parse("""null""", Option(Pair(Option(Option(Int))))))
+  println(json.parse("""{"g": 1}""", Q(Option(Option(Int)))))
+  println(toml.parse("p = 1", WField))
+}

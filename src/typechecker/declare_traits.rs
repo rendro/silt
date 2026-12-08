@@ -573,14 +573,23 @@ impl TypeChecker {
         Some(format!("did you mean {shown}?"))
     }
 
-    /// Whether `tr` of a type whose head is `head` asks something of
-    /// the type's parts: by its structure, or by the header of an impl
-    /// written for it (`where a: Greet`).
-    pub(super) fn asks_parts(&self, tr: TraitKey, head: TypeRef) -> bool {
-        self.by_structure(tr, head)
-            || (self.tables.impl_args_of(tr, head).iter()).any(|at| {
-                (self.tables.impl_preds.get(&(tr, head, *at))).is_some_and(|p| !p.is_empty())
-            })
+    /// What `part`, which the `where` clause of the impl `key` asks the
+    /// trait `tr` at `args` of, lacks of it, in a decoder's words: the
+    /// part of it that has no impl (`lacking_part`), if one.
+    pub(super) fn unmet_clause(
+        &self,
+        key: ImplKey,
+        tr: TraitKey,
+        args: &[Type],
+        part: &Type,
+    ) -> Option<String> {
+        let lacking = self.lacking_part(tr, args, part, 0)?;
+        Some(format!(
+            "`{}` does not implement `{}`, which the impl for `{}` asks of it",
+            self.show_type(&lacking),
+            self.show_bound(tr, args),
+            self.impl_type_named(key)
+        ))
     }
 
     /// The innermost part of `ty` (itself, or a type argument of it at
@@ -590,11 +599,17 @@ impl TypeChecker {
         if depth > 16 || self.trait_needs(tr, args, ty, 0, &mut Vec::new()) {
             return None;
         }
-        // (A part is looked into only where the impl of the type's head
-        // asks something of its parts, by its header or by structure:
-        // `Box(Int)` lacks `Conv(a)` itself when `Conv(a) for Box(a)` asks
-        // nothing of `Int`.)
-        if !(self.type_name_for_impl(ty)).is_some_and(|head| self.asks_parts(tr, head)) {
+        // (A part is looked into only where the impl of the type that
+        // fits it asks something of its parts, by its header, or the
+        // trait does by structure: `Box(Int)` lacks `Conv(a)` itself when
+        // `Conv(a) for Box(a)` asks nothing of `Int`.)
+        let asks = |head| {
+            self.by_structure(tr, head)
+                || (self.impls_fitting(tr, head, Some(ty), args).first())
+                    .and_then(|key| self.tables.impl_preds.get(key))
+                    .is_some_and(|preds| !preds.is_empty())
+        };
+        if !(self.type_name_for_impl(ty)).is_some_and(asks) {
             return Some(ty.clone());
         }
         let parts: Vec<&Type> = match ty {
