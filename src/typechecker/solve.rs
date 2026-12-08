@@ -1820,8 +1820,14 @@ impl TypeChecker {
             && !self.by_structure(trait_name, type_name)
             && (!free_vars_in(&resolved).is_empty()
                 || self.open_type_arguments.contains(&origin.span)
-                || (super::inference::rigid_vars(&resolved).is_empty()
-                    && !(self.tables).written_impl_fits(type_name, &self.type_args_of(&resolved))))
+                || (super::inference::rigid_vars(&resolved).is_empty() && {
+                    let arena = &mut super::arena::Arena::default();
+                    let args: Vec<_> = (self.type_args_of(&resolved).iter())
+                        .map(|arg| arena.intern(arg))
+                        .collect();
+                    let id = arena.generic(type_name, &args);
+                    self.fitting_by_id(arena, id).1.is_none()
+                }))
         {
             let owners = self.owners_at(ev);
             self.want_decode(&resolved, origin, asker, owners);
