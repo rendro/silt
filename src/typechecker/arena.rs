@@ -15,6 +15,7 @@ use crate::builtins::registry::decoding::{
     ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, Decoded, Family, Kind, Leaf, named_leaf,
 };
 use crate::defs::TypeId;
+use crate::typeinfo::{FieldType, Fitted, Shaped};
 
 /// A type in an [`Arena`]: two equal types have one id.
 pub(crate) type Id = u32;
@@ -57,6 +58,8 @@ struct Counts {
     error: bool,
     /// Whether it is made of containers and primitive types alone.
     plain: bool,
+    /// Whether it holds a type variable (`free_vars_in`, `rigid_vars`).
+    open: bool,
 }
 
 /// What the structural traits' judgement tells apart of a type
@@ -93,6 +96,60 @@ impl Decoded for Field<'_> {
     }
 }
 
+/// A type of an [`Arena`] as an impl's pattern is fitted to it
+/// (`FieldType::fits`): as an impl's pattern has a type argument
+/// (`Tables::decoded_instance`), a part no decoder has kept as its text.
+#[derive(Clone, Copy)]
+struct Fit<'a>(&'a Tables, &'a Arena, Id);
+
+impl<'a> Fitted<'a> for Fit<'a> {
+    fn shaped(self) -> Shaped<'a, Self> {
+        use crate::typeinfo::ty as bt;
+        let Fit(tables, arena, id) = self;
+        let at = |t: &Id| Fit(tables, arena, *t);
+        let whole = |field: FieldType| Shaped::Whole(std::borrow::Cow::Owned(field));
+        let program = |head: &TypeId| {
+            crate::defs::builtin_types()
+                .get(head.0.0 as usize)
+                .is_none()
+        };
+        match arena.node(id) {
+            Node::Int => whole(FieldType::Int),
+            Node::Float => whole(FieldType::Float),
+            Node::String => whole(FieldType::String),
+            Node::Bool => whole(FieldType::Bool),
+            Node::List(t) => Shaped::List(at(t)),
+            Node::Map(k, v) if matches!(arena.node(*k), Node::String) => Shaped::Map(at(v)),
+            Node::Tuple(ts) if !ts.is_empty() => Shaped::Tuple(ts.iter().map(at).collect()),
+            Node::Generic(head, args) if *head == bt::OPTION && args.len() == 1 => {
+                Shaped::Option(at(&args[0]))
+            }
+            Node::Generic(head, args) if args.is_empty() => match *head {
+                id if let Some(leaf) = named_leaf(id) => whole(leaf),
+                id if id == bt::INSTANT || id == bt::DURATION => whole(FieldType::Record(id)),
+                id if program(&id) && tables.declares_non_generic(arena.refs[&id]) => {
+                    match tables.is_enum(arena.refs[&id]) {
+                        true => whole(FieldType::Enum(id)),
+                        false => whole(FieldType::Record(id)),
+                    }
+                }
+                _ => whole(FieldType::Unsupported(arena.to_type(id).to_string())),
+            },
+            Node::Generic(head, args) if program(head) && tables.is_generic(arena.refs[head]) => {
+                Shaped::Applied(*head, args.iter().map(at).collect())
+            }
+            _ => whole(FieldType::Unsupported(arena.to_type(id).to_string())),
+        }
+    }
+}
+
+/// Of a type with written `json.Decode` impls: each impl's pattern
+/// (`Tables::decoded_instance`; `None`: an impl for every
+/// instantiation), and whether all of them are exact: fitted to a type
+/// without a type variable, each fits it where unifying the impl's type
+/// with it does.
+pub(super) type Patterns = (Vec<Option<Vec<FieldType>>>, bool);
+
 /// The fields of a record type, or of each variant of an enum type, as
 /// the type declares them (`Tables::decoded_fields`).
 pub(crate) struct Declared {
@@ -128,6 +185,7 @@ pub(crate) struct Arena {
     read_params: HashMap<TypeId, Rc<[bool]>>,
     outer: HashMap<Id, Rc<[Id]>>,
     impl_at: HashMap<Id, bool>,
+    patterns: HashMap<TypeId, Rc<Patterns>>,
 }
 
 impl Arena {
@@ -194,6 +252,7 @@ impl Arena {
             depth: 1,
             error: false,
             plain: false,
+            open: false,
         };
         let counts = match &node {
             Node::Error => Counts {
@@ -202,8 +261,11 @@ impl Arena {
             },
             Node::Other(at) => Counts {
                 error: self.others[*at as usize].holds_error(),
+                open: !free_vars_in(&self.others[*at as usize]).is_empty()
+                    || !super::inference::rigid_vars(&self.others[*at as usize]).is_empty(),
                 ..leaf
             },
+            Node::Var(_) | Node::Rigid(_) => Counts { open: true, ..leaf },
             Node::List(t) | Node::Set(t) | Node::Channel(t) => self.of_parts(&[*t]),
             Node::Map(k, v) => self.of_parts(&[*k, *v]),
             Node::Tuple(ts) => self.of_parts(ts),
@@ -231,6 +293,7 @@ impl Arena {
             depth: 1,
             error: false,
             plain: true,
+            open: false,
         };
         for part in parts {
             let of = self.counts[*part as usize];
@@ -238,6 +301,7 @@ impl Arena {
             counts.depth = counts.depth.max(1 + of.depth);
             counts.error |= of.error;
             counts.plain &= of.plain;
+            counts.open |= of.open;
         }
         counts
     }
@@ -723,22 +787,84 @@ impl TypeChecker {
 
     /// Whether a written `json.Decode` impl decodes `id`, a generic type
     /// of the program at its arguments, as the run time's fit finds it
-    /// (`written_impl_fits`) where they are known in full: not
+    /// (`FieldType::fits`) where they are known in full: not
     /// `K(Map(Int, Bool), Int)` by `K(Map(Int, a), b)`, whose keys no
     /// decoder reads.
     pub(super) fn impl_decodes(&self, arena: &mut Arena, id: Id) -> bool {
         self.decode_impl_at(arena, id)
-            && match arena.to_type(id) {
-                Type::Generic(head, args)
-                    if (args.iter()).all(|arg| {
-                        crate::types::free_vars_in(arg).is_empty()
-                            && super::inference::rigid_vars(arg).is_empty()
-                    }) =>
-                {
-                    self.tables.written_impl_fits(head, &args)
-                }
+            && (arena.counts[id as usize].open || self.fitting_by_id(arena, id).1.is_some())
+    }
+
+    /// Of the `json.Decode` impls written for `id`'s type, a named type
+    /// at arguments, the first whose pattern fits it as the run time's
+    /// fit finds it (`FieldType::fits`), by the arena's ids: its
+    /// arguments are not made into types. With the patterns of them all.
+    pub(super) fn fitting_by_id(&self, arena: &mut Arena, id: Id) -> (Rc<Patterns>, Option<usize>) {
+        let (head, args) = arena.generic_parts(id);
+        let patterns = self.patterns(arena, head);
+        let at = (patterns.0.iter()).position(|pattern| match pattern {
+            None => true,
+            Some(pattern) => {
+                pattern.len() == args.len()
+                    && (pattern.iter().zip(args.iter()))
+                        .all(|(p, a)| p.fits(Fit(&self.tables, arena, *a)))
+            }
+        });
+        (patterns, at)
+    }
+
+    /// Whether the impl that decodes `id` is known by the arena's ids
+    /// (`fitting_by_id`) as unification knows it (`has_decode_impl_at`,
+    /// `impls_fitting`): at arguments without a type variable or an
+    /// error, of a type whose impls' patterns are exact.
+    fn fits_as_unified(&self, arena: &mut Arena, id: Id) -> bool {
+        let counts = arena.counts[id as usize];
+        !counts.open && !counts.error && self.patterns(arena, arena.generic_parts(id).0).1
+    }
+
+    /// The arguments of `id` that the first `json.Decode` impl fitting
+    /// it leaves to their own decoders (`opaque::decode_impl_open_args`),
+    /// by the arena's ids; `None` where those do not know it
+    /// (`fits_as_unified`).
+    pub(super) fn open_args_by_id(&self, arena: &mut Arena, id: Id) -> Option<Vec<Id>> {
+        if !self.fits_as_unified(arena, id) {
+            return None;
+        }
+        let (patterns, at) = self.fitting_by_id(arena, id);
+        let args = arena.generic_parts(id).1;
+        Some(match &patterns.0[at?] {
+            None => args.to_vec(),
+            Some(pattern) => (pattern.iter().zip(args.iter()))
+                .filter(|(p, _)| p.has_param())
+                .map(|(_, a)| *a)
+                .collect(),
+        })
+    }
+
+    /// The patterns of the `json.Decode` impls written for `head`.
+    fn patterns(&self, arena: &mut Arena, head: TypeRef) -> Rc<Patterns> {
+        if let Some(known) = arena.patterns.get(&head.id) {
+            return known.clone();
+        }
+        // (A part kept as its text, and a map keyed by a parameter, fit
+        // nothing; unification can fit them: `K(Map(String, Int))` by
+        // `K(Map(a, Int))`.)
+        fn exact(ty: &FieldType) -> bool {
+            match ty {
+                FieldType::Unsupported(_) | FieldType::KeyedMap(..) => false,
+                FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => exact(t),
+                FieldType::Tuple(ts) | FieldType::Applied(_, ts) => ts.iter().all(exact),
                 _ => true,
             }
+        }
+        let tr = TraitKey::builtin("Decode");
+        let patterns: Vec<_> = (self.tables.impl_args_of(tr, head).iter())
+            .map(|at| self.tables.decoded_instance(head.id, *at))
+            .collect();
+        let all_exact = (patterns.iter().flatten().flatten()).all(exact);
+        let found = Rc::new((patterns, all_exact));
+        arena.patterns.insert(head.id, found.clone());
+        found
     }
 
     /// Whether a written `json.Decode` impl decodes `id`, a named type
@@ -750,7 +876,10 @@ impl TypeChecker {
         let (head, args) = arena.generic_parts(id);
         let found = self.has_decode_impl(head)
             && (!self.has_instances(TraitKey::builtin("Decode"), head)
-                || self.has_decode_impl_at(head, &arena.to_types(&args)));
+                || match self.fits_as_unified(arena, id) {
+                    true => self.fitting_by_id(arena, id).1.is_some(),
+                    false => self.has_decode_impl_at(head, &arena.to_types(&args)),
+                });
         arena.impl_at.insert(id, found);
         found
     }

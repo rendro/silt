@@ -207,7 +207,7 @@ impl TypeChecker {
         // instances it is inside it does not look into again: `Rec { f:
         // Slot(List(Rec)) }` of `trait json.Decode for Slot(a)`.)
         if self.decode_impl_at(arena, at) {
-            return (self.decode_impl_open_args(head, args, arena).into_iter()).find_map(|part| {
+            return (self.decode_impl_open_args(at, arena).into_iter()).find_map(|part| {
                 let outer = self.outer_in(arena, part);
                 let walk = &mut OpaqueWalk {
                     way: walk.way.clone(),
@@ -232,23 +232,27 @@ impl TypeChecker {
         found
     }
 
-    /// The type arguments `args` of `head` that the `json.Decode` impl
-    /// that decodes it leaves to their own decoders: those at the places
+    /// The type arguments of `at`, a named type at them, that the
+    /// `json.Decode` impl that decodes it leaves to their own decoders: those at the places
     /// its type leaves open, all of them for an impl for every
     /// instantiation (none at `Box(Email)` of `trait json.Decode for
     /// Box(Email)`).
-    fn decode_impl_open_args(&self, head: TypeRef, args: &[Id], arena: &Arena) -> Vec<Id> {
+    fn decode_impl_open_args(&self, at: Id, arena: &mut Arena) -> Vec<Id> {
+        let (head, args) = arena.generic_parts(at);
         let tr = TraitKey::builtin("Decode");
         if !self.has_instances(tr, head) {
             return args.to_vec();
         }
-        let ty = Type::Generic(head, arena.to_types(args));
+        if let Some(open) = self.open_args_by_id(arena, at) {
+            return open;
+        }
+        let ty = Type::Generic(head, arena.to_types(&args));
         let written = (self.impls_fitting(tr, head, Some(&ty), &[]).first())
             .and_then(|key| self.impl_instance(key));
         let Some(Type::Generic(_, written)) = written else {
             return args.to_vec();
         };
-        (written.iter().zip(args))
+        (written.iter().zip(args.iter()))
             .filter(|(written, _)| !free_vars_in(written).is_empty())
             .map(|(_, arg)| *arg)
             .collect()
