@@ -2214,7 +2214,8 @@ fn record_fields_at_a_wrong_number_of_arguments_take_fresh_variables() {
 /// generic record and enum type nested in one another), the size, the
 /// depth and whether the arguments are past the limits agree, so the run
 /// time refuses each type the checker leaves to it. A `Result` (or a
-/// `Set`) has no description: the checker refuses it for that.
+/// `Set`) a generic type is given is described as a type no decoder
+/// has, refused where a field of it puts it.
 #[test]
 fn the_checker_and_the_run_time_count_a_decoded_type_alike() {
     use crate::builtins::registry::decoding::{depth_of, size_of, too_deep};
@@ -2298,11 +2299,13 @@ fn the_checker_and_the_run_time_count_a_decoded_type_alike() {
         Type::result(Type::Int, Type::String),
         Type::Container(Container::Set(Box::new(Type::Int))),
     ] {
+        let field = tc
+            .tables
+            .decoded_field_type(&boxed(undescribed.clone()), &[], &mut Vec::new());
         assert!(
-            tc.tables
-                .decoded_field_type(&boxed(undescribed.clone()), &[], &mut Vec::new())
-                .is_err(),
-            "{undescribed:?} is described"
+            matches!(&field, Ok(crate::typeinfo::FieldType::Applied(_, args))
+                if matches!(args[..], [crate::typeinfo::FieldType::NoDecoder(..)])),
+            "{undescribed:?} is described as {field:?}"
         );
     }
 }

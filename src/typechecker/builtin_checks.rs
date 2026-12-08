@@ -1240,12 +1240,6 @@ impl TypeChecker {
             if let Some(part) = lacking {
                 return refused(arena, Lack::Part(part, map_key));
             }
-            // (The types the field reads; not those in a type argument of
-            // one of them, `G(Int)` of `Q(G(Int))`: a field of `Q` reads
-            // it, if one does, and it is counted and judged there, as the
-            // run time's decoder counts and judges it.)
-            let read = self.read_in(arena, ty);
-            let read: std::collections::HashSet<Id> = read.iter().copied().collect();
             for &nested_at in nested.iter() {
                 let (nested_record, nested_args) = arena.generic_parts(nested_at);
                 let family = family.nested();
@@ -1261,22 +1255,29 @@ impl TypeChecker {
                     let impls = super::solve::impls_named(&self.decode_impls_shown(nested_record));
                     return refused(arena, Lack::NoImpl(part, impls));
                 }
-                // (One in a type argument is looked into for what no decoder
-                // has, on a walk aside, not counted with the decoded type's
-                // and past the limits not refused: `Option(Option(Int))` in
-                // `W(..)` of `W(W(..))` is refused, though the decoder
-                // meets the limits first, and none of `G(Int)` of `Q(G(Int))`
-                // is read when no field of `Q` reads it.)
                 let grows = !constant
                     && self.type_grows(nested_record)
                     && grows_at(way, nested_record.id, arena.size_of(&nested_args));
-                let is_read = read.contains(&nested_at);
-                if !is_read {
-                    let aside = seen.aside();
-                    let past = (aside.len() >= super::decodable::INSTANCE_LIMIT
-                        && !aside.contains(nested_at, family))
-                        || arena.too_deep(&nested_args)
-                        || grows;
+                // (The limits count the arguments a decoder reaches, those
+                // its fields put where it reads them: none of `Ph(W(W(..)))`
+                // of `type Ph(a) { n: Int }`.)
+                let reached = self.reached_args(arena, nested_record, &nested_args);
+                let deep = arena.too_deep(&reached);
+                let many = seen.len() >= super::decodable::INSTANCE_LIMIT
+                    && !seen.contains(nested_at, family);
+                // (Past the decoder's limits, a type that came on a route
+                // is the run-time decoder's to refuse. What the decoder
+                // would reach of it is still judged, not counted, for what
+                // no decoder has, each instance once, up to a type that
+                // grows or arguments of more types than the limit: an
+                // `Option(Option(Int))` in `W(W(..))` is refused, though
+                // the decoder meets the limits first.)
+                if seen.is_judging() || (routed && (many || deep || grows)) {
+                    let judged = seen.judged();
+                    let past = grows
+                        || arena.too_large(&reached)
+                        || (judged.len() >= super::decodable::INSTANCE_LIMIT
+                            && !judged.contains(nested_at, family));
                     if past {
                         continue;
                     }
@@ -1284,7 +1285,7 @@ impl TypeChecker {
                         (nested_record, &nested_args),
                         family,
                         true,
-                        (arena, aside),
+                        (arena, judged),
                         way,
                     );
                     if let Some(found) = found {
@@ -1295,25 +1296,14 @@ impl TypeChecker {
                     }
                     continue;
                 }
-                // (Past the decoder's limits, a type that came on a route
-                // is the run-time decoder's to refuse.)
-                let past = (seen.len() >= super::decodable::INSTANCE_LIMIT
-                    && !seen.contains(nested_at, family))
-                    || arena.too_deep(&nested_args)
-                    || grows;
-                if routed && past {
-                    continue;
-                }
                 // A type holding more types at their arguments than a
                 // decoder looks into: the field that passed the count.
-                if seen.len() >= super::decodable::INSTANCE_LIMIT
-                    && !seen.contains(nested_at, family)
-                {
+                if many {
                     return refused(arena, Lack::Many);
                 }
                 // A type written deeper than a decoder looks: the field
                 // at the type's arguments.
-                if arena.too_deep(&nested_args) && !grows {
+                if deep && !grows {
                     return refused(arena, Lack::Deep);
                 }
                 // This field gives a type ever deeper arguments: the type
@@ -1472,14 +1462,6 @@ struct Counted {
     whole: Option<Type>,
 }
 
-/// A walk of `TypeChecker::read_params`: the types it is inside, and
-/// what each type it answered reads.
-#[derive(Default)]
-struct ReadParams {
-    visiting: Vec<TypeRef>,
-    known: HashMap<TypeRef, Vec<bool>>,
-}
-
 impl TypeChecker {
     /// The type variables among the types a list, an option, a map with
     /// String keys or a tuple `ty` holds, or a generic record or enum
@@ -1489,7 +1471,7 @@ impl TypeChecker {
     pub(super) fn read_variables(&self, ty: &Type) -> Vec<Type> {
         let parts: Vec<&Type> = match ty {
             Type::Generic(t, args) if !args.is_empty() && !is_builtin_type(*t) => {
-                let read = self.read_params(*t, &mut Default::default());
+                let read = self.read_params_of(*t);
                 (args.iter().enumerate())
                     .filter(|(at, _)| read.get(*at).copied().unwrap_or(true))
                     .map(|(_, arg)| arg)
@@ -1507,72 +1489,28 @@ impl TypeChecker {
         out
     }
 
-    /// [`Self::read_params`] of `head`, on a walk of its own.
-    pub(super) fn read_params_of(&self, head: TypeRef) -> Vec<bool> {
-        self.read_params(head, &mut Default::default())
-    }
-
     /// Of each parameter of the record or enum type `head`, whether a
-    /// decoder of it reads what the parameter is given: whether a field
-    /// names it where a decoder reads it (itself, in a list, an option, a
-    /// map or a tuple, or at a parameter of a type of the program that
-    /// reads it). All of a type with a written `json.Decode` impl, which
-    /// reads what it reads, or one met again on the way. Each type's
-    /// answer is taken once (`ReadParams`): a type whose fields hold the
-    /// next one twice would ask it twice as often with every level.
-    fn read_params(&self, head: TypeRef, walk: &mut ReadParams) -> Vec<bool> {
-        fn mark(
-            checker: &TypeChecker,
-            ty: &Type,
-            params: &[TyVar],
-            read: &mut [bool],
-            visiting: &mut ReadParams,
-        ) {
-            match ty {
-                Type::Var(v) => {
-                    if let Some(at) = params.iter().position(|p| p == v) {
-                        read[at] = true;
-                    }
-                }
-                Type::Generic(t, args) if !is_builtin_type(*t) && !args.is_empty() => {
-                    let inner = checker.read_params(*t, visiting);
-                    for (at, arg) in args.iter().enumerate() {
-                        if inner.get(at).copied().unwrap_or(true) {
-                            mark(checker, arg, params, read, visiting);
-                        }
-                    }
-                }
-                Type::Generic(_, args) => args
-                    .iter()
-                    .for_each(|arg| mark(checker, arg, params, read, visiting)),
-                Type::Container(c) => c
-                    .parts()
-                    .for_each(|part| mark(checker, part, params, read, visiting)),
-                // (Any other type naming a parameter: as read.)
-                other => {
-                    for var in free_vars_in(other) {
-                        if let Some(at) = params.iter().position(|p| *p == var) {
-                            read[at] = true;
-                        }
-                    }
-                }
+    /// decoder of it reads what the parameter is given
+    /// (`decoding::read_params`, over the types of its fields as the
+    /// decoders see them).
+    pub(super) fn read_params_of(&self, head: TypeRef) -> Vec<bool> {
+        let fields = |at: crate::defs::TypeId| {
+            let at = TypeRef {
+                id: at,
+                name: self.def(at.0)?.name,
+            };
+            if self.has_decode_impl(at) {
+                return None;
             }
-        }
-        if let Some(known) = walk.known.get(&head) {
-            return known.clone();
-        }
-        let params = self.tables.type_params(head);
-        if walk.visiting.contains(&head) || self.has_decode_impl(head) {
-            return vec![true; params.len()];
-        }
-        walk.visiting.push(head);
-        let mut read = vec![false; params.len()];
-        for (field, _) in self.tables.decoded_fields(head, &[]) {
-            mark(self, &field, &params, &mut read, walk);
-        }
-        walk.visiting.pop();
-        walk.known.insert(head, read.clone());
-        read
+            let params: Vec<Type> = (self.tables.type_params(at).into_iter())
+                .map(Type::Var)
+                .collect();
+            let fields = (self.tables.decoded_fields(at, &[]).into_iter())
+                .map(|(field, _)| (self.tables).decoded_argument(&field, &params, &mut Vec::new()));
+            Some(fields.collect())
+        };
+        let count = self.tables.type_params(head).len();
+        crate::builtins::registry::decoding::read_params(head.id, count, &fields)
     }
 }
 

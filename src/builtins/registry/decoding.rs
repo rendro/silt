@@ -100,6 +100,79 @@ pub(crate) fn grows_from<T: Copy>(
     })
 }
 
+/// Of each of the `count` parameters of the record or enum type `head`,
+/// whether a decoder of it reads what the parameter is given: whether a
+/// field puts it where a decoder reads it (itself, in a list, an option,
+/// a map, a tuple or a type no decoder has, or at a parameter of a
+/// generic type that reads it). All of a type with a written
+/// `json.Decode` impl, which reads what it reads, or one met again on
+/// the way. `fields(at)`: the types of the fields of the type `at`, each
+/// of its parameters a `FieldType::Param`; `None` for a type with a
+/// written impl. Each type's answer is taken once: a type whose fields
+/// hold the next one twice would ask it twice as often with every level.
+/// The one rule of the checker and the run-time decoder, each over its
+/// own types.
+pub(crate) fn read_params(
+    head: crate::defs::TypeId,
+    count: usize,
+    fields: &dyn Fn(crate::defs::TypeId) -> Option<Vec<FieldType>>,
+) -> Vec<bool> {
+    struct Walk<'a> {
+        fields: &'a dyn Fn(crate::defs::TypeId) -> Option<Vec<FieldType>>,
+        visiting: Vec<crate::defs::TypeId>,
+        known: std::collections::HashMap<crate::defs::TypeId, Vec<bool>>,
+    }
+    fn read(walk: &mut Walk, head: crate::defs::TypeId, count: usize) -> Vec<bool> {
+        if let Some(known) = walk.known.get(&head) {
+            return known.clone();
+        }
+        let fields = match walk.visiting.contains(&head) {
+            true => None,
+            false => (walk.fields)(head),
+        };
+        let Some(fields) = fields else {
+            return vec![true; count];
+        };
+        walk.visiting.push(head);
+        let mut out = vec![false; count];
+        fields.iter().for_each(|field| mark(walk, field, &mut out));
+        walk.visiting.pop();
+        walk.known.insert(head, out.clone());
+        out
+    }
+    fn mark(walk: &mut Walk, ty: &FieldType, out: &mut [bool]) {
+        let mut param = |i: &u16| {
+            if let Some(read) = out.get_mut(usize::from(*i)) {
+                *read = true;
+            }
+        };
+        match ty {
+            FieldType::Param(i) => param(i),
+            FieldType::KeyedMap(i, t) => {
+                param(i);
+                mark(walk, t, out)
+            }
+            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => mark(walk, t, out),
+            FieldType::Tuple(ts) | FieldType::NoDecoder(_, ts) => {
+                ts.iter().for_each(|t| mark(walk, t, out))
+            }
+            FieldType::Applied(u, ts) => {
+                let inner = read(walk, *u, ts.len());
+                for (t, _) in ts.iter().zip(inner).filter(|(_, read)| *read) {
+                    mark(walk, t, out)
+                }
+            }
+            _ => {}
+        }
+    }
+    let walk = &mut Walk {
+        fields,
+        visiting: Vec::new(),
+        known: std::collections::HashMap::new(),
+    };
+    read(walk, head, count)
+}
+
 /// How many types at their arguments (`T(L(Int))`, `T(R(Int))`, ...) a
 /// decoded type may hold for a walk through its fields to look into:
 /// past it, the decoded type is refused as nested too deeply, by the

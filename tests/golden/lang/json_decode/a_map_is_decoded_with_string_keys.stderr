@@ -33,7 +33,7 @@ error[type]: `json.parse` cannot decode `Box(Map(Int, String))`: field `v` has t
     |                             ^^^^^^^^^^^^^^^^^^^^^ here
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `W`: field `b` has type `Box(Map(Int, String))`, and `Map(Int, String)` has no decoder, as a decoded map's key type must be String
+error[type]: `json.parse` cannot decode `W`: field `v` of `Box(Map(Int, String))`, a record type nested in it, has type `Map(Int, String)`, which has no decoder, as a decoded map's key type must be String
  --> a_map_is_decoded_with_string_keys.silt:23:29
     |
  23 |   let _ = json.parse("\{}", W)

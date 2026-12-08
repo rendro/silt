@@ -1,0 +1,39 @@
+-- exit: 1
+-- A type past the decoder's limits on a route (given to a function that
+-- hands it to `json.parse`) is the run-time decoder's to refuse, but what
+-- the decoder would reach of it is still judged for what no decoder has:
+-- each instance once, up to a type that grows (`G`, whose arguments
+-- double with every level) or arguments of more types than the limit.
+-- So the check refuses the Option in an Option at the end of 2,047
+-- instances, each at arguments of 2,047 types, and is done in a moment;
+-- it does not refuse `G` or `T0` at larger arguments, which the decoder
+-- refuses for its limits.
+import json
+type W(a) { w: a }
+type L(a) { v: a }
+type R(a) { v: a }
+type T0(a) { l: T1(L(a)), r: T1(R(a)) }
+type T1(a) { l: T2(L(a)), r: T2(R(a)) }
+type T2(a) { l: T3(L(a)), r: T3(R(a)) }
+type T3(a) { l: T4(L(a)), r: T4(R(a)) }
+type T4(a) { l: T5(L(a)), r: T5(R(a)) }
+type T5(a) { l: T6(L(a)), r: T6(R(a)) }
+type T6(a) { l: T7(L(a)), r: T7(R(a)) }
+type T7(a) { l: T8(L(a)), r: T8(R(a)) }
+type T8(a) { l: T9(L(a)), r: T9(R(a)) }
+type T9(a) { l: T10(L(a)), r: T10(R(a)) }
+type T10(a) { v: a, o: Option(Option(Int)) }
+type D2(a) = (a, a)
+type G(a) { v: a, next: Option(G((a, a))) }
+fn said(r) {
+  match r {
+    Ok(_) -> "Ok"
+    Err(e) -> "Err {e}"
+  }
+}
+fn go(text: String, type t) -> Result(t, json.JsonError) where t: json.Decode { json.parse(text, t) }
+fn main() {
+  println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))))))))))))))))))))))))))))))))))))))
+  println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(G(Int)))))))))))))))))))))))))))))))))))))
+  println(said(go("\{}", W(T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int))))))))))))))))
+}

@@ -29,7 +29,7 @@ use crate::intern::{Symbol, intern, resolve};
 use crate::module;
 use crate::source::Span;
 use crate::typechecker::decodable::shown;
-use crate::typeinfo::{FieldType, Shape, Tag, TypeInfo, TypeTable, VariantInfo};
+use crate::typeinfo::{Shape, Tag, TypeInfo, TypeTable, VariantInfo};
 use crate::types::canonical::{Resolver, canonical_head};
 use crate::types::{Container, Head, Type, TypeRef};
 use crate::value::{HostFn, Value};
@@ -46,12 +46,13 @@ mod patterns;
 // variants, carry their types as far as `json.parse(text, T)`,
 // `toml.parse(text, T)` and `postgres.query(db, sql, params, T)` need
 // them to build a value of `T`, as the checker's tables describe them
-// (`Tables::decoded_field_type`); a generic type's are stated over its
+// (`Tables::decoded_argument`); a generic type's are stated over its
 // type parameters, which a field of the type at its arguments
 // (`b: Box(Int)`) gives. Type aliases are
 // replaced by their target. A type no decoder exists for is
-// `FieldType::Unsupported`, which makes the decoders return `Err`; it is
-// never mapped to some other type. The checker refuses a decoder such
+// `FieldType::NoDecoder`, by its type and its parts, which makes the
+// decoders return `Err` where a decoder reaches it; it is never mapped
+// to some other type. The checker refuses a decoder such
 // a type (`Pred::Builtin`), so a checked program never gives a decoder
 // one.
 
@@ -2266,9 +2267,11 @@ impl<'a> Compiler<'a> {
                         let fields = declared
                             .iter()
                             .map(|ty| {
-                                let field_type = (self.units.tables)
-                                    .decoded_field_type(ty, &params, &mut Vec::new())
-                                    .unwrap_or_else(|_| FieldType::Unsupported(shown(ty)));
+                                let field_type = (self.units.tables).decoded_argument(
+                                    ty,
+                                    &params,
+                                    &mut Vec::new(),
+                                );
                                 field_type.records(&mut nested);
                                 field_type
                             })
@@ -2287,9 +2290,8 @@ impl<'a> Compiler<'a> {
                 fields
                     .iter()
                     .map(|(name, ty)| {
-                        let field_type = (self.units.tables)
-                            .decoded_field_type(ty, &params, &mut Vec::new())
-                            .unwrap_or_else(|_| FieldType::Unsupported(shown(ty)));
+                        let field_type =
+                            (self.units.tables).decoded_argument(ty, &params, &mut Vec::new());
                         field_type.records(&mut nested);
                         (resolve(*name), field_type)
                     })
@@ -4367,7 +4369,11 @@ type Pair(a) = (a, a)
                 "Map(Int)",
                 "Tuple([Int, String])",
                 "Tuple([Bool, Bool])",
-                "Unsupported(\"Set(Int)\")",
+                format!(
+                    "NoDecoder({:?}, [Int])",
+                    crate::types::TypeRef::builtin("Set").id
+                )
+                .as_str(),
                 format!("Record({:?})", inner.id).as_str(),
             ]
         );

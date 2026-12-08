@@ -1152,6 +1152,9 @@ struct Seen {
     /// Of each type met, whether its definition gives it ever larger
     /// type arguments (`type_grows`).
     growing: std::collections::HashMap<TypeId, bool>,
+    /// Of each type met, which of its parameters a decoder reads
+    /// (`too_deep_where_read`).
+    read: std::collections::HashMap<TypeId, std::rc::Rc<[bool]>>,
     /// The walk is in a field whose declared type names no parameter of
     /// its type (`f: Option(T(W(Int)))`), whose instances do not grow.
     constant: bool,
@@ -1330,6 +1333,40 @@ fn grows(rt: &Reader, seen: &mut Seen, id: TypeId, args: &[u32]) -> bool {
     type_grows(rt, seen, id) && grows_at(&seen.way, id, seen.size_of(args))
 }
 
+/// Whether the arguments `args` of the type `id` that a decoder reaches
+/// are past the decoders' limits: those its fields put where a decoder
+/// reads them (`decoding::read_params`), as the checker counts them
+/// (`TypeChecker::reached_args`). What a type reads is asked once per
+/// type and walk.
+fn too_deep_where_read(rt: &Reader, seen: &mut Seen, id: TypeId, args: &[u32]) -> bool {
+    let read = match seen.read.get(&id) {
+        Some(read) => read.clone(),
+        None => {
+            let fields = |at: TypeId| {
+                if seen.written(rt, at, &[]) != Impl::None {
+                    return None;
+                }
+                Some(match rt.type_info(at).as_deref().map(|info| &info.shape) {
+                    Some(Shape::Record(fields)) => fields.iter().map(|(_, f)| f.clone()).collect(),
+                    Some(Shape::Enum(variants)) => (variants.iter())
+                        .flat_map(|v| v.fields.iter().cloned())
+                        .collect(),
+                    _ => Vec::new(),
+                })
+            };
+            let read: std::rc::Rc<[bool]> =
+                crate::builtins::registry::decoding::read_params(id, args.len(), &fields).into();
+            seen.read.insert(id, read.clone());
+            read
+        }
+    };
+    let reached: Vec<u32> = (args.iter().zip(read.iter()))
+        .filter(|(_, read)| **read)
+        .map(|(arg, _)| *arg)
+        .collect();
+    seen.too_deep(&reached)
+}
+
 /// Whether the definition of the type `id` gives it ever larger type
 /// arguments (`decoding::grows_from`), as the checker judges it
 /// (`TypeChecker::type_grows`). Asked once per walk.
@@ -1441,7 +1478,7 @@ fn lacking(
                     Some(Lack::Many)
                 } else if !seen.constant && grows(rt, seen, id, &args) {
                     Some(Lack::Grows)
-                } else if seen.too_deep(&args) {
+                } else if too_deep_where_read(rt, seen, id, &args) {
                     Some(Lack::Deep)
                 } else {
                     None

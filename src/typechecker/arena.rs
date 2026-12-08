@@ -208,7 +208,6 @@ pub(crate) struct Arena {
     no_decoder: HashMap<Id, Option<Id>>,
     no_decoder_given: HashMap<Id, Option<Id>>,
     nested: HashMap<Id, Rc<[Id]>>,
-    read: HashMap<Id, Rc<[Id]>>,
     read_params: HashMap<TypeId, Rc<[bool]>>,
     outer: HashMap<Id, Rc<[Id]>>,
     impl_at: HashMap<Id, bool>,
@@ -622,6 +621,13 @@ impl TypeChecker {
         }
         let found = match self.field_kind(arena, id) {
             Kind::Lacking => Some(id),
+            // (A generic type no written impl decodes: its arguments are
+            // judged where its fields put them, `Set(Int)` of
+            // `Ph(Set(Int))` nowhere; but for a function type, which no
+            // decoded type holds (decision 4).)
+            Kind::Applied if !self.has_decode_impl(arena.generic_parts(id).0) => {
+                self.function_in(arena, id)
+            }
             // (A type a written impl decodes is the impl's, its parts not
             // looked into, as at the top: `D(Map(Int, String))`; but for
             // a function type, which no decoded type holds, as no type
@@ -716,8 +722,9 @@ impl TypeChecker {
     }
 
     /// The record and enum types decoding `id`, a field's type that a
-    /// decoder has, builds (`Tables::decoded_field_type`'s `records`),
-    /// each once, in the order that gives them.
+    /// decoder has, builds first, each once, in the order that gives
+    /// them: not those in an argument of a type no written impl
+    /// decodes, which its fields build where they read it.
     fn decoded_nested(&self, arena: &mut Arena, id: Id) -> Rc<[Id]> {
         if let Some(known) = arena.nested.get(&id) {
             return known.clone();
@@ -725,6 +732,9 @@ impl TypeChecker {
         let found: Rc<[Id]> = match self.field_kind(arena, id) {
             Kind::Record | Kind::Enum => Rc::new([id]),
             Kind::Leaf(_) | Kind::Param | Kind::Lacking => Rc::new([]),
+            // (A generic type no written impl decodes is built by its
+            // fields, which build what they read of its arguments.)
+            Kind::Applied if !self.has_decode_impl(arena.generic_parts(id).0) => Rc::new([id]),
             // (A type a written impl decodes is the impl's: its parts are
             // built by the impl, looked into only where an impl's header
             // asks something of them, `where a: json.Decode`, as at the
@@ -747,51 +757,23 @@ impl TypeChecker {
         found
     }
 
-    /// The named types `id`, a field's type, holds where a decoder reads
-    /// them first: itself, or through a list, an option, a map's values and
-    /// a tuple's parts, and in a type argument of a type with a written
-    /// `json.Decode` impl that the impl reads (`read_params`); not in one of
-    /// another type, `G(Int)` of `Q(G(Int))`: a field of `Q` reads it, if
-    /// one does, as the walk into `Q` finds. Each once.
-    pub(super) fn read_in(&self, arena: &mut Arena, id: Id) -> Rc<[Id]> {
-        if let Some(known) = arena.read.get(&id) {
-            return known.clone();
-        }
-        let found = match arena.node(id).clone() {
-            Node::Generic(head, args) if head == crate::typeinfo::ty::OPTION && args.len() == 1 => {
-                self.read_in(arena, args[0])
+    /// Of the arguments `args` of the record or enum type `head`, those
+    /// a decoder reaches: each a field puts where a decoder reads it
+    /// (`read_params_of`), all of a type with a written `json.Decode`
+    /// impl.
+    pub(super) fn reached_args(&self, arena: &mut Arena, head: TypeRef, args: &[Id]) -> Vec<Id> {
+        let read = match arena.read_params.get(&head.id) {
+            Some(read) => read.clone(),
+            None => {
+                let read: Rc<[bool]> = (self.read_params_of(head)).into();
+                arena.read_params.insert(head.id, read.clone());
+                read
             }
-            Node::Generic(head, args)
-                if !args.is_empty() && self.has_decode_impl(arena.refs[&head]) =>
-            {
-                let read = match arena.read_params.get(&head) {
-                    Some(read) => read.clone(),
-                    None => {
-                        let read: Rc<[bool]> = (self.read_params_of(arena.refs[&head])).into();
-                        arena.read_params.insert(head, read.clone());
-                        read
-                    }
-                };
-                let mut parts = vec![Rc::from([id])];
-                for (at, arg) in args.iter().enumerate() {
-                    if read.get(at).copied().unwrap_or(true) {
-                        parts.push(self.read_in(arena, *arg));
-                    }
-                }
-                joined(parts, None)
-            }
-            Node::Generic(..) => Rc::new([id]),
-            Node::List(_) | Node::Set(_) | Node::Channel(_) | Node::Map(..) | Node::Tuple(_) => {
-                let parts = self.parts_of(arena, id);
-                let parts = (parts.iter())
-                    .map(|part| self.read_in(arena, *part))
-                    .collect();
-                joined(parts, None)
-            }
-            _ => Rc::new([]),
         };
-        arena.read.insert(id, found.clone());
-        found
+        (args.iter().enumerate())
+            .filter(|(at, _)| read.get(*at).copied().unwrap_or(true))
+            .map(|(_, arg)| *arg)
+            .collect()
     }
 
     /// The record and enum types of the program that decoding `id` (a
