@@ -164,20 +164,120 @@ pub(crate) fn too_deep(args: &[crate::types::Type]) -> bool {
     too_large(args) || args.iter().any(|arg| depth_of(arg) > ARGUMENT_DEPTH_LIMIT)
 }
 
-/// What a refusal says of a type past [`ARGUMENT_DEPTH_LIMIT`] or
-/// [`ARGUMENT_SIZE_LIMIT`], after the type: the checker's and the run
-/// time's alike.
-pub(crate) fn nested_too_deeply() -> String {
-    format!(
-        "nested too deeply: a decoder reads type arguments {ARGUMENT_DEPTH_LIMIT} levels deep and \
-         {} types in all",
-        crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
-    )
+/// A field of a decoded type that no decoder fills, as the checker's
+/// refusal and the run time's Err both say it ([`Unfilled::refusal`]),
+/// each type written short ([`shown_short`]).
+pub(crate) struct Unfilled {
+    /// The record type that declares the field, or the enum type that
+    /// declares the variant.
+    pub(crate) record: String,
+    /// The field's name, or the name of the variant whose field it is.
+    pub(crate) field: String,
+    /// The field is one of a variant's: `record` is an enum type.
+    pub(crate) in_variant: bool,
+    /// The field's type.
+    pub(crate) field_type: String,
+    pub(crate) why: Lack,
+    /// The record type is nested in the decoded one (it may be that one
+    /// itself, in a field of its own).
+    pub(crate) nested: bool,
+}
+
+/// Why no decoder fills a field ([`Unfilled::why`]).
+pub(crate) enum Lack {
+    /// The part of the field's type that has no decoder (the type
+    /// itself, a part of it, or, said in words, `a list` in a cell of a
+    /// CSV row), and whether it is a map whose keys are no `String`s.
+    Part(String, bool),
+    /// A type with `json.Decode` impls for other instantiations only:
+    /// the type, and the clause that names the impls (`the only impl is
+    /// for `Box(Int)``).
+    NoImpl(String, String),
+    /// The field's type grows with every level: it gives the generic
+    /// type that declares it ever deeper arguments.
+    Grows,
+    /// The type arguments of a type in the field's type are nested past
+    /// [`ARGUMENT_DEPTH_LIMIT`] or [`ARGUMENT_SIZE_LIMIT`].
+    Deep,
+    /// The decoded type holds more than [`INSTANCE_LIMIT`] types at
+    /// their arguments: this field's passed the count.
+    Many,
+}
+
+/// Why a map whose keys are no `String`s has no decoder: the keys of a
+/// JSON object or a TOML table are strings.
+pub(crate) const MAP_KEY: &str = "a decoded map's key type must be String";
+
+impl Unfilled {
+    /// What a decoder given `whole`, the decoded type, says of this
+    /// field (the checker after the decoder's name).
+    pub(crate) fn refusal(&self, whole: &str) -> String {
+        let Unfilled {
+            record,
+            field,
+            field_type,
+            ..
+        } = self;
+        let (place, has, kind, at) = match self.in_variant {
+            true => (
+                "variant",
+                "a field of type",
+                "an enum",
+                "a field of variant",
+            ),
+            false => ("field", "type", "a record", "field"),
+        };
+        let reason = match &self.why {
+            Lack::Many => {
+                let limit = crate::typechecker::shape::thousands(INSTANCE_LIMIT);
+                let of = match self.nested {
+                    true => format!(" of `{record}`"),
+                    false => String::new(),
+                };
+                return format!(
+                    "cannot decode `{whole}`: it holds more than {limit} types at their \
+                     arguments, and a decoder reads {limit} in one decoded type; the count passes \
+                     {limit} at {at} `{field}`{of}"
+                );
+            }
+            Lack::Grows => "which grows with every level".to_string(),
+            Lack::Deep => format!(
+                "which is nested too deeply: a decoder reads type arguments \
+                 {ARGUMENT_DEPTH_LIMIT} levels deep and {} types in all",
+                crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
+            ),
+            Lack::NoImpl(part, impls) => format!("and `{part}` has no decoder: {impls}"),
+            Lack::Part(part, map_key) => {
+                let part = if part == field_type {
+                    "which has no decoder".to_string()
+                } else if part.starts_with("a ") || part.starts_with("an ") {
+                    format!("and {part} has no decoder")
+                } else {
+                    format!("and `{part}` has no decoder")
+                };
+                match map_key {
+                    true => format!("{part}, as {MAP_KEY}"),
+                    false => part,
+                }
+            }
+        };
+        let owner = match self.nested {
+            true => format!(" of `{record}`, {kind} type nested in it,"),
+            false => String::new(),
+        };
+        format!(
+            "cannot decode `{whole}`: {place} `{field}`{owner} has {has} `{field_type}`, {reason}"
+        )
+    }
 }
 
 /// How many characters a type written short takes at most
 /// ([`shown_short`]).
 pub(crate) const SHORT_TYPE: usize = 200;
+
+/// How many characters a type takes at most that [`shown_short`] writes
+/// in full.
+const FULL_TYPE: usize = 60;
 
 /// The types of one representation as [`shown_short`] writes them: the
 /// checker's (`Type`, a type by the name a message gives it) and the run
@@ -196,15 +296,19 @@ pub(crate) trait Shortens {
     fn parts<'t>(&self, ty: &'t Self::Type) -> Result<(String, Vec<&'t Self::Type>), String>;
 }
 
-/// `ty` written short, for the message of a type past a decoder's limit:
+/// `ty` as a decoder's refusal writes it: in full where that takes at
+/// most [`FULL_TYPE`] characters (`List(List(List(Bytes)))`), else short:
 /// a run of three or more of one wrapper (`W(W(W(..)))`,
 /// `List(List(List(..)))`) as `W^3(..)`, and the text cut after
 /// [`SHORT_TYPE`] characters with `…`, so a type that doubles with every
 /// level makes no long message (nor a long walk to write it). The checker
 /// and the run time write a type so, each with its own names.
 pub(crate) fn shown_short<S: Shortens>(s: &S, ty: &S::Type) -> String {
-    fn write<S: Shortens>(s: &S, ty: &S::Type, out: &mut String) {
-        if out.len() > SHORT_TYPE {
+    // (`short`: runs counted, cut after `SHORT_TYPE`; else each wrapper
+    // written, cut past `FULL_TYPE`.)
+    fn write<S: Shortens>(s: &S, ty: &S::Type, out: &mut String, short: bool) {
+        let limit = if short { SHORT_TYPE } else { FULL_TYPE };
+        if out.len() > limit {
             return;
         }
         if let Some((wrapper, held)) = s.wrapper(ty) {
@@ -218,11 +322,12 @@ pub(crate) fn shown_short<S: Shortens>(s: &S, ty: &S::Type) -> String {
             out.push_str(&s.name(&wrapper));
             match run {
                 // (Too short a run to count: each written.)
+                _ if !short => inner = held,
                 1 | 2 => inner = held,
                 run => out.push_str(&format!("^{run}")),
             }
             out.push('(');
-            write(s, inner, out);
+            write(s, inner, out, short);
             out.push(')');
             return;
         }
@@ -233,8 +338,8 @@ pub(crate) fn shown_short<S: Shortens>(s: &S, ty: &S::Type) -> String {
                     if at > 0 {
                         out.push_str(", ");
                     }
-                    write(s, part, out);
-                    if out.len() > SHORT_TYPE {
+                    write(s, part, out, short);
+                    if out.len() > limit {
                         return;
                     }
                 }
@@ -244,7 +349,12 @@ pub(crate) fn shown_short<S: Shortens>(s: &S, ty: &S::Type) -> String {
         }
     }
     let mut out = String::new();
-    write(s, ty, &mut out);
+    write(s, ty, &mut out, false);
+    if out.len() <= FULL_TYPE {
+        return out;
+    }
+    out.clear();
+    write(s, ty, &mut out, true);
     if out.len() > SHORT_TYPE {
         let mut end = SHORT_TYPE;
         while !out.is_char_boundary(end) {
@@ -771,6 +881,20 @@ mod tests {
         for (at, family) in Family::ALL.into_iter().enumerate() {
             assert_eq!(family as usize, at, "{family:?}");
         }
+    }
+
+    /// A type in a decoder's refusal is written in full up to
+    /// `FULL_TYPE` characters (`List(List(List(Bytes)))`), a longer one
+    /// short, a run of one wrapper with its count.
+    #[test]
+    fn a_type_is_written_short_only_when_it_is_long() {
+        let vm = crate::vm::Vm::new(crate::vm::HostIo::process());
+        let lists = |n| (0..n).fold(FieldType::Bytes, |t, _| FieldType::List(Box::new(t)));
+        assert_eq!(
+            shown_short(&*vm.runtime, &lists(3)),
+            "List(List(List(Bytes)))"
+        );
+        assert_eq!(shown_short(&*vm.runtime, &lists(12)), "List^12(Bytes)");
     }
 
     /// What a program imports: `postgres` where it is built.

@@ -13,13 +13,10 @@ use super::decodable::shown;
 use super::solve::Origin;
 use super::*;
 use crate::builtins::registry::decoding::{
-    Decoding, Family, JSON_VALUE_ELSEWHERE, OPTION_IN_OPTION, ROW_TYPE_HELP, grows_at,
+    Decoding, Family, JSON_VALUE_ELSEWHERE, Lack, MAP_KEY, OPTION_IN_OPTION, ROW_TYPE_HELP,
+    Unfilled, grows_at, shown_short,
 };
 use crate::types::canonical::canonicalize;
-
-/// Why a map whose keys are no `String`s has no decoder: the keys of a
-/// JSON object or a TOML table are strings.
-const MAP_KEY: &str = "a decoded map's key type must be String";
 
 /// The help of a refusal of a field whose type holds an Option in an
 /// Option.
@@ -98,43 +95,6 @@ fn option_in_option_refusal(builtin: &str, shown: &str, span: Span, help: String
 /// Whether `ty` is a map whose key type is known and no `String`.
 pub(super) fn map_with_other_keys(ty: &Type) -> bool {
     matches!(ty, Type::Container(Container::Map(key, _)) if !matches!(**key, Type::String | Type::Var(_)))
-}
-
-/// A record field, or a field of an enum's variant, that a decoder
-/// cannot decode.
-struct UndecodableField {
-    /// The record type that declares the field, or the enum type that
-    /// declares the variant.
-    record: String,
-    /// The field's name, or the name of the variant whose field it is.
-    field: String,
-    /// The field is one of a variant's: `record` is an enum type.
-    in_variant: bool,
-    /// The field's type.
-    field_type: String,
-    why: Lack,
-    /// The record type is nested in the one given to the decoder (it
-    /// may be that one itself, in a field of its own).
-    nested: bool,
-}
-
-/// Why a decoder cannot decode a field (`UndecodableField::why`).
-enum Lack {
-    /// The part of the field's type that has no decoder, and whether it
-    /// is a map whose keys are no `String`s.
-    Part(String, bool),
-    /// The field's type grows with every level: it gives the generic
-    /// type that declares it ever deeper arguments (`n:
-    /// Option(T(List(a)))` in `type T(a)`); `field_type` is as declared.
-    Grows,
-    /// The type arguments of a type in the field's type are nested past
-    /// what a decoder looks into (`decodable::too_deep`), though it does
-    /// not grow.
-    Deep,
-    /// The decoded type holds more types at their arguments than a
-    /// decoder looks into (`decodable::INSTANCE_LIMIT`): this field's
-    /// passed it.
-    Many,
 }
 
 /// The note that names the way a type takes to the builtin `builtin`
@@ -794,15 +754,6 @@ impl TypeChecker {
                 (&mut counted.arena, &mut counted.seen),
                 &mut Vec::new(),
             )?;
-            let (place, has, kind) = match found.in_variant {
-                true => ("variant", "a field of type", "an enum"),
-                false => ("field", "type", "a record"),
-            };
-            let owner = if found.nested {
-                format!(" of `{}`, {kind} type nested in it,", found.record)
-            } else {
-                String::new()
-            };
             let help = match &found.why {
                 Lack::Part(part, _) if part == OPTION_IN_OPTION => {
                     OPTION_IN_OPTION_HELP.to_string()
@@ -820,67 +771,21 @@ impl TypeChecker {
             // it, `T0(t)`: shown whole, its variable by that name below.)
             let names = self.written_names(span);
             let named = (free_vars_in(&self.apply(ty)).iter()).any(|v| names.contains_key(v));
-            let type_name = match written.is_none() && named {
-                true => self.show_type(ty),
-                false => type_name,
+            // (An instance of a generic type by its arguments, written
+            // short: `W^34(Int)`.)
+            let at_args = !args.is_empty() && free_vars_in(ty).is_empty();
+            let whole = match (&found.why, &counted.whole) {
+                (Lack::Many, Some(whole)) => shown_short(self, whole),
+                _ if written.is_none() && (named || at_args) => shown_short(self, ty),
+                _ => type_name,
             };
-            // More types at their arguments than a decoder reads in one
-            // decoded type: the type, of all its parts, and where the
-            // count passes the limit (the field is no deeper than others).
-            if let Lack::Many = found.why {
-                let whole = match &counted.whole {
-                    Some(whole) => self.show_type(whole),
-                    None => type_name,
-                };
-                let at = match found.in_variant {
-                    true => "a field of variant",
-                    false => "field",
-                };
-                let of = match found.nested || counted.whole.is_some() {
-                    true => format!(" of `{}`", found.record),
-                    false => String::new(),
-                };
-                let limit = super::shape::thousands(super::decodable::INSTANCE_LIMIT);
-                return refusal(
-                    Code::Undecodable,
-                    format!(
-                        "`{shown_builtin}` cannot decode `{whole}`: it holds more than {limit} \
-                         types at their arguments, and a decoder reads {limit} in one decoded \
-                         type; the count passes {limit} at {at} `{}`{of}",
-                        found.field
-                    ),
-                    &help,
-                );
-            }
-            let part = match &found.why {
-                Lack::Grows => "which grows with every level".to_string(),
-                Lack::Deep => format!(
-                    "which is {}",
-                    crate::builtins::registry::decoding::nested_too_deeply()
-                ),
-                Lack::Part(part, map_key) => {
-                    let part = if *part == found.field_type {
-                        "which has no decoder".to_string()
-                    } else if part.starts_with("a ") || part.starts_with("an ") {
-                        // (What a family has no form for, said in words: `a list`
-                        // in a cell of a CSV row.)
-                        format!("and {part} has no decoder")
-                    } else {
-                        format!("and `{part}` has no decoder")
-                    };
-                    match map_key {
-                        true => format!("{part}, as {MAP_KEY}"),
-                        false => part,
-                    }
-                }
-                Lack::Many => unreachable!("refused above"),
-            };
+            // (The count of a type of all its parts passes the limit at a
+            // field of one part, named with its type.)
+            let nested = found.nested || matches!(found.why, Lack::Many) && counted.whole.is_some();
+            let found = Unfilled { nested, ..found };
             return refusal(
                 Code::Undecodable,
-                format!(
-                    "`{shown_builtin}` cannot decode `{type_name}`: {place} `{}`{owner} has {has} `{}`, {part}",
-                    found.field, found.field_type
-                ),
+                format!("`{shown_builtin}` {}", found.refusal(&whole)),
                 &help,
             );
         }
@@ -1126,8 +1031,8 @@ impl TypeChecker {
                         span,
                         format!(
                             "`{shown_builtin}` cannot decode `{}`: `{}` has no decoder{}",
-                            self.show_type(whole),
-                            self.show_type(part),
+                            shown_short(self, whole),
+                            shown_short(self, part),
                             match (map_with_other_keys(part), part) {
                                 (true, _) => format!(", as {MAP_KEY}"),
                                 // (As a decode of it at the top says.)
@@ -1276,7 +1181,7 @@ impl TypeChecker {
         routed: bool,
         (arena, seen): (&mut Arena, &mut super::decodable::Instances),
         way: &mut super::decodable::Way,
-    ) -> Option<UndecodableField> {
+    ) -> Option<Unfilled> {
         let at = arena.generic(record, args);
         if !seen.insert(at, family) {
             return None;
@@ -1296,7 +1201,7 @@ impl TypeChecker {
         routed: bool,
         (arena, seen): (&mut Arena, &mut super::decodable::Instances),
         way: &mut super::decodable::Way,
-    ) -> Option<UndecodableField> {
+    ) -> Option<Unfilled> {
         let declared = self.declared_fields(arena, record);
         let in_variant = declared.in_variant;
         let fields = self.fields_at(arena, &declared, args);
@@ -1304,16 +1209,16 @@ impl TypeChecker {
         // (Shown only for a refusal: a type may hold thousands.)
         let record_shown = |arena: &Arena| match args.is_empty() {
             true => resolve(record.name),
-            false => self.show_type(&Type::Generic(record, arena.to_types(args))),
+            false => shown_short(self, &Type::Generic(record, arena.to_types(args))),
         };
         for ((field, declared, constant), ty) in declared.fields.iter().zip(fields) {
             let (field, constant) = (*field, *constant);
             let refused = |arena: &Arena, why| {
-                Some(UndecodableField {
+                Some(Unfilled {
                     record: record_shown(arena),
                     field: resolve(field),
                     in_variant,
-                    field_type: self.show_type(&arena.to_type(ty)),
+                    field_type: shown_short(self, &arena.to_type(ty)),
                     why,
                     nested: false,
                 })
@@ -1347,8 +1252,9 @@ impl TypeChecker {
                 // (A type with impls for some instantiations only, none
                 // of them this one: no decoder has it.)
                 if has_impl {
-                    let part = self.show_type(&arena.to_type(nested_at));
-                    return refused(arena, Lack::Part(part, false));
+                    let part = shown_short(self, &arena.to_type(nested_at));
+                    let impls = super::solve::impls_named(&self.decode_impls_shown(nested_record));
+                    return refused(arena, Lack::NoImpl(part, impls));
                 }
                 // (One in a type argument is looked into for what no decoder
                 // has, on a walk aside, not counted with the decoded type's
@@ -1377,7 +1283,7 @@ impl TypeChecker {
                         way,
                     );
                     if let Some(found) = found {
-                        return Some(UndecodableField {
+                        return Some(Unfilled {
                             nested: true,
                             ..found
                         });
@@ -1414,12 +1320,11 @@ impl TypeChecker {
                     // (Written short: where the arguments double with
                     // every level, it holds thousands of types.)
                     let field_type = match declared {
-                        Type::Var(_) | Type::Rigid(_) => self.show_type_short(&arena.to_type(ty)),
-                        _ => self.show_type(
-                            &self.with_names(declared, &self.tables.named_type_params(record)),
-                        ),
+                        Type::Var(_) | Type::Rigid(_) => arena.to_type(ty),
+                        _ => self.with_names(declared, &self.tables.named_type_params(record)),
                     };
-                    return Some(UndecodableField {
+                    let field_type = shown_short(self, &field_type);
+                    return Some(Unfilled {
                         record: resolve(record.name),
                         field: resolve(field),
                         in_variant,
@@ -1435,7 +1340,7 @@ impl TypeChecker {
                     (arena, seen),
                     way,
                 ) {
-                    return Some(UndecodableField {
+                    return Some(Unfilled {
                         nested: true,
                         ..found
                     });

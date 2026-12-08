@@ -133,11 +133,12 @@ that reaches a decoder through a function or a bound (`load(text, T(Int))`
 of a `load` that hands its type to `json.parse`, also a function that
 calls itself with its type wrapped once more each round) is refused when
 the program decodes: the decoder returns `Err(Other(..))` before it reads
-the document, naming the field, its type (a run of one type written once
-with its count, `W^32(Int)`) and the limit:
+the document, naming the decoded type, the field, its type (a run of one
+type written once with its count, `W^32(Int)`) and the limit, in the
+words the checker uses for a type written at the call:
 
 ```text
-cannot decode field `x` of `Page`: its type N(W^32(Int)) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 ```
 
 A type that reaches a decoder in the body of a generic `json.Decode` impl

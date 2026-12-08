@@ -899,7 +899,8 @@ impl TypeChecker {
         if let Some(part) = self.no_decoder_in(arena, id) {
             let part = arena.to_type(part);
             let map_key = super::builtin_checks::map_with_other_keys(&part);
-            return (Some(self.show_type(&part)), map_key, Rc::new([]));
+            let part = crate::builtins::registry::decoding::shown_short(self, &part);
+            return (Some(part), map_key, Rc::new([]));
         }
         let nested = self.decoded_nested(arena, id);
         let lacking = (family.lacks(Field(self, arena, id)))

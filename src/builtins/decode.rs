@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 
-use super::registry::decoding::{Family, ROW_TYPE_HELP, Shortens, nested_too_deeply, shown_short};
+use super::registry::decoding::{Family, Lack, ROW_TYPE_HELP, Shortens, Unfilled, shown_short};
 use super::registry::registry;
 use super::time::{LEAP_SECOND, is_leap_second, leap_datetime_message, out_of_range};
 use super::typed::Type;
@@ -20,19 +20,6 @@ use crate::value::Value;
 use crate::vm::{Runtime, VmError};
 
 pub(crate) mod seed;
-
-/// The message of the error a decoder returns for a field whose declared
-/// type has no decoder. `field` is the field of the record type `record`
-/// whose type is, or contains, `declared`.
-pub(crate) fn unsupported_field_type_message(
-    record: &str,
-    field: &str,
-    declared: &str,
-) -> std::string::String {
-    format!(
-        "cannot decode field `{field}` of `{record}`: a value of type {declared} cannot be decoded"
-    )
-}
 
 /// Where in a document a decoder is: the path that the error of a value
 /// there ends with (`inner.a`, `xs[1]`, `[2]`, `m["a b"]`). A key is
@@ -1042,91 +1029,6 @@ pub(crate) fn key_path(at: &str, key: &str) -> std::string::String {
 // field no decoder fills is refused whatever the document holds, and the
 // decoding itself walks no type.
 
-/// Where a field is: of a record type, or of a variant of an enum type.
-enum Place {
-    /// The field of the record type.
-    Field(std::string::String, std::string::String),
-    /// A field of the variant of the enum type.
-    Variant(std::string::String, std::string::String),
-}
-
-impl Place {
-    /// The message of the error of a decoder for the field here, whose
-    /// type has no decoder (`lack`).
-    fn message(&self, lack: &Lack) -> std::string::String {
-        let declared = match lack {
-            Lack::Part(declared) => declared,
-            Lack::Limit(declared, limit) => {
-                let reason = limit.reason(declared);
-                return match self {
-                    Place::Field(record, field) => {
-                        format!("cannot decode field `{field}` of `{record}`: {reason}")
-                    }
-                    Place::Variant(ty, variant) => {
-                        format!("cannot decode a field of variant `{variant}` of `{ty}`: {reason}")
-                    }
-                };
-            }
-        };
-        match self {
-            Place::Field(record, field) => unsupported_field_type_message(record, field, declared),
-            Place::Variant(ty, variant) => variant_field_message(ty, variant, declared),
-        }
-    }
-}
-
-/// Why a field's type has no decoder: it holds a part none has (the
-/// field's type as silt writes it), or a type past a limit of what a
-/// decoder reads (the type, and the limit). The checker keeps the limits
-/// of a type written at a decoder's call; a type a function, an impl, a
-/// bound or a recursion hands on meets them here.
-enum Lack {
-    Part(std::string::String),
-    Limit(std::string::String, Limit),
-}
-
-/// A limit of what a decoder reads of a type nested in the decoded one.
-#[derive(Clone, Copy)]
-enum Limit {
-    /// Type arguments past `ARGUMENT_DEPTH_LIMIT` levels or
-    /// `ARGUMENT_SIZE_LIMIT` types.
-    Deep,
-    /// A type inside `GROWTH_LIMIT` instances of itself at smaller
-    /// arguments, whose definition gives it ever larger ones.
-    Grows,
-    /// More than [`INSTANCE_LIMIT`] types at their arguments in one
-    /// decoded type.
-    Many,
-}
-
-impl Limit {
-    /// What the error says of `declared`, a field's type past the limit.
-    fn reason(self, declared: &str) -> std::string::String {
-        match self {
-            Limit::Deep => format!("its type {declared} is {}", nested_too_deeply()),
-            Limit::Grows => format!("its type {declared} grows with every level"),
-            Limit::Many => {
-                let limit = crate::typechecker::shape::thousands(INSTANCE_LIMIT);
-                format!(
-                    "the decoded type holds more than {limit} types at their arguments, and a \
-                     decoder reads {limit} in one decoded type; the count passes {limit} at this \
-                     field, of type {declared}"
-                )
-            }
-        }
-    }
-}
-
-/// The message of the error of a decoder for a field of the variant
-/// `variant` of the enum type `ty` whose type, `declared`, has no
-/// decoder.
-fn variant_field_message(ty: &str, variant: &str, declared: &str) -> std::string::String {
-    format!(
-        "cannot decode a field of variant `{variant}` of `{ty}`: a value of type {declared} \
-         cannot be decoded"
-    )
-}
-
 /// A type a walk for a field no decoder fills meets, its parts by their
 /// ids in the walk's [`Seen`]: each type once, so the walk gives an
 /// instance's fields its arguments without copying, comparing, hashing
@@ -1457,20 +1359,23 @@ fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
 }
 
 /// The first field of a field of type `field_type` that `family` has no
-/// decoder for: the field itself (`None`), or the place of a field of a
-/// record or enum type it names (which `family.nested()` decodes); with
-/// that field's type as silt writes it. `seen` are the types looked into.
+/// decoder for: the field itself (`Err`, why), or a field of a record or
+/// enum type it names (which `family.nested()` decodes). `seen` are the
+/// types looked into.
 fn lacking(
     rt: &Reader,
     family: Family,
     field_type: u32,
     seen: &mut Seen,
-) -> Option<(Option<Place>, Lack)> {
+) -> Option<Result<Unfilled, Lack>> {
     if lacks_here(rt, family, seen, field_type) {
-        return Some((
-            None,
-            Lack::Part(shown_short(&**rt, &seen.field(field_type))),
-        ));
+        // (A leaf the family does not decode by its name, as the checker
+        // names it: `Bytes` of `List(Bytes)`.)
+        let part = match family.lacks(Part(seen, field_type)) {
+            Some(leaf) => leaf.to_string(),
+            None => shown_short(&**rt, &seen.field(field_type)),
+        };
+        return Some(Err(Lack::Part(part, false)));
     }
     let mut named = Vec::new();
     seen.instances(field_type, &mut named);
@@ -1491,21 +1396,23 @@ fn lacking(
             // a type that grows is so for growing.)
             let limit =
                 if seen.looked.len() >= INSTANCE_LIMIT && !seen.looked_at(id, &args, family_in) {
-                    Some(Limit::Many)
+                    Some(Lack::Many)
                 } else if !seen.constant && grows(rt, seen, id, &args) {
-                    Some(Limit::Grows)
+                    Some(Lack::Grows)
                 } else if seen.too_deep(&args) {
-                    Some(Limit::Deep)
+                    Some(Lack::Deep)
                 } else {
                     None
                 };
             if let Some(limit) = limit {
-                let shown = shown_short(&**rt, &seen.field(field_type));
-                return Some((None, Lack::Limit(shown, limit)));
+                return Some(Err(limit));
             }
         }
-        if let Some((place, declared)) = lacking_in(rt, family.nested(), &info, &args, seen) {
-            return Some((Some(place), declared));
+        if let Some(found) = lacking_in(rt, family.nested(), &info, &args, seen) {
+            return Some(Ok(Unfilled {
+                nested: true,
+                ..found
+            }));
         }
     }
     None
@@ -1513,15 +1420,14 @@ fn lacking(
 
 /// The first field of the record or enum type `ty` at its type
 /// arguments `args` (in the order it declares them, each variant's in
-/// turn), or of a type a field names, that `family` has no decoder for:
-/// its place and its type as silt writes it.
+/// turn), or of a type a field names, that `family` has no decoder for.
 fn lacking_in(
     rt: &Reader,
     family: Family,
     ty: &TypeInfo,
     args: &[u32],
     seen: &mut Seen,
-) -> Option<(Place, Lack)> {
+) -> Option<Unfilled> {
     // (However deep the decoded type itself is written, its fields are
     // looked into: `lacking` refuses what is too deep below it.)
     if seen.looked_at(ty.id, args, family) || seen.written(rt, ty.id, args) {
@@ -1542,30 +1448,51 @@ fn lacking_fields(
     ty: &TypeInfo,
     args: &[u32],
     seen: &mut Seen,
-) -> Option<(Place, Lack)> {
-    let fields: Vec<(Place, &FieldType)> = match &ty.shape {
-        Shape::Record(fields) => (fields.iter())
-            .map(|(name, field)| (Place::Field(ty.name.clone(), name.clone()), field))
-            .collect(),
+) -> Option<Unfilled> {
+    // (Each field by its name, or by its variant's.)
+    let fields: Vec<(&std::string::String, &FieldType)> = match &ty.shape {
+        Shape::Record(fields) => fields.iter().map(|(name, field)| (name, field)).collect(),
         Shape::Enum(variants) => (variants.iter())
-            .flat_map(|v| {
-                let place = || Place::Variant(ty.name.clone(), v.name.clone());
-                v.fields.iter().map(move |field| (place(), field))
-            })
+            .flat_map(|v| v.fields.iter().map(move |field| (&v.name, field)))
             .collect(),
         Shape::Opaque | Shape::Applied(_) => Vec::new(),
     };
     let around = seen.constant;
-    for (here, declared_type) in fields {
+    for (name, declared_type) in fields {
         let field = seen.at(declared_type, args);
         seen.constant = !declared_type.has_param();
-        if let Some((place, declared)) = lacking(rt, family, field, seen) {
+        if let Some(found) = lacking(rt, family, field, seen) {
             seen.constant = around;
-            return Some((place.unwrap_or(here), declared));
+            return Some(found.unwrap_or_else(|why| {
+                let record = match &why {
+                    Lack::Grows => ty.name.clone(),
+                    _ => shown_at(rt, seen, ty, args),
+                };
+                Unfilled {
+                    record,
+                    field: name.clone(),
+                    in_variant: matches!(ty.shape, Shape::Enum(_)),
+                    field_type: shown_short(&**rt, &seen.field(field)),
+                    why,
+                    nested: false,
+                }
+            }));
         }
     }
     seen.constant = around;
     None
+}
+
+/// The record or enum type `ty` at its type arguments `args` (none for
+/// a type without parameters), written short.
+fn shown_at(rt: &Reader, seen: &Seen, ty: &TypeInfo, args: &[u32]) -> std::string::String {
+    match args.is_empty() {
+        true => ty.name.clone(),
+        false => {
+            let args = args.iter().map(|arg| seen.field(*arg)).collect();
+            shown_short(&**rt, &FieldType::Applied(ty.id, args))
+        }
+    }
 }
 
 /// The message of the error of a decoder of `family` given the record or
@@ -1581,8 +1508,8 @@ pub(crate) fn record_refusal(
     let decide = || {
         let mut seen = Seen::default();
         let args: Vec<u32> = args.iter().map(|arg| seen.at(arg, &[])).collect();
-        lacking_in(rt, family, ty, &args, &mut seen)
-            .map(|(place, declared)| place.message(&declared))
+        let found = lacking_in(rt, family, ty, &args, &mut seen)?;
+        Some(found.refusal(&shown_at(rt, &seen, ty, &args)))
     };
     // (Walked once per type and family: see `Runtime::refusals`. With
     // the impls a program wrote, a type with one is not looked into,
@@ -1624,8 +1551,14 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
             let id = seen.at(field_type, &[]);
             // (A type argument that is no record or enum is one the
             // family decodes: `target` took it.)
-            let found = lacking(rt, family, id, &mut seen)
-                .and_then(|(place, declared)| Some(place?.message(&declared)));
+            let found = match seen.node(id).clone() {
+                // (A generic type at its arguments: its fields are the
+                // decoded type's own.)
+                Node::Applied(ty, args) => (rt.type_info(ty))
+                    .and_then(|info| lacking_in(rt, family, &info, &args, &mut seen)),
+                _ => lacking(rt, family, id, &mut seen).and_then(Result::ok),
+            };
+            let found = found.map(|found| found.refusal(&shown_short(&**rt, field_type)));
             rt.value_refusals.write().insert(key, found.clone());
             found
         }
@@ -2438,7 +2371,7 @@ mod tests {
             assert_eq!(
                 refusal(rt, family, &Target::Record(&bytes)).as_deref(),
                 Some(
-                    "cannot decode field `b` of `B`: a value of type List(Bytes) cannot be decoded"
+                    "cannot decode `B`: field `b` has type `List(Bytes)`, and `Bytes` has no decoder"
                 )
             );
         }

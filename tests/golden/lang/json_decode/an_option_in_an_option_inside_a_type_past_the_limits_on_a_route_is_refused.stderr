@@ -1,4 +1,4 @@
-error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Option(Option(Int)))))))))))))))))))))))))))))))))))`: field `v` of `W(Option(Option(Int)))`, a record type nested in it, has type `Option(Option(Int))`, and an Option in an Option has no decoder
+error[type]: `json.parse` cannot decode `W^33(Option(Option(Int)))`: field `v` of `W(Option(Option(Int)))`, a record type nested in it, has type `Option(Option(Int))`, and an Option in an Option has no decoder
  --> an_option_in_an_option_inside_a_type_past_the_limits_on_a_route_is_refused.silt:18:29
     |
  18 |   println("ann: {said(go(s, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Option(Option(Int)))))))))))))))))))))))))))))))))))))}")
@@ -6,7 +6,7 @@ error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W
   = note: `go` passes it to `json.parse`
   = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
 
-error[type]: `json.parse` cannot decode `W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Option(Option(Int)))))))))))))))))))))))))))))))))))`: field `v` of `W(Option(Option(Int)))`, a record type nested in it, has type `Option(Option(Int))`, and an Option in an Option has no decoder
+error[type]: `json.parse` cannot decode `W^33(Option(Option(Int)))`: field `v` of `W(Option(Option(Int)))`, a record type nested in it, has type `Option(Option(Int))`, and an Option in an Option has no decoder
  --> an_option_in_an_option_inside_a_type_past_the_limits_on_a_route_is_refused.silt:19:32
     |
  19 |   println("unann: {said(go2(s, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Option(Option(Int)))))))))))))))))))))))))))))))))))))}")
