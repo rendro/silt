@@ -657,13 +657,14 @@ impl TypeChecker {
     pub(super) fn asked_of(&self, arena: &mut Arena, id: Id) -> Option<(ImplKey, Vec<Asked>)> {
         let tr = TraitKey::builtin("Decode");
         let (head, _) = arena.generic_parts(id);
-        let ty = arena.to_type(id);
+        // (Made a type only where the fit by ids leaves it open, or the
+        // header asks something: an instance may hold thousands of types.)
         let key = match self.fitting_by_id(arena, id).1 {
             Some(at) => (tr, head, *self.tables.impl_args_of(tr, head).get(at)?),
-            None => *self.impls_fitting(tr, head, Some(&ty), &[]).first()?,
+            None => *(self.impls_fitting(tr, head, Some(&arena.to_type(id)), &[])).first()?,
         };
         let preds = (self.tables.impl_preds.get(&key)).filter(|preds| !preds.is_empty())?;
-        let mapping = self.impl_vars_at(key, &ty, &[]);
+        let mapping = self.impl_vars_at(key, &arena.to_type(id), &[]);
         let mut asked = Vec::new();
         for pred in preds {
             if let Pred::Trait {
