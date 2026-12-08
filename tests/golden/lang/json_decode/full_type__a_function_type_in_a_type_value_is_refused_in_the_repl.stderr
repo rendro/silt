@@ -1,0 +1,25 @@
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> <repl:4>:1:28
+   |
+ 1 | json.parse("""{"n": 1}""", Ph(F))
+   |                            ^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> <repl:6>:1:28
+   |
+ 1 | json.parse("""{"n": 1}""", PF)
+   |                            ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+error[type]: `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> <repl:8>:1:21
+   |
+ 1 | get("""{"n": 1}""", PF)
+   |                     ^^ `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+error[type]: `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> <repl:10>:1:23
+   |
+ 1 | get("""[{"n": 1}]""", LPF)
+   |                       ^^^ `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> <repl:11>:1:9
+   |
+ 1 | let t = LPF
+   |         ^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
