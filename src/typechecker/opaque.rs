@@ -154,7 +154,8 @@ impl TypeChecker {
             // decoded, by the checker or, on a route, the run time. The walk
             // goes on with the fields beside it: an opaque type there is
             // still found. However deep, an opaque type is still found.)
-            match walk.state.enter(self, arena, (head, args, at), false) {
+            let past = (walk.state).past_limits(self, arena, (head, args), (false, false));
+            match walk.state.enter(past, at) {
                 Step::New => {}
                 // (Past the types a decoder looks into, refused where it
                 // is decoded: a while past the count, a type met is not

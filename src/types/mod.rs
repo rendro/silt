@@ -552,10 +552,16 @@ impl Type {
         types: &[&Type],
         qualify: impl Fn(TypeRef, bool) -> Option<String>,
     ) -> Vec<String> {
-        let mut refs = Vec::new();
+        let mut all = Vec::new();
         for ty in types {
-            ty.collect_refs(&mut refs);
+            ty.collect_refs(&mut all);
         }
+        // (Each named type once: a type may name one thousands of times,
+        // `D(D(..(Int)))` of `type D(x) = P(x, x)`.)
+        let mut met = std::collections::HashSet::new();
+        let refs: Vec<TypeRef> = (all.into_iter())
+            .filter(|r| met.insert((r.id, r.name)))
+            .collect();
         let mut names: HashMap<TypeId, String> = HashMap::new();
         for r in &refs {
             let clash = refs.iter().any(|o| o.name == r.name && o.id != r.id);
@@ -1664,5 +1670,25 @@ mod tests {
     fn display_fun_zero_arg() {
         let ty = Type::Fun(vec![], Box::new(Type::Unit));
         assert_eq!(format!("{ty}"), "Fn() -> ()");
+    }
+
+    /// The names of a message's types are settled once per named type,
+    /// however often a type names it: `D^12(Option(Int))` of `type D(x)
+    /// = Result(x, x)` names `Result` 4,095 times and `Option` 4,096
+    /// times, and each is asked about once (asking at each, of each
+    /// other, took seconds at `D^14`).
+    #[test]
+    fn a_message_settles_each_named_type_once() {
+        let pair = |t: Type| Type::named(TypeRef::builtin("Result"), vec![t.clone(), t]);
+        let leaf = Type::named(TypeRef::builtin("Option"), vec![Type::Int]);
+        let doubled = (0..12).fold(leaf, |t, _| pair(t));
+        let asked = std::cell::Cell::new(0);
+        let shown = Type::show_all(&[&doubled], |_, clash| {
+            assert!(!clash);
+            asked.set(asked.get() + 1);
+            None
+        });
+        assert!(shown[0].starts_with("Result(Result("), "{}", shown[0]);
+        assert_eq!(asked.get(), 2);
     }
 }
