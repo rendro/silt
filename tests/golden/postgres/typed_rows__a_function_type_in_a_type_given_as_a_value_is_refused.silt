@@ -1,0 +1,27 @@
+-- requires-feature: postgres
+-- cmd: check
+-- exit: 1
+-- A row type given to `postgres.query` as a value with a function type
+-- in it has no value as a type, written in full (`Ph(F)`) or by an
+-- alias alone (`PF`).
+import postgres
+
+type F = Fn(Int) -> Int
+
+type Ph(a) {
+  n: Int,
+}
+
+type PF = Ph(F)
+
+fn written(db: postgres.PgPool) {
+  println(postgres.query(db, "SELECT 1 AS n", (), Ph(F)))
+}
+
+fn alias(db: postgres.PgPool) {
+  println(postgres.query(db, "SELECT 1 AS n", (), PF))
+}
+
+fn main() {
+  println("checked")
+}

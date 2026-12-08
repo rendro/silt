@@ -1,0 +1,25 @@
+import json
+
+pub type F = Fn(Int) -> Int
+
+pub type Ph(a) {
+  n: Int,
+}
+
+pub type PF = Ph(F)
+
+pub type LPF = List(PF)
+
+pub opaque type Op(a) {
+  n: Int,
+}
+
+pub type OF = Op(F)
+
+pub fn load(s: String) -> Result(Op(F), json.JsonError) {
+  json.parse(s, Op(F))
+}
+
+pub fn load_alias(s: String) -> Result(Op(F), json.JsonError) {
+  json.parse(s, OF)
+}

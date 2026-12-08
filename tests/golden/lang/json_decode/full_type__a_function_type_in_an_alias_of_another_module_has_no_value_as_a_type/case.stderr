@@ -1,0 +1,23 @@
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> m.silt:20:17
+    |
+ 20 |   json.parse(s, Op(F))
+    |                 ^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> m.silt:24:17
+    |
+ 24 |   json.parse(s, OF)
+    |                 ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> main.silt:21:40
+    |
+ 21 |   println(ok(json.parse("\{\"n\": 1}", m.PF)))
+    |                                        ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> main.silt:22:35
+    |
+ 22 |   println(ok(get("[\{\"n\": 1}]", m.LPF)))
+    |                                   ^^^^^ `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
