@@ -1249,6 +1249,14 @@ mod tests {
             (crate::defs::TypeId(crate::defs::DefId(at)), 1)
         }
 
+        fn kind(&self, _: u32) -> Kind {
+            unreachable!("the walk judges a type by judge")
+        }
+
+        fn parts(&self, _: u32) -> Vec<u32> {
+            unreachable!("the walk judges a type by judge")
+        }
+
         fn fields(&mut self, at: u32) -> Vec<(u32, bool)> {
             let calls = self.fields.entry(at).or_default();
             *calls += 1;
