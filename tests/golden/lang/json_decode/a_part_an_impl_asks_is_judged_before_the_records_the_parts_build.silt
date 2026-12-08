@@ -1,0 +1,48 @@
+-- exit: 1
+-- A type with a written `json.Decode` impl in a list, option, map or
+-- tuple given to a decoder is judged as a field of that type is: what
+-- the impl asks of each part, and each clause of its `where`, comes
+-- before the records the parts are (`Bytes` of `P(BadRec, Bytes)` before
+-- `BadRec`'s field `b`; `Map(String, Int)`, which has no `Compare`,
+-- before `BadRec` of `Q3(BadRec, Map(String, Int))`), at the top, in a
+-- tuple and on a route alike.
+import json
+type BadRec { b: Bytes }
+type P(a, b) { n: Int }
+trait json.Decode for P(a, b) where a: json.Decode, b: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(_) -> match b.decode(value) {
+        Ok(_) -> Ok(P { n: 1 })
+        Err(e) -> Err(e)
+      }
+      Err(e) -> Err(e)
+    }
+  }
+}
+type Q3(a, b) { n: Int }
+trait json.Decode for Q3(a, b) where a: json.Decode, b: Compare {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(_) -> Ok(Q3 { n: 1 })
+      Err(e) -> Err(e)
+    }
+  }
+}
+type Holder { f: P(BadRec, Bytes) }
+fn show(r) {
+  match r {
+    Ok(_) -> println("RUN-OK")
+    Err(e) -> println("RUN-ERR {e}")
+  }
+}
+fn get(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+fn main() {
+  show(json.parse("[]", List(P(BadRec, Bytes))))
+  show(json.parse("[]", (Int, P(BadRec, Bytes))))
+  show(get("[]", List(P(BadRec, Bytes))))
+  show(json.parse("[]", Holder))
+  show(json.parse("[]", List(Q3(BadRec, Map(String, Int)))))
+}

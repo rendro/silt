@@ -213,6 +213,10 @@ pub(crate) struct TypeChecker {
     /// one whose body decodes it, by the argument that gives the type
     /// (`boxed` of `twice(boxed, Bool)`): links of a note.
     pub(super) passed_to: HashMap<Span, Vec<Symbol>>,
+    /// The route of a type with a written `json.Decode` impl a function
+    /// hands on, by the argument that gives it: the note of a refusal of
+    /// a part the impl asks (`R(Int)` of `get(s, GI(R(Int)))`).
+    pub(super) header_routes: HashMap<Span, Asker>,
     /// The name each argument that is a name writes, by its place: a
     /// function a call passes on as a value is a link of a note.
     pub(super) arg_names: HashMap<Span, Symbol>,

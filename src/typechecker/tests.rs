@@ -2286,7 +2286,7 @@ fn the_checker_and_the_run_time_count_a_decoded_type_alike() {
         shapes.push(deep.clone());
     }
     for ty in &shapes {
-        let field = (tc.tables.decoded_field_type(ty, &[], &mut Vec::new()))
+        let field = (tc.tables.decoded_type(ty, &[], &mut Vec::new(), false))
             .unwrap_or_else(|part| panic!("no description of {part:?}"));
         let checked = std::slice::from_ref(ty);
         let (size, depth, past) = crate::builtins::decode::counted(&field);
@@ -2299,9 +2299,9 @@ fn the_checker_and_the_run_time_count_a_decoded_type_alike() {
         Type::result(Type::Int, Type::String),
         Type::Container(Container::Set(Box::new(Type::Int))),
     ] {
-        let field = tc
-            .tables
-            .decoded_field_type(&boxed(undescribed.clone()), &[], &mut Vec::new());
+        let field =
+            tc.tables
+                .decoded_type(&boxed(undescribed.clone()), &[], &mut Vec::new(), false);
         assert!(
             matches!(&field, Ok(crate::typeinfo::FieldType::Applied(_, args))
                 if matches!(args[..], [crate::typeinfo::FieldType::NoDecoder(..)])),

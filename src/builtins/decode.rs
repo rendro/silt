@@ -1075,46 +1075,6 @@ enum Node {
     Applied(TypeId, Box<[u32]>),
 }
 
-/// A type of a [`Seen`] as [`Family::lacks`] reads it.
-#[derive(Clone, Copy)]
-struct Part<'a>(&'a Seen, u32);
-
-impl Decoded for Part<'_> {
-    fn kind(self) -> Kind {
-        match self.0.node(self.1) {
-            Node::Leaf(leaf) => leaf.kind(),
-            Node::List(_) => Kind::List,
-            Node::Option(_) => Kind::Option,
-            Node::Map(_) => Kind::Map,
-            Node::KeyedMap(..) => Kind::KeyedMap,
-            Node::Tuple(_) => Kind::Tuple,
-            Node::Applied(..) => Kind::Applied,
-        }
-    }
-
-    fn parts(self) -> Vec<Self> {
-        (self.0.parts(self.1).iter())
-            .map(|part| Part(self.0, *part))
-            .collect()
-    }
-}
-
-/// Whether the type `id`, not counting the fields of the record and enum
-/// types it names, holds a part that `family` has no decoder for: it is
-/// a type no decoder has, or it holds a leaf the family does not decode.
-fn lacks_here(family: Family, seen: &mut Seen, id: u32) -> bool {
-    if let Some(&known) = seen.lacks.get(&(id, family)) {
-        return known;
-    }
-    let found = matches!(
-        seen.node(id),
-        Node::Leaf(FieldType::Unsupported(_) | FieldType::NoDecoder(..) | FieldType::Param(_))
-            | Node::KeyedMap(..)
-    ) || family.lacks(Part(seen, id)).is_some();
-    seen.lacks.insert((id, family), found);
-    found
-}
-
 /// The types looked into by a walk for a field no decoder fills: each
 /// at its type arguments, for a family; and those the walk is inside,
 /// the outermost first, each with the size of its arguments.
@@ -1127,7 +1087,7 @@ struct Seen {
     /// `decoding::Counted` counts them.
     counts: Vec<(usize, usize)>,
     index: std::collections::HashMap<Node, u32>,
-    /// Of each type met and family, [`lacks_here`].
+    /// Of each type met and family, whether it lacks a part (`Walked::judge`).
     lacks: std::collections::HashMap<(u32, Family), bool>,
     /// Of each type met, whether its definition gives it ever larger
     /// type arguments (`type_grows`).
@@ -1141,7 +1101,7 @@ struct Seen {
 // wherever it comes from; the checker keeps them of a type written at a
 // decoder's call.)
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Decoded, Instances, Kind, Types, grows_from,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Instances, Kind, Typed, Types, grows_from,
 };
 
 impl Seen {
@@ -1412,8 +1372,39 @@ impl Types for Walked<'_> {
             .collect()
     }
 
+    fn kind(&self, ty: u32) -> Kind {
+        match self.seen.node(ty) {
+            Node::Leaf(leaf) => crate::builtins::registry::decoding::Decoded::kind(leaf),
+            Node::List(_) => Kind::List,
+            Node::Option(_) => Kind::Option,
+            Node::Map(_) => Kind::Map,
+            Node::KeyedMap(..) => Kind::KeyedMap,
+            Node::Tuple(_) => Kind::Tuple,
+            Node::Applied(..) => Kind::Applied,
+        }
+    }
+
+    fn parts(&self, ty: u32) -> Vec<u32> {
+        self.seen.parts(ty).to_vec()
+    }
+
     fn judge(&mut self, ty: u32, family: Family) -> Result<std::rc::Rc<[u32]>, Lack> {
-        let (rt, seen) = (self.rt, &mut *self.seen);
+        // (A type no decoder has, or one that holds a leaf the family does
+        // not decode, each asked once.)
+        let lacks = match self.seen.lacks.get(&(ty, family)) {
+            Some(&known) => known,
+            None => {
+                let found = matches!(
+                    self.seen.node(ty),
+                    Node::Leaf(
+                        FieldType::Unsupported(_) | FieldType::NoDecoder(..) | FieldType::Param(_)
+                    ) | Node::KeyedMap(..)
+                ) || family.lacks(Typed(&*self, ty)).is_some();
+                self.seen.lacks.insert((ty, family), found);
+                found
+            }
+        };
+        let (rt, seen) = (self.rt, &*self.seen);
         let mut named = Vec::new();
         seen.instances(ty, &mut named);
         // (An enum type no written impl decodes, where the family decodes
@@ -1422,17 +1413,16 @@ impl Types for Walked<'_> {
             seen.written(rt, *id, args).slot().is_none()
                 && rt.type_info(*id).is_some_and(|info| decodable_enum(&info))
         };
-        if (!family.decodes_enums() && named.iter().any(lacking_enum))
-            || lacks_here(family, seen, ty)
-        {
+        if lacks || (!family.decodes_enums() && named.iter().any(lacking_enum)) {
             // (A leaf the family does not decode by its name, as the
             // checker names it: `Bytes` of `List(Bytes)`.)
-            let part = match family.lacks(Part(seen, ty)) {
+            let part = match family.lacks(Typed(&*self, ty)) {
                 Some(leaf) => leaf.to_string(),
                 None => shown_short(&**rt, &seen.field(ty)),
             };
             return Err(Lack::Part(part, false));
         }
+        let seen = &mut *self.seen;
         Ok((named.into_iter())
             .filter(|(ty, _)| rt.type_info(*ty).is_some())
             .map(|(ty, args)| seen.add(Node::Applied(ty, args)))

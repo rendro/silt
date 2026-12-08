@@ -284,6 +284,26 @@ pub(crate) enum Lack {
 /// JSON object or a TOML table are strings.
 pub(crate) const MAP_KEY: &str = "a decoded map's key type must be String";
 
+impl Lack {
+    /// The reason of a part that has no decoder, or of a clause an impl's
+    /// header asks that is not met: as the refusal of a decoded type says
+    /// it of a part of it (`cannot decode `List(Bytes)`: `Bytes` has no
+    /// decoder`), and after "and" of a field's type (`Unfilled::refusal`).
+    pub(crate) fn reason(&self) -> String {
+        let (part, why) = match self {
+            Lack::Part(part, true) => (part, format!(", as {MAP_KEY}")),
+            Lack::Part(part, false) => (part, String::new()),
+            Lack::NoImpl(part, impls) => (part, format!(": {impls}")),
+            Lack::Unmet(clause) => return clause.clone(),
+            Lack::Grows | Lack::Deep | Lack::Many => unreachable!("a limit is a field's"),
+        };
+        match part.starts_with("a ") || part.starts_with("an ") {
+            true => format!("{part} has no decoder{why}"),
+            false => format!("`{part}` has no decoder{why}"),
+        }
+    }
+}
+
 impl Unfilled {
     /// What a decoder given `whole`, the decoded type, says of this
     /// field (the checker after the decoder's name).
@@ -322,21 +342,11 @@ impl Unfilled {
                  {ARGUMENT_DEPTH_LIMIT} levels deep and {} types in all",
                 crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
             ),
-            Lack::NoImpl(part, impls) => format!("and `{part}` has no decoder: {impls}"),
-            Lack::Unmet(clause) => format!("and {clause}"),
-            Lack::Part(part, map_key) => {
-                let part = if part == field_type {
-                    "which has no decoder".to_string()
-                } else if part.starts_with("a ") || part.starts_with("an ") {
-                    format!("and {part} has no decoder")
-                } else {
-                    format!("and `{part}` has no decoder")
-                };
-                match map_key {
-                    true => format!("{part}, as {MAP_KEY}"),
-                    false => part,
-                }
-            }
+            Lack::Part(part, map_key) if part == field_type => match map_key {
+                true => format!("which has no decoder, as {MAP_KEY}"),
+                false => "which has no decoder".to_string(),
+            },
+            why => format!("and {}", why.reason()),
         };
         let owner = match self.nested {
             true => format!(" of `{record}`, {kind} type nested in it,"),
@@ -368,6 +378,10 @@ pub(crate) trait Types {
     type Id: Copy + Eq + std::hash::Hash;
     /// The instance's type, with the size of its arguments (a [`Way`]'s step).
     fn step(&self, at: Self::Id) -> (crate::defs::TypeId, usize);
+    /// The type `ty` by its outer form, as a decoder reads it.
+    fn kind(&self, ty: Self::Id) -> Kind;
+    /// The types `ty` holds, a map's values last.
+    fn parts(&self, ty: Self::Id) -> Vec<Self::Id>;
     /// The types of the instance's fields, in the order its type declares
     /// them (each variant's in turn), each with whether its declared type
     /// names no parameter (`f: Option(T(W(Int)))`: its instances do not grow).
@@ -396,6 +410,29 @@ pub(crate) trait Types {
     }
     /// The field number `field` of the instance, of type `ty`, unfilled for `why`.
     fn unfilled(&mut self, at: Self::Id, field: usize, ty: Self::Id, why: Lack) -> Unfilled;
+}
+
+/// A type of a walk as [`Family::lacks`] reads it.
+pub(crate) struct Typed<'a, T: Types>(pub(crate) &'a T, pub(crate) T::Id);
+
+impl<T: Types> Clone for Typed<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: Types> Copy for Typed<'_, T> {}
+
+impl<T: Types> Decoded for Typed<'_, T> {
+    fn kind(self) -> Kind {
+        self.0.kind(self.1)
+    }
+
+    fn parts(self) -> Vec<Self> {
+        (self.0.parts(self.1).into_iter())
+            .map(|part| Typed(self.0, part))
+            .collect()
+    }
 }
 
 /// The instances a walk through the fields of a decoded type looked
@@ -1187,6 +1224,181 @@ mod tests {
             "List(List(List(Bytes)))"
         );
         assert_eq!(shown_short(&*vm.runtime, &lists(12)), "List^12(Bytes)");
+    }
+
+    /// A decoded type as the one walk reads it ([`unfilled`]), with a
+    /// count of the walk's calls: each instance a number, its fields the
+    /// instances they hold (`0` holds none), and of an instance a
+    /// written impl decodes, the parts the impl's header asks.
+    #[derive(Default)]
+    struct Counted {
+        holds: std::collections::BTreeMap<u32, Vec<u32>>,
+        asks: std::collections::BTreeMap<u32, Vec<u32>>,
+        /// The instances past the decoder's limits.
+        deep: std::collections::HashSet<u32>,
+        /// How often the walk read each instance's fields.
+        fields: std::collections::BTreeMap<u32, usize>,
+        /// How often the walk judged what each impl's header asks.
+        asked: std::collections::BTreeMap<u32, usize>,
+    }
+
+    impl Types for Counted {
+        type Id = u32;
+
+        fn step(&self, at: u32) -> (crate::defs::TypeId, usize) {
+            (crate::defs::TypeId(crate::defs::DefId(at)), 1)
+        }
+
+        fn kind(&self, _: u32) -> Kind {
+            unreachable!("the walk judges a type by judge")
+        }
+
+        fn parts(&self, _: u32) -> Vec<u32> {
+            unreachable!("the walk judges a type by judge")
+        }
+
+        fn fields(&mut self, at: u32) -> Vec<(u32, bool)> {
+            let calls = self.fields.entry(at).or_default();
+            *calls += 1;
+            // (A walk that meets an instance again and again ends here,
+            // its count past what the test asks.)
+            match *calls > 8 {
+                true => Vec::new(),
+                false => self.holds[&at].iter().map(|ty| (*ty, false)).collect(),
+            }
+        }
+
+        fn judge(&mut self, ty: u32, _: Family) -> Result<std::rc::Rc<[u32]>, Lack> {
+            Ok(match ty {
+                0 => Vec::new(),
+                ty => vec![ty],
+            }
+            .into())
+        }
+
+        fn by_impl(&mut self, at: u32) -> ByImpl {
+            match self.asks.contains_key(&at) {
+                true => ByImpl::Fits,
+                false => ByImpl::None,
+            }
+        }
+
+        fn unfit(&mut self, _: u32, _: u32) -> Lack {
+            unreachable!("every impl fits")
+        }
+
+        fn grows(&mut self, _: u32) -> bool {
+            false
+        }
+
+        fn past(&mut self, at: u32) -> (bool, bool) {
+            (false, self.deep.contains(&at))
+        }
+
+        fn asked(&mut self, at: u32, _: Family) -> Result<Vec<u32>, Lack> {
+            *self.asked.entry(at).or_default() += 1;
+            Ok(self.asks[&at].clone())
+        }
+
+        fn unfilled(&mut self, _: u32, _: usize, _: u32, _: Lack) -> Unfilled {
+            unreachable!("every field is filled")
+        }
+    }
+
+    impl Counted {
+        /// The walk from `root` at the top of a decoded type, written at
+        /// the decoder's call or (`routed`) come on a route with every
+        /// instance below `root` past the limits; then that it looked
+        /// into each instance once and judged each impl's asks once.
+        fn walked_once(mut self, root: u32, routed: bool) {
+            if routed {
+                self.deep = self
+                    .holds
+                    .keys()
+                    .copied()
+                    .filter(|at| *at != root)
+                    .collect();
+            }
+            let found = unfilled(
+                &mut self,
+                root,
+                Family::Json,
+                (routed, false),
+                &mut Instances::default(),
+                &mut Way::new(),
+            );
+            assert!(found.is_none(), "every field is filled");
+            let once = |of: &std::collections::BTreeMap<u32, Vec<u32>>| {
+                of.keys().map(|at| (*at, 1)).collect()
+            };
+            assert_eq!(
+                self.fields,
+                once(&self.holds),
+                "fields read, routed {routed}"
+            );
+            assert_eq!(self.asked, once(&self.asks), "asks judged, routed {routed}");
+        }
+    }
+
+    /// What the header of an impl decoding an instance asks is judged
+    /// once in a decoded type, however many instances hold it: a record
+    /// of a tree of 63 instances, each holding `D^10(Int)` (`D(x)` is
+    /// `P(x, x)`, whose impl asks `x` twice), asks 11 times, not 63 x
+    /// 2,047.
+    #[test]
+    fn what_an_impl_asks_is_judged_once_in_a_decoded_type() {
+        let (levels, k) = (6, 10);
+        let d = |j: u32| 1000 + j;
+        let mut types = Counted::default();
+        types.holds.insert(100, vec![1]);
+        for at in 1..(1 << levels) {
+            let below = match at < 1 << (levels - 1) {
+                true => vec![2 * at, 2 * at + 1],
+                false => vec![0],
+            };
+            types.holds.insert(at, [below, vec![d(k)]].concat());
+        }
+        types.asks.insert(d(0), Vec::new());
+        for j in 1..=k {
+            types.asks.insert(d(j), vec![d(j - 1), d(j - 1)]);
+        }
+        for routed in [false, true] {
+            let types = Counted {
+                holds: types.holds.clone(),
+                asks: types.asks.clone(),
+                ..Counted::default()
+            };
+            types.walked_once(100, routed);
+        }
+    }
+
+    /// An instance is looked into once in a decoded type, past the
+    /// decoder's limits on a route too: in a chain of 10 diamonds (2^10
+    /// ways down) and in two types that hold each other.
+    #[test]
+    fn an_instance_is_looked_into_once_in_a_decoded_type() {
+        // The diamond: 1 holds 2 and 3, which hold 4, which holds 5 and
+        // 6, ...: two ways of entering the walk past the limits at 2 and 3.
+        let diamonds = 10;
+        let mut chain = std::collections::BTreeMap::new();
+        for i in 0..diamonds {
+            let top = 1 + 3 * i;
+            chain.insert(top, vec![top + 1, top + 2]);
+            chain.insert(top + 1, vec![top + 3]);
+            chain.insert(top + 2, vec![top + 3]);
+        }
+        chain.insert(1 + 3 * diamonds, vec![0]);
+        // The pair: 1 holds 2, and 2 and 3 hold each other.
+        let pair = [(1, vec![2]), (2, vec![3]), (3, vec![2, 0])];
+        for holds in [chain, pair.into_iter().collect()] {
+            for routed in [false, true] {
+                let types = Counted {
+                    holds: holds.clone(),
+                    ..Counted::default()
+                };
+                types.walked_once(1, routed);
+            }
+        }
     }
 
     /// What a program imports: `postgres` where it is built.
