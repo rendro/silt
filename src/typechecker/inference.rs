@@ -2779,11 +2779,13 @@ impl TypeChecker {
     /// The value an alias names written as a value (`json.parse(s, PA)`
     /// for `type PA = P`): the descriptor of the type it stands for, of
     /// the type `TypeOf(target)`, when that type is a value (a primitive,
-    /// container, record or enum type). An alias is only another name.
+    /// container, record or enum type). An alias is only another name:
+    /// of one with a function type in it, an error (`valueless_type`).
     pub(super) fn alias_value(
         &mut self,
         res: Option<crate::defs::Res>,
         env: &TypeEnv,
+        span: Span,
     ) -> Option<Type> {
         let def = self.res_def(res)?;
         if def.kind != crate::defs::DefKind::TypeAlias {
@@ -2803,6 +2805,9 @@ impl TypeChecker {
                         self.open_vars.insert(v);
                         self.open_var_names.insert(v, alias.name);
                     }
+                }
+                if self.valueless_type(span, &target, None, None) {
+                    return Some(Type::Error);
                 }
                 Some(Type::type_of(target))
             }
@@ -3451,46 +3456,39 @@ impl TypeChecker {
         Some(ty)
     }
 
-    /// Report `ty`, the type `arg` writes as a value, if a part of it
-    /// that the value of the type is made of has no value as a type: a
-    /// function type (of an alias written alone, the type it stands
-    /// for; of a type written in full, any of its parts). `takes` names
-    /// the function and its type parameter when `arg` is a type
-    /// argument. Of a type given to a decoder that decodes as `decoder`
-    /// says, only one it decodes: it says itself what it cannot decode
-    /// (`C(F)` of `type C(a) { v: a }`, a function type given alone).
+    /// Report `ty`, a type given or used as a value at `span`, written
+    /// in full or by an alias alone, if a part of it has no value as a
+    /// type: a function type, at any depth. `takes` names the function
+    /// and its type parameter when it is a type argument. Of a type
+    /// given to a decoder that decodes as `decoder` says, only one it
+    /// decodes: it says itself what it cannot decode (`C(F)` of
+    /// `type C(a) { v: a }`, a function type given alone).
     /// Whether it was reported.
     fn valueless_type(
         &mut self,
-        arg: &Expr,
+        span: Span,
         ty: &Type,
         takes: Option<(Symbol, Symbol)>,
         decoder: Option<(crate::defs::ModuleId, Symbol)>,
     ) -> bool {
-        fn part(ty: &Type, whole: bool) -> Option<&Type> {
+        fn part(ty: &Type) -> Option<&Type> {
             match ty {
                 Type::Fun(..) => Some(ty),
-                _ if !whole => None,
-                Type::Container(c) => c.parts().find_map(|t| part(t, true)),
-                Type::Generic(_, ts) => ts.iter().find_map(|t| part(t, true)),
+                Type::Container(c) => c.parts().find_map(part),
+                Type::Generic(_, ts) => ts.iter().find_map(part),
                 _ => None,
             }
         }
-        let alone = matches!(arg.kind, ExprKind::Ident(_) | ExprKind::FieldAccess(..));
-        // (An alias written alone given to a decoder is judged by the
-        // type it stands for: `BF` of `type BF = B(F)`.)
-        let Some(part) = part(ty, !alone || decoder.is_some()) else {
+        let Some(part) = part(ty) else {
             return false;
         };
-        // (What the decoder refuses, it says itself. Its key in the
-        // registry is no text: the refusal's words go unused.)
         if let Some((module, name)) = decoder
             && let Some(module) = module.builtin_name()
             && let Some(row) = crate::builtins::registry::registry().row(module, &resolve(name))
             && let Some(decoding) = row.decoding
         {
             let module = [self.module];
-            let refusal = self.decode_refusal("json.parse", decoding, None, ty, &module, arg.span);
+            let refusal = self.decode_refusal(&row.qualified(), decoding, None, ty, &module, span);
             if matches!(ty, Type::Fun(..)) || refusal.is_some() {
                 return false;
             }
@@ -3503,7 +3501,7 @@ impl TypeChecker {
             ),
             None => format!("`{shown}` is a function type, which has no value as a type"),
         };
-        self.error(Code::TypeMismatch, message, arg.span);
+        self.error(Code::TypeMismatch, message, span);
         true
     }
 
@@ -4242,7 +4240,7 @@ impl TypeChecker {
                     .map(|def| (def.module, def.name));
                 let takes = self.type_param_of(callee, i);
                 match self.spelled_type(arg, env) {
-                    Some(ty) if self.valueless_type(arg, &ty, takes, decoder) => {
+                    Some(ty) if self.valueless_type(arg.span, &ty, takes, decoder) => {
                         arg.ty = Some(Type::Error);
                         Some(Type::Error)
                     }
@@ -5060,7 +5058,7 @@ impl TypeChecker {
         {
             let ty = match ty {
                 Type::Error => Type::Error,
-                ty if self.valueless_type(expr, &ty, None, None) => Type::Error,
+                ty if self.valueless_type(expr.span, &ty, None, None) => Type::Error,
                 ty => Type::type_of(ty),
             };
             expr.ty = Some(ty.clone());
