@@ -275,6 +275,9 @@ pub(crate) enum Lack {
     /// The decoded type holds more than [`INSTANCE_LIMIT`] types at
     /// their arguments: this field's passed the count.
     Many,
+    /// A part of the field's type lacks a trait that the `where` clause
+    /// of the impl decoding it asks: the clause that says so.
+    Unmet(String),
 }
 
 /// Why a map whose keys are no `String`s has no decoder: the keys of a
@@ -320,6 +323,7 @@ impl Unfilled {
                 crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
             ),
             Lack::NoImpl(part, impls) => format!("and `{part}` has no decoder: {impls}"),
+            Lack::Unmet(clause) => format!("and {clause}"),
             Lack::Part(part, map_key) => {
                 let part = if part == field_type {
                     "which has no decoder".to_string()

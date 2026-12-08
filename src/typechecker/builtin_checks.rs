@@ -672,9 +672,49 @@ impl TypeChecker {
                 if counted.arena.holds_function(id) {
                     return None;
                 }
-                let part = self.no_decoder_in(&mut counted.arena, id)?;
-                let part = counted.arena.to_type(part);
-                return self.part_refusal(builtin_name, decoding, ty, &part, owner, span, counted);
+                if let Some(part) = self.no_decoder_in(&mut counted.arena, id) {
+                    let part = counted.arena.to_type(part);
+                    return self.part_refusal(
+                        builtin_name,
+                        decoding,
+                        ty,
+                        &part,
+                        owner,
+                        span,
+                        counted,
+                    );
+                }
+                // (What the impl's header asks of its parts, as in a field:
+                // a part it is given the decoder of, judged as a whole;
+                // another trait, as the solver judges it.)
+                let (key, asked) = self.asked_of(&mut counted.arena, id)?;
+                for (bound, bound_args, part) in asked {
+                    let part = counted.arena.to_type(part);
+                    let refusal = match Self::is_decode(bound) {
+                        true => self.part_refusal(
+                            builtin_name,
+                            decoding,
+                            ty,
+                            &part,
+                            owner,
+                            span,
+                            counted,
+                        ),
+                        false => {
+                            (self.unmet_clause(key, bound, &bound_args, &part)).map(|clause| {
+                                let message = format!(
+                                    "`{shown_builtin}` cannot decode `{}`: {clause}",
+                                    shown_short(self, ty)
+                                );
+                                Diagnostic::error(Code::Undecodable, span, message)
+                            })
+                        }
+                    };
+                    if refusal.is_some() {
+                        return refusal;
+                    }
+                }
+                return None;
             }
             // (An opaque type with impls for some instantiations, written
             // alone: refused as a generic type, below.)
@@ -788,11 +828,12 @@ impl TypeChecker {
             // field of one part, named with its type.)
             let nested = found.nested || matches!(found.why, Lack::Many) && counted.whole.is_some();
             let found = Unfilled { nested, ..found };
-            return refusal(
-                Code::Undecodable,
-                format!("`{shown_builtin}` {}", found.refusal(&whole)),
-                &help,
-            );
+            let message = format!("`{shown_builtin}` {}", found.refusal(&whole));
+            return match found.why {
+                // (A trait the header of an impl asks: no decoder's help.)
+                Lack::Unmet(_) => Some(Diagnostic::error(Code::Undecodable, span, message)),
+                _ => refusal(Code::Undecodable, message, &help),
+            };
         }
         if head.id == crate::typeinfo::ty::JSON_VALUE {
             if decoding.json_value() {
@@ -1240,12 +1281,40 @@ impl TypeChecker {
             if let Some(part) = lacking {
                 return refused(arena, Lack::Part(part, map_key));
             }
-            for &nested_at in nested.iter() {
+            // (With the parts the impls of types in it are given the
+            // decoders of, and what those build, as they come.)
+            let mut nested = nested.to_vec();
+            let mut next = 0;
+            while let Some(&nested_at) = nested.get(next) {
+                next += 1;
                 let (nested_record, nested_args) = arena.generic_parts(nested_at);
                 let family = family.nested();
                 let has_impl =
                     seen.has_impl(nested_record.id, || self.has_decode_impl(nested_record));
+                // (A type a written impl decodes: what that impl's header
+                // asks of its parts. A part it is given the decoder of is
+                // judged as a field's type is, `Option(Option(Int))` of
+                // `Pair(Option(Option(Int)))` by `Pair(a) where a:
+                // json.Decode`; another trait, as the solver judges it.)
                 if has_impl && self.decode_impl_at(arena, nested_at) {
+                    let Some((key, asked)) = self.asked_of(arena, nested_at) else {
+                        continue;
+                    };
+                    for (bound, bound_args, part) in asked {
+                        if !Self::is_decode(bound) {
+                            let part = arena.to_type(part);
+                            match self.unmet_clause(key, bound, &bound_args, &part) {
+                                Some(clause) => return refused(arena, Lack::Unmet(clause)),
+                                None => continue,
+                            }
+                        }
+                        let (lacking, map_key, built) =
+                            self.judged_field(arena, part, family, seen);
+                        if let Some(part) = lacking {
+                            return refused(arena, Lack::Part(part, map_key));
+                        }
+                        nested.extend(built.iter().copied());
+                    }
                     continue;
                 }
                 // (A type with impls for some instantiations only, none

@@ -1,0 +1,48 @@
+error[type]: `json.parse` cannot decode `WField`: field `p` has type `Pair(Option(Option(Int)))`, and an Option in an Option has no decoder
+ --> where_clause__a_part_an_impl_is_given_the_decoder_of_is_judged_on_every_route.silt:48:41
+    |
+ 48 |   println(json.parse("""{"p": null}""", WField))
+    |                                         ^^^^^^ here
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
+
+error[type]: `json.parse` cannot decode `WList`: field `p` has type `List(Pair(Option(Option(Int))))`, and an Option in an Option has no decoder
+ --> where_clause__a_part_an_impl_is_given_the_decoder_of_is_judged_on_every_route.silt:49:43
+    |
+ 49 |   println(json.parse("""{"p": [null]}""", WList))
+    |                                           ^^^^^ here
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
+
+error[type]: `json.parse` cannot decode `Pair(Option(Option(Int)))`: an Option in an Option has no decoder
+ --> where_clause__a_part_an_impl_is_given_the_decoder_of_is_judged_on_every_route.silt:50:36
+    |
+ 50 |   println(json.parse("""[null]""", List(Pair(Option(Option(Int))))))
+    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `json.parse` cannot decode `Pair(Option(Option(Int)))`: an Option in an Option has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Pair(Option(Option(Int)))`: an Option in an Option has no decoder
+ --> where_clause__a_part_an_impl_is_given_the_decoder_of_is_judged_on_every_route.silt:51:39
+    |
+ 51 |   println(json.parse("""[null, 1]""", (Pair(Option(Option(Int))), Int)))
+    |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `json.parse` cannot decode `Pair(Option(Option(Int)))`: an Option in an Option has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Pair(Option(Option(Int)))`: an Option in an Option has no decoder
+ --> where_clause__a_part_an_impl_is_given_the_decoder_of_is_judged_on_every_route.silt:52:34
+    |
+ 52 |   println(json.parse("""null""", Option(Pair(Option(Option(Int))))))
+    |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `json.parse` cannot decode `Pair(Option(Option(Int)))`: an Option in an Option has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Q(Option(Option(Int)))`: field `g` has type `Ph(Option(Option(Int)))`, and an Option in an Option has no decoder
+ --> where_clause__a_part_an_impl_is_given_the_decoder_of_is_judged_on_every_route.silt:53:38
+    |
+ 53 |   println(json.parse("""{"g": 1}""", Q(Option(Option(Int)))))
+    |                                      ^^^^^^^^^^^^^^^^^^^^^^ here
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
+
+error[type]: `toml.parse` cannot decode `WField`: field `p` has type `Pair(Option(Option(Int)))`, and an Option in an Option has no decoder
+ --> where_clause__a_part_an_impl_is_given_the_decoder_of_is_judged_on_every_route.silt:54:31
+    |
+ 54 |   println(toml.parse("p = 1", WField))
+    |                               ^^^^^^ here
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
