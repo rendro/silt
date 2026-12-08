@@ -348,6 +348,221 @@ impl Unfilled {
     }
 }
 
+// ── The one walk of a decoded type ──────────────────────────────────
+
+/// What the written `json.Decode` impls of a record or enum type say of
+/// an instance of it: none is written (its fields decode it), one fits
+/// (it decodes it, not looked into), or none fits (no decoder has it).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ByImpl {
+    None,
+    Fits,
+    Unfit,
+}
+
+/// The types of a decoded type as the one walk for a field no decoder
+/// fills ([`unfilled`]) reads them, each by its id: the checker's
+/// (`typechecker::arena`) and the run-time decoder's (`decode::Seen`).
+/// An instance is a record or enum type of the program at its arguments.
+pub(crate) trait Types {
+    type Id: Copy + Eq + std::hash::Hash;
+    /// The instance's type, with the size of its arguments (a [`Way`]'s step).
+    fn step(&self, at: Self::Id) -> (crate::defs::TypeId, usize);
+    /// The types of the instance's fields, in the order its type declares
+    /// them (each variant's in turn), each with whether its declared type
+    /// names no parameter (`f: Option(T(W(Int)))`: its instances do not grow).
+    fn fields(&mut self, at: Self::Id) -> Vec<(Self::Id, bool)>;
+    /// Whether a field's type is unknown where it is written: that error alone.
+    fn unknown(&self, _ty: Self::Id) -> bool {
+        false
+    }
+    /// What `family` lacks of the type `ty`, not counting the fields of the
+    /// instances it holds; else those, that decoding it builds first.
+    fn judge(&mut self, ty: Self::Id, family: Family) -> Result<std::rc::Rc<[Self::Id]>, Lack>;
+    fn by_impl(&mut self, at: Self::Id) -> ByImpl;
+    /// Why no decoder has the instance (`ByImpl::Unfit`), met in a field of type `field`.
+    fn unfit(&mut self, at: Self::Id, field: Self::Id) -> Lack;
+    /// Whether the instance's type gives itself ever larger arguments ([`grows_from`]).
+    fn grows(&mut self, at: Self::Id) -> bool;
+    /// Whether the arguments a decoder reaches of the instance ([`read_params`])
+    /// hold more types than [`ARGUMENT_SIZE_LIMIT`], and whether they are past
+    /// that or [`ARGUMENT_DEPTH_LIMIT`].
+    fn past(&mut self, at: Self::Id) -> (bool, bool);
+    /// What the header of the impl decoding the instance asks of its parts,
+    /// judged: a clause not met or a part lacking, else the instances judging
+    /// the parts builds. (The run-time decoder knows no header.)
+    fn asked(&mut self, _at: Self::Id, _family: Family) -> Result<Vec<Self::Id>, Lack> {
+        Ok(Vec::new())
+    }
+    /// The field number `field` of the instance, of type `ty`, unfilled for `why`.
+    fn unfilled(&mut self, at: Self::Id, field: usize, ty: Self::Id, why: Lack) -> Unfilled;
+}
+
+/// The instances a walk through the fields of a decoded type looked
+/// into, each for a family: a type may hold thousands ([`INSTANCE_LIMIT`]).
+pub(crate) struct Instances<I> {
+    seen: std::collections::HashSet<(I, Family)>,
+    /// Those a written impl decodes whose impl's `where` asks were judged.
+    asked: std::collections::HashSet<(I, Family)>,
+    /// Those a walk past the decoder's limits judged, not counted with these.
+    judged: Option<Box<Instances<I>>>,
+    /// These are the instances of a walk past the limits.
+    judging: bool,
+}
+
+impl<I> Default for Instances<I> {
+    fn default() -> Self {
+        Instances {
+            seen: Default::default(),
+            asked: Default::default(),
+            judged: None,
+            judging: false,
+        }
+    }
+}
+
+impl<I: Copy + Eq + std::hash::Hash> Instances<I> {
+    /// Note that what the impl decoding `at` asks is judged for `family`:
+    /// whether it was not before.
+    pub(crate) fn ask(&mut self, at: I, family: Family) -> bool {
+        self.asked.insert((at, family))
+    }
+
+    /// Whether the count of instances passes [`INSTANCE_LIMIT`] at `at`.
+    fn past_count(&self, at: I, family: Family) -> bool {
+        self.seen.len() >= INSTANCE_LIMIT && !self.seen.contains(&(at, family))
+    }
+}
+
+/// The instances a walk is inside, the outermost first: each type with
+/// the size of its arguments.
+pub(crate) type Way = Vec<(crate::defs::TypeId, usize)>;
+
+/// The first field that `family` cannot decode in the instance `at`, or
+/// in an instance nested in it (which `family.nested()` decodes): the one
+/// rule of the checker and the run-time decoder, each over its own types.
+/// `None` if there is none, or if `walk` looked into `at` before. A type
+/// variable in a field is what a use gives (it owes the check of what it
+/// stands for). An instance a written impl decodes is not looked into;
+/// what its header asks of its parts is.
+/// `(routed, asked)`: `at` came on a route (`Decoding::routed`), where a
+/// part past the decoder's limits is not refused, as the run-time decoder
+/// refuses it, but what it reaches is still judged, not counted: an
+/// `Option(Option(Int))` in `W(W(..))` is refused, though the decoder
+/// meets the limits first; it is below a part an impl's header asks.
+pub(crate) fn unfilled<T: Types>(
+    types: &mut T,
+    at: T::Id,
+    family: Family,
+    routed: (bool, bool),
+    walk: &mut Instances<T::Id>,
+    way: &mut Way,
+) -> Option<Unfilled> {
+    if !walk.seen.insert((at, family)) {
+        return None;
+    }
+    way.push(types.step(at));
+    let mut found = None;
+    for (field, (ty, constant)) in types.fields(at).into_iter().enumerate() {
+        if !types.unknown(ty)
+            && let Some(here) = in_field(types, (ty, constant), family, routed, walk, way)
+        {
+            found = Some(here.unwrap_or_else(|why| types.unfilled(at, field, ty, why)));
+            break;
+        }
+    }
+    way.pop();
+    found
+}
+
+/// The first field of a field of type `field` (with whether its declared
+/// type names no parameter) that `family` has no decoder for: the field
+/// itself (`Err`, why), or a field of an instance it holds ([`unfilled`]).
+/// Outside an instance (`way` empty), its instances are not held to the
+/// limits.
+pub(crate) fn in_field<T: Types>(
+    types: &mut T,
+    (field, constant): (T::Id, bool),
+    family: Family,
+    (routed, asked): (bool, bool),
+    walk: &mut Instances<T::Id>,
+    way: &mut Way,
+) -> Option<Result<Unfilled, Lack>> {
+    let mut nested: Vec<(T::Id, bool)> = match types.judge(field, family) {
+        Err(why) => return Some(Err(why)),
+        Ok(nested) => nested.iter().map(|at| (*at, asked)).collect(),
+    };
+    let family = family.nested();
+    let mut next = 0;
+    while let Some(&(at, asked)) = nested.get(next) {
+        next += 1;
+        let by_impl = types.by_impl(at);
+        if by_impl == ByImpl::Unfit {
+            return Some(Err(types.unfit(at, field)));
+        }
+        let ((mut large, mut deep), mut grows, mut many) = ((false, false), false, false);
+        if !way.is_empty() {
+            let (id, size) = types.step(at);
+            grows = !constant && types.grows(at) && grows_at(way, id, size);
+            (large, deep) = types.past(at);
+            many = walk.past_count(at, family);
+        }
+        // (Growth below a part an impl's header asks is refused where the
+        // type is judged, on a route too: the run-time decoder walks no
+        // such part, and each call of the impl decodes it anew.)
+        let routed = (routed && !(asked && grows), asked);
+        let judging = walk.judging || (routed.0 && (many || deep || grows));
+        // (Past the limits, each instance judged once, up to a type that
+        // grows or arguments of more types than the limit.)
+        if judging {
+            let judged = match walk.judging {
+                true => &mut *walk,
+                false => &mut **walk.judged.get_or_insert_with(|| {
+                    Box::new(Instances {
+                        judging: true,
+                        ..Instances::default()
+                    })
+                }),
+            };
+            if grows || large || judged.past_count(at, family) {
+                continue;
+            }
+            if by_impl == ByImpl::None
+                && let Some(found) = unfilled(types, at, family, routed, judged, way)
+            {
+                return Some(Ok(Unfilled {
+                    nested: true,
+                    ..found
+                }));
+            }
+        } else if let Some(why) = (many.then_some(Lack::Many))
+            .or(grows.then_some(Lack::Grows))
+            .or(deep.then_some(Lack::Deep))
+        {
+            return Some(Err(why));
+        }
+        // (Each once in a decoded type: `P(x, x)` asks `x` twice, and
+        // thousands of instances may hold the same type. Below one the
+        // run-time decoder refuses past its limits, not as asked.)
+        if by_impl == ByImpl::Fits {
+            if walk.ask(at, family) {
+                match types.asked(at, family) {
+                    Err(why) => return Some(Err(why)),
+                    Ok(built) => nested.extend(built.into_iter().map(|at| (at, !judging))),
+                }
+            }
+            continue;
+        }
+        if !judging && let Some(found) = unfilled(types, at, family, routed, walk, way) {
+            return Some(Ok(Unfilled {
+                nested: true,
+                ..found
+            }));
+        }
+    }
+    None
+}
+
 /// How many characters a type written short takes at most
 /// ([`shown_short`]).
 pub(crate) const SHORT_TYPE: usize = 200;

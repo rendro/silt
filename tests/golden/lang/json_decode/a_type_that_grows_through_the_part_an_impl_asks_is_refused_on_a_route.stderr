@@ -1,0 +1,15 @@
+error[type]: `json.parse` cannot decode `R(Int)`: field `g` of `R`, a record type nested in it, has type `Option(GI(R(L(a))))`, which grows with every level
+ --> a_type_that_grows_through_the_part_an_impl_asks_is_refused_on_a_route.silt:25:40
+    |
+ 25 |   match get("""{"v": 1, "g": null}""", R(Int)) {
+    |                                        ^^^^^^ here
+  = note: `get` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Wf`: field `g` of `R`, a record type nested in it, has type `Option(GI(R(L(a))))`, which grows with every level
+ --> a_type_that_grows_through_the_part_an_impl_asks_is_refused_on_a_route.silt:29:47
+    |
+ 29 |   match get("""{"r": {"v": 1, "g": null}}""", Wf) {
+    |                                               ^^ here
+  = note: `get` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
