@@ -179,6 +179,110 @@ pub(crate) struct Declared {
     pub(crate) params: Vec<TyVar>,
 }
 
+/// What a walk through the fields of decoded types that is not the
+/// decoders' judgement keeps (`TypeChecker::in_decoded`, the walk for an
+/// opaque type, the structural traits' `generic_gap`): the instances it
+/// looked into, those it is inside on its way down (`decodable::Way`),
+/// how many parts past a decoder's limits it passed over, and whether it
+/// is in a field whose declared type names no parameter of its type
+/// (`f: Option(T(W(Int)))`), whose instances do not grow.
+#[derive(Default)]
+pub(super) struct WalkState {
+    seen: std::collections::HashSet<Id>,
+    pub(super) way: super::decodable::Way,
+    past: usize,
+    pub(super) constant: bool,
+}
+
+/// What the enter step of a [`WalkState`] finds of an instance.
+#[derive(PartialEq, Eq)]
+pub(super) enum Step {
+    /// Not looked into before: entered.
+    New,
+    /// Looked into before.
+    Seen,
+    /// Past a decoder's limits (`WalkState::past_limits`).
+    Past,
+    /// Past the count of instances the walk looks into.
+    Many,
+}
+
+impl WalkState {
+    /// Whether the walk passed over [`PAST_LIMIT`](super::decodable::PAST_LIMIT)
+    /// parts past a decoder's limits: a type whose fields grow every way,
+    /// which it would take every way of taking them. It ends.
+    pub(super) fn ended(&self) -> bool {
+        self.past >= super::decodable::PAST_LIMIT
+    }
+
+    /// Whether the instance `head` at `args` is past a decoder's limits
+    /// on the walk's way: its arguments hold more types than a decoder
+    /// reads (`deep`: or are nested deeper), below the top of the walk
+    /// (`top`: at it too), or it grows on the way
+    /// (`decoding::grows_at`) outside a field whose instances do not.
+    pub(super) fn past_limits(
+        &self,
+        checker: &TypeChecker,
+        arena: &Arena,
+        (head, args): (TypeRef, &[Id]),
+        (top, deep): (bool, bool),
+    ) -> bool {
+        let large = match deep {
+            true => arena.too_deep(args),
+            false => arena.too_large(args),
+        };
+        ((top || !self.way.is_empty()) && large)
+            || (!self.constant
+                && checker.type_grows(head)
+                && crate::builtins::registry::decoding::grows_at(
+                    &self.way,
+                    head.id,
+                    arena.size_of(args),
+                ))
+    }
+
+    /// Note the instance `at` looked into: `Seen` if it was, `Many` once
+    /// the walk holds more than `limit`, else `New`.
+    pub(super) fn note(&mut self, at: Id, limit: usize) -> Step {
+        match self.seen.insert(at) {
+            false => Step::Seen,
+            true if self.seen.len() > limit => Step::Many,
+            true => Step::New,
+        }
+    }
+
+    /// The one enter step of a walk that passes over what is past a
+    /// decoder's limits, which is refused where the type is decoded, and
+    /// goes on with the fields beside it: the instance `at` (`head` at
+    /// `args`) past the limits, looked into before, past
+    /// [`WALK_LIMIT`](super::decodable::WALK_LIMIT) instances, or new.
+    /// Past the limits or the count, it passed over one more part.
+    pub(super) fn enter(
+        &mut self,
+        checker: &TypeChecker,
+        arena: &Arena,
+        (head, args, at): (TypeRef, &[Id], Id),
+        deep: bool,
+    ) -> Step {
+        let step = match self.past_limits(checker, arena, (head, args), (false, deep)) {
+            true => Step::Past,
+            false => self.note(at, super::decodable::WALK_LIMIT),
+        };
+        if matches!(step, Step::Past | Step::Many) {
+            self.past += 1;
+        }
+        step
+    }
+
+    /// A walk of its own on the way of this one.
+    pub(super) fn on_way(&self) -> WalkState {
+        WalkState {
+            way: self.way.clone(),
+            ..WalkState::default()
+        }
+    }
+}
+
 /// The types the walks of one decoded type met, each with what they
 /// asked of it.
 #[derive(Default)]
@@ -200,6 +304,9 @@ pub(crate) struct Arena {
     outer: HashMap<Id, Rc<[Id]>>,
     impl_at: HashMap<Id, bool>,
     patterns: HashMap<TypeId, Rc<Patterns>>,
+    /// Of each named type, whether the program wrote a `json.Decode`
+    /// impl for it (`TypeChecker::has_decode_impl`), asked once.
+    has_impl: HashMap<TypeId, bool>,
 }
 
 impl Arena {
@@ -423,6 +530,25 @@ impl Arena {
     /// Whether `id` holds `Type::Error`.
     pub(crate) fn holds_error(&self, id: Id) -> bool {
         self.counts[id as usize].error
+    }
+
+    /// The type of `id`, a named type at its arguments.
+    pub(crate) fn head_of(&self, id: Id) -> Option<TypeRef> {
+        match self.node(id) {
+            Node::Generic(head, _) => Some(self.refs[head]),
+            _ => None,
+        }
+    }
+
+    /// The type variables directly in `id`, an `Option`.
+    pub(crate) fn variables_in_option(&self, id: Id) -> Vec<Type> {
+        match self.node(id) {
+            Node::Generic(head, args) if *head == crate::typeinfo::ty::OPTION => (args.iter())
+                .filter(|arg| matches!(self.node(**arg), Node::Var(_) | Node::Rigid(_)))
+                .map(|arg| self.to_type(*arg))
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The id of `ty`, a field's type as declared, with each type
@@ -889,6 +1015,79 @@ impl TypeChecker {
         arena.impl_at.insert(id, found);
         found
     }
+
+    /// Whether the program wrote a `json.Decode` impl for `head`
+    /// (`has_decode_impl`), asked once of the walks over `arena`: a type
+    /// may be met at thousands of arguments.
+    pub(super) fn has_impl(&self, arena: &mut Arena, head: TypeRef) -> bool {
+        *(arena.has_impl.entry(head.id)).or_insert_with(|| self.has_decode_impl(head))
+    }
+
+    /// The first of what `each` finds of `id`, a decoded type, or of a
+    /// type in it, of those that hold a type variable: in a named type's
+    /// arguments, in a list's, set's, map's or tuple's parts (a channel's
+    /// where `channels`), and in the fields a decoder reads by its
+    /// structure of a record or enum type of the program with no written
+    /// `json.Decode` impl (the impl reads it), past the walk's enter step
+    /// (`WalkState::enter`). The arguments of a type at the top of the
+    /// walk are each looked into on a walk of their own, as no decoder may
+    /// read them (`Page(G(Int), c)` of `type Page(a, c) { next: N(c) }`):
+    /// a growth there ends nothing else.
+    pub(super) fn in_decoded<R>(
+        &self,
+        arena: &mut Arena,
+        id: Id,
+        walk: &mut WalkState,
+        channels: bool,
+        each: &mut dyn FnMut(&Self, &mut Arena, Id) -> Option<R>,
+    ) -> Option<R> {
+        if !arena.counts[id as usize].open {
+            return None;
+        }
+        if let Some(found) = each(self, arena, id) {
+            return Some(found);
+        }
+        let (head, args) = match arena.node(id) {
+            Node::Generic(head, args) => (arena.refs[head], args.clone()),
+            Node::Channel(_) if !channels => return None,
+            _ => {
+                let parts = self.parts_of(arena, id);
+                return (parts.iter())
+                    .find_map(|part| self.in_decoded(arena, *part, walk, channels, each));
+            }
+        };
+        let top = walk.way.is_empty();
+        for arg in args.iter() {
+            let found = match top {
+                true => self.in_decoded(arena, *arg, &mut WalkState::default(), channels, each),
+                false => self.in_decoded(arena, *arg, walk, channels, each),
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        let builtin = crate::defs::builtin_types()
+            .get(head.id.0.0 as usize)
+            .is_some();
+        if builtin
+            || self.has_impl(arena, head)
+            || walk.ended()
+            || walk.enter(self, arena, (head, &args, id), true) != Step::New
+        {
+            return None;
+        }
+        let declared = self.declared_fields(arena, head);
+        let fields = self.fields_at(arena, &declared, &args);
+        walk.way.push((head.id, arena.size_of(&args)));
+        let around = walk.constant;
+        let found = (declared.fields.iter().zip(fields)).find_map(|((_, _, constant), field)| {
+            walk.constant = *constant;
+            self.in_decoded(arena, field, walk, channels, each)
+        });
+        walk.constant = around;
+        walk.way.pop();
+        found
+    }
 }
 
 /// The checker's types as the one walk of a decoded type reads them
@@ -896,15 +1095,6 @@ impl TypeChecker {
 pub(super) struct Walked<'a> {
     pub(super) checker: &'a TypeChecker,
     pub(super) arena: &'a mut Arena,
-    /// Of each type met, whether it has a written `json.Decode` impl.
-    pub(super) impls: HashMap<TypeId, bool>,
-}
-
-impl Walked<'_> {
-    fn has_impl(&mut self, head: TypeRef) -> bool {
-        let checker = self.checker;
-        *(self.impls.entry(head.id)).or_insert_with(|| checker.has_decode_impl(head))
-    }
 }
 
 impl Types for Walked<'_> {
@@ -962,7 +1152,7 @@ impl Types for Walked<'_> {
     }
 
     fn by_impl(&mut self, at: Id) -> ByImpl {
-        match self.has_impl(self.arena.generic_parts(at).0) {
+        match (self.checker).has_impl(self.arena, self.arena.generic_parts(at).0) {
             false => ByImpl::None,
             true if self.checker.decode_impl_at(self.arena, at) => ByImpl::Fits,
             true => ByImpl::Unfit,

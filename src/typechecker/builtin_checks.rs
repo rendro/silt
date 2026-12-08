@@ -694,7 +694,6 @@ impl TypeChecker {
                 let walked = &mut super::arena::Walked {
                     checker: self,
                     arena: &mut counted.arena,
-                    impls: HashMap::new(),
                 };
                 let built = match walked.asked(id, decoding.family.nested()) {
                     Ok(built) => built,
@@ -793,7 +792,6 @@ impl TypeChecker {
                 &mut super::arena::Walked {
                     checker: self,
                     arena: &mut counted.arena,
-                    impls: HashMap::new(),
                 },
                 at,
                 family,
@@ -1020,7 +1018,6 @@ impl TypeChecker {
         let walked = &mut super::arena::Walked {
             checker: self,
             arena: &mut counted.arena,
-            impls: HashMap::new(),
         };
         let lack = match part {
             // A record or enum type of the program, but one with impls for
@@ -1093,10 +1090,14 @@ impl TypeChecker {
             None => out.push((var.clone(), in_option)),
         };
         if family == Family::Csv {
-            if let Type::Generic(head, args) = ty {
-                let walk = &mut super::json_decode::FieldWalk::default();
-                let (fields, _) = (self.structure_fields(*head, args, walk)).unwrap_or_default();
-                for (field, _) in fields {
+            // (A builtin type, or one a written impl reads, has no fields
+            // a decoder reads.)
+            if let Type::Generic(head, args) = ty
+                && !is_builtin_type(*head)
+                && !self.has_decode_impl(*head)
+            {
+                let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
+                for (field, _) in self.tables.decoded_fields(*head, &args) {
                     match self.apply(&field) {
                         var if is_var(&var) => add(&var, false),
                         Type::Generic(option, inner) if option.is_builtin("Option") => (inner
@@ -1117,44 +1118,6 @@ impl TypeChecker {
         out
     }
 
-    /// The type variables directly in an `Option` in `ty`, a decoded
-    /// type, or in a field of a type in it, into `out`.
-    pub(super) fn vars_in_options(
-        &self,
-        ty: &Type,
-        out: &mut Vec<Type>,
-        seen: &mut super::json_decode::FieldWalk,
-    ) {
-        // (A type that names no variable has none in an Option.)
-        if !super::decodable::holds_variable(ty) {
-            return;
-        }
-        match self.apply(ty) {
-            Type::Generic(head, args) => {
-                if head.is_builtin("Option") {
-                    (args.iter())
-                        .filter(|arg| matches!(arg, Type::Var(_) | Type::Rigid(_)))
-                        .for_each(|arg| out.push(arg.clone()));
-                }
-                let top = seen.at_top();
-                for arg in &args {
-                    match top {
-                        true => self.vars_in_options(arg, out, &mut Default::default()),
-                        false => self.vars_in_options(arg, out, seen),
-                    }
-                }
-                self.through_structure(head, &args, seen, |field, seen| {
-                    self.vars_in_options(field, out, seen);
-                    None::<()>
-                });
-            }
-            Type::Container(c) => c
-                .parts()
-                .for_each(|part| self.vars_in_options(part, out, seen)),
-            _ => {}
-        }
-    }
-
     /// The error of the CSV decoder `shown_builtin` (as the file writes
     /// it) given `ty` at `span` for a cell of a row (`Decoding::CSV_CELL`):
     /// a cell is one leaf, or empty for an `Option` of one, as the one walk
@@ -1171,7 +1134,6 @@ impl TypeChecker {
         let walked = &mut super::arena::Walked {
             checker: self,
             arena: &mut counted.arena,
-            impls: HashMap::new(),
         };
         let part = match walked.judge(id, family) {
             // (A map is no cell, whatever its keys.)

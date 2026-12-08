@@ -216,27 +216,6 @@ pub(crate) fn size_of(args: &[crate::types::Type]) -> usize {
     ARGUMENT_SIZE_LIMIT + 1 - left
 }
 
-/// How deep `ty` is: 1 for a type that holds none, one more than the
-/// deepest it holds for another.
-pub(crate) fn depth_of(ty: &crate::types::Type) -> usize {
-    let mut deepest = 0;
-    each_part(ty, &mut |part| deepest = deepest.max(depth_of(part)));
-    1 + deepest
-}
-
-/// Whether the type arguments `args` hold more types than
-/// [`ARGUMENT_SIZE_LIMIT`].
-pub(crate) fn too_large(args: &[crate::types::Type]) -> bool {
-    size_of(args) > ARGUMENT_SIZE_LIMIT
-}
-
-/// Whether the type arguments `args` are deeper than
-/// [`ARGUMENT_DEPTH_LIMIT`] or hold more types than
-/// [`ARGUMENT_SIZE_LIMIT`].
-pub(crate) fn too_deep(args: &[crate::types::Type]) -> bool {
-    too_large(args) || args.iter().any(|arg| depth_of(arg) > ARGUMENT_DEPTH_LIMIT)
-}
-
 /// A field of a decoded type that no decoder fills, as the checker's
 /// refusal and the run time's Err both say it ([`Unfilled::refusal`]),
 /// each type written short ([`shown_short`]).
