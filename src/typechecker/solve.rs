@@ -1966,7 +1966,7 @@ impl TypeChecker {
                         );
                     }
                     for part in walk.written {
-                        self.verify_impl(trait_name, &[], &part, origin, None);
+                        self.verify_impl(trait_name, &[], &part, origin, (None, None));
                     }
                 }
             }
@@ -1985,7 +1985,7 @@ impl TypeChecker {
             self.owe_held_decode(&resolved, origin);
             return;
         }
-        self.verify_impl(trait_name, bound_trait_args, &resolved, origin, ev);
+        self.verify_impl(trait_name, bound_trait_args, &resolved, origin, (asker, ev));
     }
 
     /// Whether `trait_name` holds of a type with the head `head` by the
@@ -2520,7 +2520,7 @@ impl TypeChecker {
         bound_trait_args: &[Type],
         resolved: &Type,
         origin: Origin,
-        ev: Option<super::evidence::EvRef>,
+        (asker, ev): (Option<Asker>, Option<super::evidence::EvRef>),
     ) {
         let span = origin.span;
         let resolved = resolved.clone();
@@ -2792,6 +2792,12 @@ impl TypeChecker {
         let linked = linked && !grows && !asking.contains(&at);
         if guarded && linked {
             self.headers_asking.push((lookup, span, at));
+        }
+        // (What the impl asks is asked on the route the type took.)
+        if Self::is_decode(trait_name)
+            && let Some(asker) = asker.filter(|asker| asker.passer.is_some())
+        {
+            self.header_routes.insert(span, asker);
         }
         let mut subs = Vec::with_capacity(header.len());
         for (index, pred) in header.into_iter().enumerate() {
