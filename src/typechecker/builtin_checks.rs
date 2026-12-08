@@ -1291,12 +1291,97 @@ impl TypeChecker {
                 let family = family.nested();
                 let has_impl =
                     seen.has_impl(nested_record.id, || self.has_decode_impl(nested_record));
+                let fits = has_impl && self.decode_impl_at(arena, nested_at);
+                // (A type with impls for some instantiations only, none
+                // of them this one: no decoder has it.)
+                if has_impl && !fits {
+                    let part = shown_short(self, &arena.to_type(nested_at));
+                    let impls = super::solve::impls_named(&self.decode_impls_shown(nested_record));
+                    return refused(arena, Lack::NoImpl(part, impls));
+                }
+                let grows = !constant
+                    && self.type_grows(nested_record)
+                    && grows_at(way, nested_record.id, arena.size_of(&nested_args));
+                // (The limits count the arguments a decoder reaches, those
+                // its fields put where it reads them: none of `Ph(W(W(..)))`
+                // of `type Ph(a) { n: Int }`; all of a type a written impl
+                // decodes, as the run time counts them.)
+                let reached = self.reached_args(arena, nested_record, &nested_args);
+                let deep = arena.too_deep(&reached);
+                let many = seen.len() >= super::decodable::INSTANCE_LIMIT
+                    && !seen.contains(nested_at, family);
+                // (Past the decoder's limits, a type that came on a route
+                // is the run-time decoder's to refuse. What the decoder
+                // would reach of it is still judged, not counted, for what
+                // no decoder has, each instance once, up to a type that
+                // grows or arguments of more types than the limit: an
+                // `Option(Option(Int))` in `W(W(..))` is refused, though
+                // the decoder meets the limits first.)
+                let judging = seen.is_judging() || (routed && (many || deep || grows));
+                if judging {
+                    let judged = seen.judged();
+                    let past = grows
+                        || arena.too_large(&reached)
+                        || (judged.len() >= super::decodable::INSTANCE_LIMIT
+                            && !judged.contains(nested_at, family));
+                    if past {
+                        continue;
+                    }
+                    let found = match fits {
+                        true => None,
+                        false => self.undecodable_field(
+                            (nested_record, &nested_args),
+                            family,
+                            true,
+                            (arena, judged),
+                            way,
+                        ),
+                    };
+                    if let Some(found) = found {
+                        return Some(Unfilled {
+                            nested: true,
+                            ..found
+                        });
+                    }
+                }
+                // A type holding more types at their arguments than a
+                // decoder looks into: the field that passed the count.
+                if many && !judging {
+                    return refused(arena, Lack::Many);
+                }
+                // A type written deeper than a decoder looks: the field
+                // at the type's arguments.
+                if deep && !grows && !judging {
+                    return refused(arena, Lack::Deep);
+                }
+                // This field gives a type ever deeper arguments: the type
+                // that declares it, the field as it declares it.
+                if grows && !judging {
+                    // (A field whose declared type is a parameter, `v: a`,
+                    // does not grow: it holds the growing type, named as it
+                    // holds it there.)
+                    // (Written short: where the arguments double with
+                    // every level, it holds thousands of types.)
+                    let field_type = match declared {
+                        Type::Var(_) | Type::Rigid(_) => arena.to_type(ty),
+                        _ => self.with_names(declared, &self.tables.named_type_params(record)),
+                    };
+                    let field_type = shown_short(self, &field_type);
+                    return Some(Unfilled {
+                        record: resolve(record.name),
+                        field: resolve(field),
+                        in_variant,
+                        field_type,
+                        why: Lack::Grows,
+                        nested: false,
+                    });
+                }
                 // (A type a written impl decodes: what that impl's header
                 // asks of its parts. A part it is given the decoder of is
                 // judged as a field's type is, `Option(Option(Int))` of
                 // `Pair(Option(Option(Int)))` by `Pair(a) where a:
                 // json.Decode`; another trait, as the solver judges it.)
-                if has_impl && self.decode_impl_at(arena, nested_at) {
+                if fits {
                     let Some((key, asked)) = self.asked_of(arena, nested_at) else {
                         continue;
                     };
@@ -1317,85 +1402,8 @@ impl TypeChecker {
                     }
                     continue;
                 }
-                // (A type with impls for some instantiations only, none
-                // of them this one: no decoder has it.)
-                if has_impl {
-                    let part = shown_short(self, &arena.to_type(nested_at));
-                    let impls = super::solve::impls_named(&self.decode_impls_shown(nested_record));
-                    return refused(arena, Lack::NoImpl(part, impls));
-                }
-                let grows = !constant
-                    && self.type_grows(nested_record)
-                    && grows_at(way, nested_record.id, arena.size_of(&nested_args));
-                // (The limits count the arguments a decoder reaches, those
-                // its fields put where it reads them: none of `Ph(W(W(..)))`
-                // of `type Ph(a) { n: Int }`.)
-                let reached = self.reached_args(arena, nested_record, &nested_args);
-                let deep = arena.too_deep(&reached);
-                let many = seen.len() >= super::decodable::INSTANCE_LIMIT
-                    && !seen.contains(nested_at, family);
-                // (Past the decoder's limits, a type that came on a route
-                // is the run-time decoder's to refuse. What the decoder
-                // would reach of it is still judged, not counted, for what
-                // no decoder has, each instance once, up to a type that
-                // grows or arguments of more types than the limit: an
-                // `Option(Option(Int))` in `W(W(..))` is refused, though
-                // the decoder meets the limits first.)
-                if seen.is_judging() || (routed && (many || deep || grows)) {
-                    let judged = seen.judged();
-                    let past = grows
-                        || arena.too_large(&reached)
-                        || (judged.len() >= super::decodable::INSTANCE_LIMIT
-                            && !judged.contains(nested_at, family));
-                    if past {
-                        continue;
-                    }
-                    let found = self.undecodable_field(
-                        (nested_record, &nested_args),
-                        family,
-                        true,
-                        (arena, judged),
-                        way,
-                    );
-                    if let Some(found) = found {
-                        return Some(Unfilled {
-                            nested: true,
-                            ..found
-                        });
-                    }
+                if judging {
                     continue;
-                }
-                // A type holding more types at their arguments than a
-                // decoder looks into: the field that passed the count.
-                if many {
-                    return refused(arena, Lack::Many);
-                }
-                // A type written deeper than a decoder looks: the field
-                // at the type's arguments.
-                if deep && !grows {
-                    return refused(arena, Lack::Deep);
-                }
-                // This field gives a type ever deeper arguments: the type
-                // that declares it, the field as it declares it.
-                if grows {
-                    // (A field whose declared type is a parameter, `v: a`,
-                    // does not grow: it holds the growing type, named as it
-                    // holds it there.)
-                    // (Written short: where the arguments double with
-                    // every level, it holds thousands of types.)
-                    let field_type = match declared {
-                        Type::Var(_) | Type::Rigid(_) => arena.to_type(ty),
-                        _ => self.with_names(declared, &self.tables.named_type_params(record)),
-                    };
-                    let field_type = shown_short(self, &field_type);
-                    return Some(Unfilled {
-                        record: resolve(record.name),
-                        field: resolve(field),
-                        in_variant,
-                        field_type,
-                        why: Lack::Grows,
-                        nested: false,
-                    });
                 }
                 if let Some(found) = self.undecodable_field(
                     (nested_record, &nested_args),

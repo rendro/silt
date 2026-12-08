@@ -1459,7 +1459,8 @@ fn lacking(
         // one past the types at their arguments a decoder looks into,
         // as the checker counts them. Here the limits are kept of a type
         // that reached the decoder through a function, an impl or a
-        // bound too, `Decoding::routed`.)
+        // bound too, `Decoding::routed`; and of a type a written impl
+        // decodes, all of whose arguments count.)
         let family_in = family.nested();
         let written = seen.written(rt, id, &args);
         // (Impls written for the type, none for these arguments: no
@@ -1470,7 +1471,7 @@ fn lacking(
                 false,
             )));
         }
-        if !seen.way.is_empty() && written == Impl::None {
+        if !seen.way.is_empty() {
             // (Growth first, as the checker names it: past the depth,
             // a type that grows is so for growing.)
             let limit =

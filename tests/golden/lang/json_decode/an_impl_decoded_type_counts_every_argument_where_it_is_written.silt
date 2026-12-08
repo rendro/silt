@@ -1,0 +1,38 @@
+-- cmd: check
+-- exit: 1
+-- A type a written impl decodes counts every type argument toward the
+-- decoders' limits, whatever its impl reads: `Ph(W^40(Int))` nested in
+-- a decoded type is nested too deeply, in a field, in a field of a type
+-- at the top, in a list and in a tuple. Given to a decoder itself it is
+-- decoded by its impl, as any type's own arguments are not counted.
+import json
+
+type Ph(a) {
+  n: Int,
+}
+
+trait json.Decode for Ph(a) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Ph { n: 7 })
+  }
+}
+
+type W(a) {
+  w: a,
+}
+
+type Q(a) {
+  g: Ph(a),
+}
+
+type Wp {
+  p: Ph(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))))))))),
+}
+
+fn main() {
+  println(json.parse("""{"p": 1}""", Wp))
+  println(json.parse("""{"g": 1}""", Q(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))))))))))
+  println(json.parse("""[{"g": 1}]""", List(Q(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))))))))))))
+  println(json.parse("""[1, {"g": 1}]""", (Int, Q(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))))))))))))
+  println(json.parse("""1""", Ph(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))))))))))))))
+}
