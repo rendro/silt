@@ -1,0 +1,157 @@
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:67:27
+    |
+ 67 |   let _ = json.parse("1", D(F))
+    |                           ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:68:27
+    |
+ 68 |   let _ = json.parse("1", Ex(F))
+    |                           ^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:69:29
+    |
+ 69 |   let _ = json.parse("[1]", List(D(F)))
+    |                             ^^^^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:70:27
+    |
+ 70 |   let _ = json.parse("1", Option(D(F)))
+    |                           ^^^^^^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:71:34
+    |
+ 71 |   let _ = json.decode(json.Null, D(F))
+    |                                  ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:72:34
+    |
+ 72 |   let _ = json.decode(json.Null, B(F))
+    |                                  ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:73:29
+    |
+ 73 |   let _ = json.parse("[1]", List(B(F)))
+    |                             ^^^^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:74:11
+    |
+ 74 |   let _ = B(F).decode(json.Null)
+    |           ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:75:27
+    |
+ 75 |   let _ = json.parse("1", Option(B(F)))
+    |                           ^^^^^^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:76:27
+    |
+ 76 |   let _ = json.parse("1", B(F))
+    |                           ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:77:20
+    |
+ 77 |   let _ = get("1", B(F))
+    |                    ^^^^ `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:78:31
+    |
+ 78 |   let _ = toml.parse("v = 1", B(F))
+    |                               ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:79:32
+    |
+ 79 |   let _ = json.parse("[1, 2]", (Int, B(F)))
+    |                                ^^^^^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:80:34
+    |
+ 80 |   let _ = json.decode(json.Null, BF)
+    |                                  ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:81:11
+    |
+ 81 |   let _ = BF.decode(json.Null)
+    |           ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:82:27
+    |
+ 82 |   let _ = json.parse("1", BF)
+    |                           ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:83:20
+    |
+ 83 |   let _ = get("1", BF)
+    |                    ^^ `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:84:31
+    |
+ 84 |   let _ = toml.parse("v = 1", BF)
+    |                               ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:85:27
+    |
+ 85 |   let _ = json.parse("1", DF)
+    |                           ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:86:31
+    |
+ 86 |   let _ = toml.parse("v = 1", D(F))
+    |                               ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `json.parse` cannot decode `W`: field `p` has type `B(Fn(Int) -> Int)`, and `Fn(Int) -> Int` has no decoder
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:87:27
+    |
+ 87 |   let _ = json.parse("1", W)
+    |                           ^ `json.parse` cannot decode `W`: field `p` has type `B(Fn(Int) -> Int)`, and `Fn(Int) -> Int` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `W2`: field `p` has type `B(Fn(Int) -> Int)`, and `Fn(Int) -> Int` has no decoder
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:88:27
+    |
+ 88 |   let _ = json.parse("1", W2)
+    |                           ^^ `json.parse` cannot decode `W2`: field `p` has type `B(Fn(Int) -> Int)`, and `Fn(Int) -> Int` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `getl` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:89:23
+    |
+ 89 |   let _ = getl("[1]", BF)
+    |                       ^^ `getl` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:90:27
+    |
+ 90 |   let _ = json.parse("1", D(B(F)))
+    |                           ^^^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:91:37
+    |
+ 91 |   let _ = json.parse_with("1", #{}, BF)
+    |                                     ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_given_to_a_decoder_where_a_written_impl_fits_has_no_value_as_a_type.silt:92:41
+    |
+ 92 |   let _ = toml.parse_with("v = 1", #{}, B(F))
+    |                                         ^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
