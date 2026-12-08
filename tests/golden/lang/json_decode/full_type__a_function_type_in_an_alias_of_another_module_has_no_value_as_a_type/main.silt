@@ -1,0 +1,24 @@
+-- cmd: check
+-- exit: 1
+-- An alias another module declares with a function type in the type it
+-- stands for has no value as a type here either (`m.PF`, `m.LPF`); in
+-- the module, its own opaque type with one (`Op(F)`, `OF`) neither.
+import json
+import m
+
+fn get(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+
+fn ok(r: Result(a, e)) -> Bool {
+  match r {
+    Ok(_) -> true
+    Err(_) -> false
+  }
+}
+
+fn main() {
+  println(ok(json.parse("\{\"n\": 1}", m.PF)))
+  println(ok(get("[\{\"n\": 1}]", m.LPF)))
+  println(ok(m.load("\{\"n\": 1}")))
+}

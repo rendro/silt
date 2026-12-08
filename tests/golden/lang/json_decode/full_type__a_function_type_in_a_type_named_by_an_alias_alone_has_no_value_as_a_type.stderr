@@ -1,0 +1,101 @@
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:58:40
+    |
+ 58 |   println(ok(json.parse("\{\"n\": 1}", PF)))
+    |                                        ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:59:34
+    |
+ 59 |   println(ok(toml.parse("n = 1", PF)))
+    |                                  ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:60:37
+    |
+ 60 |   println(ok(json.decode(json.Null, PF)))
+    |                                     ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:61:40
+    |
+ 61 |   println(ok(json.parse("\{\"A\": 1}", EF)))
+    |                                        ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:62:42
+    |
+ 62 |   println(ok(json.parse("[\{\"n\": 1}]", LPF)))
+    |                                          ^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:63:45
+    |
+ 63 |   println(ok(json.parse("[\{\"n\": 1}, 2]", TPF)))
+    |                                             ^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:64:50
+    |
+ 64 |   println(ok(json.parse("\{\"k\": \{\"n\": 1}}", MPF)))
+    |                                                  ^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:65:33
+    |
+ 65 |   println(ok(get("\{\"n\": 1}", PF)))
+    |                                 ^^ `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `getw` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:66:44
+    |
+ 66 |   println(ok(getw("\{\"w\": \{\"n\": 1}}", PF)))
+    |                                            ^^ `getw` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:67:35
+    |
+ 67 |   println(ok(get("[\{\"n\": 1}]", LPF)))
+    |                                   ^^^ `get` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:68:34
+    |
+ 68 |   println(ok(csv.parse("n\n1\n", PF)))
+    |                                  ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:69:34
+    |
+ 69 |   println(ok(csv.parse("n\n1\n", LPF)))
+    |                                  ^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `name` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:70:16
+    |
+ 70 |   println(name(PF))
+    |                ^^ `name` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `name` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:71:16
+    |
+ 71 |   println(name(LPF))
+    |                ^^^ `name` takes a type as `t`, but `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:72:11
+    |
+ 72 |   let t = PF
+    |           ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:74:11
+    |
+ 74 |   let l = LPF
+    |           ^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> full_type__a_function_type_in_a_type_named_by_an_alias_alone_has_no_value_as_a_type.silt:76:14
+    |
+ 76 |   println(ok(PF.decode(json.Null)))
+    |              ^^ `Fn(Int) -> Int` is a function type, which has no value as a type

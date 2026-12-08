@@ -55,7 +55,7 @@ impl TypeChecker {
             // A type variable of the signature among the arguments
             // of a type before a dot, as a type: `Box(a).zero()`.
             Type::type_of(ty)
-        } else if let Some(ty) = self.alias_value(expr.res, env) {
+        } else if let Some(ty) = self.alias_value(expr.res, env, span) {
             ty
         } else if self.res_def(expr.res).is_some_and(|def| {
             matches!(
@@ -118,7 +118,7 @@ impl TypeChecker {
                     let ty = self.instantiate_def(&scheme, expr.res);
                     self.apply(&ty)
                 }
-                None if let Some(ty) = self.alias_value(expr.res, env) => ty,
+                None if let Some(ty) = self.alias_value(expr.res, env, span) => ty,
                 // A member the resolver found that has no
                 // scheme: a type alias or a trait used as a
                 // value.
@@ -285,6 +285,10 @@ impl TypeChecker {
             // alias's in full: `BI.decode` of `type BI =
             // Box(Int)` is `Box(Int)`'s.)
             let instance = crate::types::canonical::canonicalize(&self.tables.resolver, &instance);
+            if self.valueless_type(obj.span, &instance, None, None) {
+                *expr_ty = Some(Type::Error);
+                return Some(Type::Error);
+            }
             obj.ty = Some(Type::type_of(instance.clone()));
             self.method_trait = Some(tr);
             let ty = self.through_trait(tr, field, instance, None, span);
@@ -333,6 +337,12 @@ impl TypeChecker {
             let instance = self.type_instance(ty).map(|instance| {
                 crate::types::canonical::canonicalize(&self.tables.resolver, &instance)
             });
+            if let Some(instance) = &instance
+                && self.valueless_type(obj.span, instance, None, None)
+            {
+                *expr_ty = Some(Type::Error);
+                return Some(Type::Error);
+            }
             // (The receiver is the value of that type.)
             obj.ty = instance.clone().map(Type::type_of);
             if entry.structural {

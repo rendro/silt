@@ -1,0 +1,77 @@
+-- cmd: check
+-- exit: 1
+-- A type named by an alias alone (`PF` of `type PF = Ph(F)`, `F` a
+-- function type) is the type it stands for: one with a function type in
+-- it has no value as a type, wherever it is given or used as a value. To
+-- a decoder, through a function's `type` parameter (one that decodes or
+-- not), in a `let`, before a dot; in a list, a tuple or a map alias.
+-- (`csv.parse` takes no list: the function type is what is said.)
+import csv
+import json
+import toml
+
+type F = Fn(Int) -> Int
+
+type Ph(a) {
+  n: Int,
+}
+
+type PF = Ph(F)
+
+type LPF = List(PF)
+
+type TPF = (PF, Int)
+
+type MPF = Map(String, PF)
+
+type En(a) {
+  A(Int),
+  B,
+}
+
+type EF = En(F)
+
+type W(a) {
+  w: a,
+}
+
+fn get(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+
+fn getw(s: String, type t) -> Result(W(t), json.JsonError) where t: json.Decode {
+  json.parse(s, W(t))
+}
+
+fn name(type t) -> String {
+  "named"
+}
+
+fn ok(r: Result(a, e)) -> Bool {
+  match r {
+    Ok(_) -> true
+    Err(_) -> false
+  }
+}
+
+fn main() {
+  println(ok(json.parse("\{\"n\": 1}", PF)))
+  println(ok(toml.parse("n = 1", PF)))
+  println(ok(json.decode(json.Null, PF)))
+  println(ok(json.parse("\{\"A\": 1}", EF)))
+  println(ok(json.parse("[\{\"n\": 1}]", LPF)))
+  println(ok(json.parse("[\{\"n\": 1}, 2]", TPF)))
+  println(ok(json.parse("\{\"k\": \{\"n\": 1}}", MPF)))
+  println(ok(get("\{\"n\": 1}", PF)))
+  println(ok(getw("\{\"w\": \{\"n\": 1}}", PF)))
+  println(ok(get("[\{\"n\": 1}]", LPF)))
+  println(ok(csv.parse("n\n1\n", PF)))
+  println(ok(csv.parse("n\n1\n", LPF)))
+  println(name(PF))
+  println(name(LPF))
+  let t = PF
+  println(ok(json.parse("\{\"n\": 1}", t)))
+  let l = LPF
+  println(ok(json.parse("[\{\"n\": 1}]", l)))
+  println(ok(PF.decode(json.Null)))
+}

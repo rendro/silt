@@ -1,0 +1,11 @@
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> typed_rows__a_function_type_in_a_type_given_as_a_value_is_refused.silt:18:51
+    |
+ 18 |   println(postgres.query(db, "SELECT 1 AS n", (), Ph(F)))
+    |                                                   ^^^^^ `Fn(Int) -> Int` is a function type, which has no value as a type
+
+error[type]: `Fn(Int) -> Int` is a function type, which has no value as a type
+ --> typed_rows__a_function_type_in_a_type_given_as_a_value_is_refused.silt:22:51
+    |
+ 22 |   println(postgres.query(db, "SELECT 1 AS n", (), PF))
+    |                                                   ^^ `Fn(Int) -> Int` is a function type, which has no value as a type
