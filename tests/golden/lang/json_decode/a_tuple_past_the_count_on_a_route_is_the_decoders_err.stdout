@@ -1,2 +1,2 @@
 Err json type mismatch at line 1, column 1: expected Tuple, got null
-Err cannot decode field `l` of `T2`: the decoded type holds more than 4,096 types at their arguments, and a decoder reads 4,096 in one decoded type; the count passes 4,096 at this field, of type T3(L^3(Bool))
+Err cannot decode `(T0(Int), T0(Bool))`: it holds more than 4,096 types at their arguments, and a decoder reads 4,096 in one decoded type; the count passes 4,096 at field `l` of `T2(L(L(Bool)))`

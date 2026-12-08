@@ -1,8 +1,8 @@
 Ok 1
-Err cannot decode field `x` of `Page`: its type N(W^32(Int)) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+Err cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 Ok 1
-Err cannot decode field `x` of `Page`: its type N(W^32(Int)) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+Err cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 Ok 1
-Err postgres type mismatch on column `x`: expected Box(W^32(Int)), got jsonb: cannot decode field `x` of `Page`: its type N(W^32(Int)) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+Err postgres type mismatch on column `x`: expected Box(W^32(Int)), got jsonb: cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 Ok 1
-Err cannot decode field `x` of `Page`: its type N(W^32(Int)) is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+Err cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all

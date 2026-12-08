@@ -897,7 +897,7 @@ mod tests {
             });
             assert_eq!(
                 decoded.to_string(),
-                "Err(cannot decode field `b` of `B`: a value of type List(Bytes) cannot be decoded)",
+                "Err(cannot decode `B`: field `b` has type `List(Bytes)`, and `Bytes` has no decoder)",
                 "{text}"
             );
         }
