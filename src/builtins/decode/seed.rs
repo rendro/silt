@@ -39,8 +39,8 @@ use serde::de::value::{MapDeserializer, SeqDeserializer};
 use serde::de::{self, DeserializeSeed, IntoDeserializer, MapAccess, SeqAccess, Visitor};
 
 use super::{
-    At, Error, FieldPath, Hole, I64_MAX_PLUS_ONE, Keys, NO_KEYS, Numbers, Reader, Rules, Where,
-    decodable_enum, decodable_record, descriptor, field_record_type, invalid_date_message,
+    At, Error, FieldPath, Hole, I64_MAX_PLUS_ONE, Impl, Keys, NO_KEYS, Numbers, Reader, Rules,
+    Where, decodable_enum, decodable_record, descriptor, field_record_type, invalid_date_message,
     invalid_time_message, parse_date, parse_datetime, parse_time, shown,
 };
 use crate::builtins::registry::decoding::{Family, Lack, Leaf, Unfilled};
@@ -194,7 +194,7 @@ pub(crate) fn reaches_written(r: &Reader, rules: &Rules, expected: &FieldType) -
             FieldType::Applied(id, args) => (id, args.as_slice()),
             _ => return false,
         };
-        if r.written(*id, &args) {
+        if r.written(*id, &args).slot().is_some() {
             return true;
         }
         if seen.contains(ty) {
@@ -802,20 +802,19 @@ impl<'s> Seed<'s> {
         Skip(*self.cx)
     }
 
-    /// The slot of the `decode` the program wrote for the type of the
-    /// part, if it wrote one.
-    fn written(&self) -> Option<u16> {
+    /// What the program wrote to decode the type of the part.
+    fn written(&self) -> Impl {
         let (id, args) = match self.expected {
             FieldType::Record(id) | FieldType::Enum(id) => (id, &[][..]),
             FieldType::Applied(id, args) => (id, args.as_slice()),
-            _ => return None,
+            _ => return Impl::None,
         };
         // (A CSV cell is text: no impl is given one, the checker refuses
         // a type with one.)
         if !self.cx.rules.family.honours_impls() {
-            return None;
+            return Impl::None;
         }
-        (self.cx.r.impls?)(*id, &args)
+        self.cx.r.written(*id, &args)
     }
 
     /// The part of a type with a written impl the reading meets: its
@@ -869,11 +868,17 @@ impl<'s> Seed<'s> {
         }
     }
 
-    /// What the part is decoded as.
-    fn want(&self) -> Want<'s> {
+    /// What the part is decoded as, `written` being what the program
+    /// wrote to decode its type.
+    fn want(&self, written: Impl) -> Want<'s> {
         let rules = self.cx.rules;
         let rt = self.cx.r;
         let unsupported = || Want::Fails(Error::Unsupported(shown(rt, self.expected)));
+        // (Impls written for the type, none for its arguments: its
+        // structure decodes nothing.)
+        if written == Impl::Unfit {
+            return unsupported();
+        }
         match self.expected {
             FieldType::Option(inner) => Want::Option(inner),
             FieldType::List(inner) => Want::List(inner),
@@ -888,6 +893,7 @@ impl<'s> Seed<'s> {
             | FieldType::DateTime
             | FieldType::Url => Want::Scalar,
             FieldType::Unsupported(declared) => Want::Fails(Error::Unsupported(declared.clone())),
+            FieldType::NoDecoder(..) => unsupported(),
             FieldType::JsonValue if rules.family.decodes(Leaf::JsonValue) => Want::JsonValue,
             FieldType::JsonValue => Want::Fails(Error::Unsupported("json.Value".into())),
             FieldType::Bytes => Want::Fails(Error::Unsupported("Bytes".into())),
@@ -932,7 +938,8 @@ impl<'s> Seed<'s> {
 
     /// The value of the part that is `scalar`.
     fn scalar<E: de::Error>(self, scalar: Scalar) -> Result<Outcome, E> {
-        if let Some(slot) = self.written() {
+        let written = self.written();
+        if let Impl::Slot(slot) = written {
             return Ok(match self.met() {
                 Met::Find(number) => self.found(number, slot, self.json().scalar(scalar)),
                 Met::Given(outcome) => outcome,
@@ -954,7 +961,7 @@ impl<'s> Seed<'s> {
         let at = self.at;
         let kind = self.cx.rules.kind(scalar);
         let mismatch = |expected: &'static str| Error::mismatch(expected, kind, at);
-        Ok(match self.want() {
+        Ok(match self.want(written) {
             Want::Option(_) if matches!(scalar, Scalar::Null) => Ok(Value::variant(bv::NONE, [])),
             // (An empty cell of a CSV row is `None`.)
             Want::Option(_)
@@ -1096,7 +1103,8 @@ impl<'s> Seed<'s> {
 
     /// The value of the part that is an array, read by `seq`.
     fn array<'de, A: SeqAccess<'de>>(self, mut seq: A) -> Result<Outcome, A::Error> {
-        if let Some(slot) = self.written() {
+        let written = self.written();
+        if let Impl::Slot(slot) = written {
             return Ok(match self.met() {
                 Met::Find(number) => self.found(number, slot, self.json().array(seq)?),
                 Met::Given(outcome) => {
@@ -1108,7 +1116,7 @@ impl<'s> Seed<'s> {
         let rules = self.cx.rules;
         let at = self.at;
         let mismatch = |expected: &'static str| Error::mismatch(expected, "array", at);
-        let failed = match self.want() {
+        let failed = match self.want(written) {
             Want::Option(inner) => {
                 let some = self.of(inner, at).array(seq)?;
                 return Ok(some.map(|value| self.some(value)));
@@ -1203,7 +1211,8 @@ impl<'s> Seed<'s> {
     /// The value of the part that is a table of the entries `entries`,
     /// of a type that a table is a value of.
     fn table<'de, A: MapAccess<'de>>(self, entries: Entries<'de, A>) -> Result<Outcome, A::Error> {
-        if let Some(slot) = self.written() {
+        let written = self.written();
+        if let Impl::Slot(slot) = written {
             return Ok(match self.met() {
                 Met::Find(number) => self.found(number, slot, self.json().table(entries)?),
                 Met::Given(outcome) => {
@@ -1214,7 +1223,7 @@ impl<'s> Seed<'s> {
         }
         let at = self.at;
         let mismatch = |expected: &'static str| Error::mismatch(expected, self.cx.rules.table, at);
-        let failed = match self.want() {
+        let failed = match self.want(written) {
             Want::Option(inner) => {
                 let some = self.of(inner, at).table(entries)?;
                 return Ok(some.map(|value| self.some(value)));

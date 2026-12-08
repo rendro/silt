@@ -1,10 +1,8 @@
--- cmd: check
--- exit: 1
--- An impl for `K(Map(Int, a), b)` fits `K(Map(Int, Bool), Int)` only
--- through a map whose keys are no Strings, which no decoder reads: the
--- run time cannot find the impl. Given to a decoder at the top, in a
--- list or through a function's bound, the type is refused as a field of
--- it is, by that map. The impl itself is no error.
+-- An impl for `K(Map(Int, a), b)` fits `K(Map(Int, Bool), Int)`, as the
+-- checker unifies them, through a map whose keys are no Strings, which
+-- no decoder reads: given to a decoder at the top, in a list, through an
+-- alias, a function's bound or a record field, the type is decoded by
+-- the impl (its `Err` is the result).
 import json
 import toml
 

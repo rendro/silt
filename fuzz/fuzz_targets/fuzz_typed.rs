@@ -30,10 +30,13 @@ const STEPS: Steps = Steps {
 };
 
 fuzz_target!(|data: &[u8]| {
-    let text = typed::program(data);
+    let files = typed::program(data);
+    let text: String = (files.iter())
+        .map(|(name, text)| format!("-- {name}\n{text}"))
+        .collect();
     let input = Input {
         name: "the input".to_string(),
-        source: Source::Memory(vec![("main.silt".to_string(), text.clone())]),
+        source: Source::Memory(files),
         real_time: false,
         expect: Expect::default(),
     };

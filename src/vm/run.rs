@@ -2273,7 +2273,7 @@ impl Vm {
                     crate::typeinfo::Shape::Applied(crate::typeinfo::FieldType::Applied(
                         id,
                         args,
-                    )) => self.view.entry.decoded(*id, &args.as_slice()),
+                    )) => self.view.entry.decoded(*id, &args.as_slice()).slot(),
                     _ => None,
                 }
             }

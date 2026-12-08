@@ -352,10 +352,14 @@ impl JsonTargets {
         JsonTargets { vm, targets, impls }
     }
 
-    /// The slot of the written impl of the type `id`, if [`IMPLS`] has
-    /// one.
-    fn written(&self, id: crate::defs::TypeId) -> Option<u16> {
-        (self.impls.iter()).find_map(|(of, slot)| (*of == id).then_some(*slot))
+    /// The written impl of the type `id`, if [`IMPLS`] has one.
+    fn written(&self, id: crate::defs::TypeId) -> crate::builtins::decode::Impl {
+        (self.impls.iter())
+            .find_map(|(of, slot)| (*of == id).then_some(*slot))
+            .map_or(
+                crate::builtins::decode::Impl::None,
+                crate::builtins::decode::Impl::Slot,
+            )
     }
 }
 
@@ -492,7 +496,7 @@ pub fn check_json_decoding(text: &[u8]) -> Result<(), String> {
     }
     TARGETS.with(|targets| {
         let rt = &targets.vm.runtime;
-        let none = |_, _: &dyn Arguments| None;
+        let none = |_, _: &dyn Arguments| decode::Impl::None;
         let impls = |id, _: &dyn Arguments| targets.written(id);
         let plain = Reader::with_impls(rt, &none);
         let finding = seed::Parts::finding();
@@ -544,7 +548,7 @@ pub fn check_toml_decoding(text: &str) -> Result<(), String> {
     }
     TARGETS.with(|targets| {
         let rt = &targets.vm.runtime;
-        let none = |_, _: &dyn Arguments| None;
+        let none = |_, _: &dyn Arguments| crate::builtins::decode::Impl::None;
         let impls = |id, _: &dyn Arguments| targets.written(id);
         let keys = |n: usize| format!("{n} keys");
         for (name, expected) in &targets.targets {

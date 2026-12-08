@@ -60,6 +60,8 @@ struct Counts {
     plain: bool,
     /// Whether it holds a type variable (`free_vars_in`, `rigid_vars`).
     open: bool,
+    /// Whether it holds a function type.
+    function: bool,
 }
 
 /// What the structural traits' judgement tells apart of a type
@@ -98,7 +100,8 @@ impl Decoded for Field<'_> {
 
 /// A type of an [`Arena`] as an impl's pattern is fitted to it
 /// (`FieldType::fits`): as an impl's pattern has a type argument
-/// (`Tables::decoded_instance`), a part no decoder has kept as its text.
+/// (`Tables::decoded_instance`), a part no decoder has kept as its type
+/// and its parts (`FieldType::NoDecoder`).
 #[derive(Clone, Copy)]
 struct Fit<'a>(&'a Tables, &'a Arena, Id);
 
@@ -108,6 +111,9 @@ impl<'a> Fitted<'a> for Fit<'a> {
         let Fit(tables, arena, id) = self;
         let at = |t: &Id| Fit(tables, arena, *t);
         let whole = |field: FieldType| Shaped::Whole(std::borrow::Cow::Owned(field));
+        let no_decoder = |name, parts: &[Id]| {
+            Shaped::NoDecoder(TypeRef::builtin(name).id, parts.iter().map(at).collect())
+        };
         let program = |head: &TypeId| {
             crate::defs::builtin_types()
                 .get(head.0.0 as usize)
@@ -120,7 +126,12 @@ impl<'a> Fitted<'a> for Fit<'a> {
             Node::Bool => whole(FieldType::Bool),
             Node::List(t) => Shaped::List(at(t)),
             Node::Map(k, v) if matches!(arena.node(*k), Node::String) => Shaped::Map(at(v)),
-            Node::Tuple(ts) if !ts.is_empty() => Shaped::Tuple(ts.iter().map(at).collect()),
+            Node::Map(k, v) => no_decoder("Map", &[*k, *v]),
+            Node::Set(t) => no_decoder("Set", &[*t]),
+            Node::Channel(t) => no_decoder("Channel", &[*t]),
+            Node::Unit => no_decoder("()", &[]),
+            Node::Tuple(ts) if ts.is_empty() => no_decoder("()", &[]),
+            Node::Tuple(ts) => Shaped::Tuple(ts.iter().map(at).collect()),
             Node::Generic(head, args) if *head == bt::OPTION && args.len() == 1 => {
                 Shaped::Option(at(&args[0]))
             }
@@ -133,11 +144,18 @@ impl<'a> Fitted<'a> for Fit<'a> {
                         false => whole(FieldType::Record(id)),
                     }
                 }
-                _ => whole(FieldType::Unsupported(arena.to_type(id).to_string())),
+                _ => Shaped::NoDecoder(*head, Vec::new()),
             },
             Node::Generic(head, args) if program(head) && tables.is_generic(arena.refs[head]) => {
                 Shaped::Applied(*head, args.iter().map(at).collect())
             }
+            Node::Generic(head, args) => Shaped::NoDecoder(*head, args.iter().map(at).collect()),
+            // (A function type, kept whole, is fitted as the checker keeps
+            // it in a pattern.)
+            Node::Other(_) => {
+                whole(tables.decoded_argument(&arena.to_type(id), &[], &mut Vec::new()))
+            }
+            // (A type variable, an error: fits a type parameter alone.)
             _ => whole(FieldType::Unsupported(arena.to_type(id).to_string())),
         }
     }
@@ -147,8 +165,17 @@ impl<'a> Fitted<'a> for Fit<'a> {
 /// (`Tables::decoded_instance`; `None`: an impl for every
 /// instantiation), and whether all of them are exact: fitted to a type
 /// without a type variable, each fits it where unifying the impl's type
-/// with it does.
+/// with it does (none holds a part the checker could not know, as of an
+/// error in the impl's header).
 pub(super) type Patterns = (Vec<Option<Vec<FieldType>>>, bool);
+
+#[cfg(test)]
+thread_local! {
+    /// Where a test sets it: each type `decode_impl_at` fitted by ids,
+    /// with whether the fit found an impl and whether unification does.
+    pub(super) static FITS_COMPARED: std::cell::RefCell<Option<Vec<(String, bool, bool)>>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// The fields of a record type, or of each variant of an enum type, as
 /// the type declares them (`Tables::decoded_fields`).
@@ -253,6 +280,7 @@ impl Arena {
             error: false,
             plain: false,
             open: false,
+            function: false,
         };
         let counts = match &node {
             Node::Error => Counts {
@@ -263,6 +291,7 @@ impl Arena {
                 error: self.others[*at as usize].holds_error(),
                 open: !free_vars_in(&self.others[*at as usize]).is_empty()
                     || !super::inference::rigid_vars(&self.others[*at as usize]).is_empty(),
+                function: matches!(self.others[*at as usize], Type::Fun(..)),
                 ..leaf
             },
             Node::Var(_) | Node::Rigid(_) => Counts { open: true, ..leaf },
@@ -294,6 +323,7 @@ impl Arena {
             error: false,
             plain: true,
             open: false,
+            function: false,
         };
         for part in parts {
             let of = self.counts[*part as usize];
@@ -302,6 +332,7 @@ impl Arena {
             counts.error |= of.error;
             counts.plain &= of.plain;
             counts.open |= of.open;
+            counts.function |= of.function;
         }
         counts
     }
@@ -588,12 +619,15 @@ impl TypeChecker {
             Kind::Lacking => Some(id),
             // (A type a written impl decodes is the impl's, its parts not
             // looked into, as at the top: `D(Map(Int, String))`; but for
-            // those its header asks `json.Decode` of, whose decoders the
-            // impl is given: `Map(Int, Int)` of `Pair(Map(Int, Int))` by
-            // `Pair(a) where a: json.Decode`.)
+            // a function type, which no decoded type holds, as no type
+            // value does, and those its header asks `json.Decode` of,
+            // whose decoders the impl is given: `Map(Int, Int)` of
+            // `Pair(Map(Int, Int))` by `Pair(a) where a: json.Decode`.)
             Kind::Applied if self.impl_decodes(arena, id) => {
-                (self.asked_to_decode(arena, id).iter())
-                    .find_map(|part| self.no_decoder_given(arena, *part))
+                self.function_in(arena, id).or_else(|| {
+                    (self.asked_to_decode(arena, id).iter())
+                        .find_map(|part| self.no_decoder_given(arena, *part))
+                })
             }
             _ => {
                 let parts = self.parts_of(arena, id);
@@ -654,6 +688,16 @@ impl TypeChecker {
             }
         }
         asked
+    }
+
+    /// The first function type `id` holds, if one: none is a part of a
+    /// decoded type, a written impl's argument either (decision 4).
+    fn function_in(&self, arena: &Arena, id: Id) -> Option<Id> {
+        match arena.node(id) {
+            _ if !arena.counts[id as usize].function => None,
+            Node::Other(_) => Some(id),
+            _ => (self.parts_of(arena, id).iter()).find_map(|part| self.function_in(arena, *part)),
+        }
     }
 
     /// The parts of a tuple, the arguments of a named type.
@@ -787,9 +831,7 @@ impl TypeChecker {
 
     /// Whether a written `json.Decode` impl decodes `id`, a generic type
     /// of the program at its arguments, as the run time's fit finds it
-    /// (`FieldType::fits`) where they are known in full: not
-    /// `K(Map(Int, Bool), Int)` by `K(Map(Int, a), b)`, whose keys no
-    /// decoder reads.
+    /// (`FieldType::fits`) where they are known in full.
     pub(super) fn impl_decodes(&self, arena: &mut Arena, id: Id) -> bool {
         self.decode_impl_at(arena, id)
             && (arena.counts[id as usize].open || self.fitting_by_id(arena, id).1.is_some())
@@ -846,14 +888,18 @@ impl TypeChecker {
         if let Some(known) = arena.patterns.get(&head.id) {
             return known.clone();
         }
-        // (A part kept as its text, and a map keyed by a parameter, fit
-        // nothing; unification can fit them: `K(Map(String, Int))` by
-        // `K(Map(a, Int))`.)
+        // (A part known by no more than its text fits nothing but a type
+        // parameter; unification may fit it.)
         fn exact(ty: &FieldType) -> bool {
             match ty {
-                FieldType::Unsupported(_) | FieldType::KeyedMap(..) => false,
-                FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => exact(t),
-                FieldType::Tuple(ts) | FieldType::Applied(_, ts) => ts.iter().all(exact),
+                FieldType::Unsupported(_) => false,
+                FieldType::List(t)
+                | FieldType::Option(t)
+                | FieldType::Map(t)
+                | FieldType::KeyedMap(_, t) => exact(t),
+                FieldType::Tuple(ts) | FieldType::Applied(_, ts) | FieldType::NoDecoder(_, ts) => {
+                    ts.iter().all(exact)
+                }
                 _ => true,
             }
         }
@@ -877,7 +923,17 @@ impl TypeChecker {
         let found = self.has_decode_impl(head)
             && (!self.has_instances(TraitKey::builtin("Decode"), head)
                 || match self.fits_as_unified(arena, id) {
-                    true => self.fitting_by_id(arena, id).1.is_some(),
+                    true => {
+                        let fits = self.fitting_by_id(arena, id).1.is_some();
+                        #[cfg(test)]
+                        FITS_COMPARED.with_borrow_mut(|compared| {
+                            if let Some(compared) = compared {
+                                let unified = self.has_decode_impl_at(head, &arena.to_types(&args));
+                                compared.push((arena.to_type(id).to_string(), fits, unified));
+                            }
+                        });
+                        fits
+                    }
                     false => self.has_decode_impl_at(head, &arena.to_types(&args)),
                 });
         arena.impl_at.insert(id, found);

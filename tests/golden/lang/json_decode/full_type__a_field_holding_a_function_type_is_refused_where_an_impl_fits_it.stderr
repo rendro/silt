@@ -1,0 +1,34 @@
+error[type]: `json.parse` cannot decode `W`: field `p` has type `Box(Fn(Int) -> Bool)`, and `Fn(Int) -> Bool` has no decoder
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:51:27
+    |
+ 51 |   let _ = json.parse("1", W)
+    |                           ^ `json.parse` cannot decode `W`: field `p` has type `Box(Fn(Int) -> Bool)`, and `Fn(Int) -> Bool` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `toml.parse` cannot decode `W`: field `p` has type `Box(Fn(Int) -> Bool)`, and `Fn(Int) -> Bool` has no decoder
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:52:26
+    |
+ 52 |   let _ = toml.parse("", W)
+    |                          ^ `toml.parse` cannot decode `W`: field `p` has type `Box(Fn(Int) -> Bool)`, and `Fn(Int) -> Bool` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `We`: field `p` has type `Ex(Fn(Int) -> Int)`, and `Fn(Int) -> Int` has no decoder
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:53:27
+    |
+ 53 |   let _ = json.parse("1", We)
+    |                           ^^ `json.parse` cannot decode `We`: field `p` has type `Ex(Fn(Int) -> Int)`, and `Fn(Int) -> Int` has no decoder
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Deep`: field `p` has type `List(Option(Box(Fn(Int) -> Bool)))`, and `Fn(Int) -> Bool` has no decoder
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:54:27
+    |
+ 54 |   let _ = json.parse("1", Deep)
+    |                           ^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Aliased`: field `p` has type `Box(Fn(String) -> (Int, Int))`, and `Fn(String) -> (Int, Int)` has no decoder
+ --> full_type__a_field_holding_a_function_type_is_refused_where_an_impl_fits_it.silt:55:27
+    |
+ 55 |   let _ = json.parse("1", Aliased)
+    |                           ^^^^^^^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

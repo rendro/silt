@@ -2677,3 +2677,205 @@ fn instance_impls_at_the_decoders_bounds_are_fitted_in_a_moment() {
         "{large:?} at arguments of 2,047 types, {small:?} at 31"
     );
 }
+
+/// Checks `files` (the first the main module) with `decode_impl_at`
+/// recording each type it fits by the arena's ids, with whether the fit
+/// by ids found an impl and whether unification (`has_decode_impl_at`)
+/// does.
+fn fits_compared(files: &[(&str, &str)]) -> (Vec<(String, bool, bool)>, Vec<Diagnostic>) {
+    super::arena::FITS_COMPARED.set(Some(Vec::new()));
+    let errors = crate::session::testing::analyze_files(files).1;
+    let compared = super::arena::FITS_COMPARED.take().expect("set above");
+    (compared, errors)
+}
+
+/// The source of impls of `json.Decode` for `impls`, each failing.
+fn failing_decode_impls(impls: &[&str]) -> String {
+    let mut source = String::new();
+    for ty in impls {
+        source += &format!("trait json.Decode for {ty} {{\n");
+        source += "  fn decode(v: json.Value) -> Result(Self, json.JsonError) {\n";
+        source += "    Err(json.Other(\"no\", 0, 0, 0))\n  }\n}\n";
+    }
+    source
+}
+
+/// Whether `errors` refuse the decoding of `W{i}`.
+fn refuses(errors: &[Diagnostic], i: usize) -> bool {
+    let decoded = format!("cannot decode `W{i}`");
+    errors.iter().any(|e| e.message.contains(&decoded))
+}
+
+/// A written `json.Decode` impl's pattern is fitted to a type by the
+/// arena's ids (`fitting_by_id`) as unification fits the impl's type to
+/// it (`has_decode_impl_at`): over a table of impls for instantiations
+/// at parts no decoder has (sets, maps keyed by other than `String` or
+/// by a type variable, channels, functions, `()`, builtin generic
+/// types), written directly or through aliases, and of uses that each
+/// fit one or none, the two answer alike. A use holding a function type
+/// is refused in a field even where an impl fits it, as no decoded type
+/// holds one.
+#[test]
+fn an_impls_pattern_fits_by_ids_as_unification_fits_it() {
+    let impls = [
+        "S(Set(Int))",
+        "S(Set(String))",
+        "S(Map(Int, a))",
+        "S(Map(String, Bool))",
+        "S(Channel(a))",
+        "S(Fn(Int) -> Bool)",
+        "S(())",
+        "K(Map(Int, a), b)",
+        "K(Map(String, Bool), b)",
+        "K(Set(a), Int)",
+        "M(Map(k, v))",
+        "U(Result(Int, a))",
+        "U(Option(Int))",
+        "U(List((Int, a)))",
+        "U(Set(Set(a)))",
+        "F(Fn(a) -> b)",
+        "A(SI)",
+        "A(MI(Bool))",
+        "A(Pairs(String))",
+    ];
+    // Each use as written, and as the fit shows it (aliases replaced).
+    let uses = [
+        ("S(Set(Int))", "S(Set(Int))"),
+        ("S(Set(Bool))", "S(Set(Bool))"),
+        ("S(Set(String))", "S(Set(String))"),
+        ("S(Set(Set(Int)))", "S(Set(Set(Int)))"),
+        ("S(Map(Int, Int))", "S(Map(Int, Int))"),
+        ("S(Map(Int, Set(Int)))", "S(Map(Int, Set(Int)))"),
+        ("S(Map(Bool, Int))", "S(Map(Bool, Int))"),
+        ("S(Map(String, Bool))", "S(Map(String, Bool))"),
+        ("S(Map(String, Int))", "S(Map(String, Int))"),
+        ("S(Channel(Int))", "S(Channel(Int))"),
+        ("S(Channel(Set(Int)))", "S(Channel(Set(Int)))"),
+        ("S(Fn(Int) -> Bool)", "S(Fn(Int) -> Bool)"),
+        ("S(Fn(Int) -> Int)", "S(Fn(Int) -> Int)"),
+        ("S(Fn(Bool) -> Bool)", "S(Fn(Bool) -> Bool)"),
+        ("S(Fn(Int, Int) -> Bool)", "S(Fn(Int, Int) -> Bool)"),
+        ("S(())", "S(())"),
+        ("S(Int)", "S(Int)"),
+        ("S(List(Int))", "S(List(Int))"),
+        ("S(Option(Int))", "S(Option(Int))"),
+        ("S(SI)", "S(Set(Int))"),
+        ("K(Map(Int, Bool), Int)", "K(Map(Int, Bool), Int)"),
+        (
+            "K(Map(Int, Set(Int)), String)",
+            "K(Map(Int, Set(Int)), String)",
+        ),
+        ("K(Map(String, Bool), Int)", "K(Map(String, Bool), Int)"),
+        ("K(Map(String, Int), Int)", "K(Map(String, Int), Int)"),
+        ("K(Map(Bool, Bool), Int)", "K(Map(Bool, Bool), Int)"),
+        ("K(Set(Int), Int)", "K(Set(Int), Int)"),
+        ("K(Set(Int), Bool)", "K(Set(Int), Bool)"),
+        ("K(Set(Map(Int, Int)), Int)", "K(Set(Map(Int, Int)), Int)"),
+        ("K(List(Int), Int)", "K(List(Int), Int)"),
+        ("K(MI(Bool), Int)", "K(Map(Int, Bool), Int)"),
+        ("M(Map(Int, Int))", "M(Map(Int, Int))"),
+        ("M(Map(String, Int))", "M(Map(String, Int))"),
+        ("M(Map(Set(Int), ()))", "M(Map(Set(Int), ()))"),
+        ("M(Set(Int))", "M(Set(Int))"),
+        ("M(List(Int))", "M(List(Int))"),
+        ("U(Result(Int, String))", "U(Result(Int, String))"),
+        ("U(Result(String, Int))", "U(Result(String, Int))"),
+        ("U(Option(Int))", "U(Option(Int))"),
+        ("U(Option(Bool))", "U(Option(Bool))"),
+        ("U(List((Int, Bool)))", "U(List((Int, Bool)))"),
+        ("U(List((Bool, Int)))", "U(List((Bool, Int)))"),
+        ("U(Set(Set(Int)))", "U(Set(Set(Int)))"),
+        ("U(Set(Int))", "U(Set(Int))"),
+        ("U(Pairs(Int))", "U(List((Int, Int)))"),
+        ("F(Fn(Int) -> Bool)", "F(Fn(Int) -> Bool)"),
+        ("F(Fn(Int, Int) -> Bool)", "F(Fn(Int, Int) -> Bool)"),
+        ("F(Fn() -> Bool)", "F(Fn() -> Bool)"),
+        ("F(Fn(Int) -> (Int, Int))", "F(Fn(Int) -> (Int, Int))"),
+        ("A(Set(Int))", "A(Set(Int))"),
+        ("A(SI)", "A(Set(Int))"),
+        ("A(Set(Bool))", "A(Set(Bool))"),
+        ("A(Map(Int, Bool))", "A(Map(Int, Bool))"),
+        ("A(MI(Int))", "A(Map(Int, Int))"),
+        ("A(List((String, String)))", "A(List((String, String)))"),
+        ("A(Pairs(Int))", "A(List((Int, Int)))"),
+    ];
+    let mut source = String::from("import json\n");
+    source += "type S(a) { x: Int }\ntype K(a, b) { x: Int }\ntype M(a) { x: Int }\n";
+    source += "type U(a) { x: Int }\ntype F(a) { x: Int }\ntype A(a) { x: Int }\n";
+    source += "type SI = Set(Int)\ntype MI(a) = Map(Int, a)\ntype Pairs(a) = List((a, a))\n";
+    source += &failing_decode_impls(&impls);
+    for (i, (ty, _)) in uses.iter().enumerate() {
+        source += &format!("type W{i} {{ f: {ty} }}\n");
+    }
+    source += "fn main() {\n";
+    for i in 0..uses.len() {
+        source += &format!("  let _ = json.parse(\"1\", W{i})\n");
+    }
+    source += "}\n";
+    let (compared, errors) = fits_compared(&[("main.silt", &source)]);
+    let apart: Vec<_> = (compared.iter())
+        .filter(|(_, fits, unified)| fits != unified)
+        .collect();
+    assert!(
+        apart.is_empty(),
+        "fit by ids vs unification: {apart:?}\n{errors:?}"
+    );
+    for (i, (ty, shown)) in uses.iter().enumerate() {
+        let Some((_, fits, _)) = compared.iter().find(|(seen, _, _)| seen == shown) else {
+            panic!("{ty} not fitted: {compared:?}\n{errors:?}");
+        };
+        assert_eq!(
+            refuses(&errors, i),
+            !fits || ty.contains("Fn("),
+            "W{i} {{ f: {ty} }}, fitted: {fits}\n{errors:?}"
+        );
+    }
+    assert!(compared.iter().any(|(_, fits, _)| *fits), "{compared:?}");
+    assert!(compared.iter().any(|(_, fits, _)| !*fits), "{compared:?}");
+}
+
+/// Of two modules' types of one name, a written impl's pattern fits the
+/// one it names, by the arena's ids as by unification: `Set(a.T)` is no
+/// `Set(b.T)`.
+#[test]
+fn an_impls_pattern_tells_two_modules_types_of_one_name_apart() {
+    let impls = [
+        "Box(Set(a.T))",
+        "Box(Map(Int, b.T))",
+        "Box(List((a.T, b.T)))",
+    ];
+    let uses = [
+        ("Box(Set(a.T))", true),
+        ("Box(Set(b.T))", false),
+        ("Box(Map(Int, a.T))", false),
+        ("Box(Map(Int, b.T))", true),
+        ("Box(List((a.T, b.T)))", true),
+        ("Box(List((b.T, a.T)))", false),
+        ("Box(Set(T))", false),
+    ];
+    let mut source = String::from("import json\nimport a\nimport b\n");
+    source += "type T { x: Int }\ntype Box(x) { n: Int }\n";
+    source += &failing_decode_impls(&impls);
+    for (i, (ty, _)) in uses.iter().enumerate() {
+        source += &format!("type W{i} {{ f: {ty} }}\n");
+    }
+    source += "fn main() {\n";
+    for i in 0..uses.len() {
+        source += &format!("  let _ = json.parse(\"1\", W{i})\n");
+    }
+    source += "}\n";
+    let twin = "pub type T { y: Int }\n";
+    let (compared, errors) =
+        fits_compared(&[("main.silt", &source), ("a.silt", twin), ("b.silt", twin)]);
+    let apart: Vec<_> = (compared.iter())
+        .filter(|(_, fits, unified)| fits != unified)
+        .collect();
+    assert!(
+        apart.is_empty(),
+        "fit by ids vs unification: {apart:?}\n{errors:?}"
+    );
+    assert!(compared.len() >= uses.len(), "{compared:?}\n{errors:?}");
+    for (i, (ty, fits)) in uses.iter().enumerate() {
+        assert_eq!(refuses(&errors, i), !fits, "W{i} {{ f: {ty} }}\n{errors:?}");
+    }
+}
