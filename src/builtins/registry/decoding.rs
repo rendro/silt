@@ -284,6 +284,26 @@ pub(crate) enum Lack {
 /// JSON object or a TOML table are strings.
 pub(crate) const MAP_KEY: &str = "a decoded map's key type must be String";
 
+impl Lack {
+    /// The reason of a part that has no decoder, or of a clause an impl's
+    /// header asks that is not met: as the refusal of a decoded type says
+    /// it of a part of it (`cannot decode `List(Bytes)`: `Bytes` has no
+    /// decoder`), and after "and" of a field's type (`Unfilled::refusal`).
+    pub(crate) fn reason(&self) -> String {
+        let (part, why) = match self {
+            Lack::Part(part, true) => (part, format!(", as {MAP_KEY}")),
+            Lack::Part(part, false) => (part, String::new()),
+            Lack::NoImpl(part, impls) => (part, format!(": {impls}")),
+            Lack::Unmet(clause) => return clause.clone(),
+            Lack::Grows | Lack::Deep | Lack::Many => unreachable!("a limit is a field's"),
+        };
+        match part.starts_with("a ") || part.starts_with("an ") {
+            true => format!("{part} has no decoder{why}"),
+            false => format!("`{part}` has no decoder{why}"),
+        }
+    }
+}
+
 impl Unfilled {
     /// What a decoder given `whole`, the decoded type, says of this
     /// field (the checker after the decoder's name).
@@ -322,21 +342,11 @@ impl Unfilled {
                  {ARGUMENT_DEPTH_LIMIT} levels deep and {} types in all",
                 crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
             ),
-            Lack::NoImpl(part, impls) => format!("and `{part}` has no decoder: {impls}"),
-            Lack::Unmet(clause) => format!("and {clause}"),
-            Lack::Part(part, map_key) => {
-                let part = if part == field_type {
-                    "which has no decoder".to_string()
-                } else if part.starts_with("a ") || part.starts_with("an ") {
-                    format!("and {part} has no decoder")
-                } else {
-                    format!("and `{part}` has no decoder")
-                };
-                match map_key {
-                    true => format!("{part}, as {MAP_KEY}"),
-                    false => part,
-                }
-            }
+            Lack::Part(part, map_key) if part == field_type => match map_key {
+                true => format!("which has no decoder, as {MAP_KEY}"),
+                false => "which has no decoder".to_string(),
+            },
+            why => format!("and {}", why.reason()),
         };
         let owner = match self.nested {
             true => format!(" of `{record}`, {kind} type nested in it,"),
@@ -368,6 +378,10 @@ pub(crate) trait Types {
     type Id: Copy + Eq + std::hash::Hash;
     /// The instance's type, with the size of its arguments (a [`Way`]'s step).
     fn step(&self, at: Self::Id) -> (crate::defs::TypeId, usize);
+    /// The type `ty` by its outer form, as a decoder reads it.
+    fn kind(&self, ty: Self::Id) -> Kind;
+    /// The types `ty` holds, a map's values last.
+    fn parts(&self, ty: Self::Id) -> Vec<Self::Id>;
     /// The types of the instance's fields, in the order its type declares
     /// them (each variant's in turn), each with whether its declared type
     /// names no parameter (`f: Option(T(W(Int)))`: its instances do not grow).
@@ -396,6 +410,29 @@ pub(crate) trait Types {
     }
     /// The field number `field` of the instance, of type `ty`, unfilled for `why`.
     fn unfilled(&mut self, at: Self::Id, field: usize, ty: Self::Id, why: Lack) -> Unfilled;
+}
+
+/// A type of a walk as [`Family::lacks`] reads it.
+pub(crate) struct Typed<'a, T: Types>(pub(crate) &'a T, pub(crate) T::Id);
+
+impl<T: Types> Clone for Typed<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: Types> Copy for Typed<'_, T> {}
+
+impl<T: Types> Decoded for Typed<'_, T> {
+    fn kind(self) -> Kind {
+        self.0.kind(self.1)
+    }
+
+    fn parts(self) -> Vec<Self> {
+        (self.0.parts(self.1).into_iter())
+            .map(|part| Typed(self.0, part))
+            .collect()
+    }
 }
 
 /// The instances a walk through the fields of a decoded type looked

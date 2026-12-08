@@ -6,15 +6,15 @@
 //! postgres function, that its connection is a `PgPool` or a `PgTx` and
 //! a statement's parameters a tuple. What each decoder decodes is its
 //! registry row's `Decoding`; the field types of a record are what the
-//! decoders decode by at run time (`Tables::decoded_field_type`).
+//! decoders decode by at run time (`Tables::decoded_type`).
 
 use super::arena::{Arena, Id};
 use super::decodable::shown;
 use super::solve::Origin;
 use super::*;
 use crate::builtins::registry::decoding::{
-    Decoding, Family, JSON_VALUE_ELSEWHERE, Lack, MAP_KEY, OPTION_IN_OPTION, ROW_TYPE_HELP,
-    Unfilled, shown_short,
+    ByImpl, Decoding, Family, JSON_VALUE_ELSEWHERE, Lack, MAP_KEY, OPTION_IN_OPTION, ROW_TYPE_HELP,
+    Types, Unfilled, shown_short,
 };
 use crate::types::canonical::canonicalize;
 
@@ -485,7 +485,7 @@ impl TypeChecker {
             ..decoding.unrouted()
         }) == Decoding::CSV_CELL
         {
-            return self.cell_refusal(&shown_builtin, ty, span);
+            return self.cell_refusal(&shown_builtin, ty, span, counted);
         }
         // A list, an option, a map with String keys or a tuple
         // (`List(Int)`, `(Int, String)`): a decoder that takes any value
@@ -691,34 +691,26 @@ impl TypeChecker {
                 if !counted.seen.ask(id, decoding.family) {
                     return None;
                 }
-                let (key, asked) = self.asked_of(&mut counted.arena, id)?;
-                for (bound, bound_args, part) in asked {
-                    let part = counted.arena.to_type(part);
-                    let refusal = match Self::is_decode(bound) {
-                        true => self.part_refusal(
-                            builtin_name,
-                            decoding,
-                            ty,
-                            &part,
-                            owner,
-                            span,
-                            counted,
-                        ),
-                        false => {
-                            (self.unmet_clause(key, bound, &bound_args, &part)).map(|clause| {
-                                let message = format!(
-                                    "`{shown_builtin}` cannot decode `{}`: {clause}",
-                                    shown_short(self, ty)
-                                );
-                                Diagnostic::error(Code::Undecodable, span, message)
-                            })
-                        }
-                    };
-                    if refusal.is_some() {
-                        return refusal;
+                let walked = &mut super::arena::Walked {
+                    checker: self,
+                    arena: &mut counted.arena,
+                    impls: HashMap::new(),
+                };
+                let built = match walked.asked(id, decoding.family.nested()) {
+                    Ok(built) => built,
+                    Err(Lack::Unmet(clause)) => {
+                        let message = format!(
+                            "`{shown_builtin}` cannot decode `{}`: {clause}",
+                            shown_short(self, ty)
+                        );
+                        return Some(Diagnostic::error(Code::Undecodable, span, message));
                     }
-                }
-                return None;
+                    Err(lack) => return Some(self.lacking(builtin_name, decoding, ty, lack, span)),
+                };
+                return (built.into_iter()).find_map(|at| {
+                    let part = counted.arena.to_type(at);
+                    self.part_refusal(builtin_name, decoding, ty, &part, owner, span, counted)
+                });
             }
             // (An opaque type with impls for some instantiations, written
             // alone: refused as a generic type, below.)
@@ -987,8 +979,9 @@ impl TypeChecker {
 
     /// The error of the decoder `builtin`, which decodes as `decoding`
     /// says, given `whole` at `span`, if `part` of it, a type its list,
-    /// option, map or tuple holds, has no decoder: a record or enum type
-    /// as the decoder judges it given that type.
+    /// option, map or tuple holds, has no decoder: as the one walk judges
+    /// a field's type (`decoding::Types::judge`), a record or enum type as
+    /// the decoder judges it given that type.
     #[allow(clippy::too_many_arguments)]
     fn part_refusal(
         &self,
@@ -1001,111 +994,87 @@ impl TypeChecker {
         counted: &mut Counted,
     ) -> Option<Diagnostic> {
         let shown_builtin = self.written_builtin(builtin);
-        use crate::builtins::registry::decoding::Leaf;
-        use crate::typeinfo::ty as bt;
         let family = decoding.family.nested();
         if option_in_option(part) {
             return Some(option_in_option_refusal(
                 &shown_builtin,
                 &self.show_type(whole),
                 span,
-                decoding.family.help(|n| self.written_builtin(n)),
+                family.help(|n| self.written_builtin(n)),
             ));
         }
-        let leaf = match part {
-            // (What a type variable stands for owes the check: see
-            // `check_builtin_argument`.)
-            Type::Var(_) | Type::Rigid(_) | Type::Error | Type::Never => return None,
-            Type::Int => Some(Leaf::Int),
-            Type::Float => Some(Leaf::Float),
-            Type::String => Some(Leaf::String),
-            Type::Bool => Some(Leaf::Bool),
-            Type::Generic(t, args) if args.is_empty() => {
-                crate::builtins::registry::decoding::named_leaf(t.id)
-                    .as_ref()
-                    .and_then(Leaf::of)
-            }
-            _ => None,
-        };
-        // A type with impls for some instantiations only, none of them
-        // this one: no decoder has it. (Nor of an annotation's type
-        // variable, `Box(t)`: no bound can say it has one. A variable of
-        // a body with no annotations is the use's to decide.)
-        let no_instance = match part {
-            Type::Generic(t, args) => {
-                free_vars_in(part).is_empty()
-                    && self.has_decode_impl(*t)
-                    && !self.has_decode_impl_at(*t, args)
-            }
-            _ => false,
-        };
-        match (leaf, decoded_parts(part), part) {
-            (Some(leaf), ..) if family.decodes(leaf) => None,
-            // The records of time a decoder reads back as records.
-            (None, None, Type::Generic(t, args))
-                if args.is_empty() && (t.id == bt::INSTANT || t.id == bt::DURATION) =>
-            {
-                None
-            }
-            (None, Some(parts), _) => (parts.into_iter()).find_map(|inner| {
-                self.part_refusal(builtin, decoding, whole, inner, owner, span, counted)
-            }),
-            // A record or enum type of the program.
-            (None, None, Type::Generic(t, _))
-                if !no_instance
-                    && crate::defs::builtin_types()
-                        .get(t.id.0.0 as usize)
-                        .is_none() =>
-            {
-                let decoding = Decoding {
-                    family,
-                    primitives: true,
-                    in_option: false,
-                    routed: decoding.routed,
-                };
-                let refusal =
-                    self.decode_refusal_in(builtin, decoding, None, part, owner, span, counted)?;
-                // (Needed in full: the whole type the use gives, its list
-                // too, `List(Box(Option(a)))`.)
-                match refusal.code == Code::InvalidMethodCall {
-                    true => self.in_full_refusal(builtin, whole, span).or(Some(refusal)),
-                    false => Some(refusal),
-                }
-            }
-            _ => {
-                let help = match leaf {
-                    Some(Leaf::Bytes) => format!(
-                        "{}{}",
-                        family.help(|n| self.written_builtin(n)),
-                        family.bytes_help()
-                    ),
-                    _ => family.help(|n| self.written_builtin(n)),
-                };
-                Some(
-                    Diagnostic::error(
-                        Code::Undecodable,
-                        span,
-                        format!(
-                            "`{shown_builtin}` cannot decode `{}`: `{}` has no decoder{}",
-                            shown_short(self, whole),
-                            shown_short(self, part),
-                            match (map_with_other_keys(part), part) {
-                                (true, _) => format!(", as {MAP_KEY}"),
-                                // (As a decode of it at the top says.)
-                                (false, Type::Generic(head, _)) if no_instance => {
-                                    match self.decode_impls_shown(*head).as_slice() {
-                                        [] => String::new(),
-                                        impls => format!(": {}", super::solve::impls_named(impls)),
-                                    }
-                                }
-                                (false, _) => String::new(),
-                            }
-                        ),
-                    )
-                    .with_help(help),
-                )
-            }
+        // (What a type variable stands for owes the check: see
+        // `check_builtin_argument`.)
+        if matches!(
+            part,
+            Type::Var(_) | Type::Rigid(_) | Type::Error | Type::Never
+        ) {
+            return None;
         }
+        if let Some(parts) = decoded_parts(part) {
+            return (parts.into_iter()).find_map(|inner| {
+                self.part_refusal(builtin, decoding, whole, inner, owner, span, counted)
+            });
+        }
+        let id = counted.arena.intern(part);
+        let walked = &mut super::arena::Walked {
+            checker: self,
+            arena: &mut counted.arena,
+            impls: HashMap::new(),
+        };
+        let lack = match part {
+            // A record or enum type of the program, but one with impls for
+            // other instantiations only, known in full: no decoder has it.
+            // (Nor of an annotation's type variable, `Box(t)`: no bound can
+            // say it has one. A variable of a body with no annotations is
+            // the use's to decide.)
+            Type::Generic(t, _) if !is_builtin_type(*t) => {
+                if !free_vars_in(part).is_empty() || walked.by_impl(id) != ByImpl::Unfit {
+                    let decoding = Decoding {
+                        family,
+                        primitives: true,
+                        in_option: false,
+                        routed: decoding.routed,
+                    };
+                    let refusal = self
+                        .decode_refusal_in(builtin, decoding, None, part, owner, span, counted)?;
+                    // (Needed in full: the whole type the use gives, its
+                    // list too, `List(Box(Option(a)))`.)
+                    return match refusal.code == Code::InvalidMethodCall {
+                        true => self.in_full_refusal(builtin, whole, span).or(Some(refusal)),
+                        false => Some(refusal),
+                    };
+                }
+                walked.unfit(id, id)
+            }
+            _ => walked.judge(id, family).err()?,
+        };
+        Some(self.lacking(builtin, decoding, whole, lack, span))
+    }
+
+    /// The error of the decoder `builtin` given `whole` at `span`, a part
+    /// of which has no decoder for `lack` (`Lack::reason`).
+    fn lacking(
+        &self,
+        builtin: &str,
+        decoding: Decoding,
+        whole: &Type,
+        lack: Lack,
+        span: Span,
+    ) -> Diagnostic {
+        let family = decoding.family.nested();
+        let help = family.help(|n| self.written_builtin(n));
+        let help = match &lack {
+            Lack::Part(leaf, _) if leaf == "Bytes" => format!("{help}{}", family.bytes_help()),
+            _ => help,
+        };
+        let message = format!(
+            "`{}` cannot decode `{}`: {}",
+            self.written_builtin(builtin),
+            shown_short(self, whole),
+            lack.reason()
+        );
+        Diagnostic::error(Code::Undecodable, span, message).with_help(help)
     }
 
     /// The type variables in `ty`, a type given to a decoder of
@@ -1188,28 +1157,37 @@ impl TypeChecker {
 
     /// The error of the CSV decoder `shown_builtin` (as the file writes
     /// it) given `ty` at `span` for a cell of a row (`Decoding::CSV_CELL`):
-    /// a cell is one leaf, or empty for an `Option` of one.
-    fn cell_refusal(&self, shown_builtin: &str, ty: &Type, span: Span) -> Option<Diagnostic> {
+    /// a cell is one leaf, or empty for an `Option` of one, as the one walk
+    /// judges a field's type (`decoding::Types::judge`).
+    fn cell_refusal(
+        &self,
+        shown_builtin: &str,
+        ty: &Type,
+        span: Span,
+        counted: &mut Counted,
+    ) -> Option<Diagnostic> {
         let family = Family::Csv;
-        let mut nested = Vec::new();
-        let part = match self
-            .tables
-            .decoded_field_type(ty, &type_variables(ty), &mut nested)
-        {
-            Err(part) => format!("`{}`", self.show_type(&part)),
-            Ok(field_type) => match family.lacks(&field_type) {
-                Some(part) if part.starts_with("a ") || part.starts_with("an ") => part.to_string(),
-                Some(leaf) => format!("`{}`", self.written_builtin(leaf)),
-                // (A row has no form for an enum.)
-                None => {
-                    let (enum_type, _) = (nested.iter()).find(|(t, _)| self.tables.is_enum(*t))?;
-                    format!("`{}`", self.written_type(*enum_type))
-                }
-            },
+        let id = counted.arena.intern(ty);
+        let walked = &mut super::arena::Walked {
+            checker: self,
+            arena: &mut counted.arena,
+            impls: HashMap::new(),
+        };
+        let part = match walked.judge(id, family) {
+            // (A map is no cell, whatever its keys.)
+            Err(Lack::Part(part, _)) => Lack::Part(part, false),
+            Err(lack) => lack,
+            // (A row has no form for an enum, one with an impl too.)
+            Ok(nested) => {
+                let heads = nested.iter().map(|at| counted.arena.generic_parts(*at).0);
+                let enum_type = heads.into_iter().find(|head| self.tables.is_enum(*head))?;
+                Lack::Part(self.written_type(enum_type), false)
+            }
         };
         let message = format!(
-            "`{shown_builtin}` cannot decode `{}` in a field of a row: {part} has no decoder",
-            self.show_type(ty)
+            "`{shown_builtin}` cannot decode `{}` in a field of a row: {}",
+            self.show_type(ty),
+            part.reason()
         );
         Some(
             Diagnostic::error(Code::Undecodable, span, message)
@@ -1237,22 +1215,6 @@ pub(super) fn rerouted(
         },
         other => other,
     }
-}
-
-/// The type variables in `ty`, at any depth: those a decoded field
-/// type holds where a use of a generic type gives them (`Box(a)`).
-pub(super) fn type_variables(ty: &Type) -> Vec<Type> {
-    fn walk(ty: &Type, out: &mut Vec<Type>) {
-        match ty {
-            Type::Var(_) | Type::Rigid(_) if !out.contains(ty) => out.push(ty.clone()),
-            Type::Generic(_, ts) => ts.iter().for_each(|t| walk(t, out)),
-            Type::Container(c) => c.parts().for_each(|t| walk(t, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    walk(ty, &mut out);
-    out
 }
 
 /// The error of the postgres function `builtin_name` given the

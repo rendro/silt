@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Decoded, Family, Kind, Lack, Leaf, Types,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Family, Kind, Lack, Leaf, Typed, Types,
     Unfilled, named_leaf, shown_short,
 };
 use crate::defs::TypeId;
@@ -85,22 +85,6 @@ pub(crate) enum Shape {
     Map(Id, Id),
     Tuple(Box<[Id]>),
     Generic(TypeRef, Box<[Id]>),
-}
-
-/// A type of an [`Arena`] as [`Family::lacks`] reads it.
-#[derive(Clone, Copy)]
-struct Field<'a>(&'a TypeChecker, &'a Arena, Id);
-
-impl Decoded for Field<'_> {
-    fn kind(self) -> Kind {
-        self.0.field_kind(self.1, self.2)
-    }
-
-    fn parts(self) -> Vec<Self> {
-        (self.0.parts_of(self.1, self.2).iter())
-            .map(|part| Field(self.0, self.1, *part))
-            .collect()
-    }
 }
 
 /// A type of an [`Arena`] as an impl's pattern is fitted to it
@@ -573,7 +557,7 @@ impl TypeChecker {
     }
 
     /// What a decoder makes of `id` as a field's type
-    /// (`Tables::decoded_field_type`).
+    /// (`Tables::decoded_type`).
     fn field_kind(&self, arena: &Arena, id: Id) -> Kind {
         use crate::typeinfo::ty as bt;
         let program = |head: TypeId| {
@@ -618,7 +602,7 @@ impl TypeChecker {
     }
 
     /// The part of `id`, a field's type, that no decoder has, if one
-    /// (`Tables::decoded_field_type`'s `Err`).
+    /// (`Tables::decoded_type`'s `Err`).
     pub(super) fn no_decoder_in(&self, arena: &mut Arena, id: Id) -> Option<Id> {
         if let Some(known) = arena.no_decoder.get(&id) {
             return *known;
@@ -931,6 +915,14 @@ impl Types for Walked<'_> {
         (head.id, self.arena.size_of(&args))
     }
 
+    fn kind(&self, ty: Id) -> Kind {
+        self.checker.field_kind(self.arena, ty)
+    }
+
+    fn parts(&self, ty: Id) -> Vec<Id> {
+        self.checker.parts_of(self.arena, ty).to_vec()
+    }
+
     fn fields(&mut self, at: Id) -> Vec<(Id, bool)> {
         let (head, args) = self.arena.generic_parts(at);
         let declared = self.checker.declared_fields(self.arena, head);
@@ -952,7 +944,7 @@ impl Types for Walked<'_> {
             return Err(Lack::Part(shown_short(checker, &part), map_key));
         }
         let nested = checker.decoded_nested(self.arena, ty);
-        if let Some(leaf) = family.lacks(Field(checker, self.arena, ty)) {
+        if let Some(leaf) = family.lacks(Typed(&*self, ty)) {
             return Err(Lack::Part(checker.written_builtin(leaf), false));
         }
         // (The first enum type no written impl decodes, where the family
