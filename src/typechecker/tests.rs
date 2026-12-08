@@ -2677,3 +2677,106 @@ fn instance_impls_at_the_decoders_bounds_are_fitted_in_a_moment() {
         "{large:?} at arguments of 2,047 types, {small:?} at 31"
     );
 }
+
+/// A written `json.Decode` impl's pattern is fitted to a type by the
+/// arena's ids (`fitting_by_id`) as unification fits the impl's type to
+/// it (`has_decode_impl_at`): over a table of impls for instantiations
+/// at parts no decoder has (sets, maps keyed by other than `String` or
+/// by a type variable, channels, functions, `()`, builtin generic
+/// types) and of uses that each fit one or none, the two answer alike.
+#[test]
+fn an_impls_pattern_fits_by_ids_as_unification_fits_it() {
+    let impls = [
+        "S(Set(Int))",
+        "S(Set(String))",
+        "S(Map(Int, a))",
+        "S(Map(String, Bool))",
+        "S(Channel(a))",
+        "S(Fn(Int) -> Bool)",
+        "S(())",
+        "K(Map(Int, a), b)",
+        "K(Map(String, Bool), b)",
+        "K(Set(a), Int)",
+        "M(Map(k, v))",
+        "U(Result(Int, a))",
+        "U(Option(Int))",
+        "U(List((Int, a)))",
+        "U(Set(Set(a)))",
+    ];
+    let uses = [
+        "S(Set(Int))",
+        "S(Set(Bool))",
+        "S(Set(String))",
+        "S(Set(Set(Int)))",
+        "S(Map(Int, Int))",
+        "S(Map(Int, Set(Int)))",
+        "S(Map(Bool, Int))",
+        "S(Map(String, Bool))",
+        "S(Map(String, Int))",
+        "S(Channel(Int))",
+        "S(Channel(Set(Int)))",
+        "S(Fn(Int) -> Bool)",
+        "S(Fn(Int) -> Int)",
+        "S(Fn(Bool) -> Bool)",
+        "S(())",
+        "S(Int)",
+        "S(List(Int))",
+        "S(Option(Int))",
+        "K(Map(Int, Bool), Int)",
+        "K(Map(Int, Set(Int)), String)",
+        "K(Map(String, Bool), Int)",
+        "K(Map(String, Int), Int)",
+        "K(Map(Bool, Bool), Int)",
+        "K(Set(Int), Int)",
+        "K(Set(Int), Bool)",
+        "K(Set(Map(Int, Int)), Int)",
+        "K(List(Int), Int)",
+        "M(Map(Int, Int))",
+        "M(Map(String, Int))",
+        "M(Map(Set(Int), ()))",
+        "M(Set(Int))",
+        "M(List(Int))",
+        "U(Result(Int, String))",
+        "U(Result(String, Int))",
+        "U(Option(Int))",
+        "U(Option(Bool))",
+        "U(List((Int, Bool)))",
+        "U(List((Bool, Int)))",
+        "U(Set(Set(Int)))",
+        "U(Set(Int))",
+    ];
+    let mut source = String::from("import json\n");
+    source += "type S(a) { x: Int }\ntype K(a, b) { x: Int }\n";
+    source += "type M(a) { x: Int }\ntype U(a) { x: Int }\n";
+    for ty in impls {
+        source += &format!("trait json.Decode for {ty} {{\n");
+        source += "  fn decode(v: json.Value) -> Result(Self, json.JsonError) {\n";
+        source += "    Err(json.Other(\"no\", 0, 0, 0))\n  }\n}\n";
+    }
+    for (i, ty) in uses.iter().enumerate() {
+        source += &format!("type W{i} {{ f: {ty} }}\n");
+    }
+    source += "fn main() {\n";
+    for i in 0..uses.len() {
+        source += &format!("  let _ = json.parse(\"1\", W{i})\n");
+    }
+    source += "}\n";
+    super::arena::FITS_COMPARED.set(Some(Vec::new()));
+    let errors = check_errors(&source);
+    let compared = super::arena::FITS_COMPARED.take().expect("set above");
+    let apart: Vec<_> = (compared.iter())
+        .filter(|(_, fits, unified)| fits != unified)
+        .collect();
+    assert!(
+        apart.is_empty(),
+        "fit by ids vs unification: {apart:?}\n{errors:?}"
+    );
+    for ty in uses {
+        assert!(
+            compared.iter().any(|(seen, _, _)| seen == ty),
+            "{ty} not fitted: {compared:?}\n{errors:?}"
+        );
+    }
+    assert!(compared.iter().any(|(_, fits, _)| *fits), "{compared:?}");
+    assert!(compared.iter().any(|(_, fits, _)| !*fits), "{compared:?}");
+}
