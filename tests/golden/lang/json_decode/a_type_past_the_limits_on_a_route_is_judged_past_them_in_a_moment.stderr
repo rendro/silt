@@ -1,8 +1,8 @@
 error[type]: `json.parse` cannot decode `W^33(T0(((((((((((Int, Int), (Int, Int)), ((Int, Int), (Int, Int))), (((Int, Int), (Int, Int)), ((Int, Int), (Int, Int)))), ((((Int, Int), (Int, Int)), ((Int, Int), (Int, Int))), (((Int, Int), (Int, I…`: field `o` of `T10(L^10(((((((((((Int, Int), (Int, Int)), ((Int, Int), (Int, Int))), (((Int, Int), (Int, Int)), ((Int, Int), (Int, Int)))), ((((Int, Int), (Int, Int)), ((Int, Int), (Int, Int))), (((Int, Int), (Int, …`, a record type nested in it, has type `Option(Option(Int))`, and an Option in an Option has no decoder
- --> a_type_past_the_limits_on_a_route_is_judged_past_them_in_a_moment.silt:36:26
-    |
- 36 |   println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))))))))))))))))))))))))…
-    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    |                          here
+ --> a_type_past_the_limits_on_a_route_is_judged_past_them_in_a_moment.silt:116:26
+     |
+ 116 |   println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))))))))))))))))))))))))…
+     |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |                          here
   = note: `go` passes it to `json.parse`
   = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type

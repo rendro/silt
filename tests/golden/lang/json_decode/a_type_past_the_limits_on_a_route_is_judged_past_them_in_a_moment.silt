@@ -6,8 +6,13 @@
 -- double with every level) or arguments of more types than the limit.
 -- So the check refuses the Option in an Option at the end of 2,047
 -- instances, each at arguments of 2,047 types, and is done in a moment;
--- it does not refuse `G` or `T0` at larger arguments, which the decoder
--- refuses for its limits.
+-- it does not refuse `G`, `G1` or `T0` at larger arguments, which the
+-- decoder refuses for its limits. Each instance once: `M0` holds the
+-- next level twice, 2^30 ways down to `M30`, and `A` and `B` hold each
+-- other and `B` itself again; `G1` grows by one type with every level.
+-- Up to the type that grows: `GB` holds a `Bx` of its argument at every
+-- level, and `Bx` has impls for the first 13 levels only, which a walk
+-- past the growth would meet.
 import json
 type W(a) { w: a }
 type L(a) { v: a }
@@ -25,6 +30,81 @@ type T9(a) { l: T10(L(a)), r: T10(R(a)) }
 type T10(a) { v: a, o: Option(Option(Int)) }
 type D2(a) = (a, a)
 type G(a) { v: a, next: Option(G((a, a))) }
+type G1(a) { v: a, next: Option(G1(L(a))) }
+type M0(a) { l: M1(a), r: M1(a) }
+type M1(a) { l: M2(a), r: M2(a) }
+type M2(a) { l: M3(a), r: M3(a) }
+type M3(a) { l: M4(a), r: M4(a) }
+type M4(a) { l: M5(a), r: M5(a) }
+type M5(a) { l: M6(a), r: M6(a) }
+type M6(a) { l: M7(a), r: M7(a) }
+type M7(a) { l: M8(a), r: M8(a) }
+type M8(a) { l: M9(a), r: M9(a) }
+type M9(a) { l: M10(a), r: M10(a) }
+type M10(a) { l: M11(a), r: M11(a) }
+type M11(a) { l: M12(a), r: M12(a) }
+type M12(a) { l: M13(a), r: M13(a) }
+type M13(a) { l: M14(a), r: M14(a) }
+type M14(a) { l: M15(a), r: M15(a) }
+type M15(a) { l: M16(a), r: M16(a) }
+type M16(a) { l: M17(a), r: M17(a) }
+type M17(a) { l: M18(a), r: M18(a) }
+type M18(a) { l: M19(a), r: M19(a) }
+type M19(a) { l: M20(a), r: M20(a) }
+type M20(a) { l: M21(a), r: M21(a) }
+type M21(a) { l: M22(a), r: M22(a) }
+type M22(a) { l: M23(a), r: M23(a) }
+type M23(a) { l: M24(a), r: M24(a) }
+type M24(a) { l: M25(a), r: M25(a) }
+type M25(a) { l: M26(a), r: M26(a) }
+type M26(a) { l: M27(a), r: M27(a) }
+type M27(a) { l: M28(a), r: M28(a) }
+type M28(a) { l: M29(a), r: M29(a) }
+type M29(a) { l: M30(a), r: M30(a) }
+type M30(a) { v: a }
+type Bx(a) { v: a }
+trait json.Decode for Bx(Int) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(Int)) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(Int))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(Int)))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(L(Int))))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(L(L(Int)))))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(L(L(L(Int))))))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(L(L(L(L(Int)))))))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(L(L(L(L(L(Int))))))))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(L(L(L(L(L(L(Int)))))))))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(L(L(L(L(L(L(L(Int))))))))))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(L(L(L(L(L(L(L(L(Int)))))))))))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+trait json.Decode for Bx(L(L(L(L(L(L(L(L(L(L(L(L(Int))))))))))))) {
+  fn decode(v: json.Value) -> Result(Self, json.JsonError) { Err(json.Other("no", 0, 0, 0)) }
+}
+type GB(a) { b: Bx(a), next: Option(GB(L(a))) }
+type A(x) { n: Int, b: Option(B(L(x))) }
+type B(x) { a: Option(A(x)), c: Option(B(x)) }
 fn said(r) {
   match r {
     Ok(_) -> "Ok"
@@ -36,4 +116,8 @@ fn main() {
   println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int)))))))))))))))))))))))))))))))))))))))))))))))
   println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(G(Int)))))))))))))))))))))))))))))))))))))
   println(said(go("\{}", W(T0(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(D2(Int))))))))))))))))
+  println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(M0(Int)))))))))))))))))))))))))))))))))))))
+  println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(A(Int)))))))))))))))))))))))))))))))))))))
+  println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(G1(Int)))))))))))))))))))))))))))))))))))))
+  println(said(go("\{}", W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(GB(Int)))))))))))))))))))))))))))))))))))))
 }
