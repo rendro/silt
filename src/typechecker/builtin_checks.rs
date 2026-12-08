@@ -686,7 +686,11 @@ impl TypeChecker {
                 }
                 // (What the impl's header asks of its parts, as in a field:
                 // a part it is given the decoder of, judged as a whole;
-                // another trait, as the solver judges it.)
+                // another trait, as the solver judges it. Each once in a
+                // decoded type.)
+                if !counted.seen.ask(id, decoding.family) {
+                    return None;
+                }
                 let (key, asked) = self.asked_of(&mut counted.arena, id)?;
                 for (bound, bound_args, part) in asked {
                     let part = counted.arena.to_type(part);
@@ -1381,7 +1385,12 @@ impl TypeChecker {
                 // judged as a field's type is, `Option(Option(Int))` of
                 // `Pair(Option(Option(Int)))` by `Pair(a) where a:
                 // json.Decode`; another trait, as the solver judges it.)
+                // (Each once in a decoded type: `P(x, x)` asks `x` twice, and
+                // thousands of instances may hold the same type.)
                 if fits {
+                    if !seen.ask(nested_at, family) {
+                        continue;
+                    }
                     let Some((key, asked)) = self.asked_of(arena, nested_at) else {
                         continue;
                     };
