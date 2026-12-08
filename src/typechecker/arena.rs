@@ -60,6 +60,8 @@ struct Counts {
     plain: bool,
     /// Whether it holds a type variable (`free_vars_in`, `rigid_vars`).
     open: bool,
+    /// Whether it holds a function type.
+    function: bool,
 }
 
 /// What the structural traits' judgement tells apart of a type
@@ -278,6 +280,7 @@ impl Arena {
             error: false,
             plain: false,
             open: false,
+            function: false,
         };
         let counts = match &node {
             Node::Error => Counts {
@@ -288,6 +291,7 @@ impl Arena {
                 error: self.others[*at as usize].holds_error(),
                 open: !free_vars_in(&self.others[*at as usize]).is_empty()
                     || !super::inference::rigid_vars(&self.others[*at as usize]).is_empty(),
+                function: matches!(self.others[*at as usize], Type::Fun(..)),
                 ..leaf
             },
             Node::Var(_) | Node::Rigid(_) => Counts { open: true, ..leaf },
@@ -319,6 +323,7 @@ impl Arena {
             error: false,
             plain: true,
             open: false,
+            function: false,
         };
         for part in parts {
             let of = self.counts[*part as usize];
@@ -327,6 +332,7 @@ impl Arena {
             counts.error |= of.error;
             counts.plain &= of.plain;
             counts.open |= of.open;
+            counts.function |= of.function;
         }
         counts
     }
@@ -613,12 +619,15 @@ impl TypeChecker {
             Kind::Lacking => Some(id),
             // (A type a written impl decodes is the impl's, its parts not
             // looked into, as at the top: `D(Map(Int, String))`; but for
-            // those its header asks `json.Decode` of, whose decoders the
-            // impl is given: `Map(Int, Int)` of `Pair(Map(Int, Int))` by
-            // `Pair(a) where a: json.Decode`.)
+            // a function type, which no decoded type holds, as no type
+            // value does, and those its header asks `json.Decode` of,
+            // whose decoders the impl is given: `Map(Int, Int)` of
+            // `Pair(Map(Int, Int))` by `Pair(a) where a: json.Decode`.)
             Kind::Applied if self.impl_decodes(arena, id) => {
-                (self.asked_to_decode(arena, id).iter())
-                    .find_map(|part| self.no_decoder_given(arena, *part))
+                self.function_in(arena, id).or_else(|| {
+                    (self.asked_to_decode(arena, id).iter())
+                        .find_map(|part| self.no_decoder_given(arena, *part))
+                })
             }
             _ => {
                 let parts = self.parts_of(arena, id);
@@ -679,6 +688,16 @@ impl TypeChecker {
             }
         }
         asked
+    }
+
+    /// The first function type `id` holds, if one: none is a part of a
+    /// decoded type, a written impl's argument either (decision 4).
+    fn function_in(&self, arena: &Arena, id: Id) -> Option<Id> {
+        match arena.node(id) {
+            _ if !arena.counts[id as usize].function => None,
+            Node::Other(_) => Some(id),
+            _ => (self.parts_of(arena, id).iter()).find_map(|part| self.function_in(arena, *part)),
+        }
     }
 
     /// The parts of a tuple, the arguments of a named type.
