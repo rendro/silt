@@ -5,18 +5,18 @@ error[type]: type `Box(c)` does not implement trait `json.Decode`: the only impl
     |                                                                                      ^ type `Box(c)` does not implement trait `json.Decode`: the only impl is for `Box(Int)`
   = note: `outer` passes it to `json.parse`
 
-error[type]: `json.parse` cannot decode `Outer(Bool)`: field `b` has type `Box(Bool)`, which has no decoder
+error[type]: `json.parse` cannot decode `Outer(Bool)`: field `b` has type `Box(Bool)`, and `Box(Bool)` has no decoder: the only impl is for `Box(Int)`
  --> a_held_instance_in_a_field_is_refused_at_the_use.silt:29:43
     |
  29 |   println(outer("""{"b": {"v": true}}""", Bool))
-    |                                           ^^^^ `json.parse` cannot decode `Outer(Bool)`: field `b` has type `Box(Bool)`, which has no decoder
+    |                                           ^^^^ here
   = note: `outer` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `E(Bool)`: variant `One` has a field of type `Box(Bool)`, which has no decoder
+error[type]: `json.parse` cannot decode `E(Bool)`: variant `One` has a field of type `Box(Bool)`, and `Box(Bool)` has no decoder: the only impl is for `Box(Int)`
  --> a_held_instance_in_a_field_is_refused_at_the_use.silt:30:65
     |
  30 |   println(en("""{"variant": "One", "fields": [{"v": true}]}""", Bool))
-    |                                                                 ^^^^ `json.parse` cannot decode `E(Bool)`: variant `One` has a field of type `Box(Bool)`, which has no decoder
+    |                                                                 ^^^^ here
   = note: `en` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

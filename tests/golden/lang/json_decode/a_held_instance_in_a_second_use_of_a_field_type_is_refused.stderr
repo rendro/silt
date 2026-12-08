@@ -1,4 +1,4 @@
-error[type]: `json.parse` cannot decode `O3(Bool)`: field `b` of `W(Bool)`, a record type nested in it, has type `Box(Bool)`, which has no decoder
+error[type]: `json.parse` cannot decode `O3(Bool)`: field `b` of `W(Bool)`, a record type nested in it, has type `Box(Bool)`, and `Box(Bool)` has no decoder: the only impl is for `Box(Int)`
  --> a_held_instance_in_a_second_use_of_a_field_type_is_refused.silt:20:69
     |
  20 |   println(o3("""{"x": {"b": {"v": 5}}, "y": {"b": {"v": true}}}""", Bool))

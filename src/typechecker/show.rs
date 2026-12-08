@@ -1,5 +1,5 @@
 use super::*;
-use crate::builtins::registry::decoding::{SHORT_TYPE, Shortens, shown_short};
+use crate::builtins::registry::decoding::Shortens;
 
 /// The unknown type names a module gets a guess for (`type_guess`): a
 /// module of hundreds of unknown types is being written or was made by a
@@ -269,17 +269,6 @@ impl TypeChecker {
     /// its name (`other.Shape`, with `shapes.Shape` imported too).
     pub(super) fn show_type(&self, ty: &Type) -> String {
         self.show_types(&[ty], true).pop().unwrap_or_default()
-    }
-
-    /// `ty` as a message names it ([`Self::show_type`]); but where that
-    /// is longer than [`SHORT_TYPE`] characters, written short, as the
-    /// run time's decoder Errs write a type ([`shown_short`]).
-    pub(super) fn show_type_short(&self, ty: &Type) -> String {
-        let full = self.show_type(ty);
-        match full.len() <= SHORT_TYPE {
-            true => full,
-            false => shown_short(self, ty),
-        }
     }
 
     /// The types of one message (see `show_apart`, `show_type`): a type

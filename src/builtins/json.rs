@@ -788,7 +788,7 @@ mod tests {
             assert_eq!(
                 decoded.to_string(),
                 format!(
-                    "Err(cannot decode field `b` of `B`: a value of type {shown} cannot be decoded)"
+                    "Err(cannot decode `B`: field `b` has type `{shown}`, and `Bytes` has no decoder)"
                 ),
                 "{text}"
             );

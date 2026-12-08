@@ -1,4 +1,4 @@
-error[type]: `json.parse` cannot decode `T0(Int, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))`: field `f0` has type `T0(T0(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))), List(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))), T0(Int, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+error[type]: `json.parse` cannot decode `T0(Int, W^31(Int))`: field `f0` has type `T0(T0(W^31(Int), List(W^31(Int))), T0(Int, W^32(Int)))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
  --> a_type_whose_arguments_double_with_every_level_is_refused_at_once.silt:11:25
     |
  11 |   match json.parse("1", T0(Int, W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int))))))))))))))))))))))))))))))))) {

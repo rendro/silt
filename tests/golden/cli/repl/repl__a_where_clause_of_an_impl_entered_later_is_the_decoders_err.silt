@@ -1,0 +1,7 @@
+-- cmd: repl
+-- stderr-not-contains: error[runtime]
+-- stdin: import json\nimport toml\nlet s = """{"n": 1}"""\ntype Ph(a) { n: Int }\nfn f(t) { json.parse(t, Ph(Set(Int))) }\nfn g(t) { toml.parse(t, Ph(Set(Int))) }\nfn h(t) { json.parse("[{t}]", List(Ph(Set(Int)))) }\nprintln(f(s))\nprintln(g("n = 1"))\ntrait json.Decode for Ph(a) where a: json.Decode { fn decode(value: json.Value) -> Result(Self, json.JsonError) { match a.decode(value) { Ok(_) -> Ok(Ph { n: 7 })\n Err(e) -> Err(e) } } }\nprintln(f(s))\nprintln(g("n = 1"))\nprintln(h(s))\n:quit\n
+-- A call checked before an impl with a where clause is entered decodes a
+-- type whose argument no decoder has (`Ph(Set(Int))`, a phantom one).
+-- Called after the impl, the impl asks `a.decode` of that argument: the
+-- decoder's `Err`, as json, as toml and in a list, not an abort.

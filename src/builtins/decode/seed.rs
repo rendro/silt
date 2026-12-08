@@ -42,9 +42,8 @@ use super::{
     At, Error, FieldPath, Hole, I64_MAX_PLUS_ONE, Impl, Keys, NO_KEYS, Numbers, Reader, Rules,
     Where, decodable_enum, decodable_record, descriptor, field_record_type, invalid_date_message,
     invalid_time_message, parse_date, parse_datetime, parse_time, shown,
-    unsupported_field_type_message, variant_field_message,
 };
-use crate::builtins::registry::decoding::{Family, Leaf};
+use crate::builtins::registry::decoding::{Family, Lack, Leaf, Unfilled};
 use crate::builtins::time::{make_date, make_datetime, make_time};
 use crate::builtins::{json, toml};
 use crate::typeinfo::{FieldType, Shape, Tag, TypeInfo, bv};
@@ -215,6 +214,21 @@ pub(crate) fn reaches_written(r: &Reader, rules: &Rules, expected: &FieldType) -
         (fields.into_iter()).any(|field| reaches(r, rules, &field.instantiated(args), seen))
     }
     reaches(r, rules, expected, &mut Vec::new())
+}
+
+/// The Err of a field of `ty` (by its name, or its variant's) whose type,
+/// `declared`, has no decoder: a type refused before the document was
+/// read is not decoded, so this is the fallback.
+fn unfilled(ty: &TypeInfo, field: &str, declared: std::string::String) -> std::string::String {
+    let unfilled = Unfilled {
+        record: ty.name.clone(),
+        field: field.to_string(),
+        in_variant: matches!(ty.shape, Shape::Enum(_)),
+        field_type: declared.clone(),
+        why: Lack::Part(declared, false),
+        nested: false,
+    };
+    unfilled.refusal(&ty.name)
 }
 
 /// The JSON text `text` decoded into a value of `expected` by `r`, each
@@ -1390,7 +1404,7 @@ impl<'s> Seed<'s> {
                 Ok(value) if self.build() => values.push(value),
                 Ok(_) => {}
                 Err(Error::Unsupported(declared)) => {
-                    let message = unsupported_field_type_message(&ty.name, name, &declared);
+                    let message = unfilled(ty, name, declared);
                     error = Some(Error::Other(message, Where::of(&self.at.key(key_of(k)))));
                     break;
                 }
@@ -1579,7 +1593,7 @@ impl FieldsSeed<'_> {
             // (A field no decoder fills was refused before the document
             // was read; this is the fallback.)
             Some(Error::Unsupported(declared)) => Err(Error::Other(
-                variant_field_message(&ty.name, &variant.name, &declared),
+                unfilled(ty, &variant.name, declared),
                 Where::of(&at_fields),
             )),
             Some(e) => Err(e),
