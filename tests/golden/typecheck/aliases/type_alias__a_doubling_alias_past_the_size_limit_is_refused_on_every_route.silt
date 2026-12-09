@@ -8,7 +8,8 @@
 -- generic function (open and bounded), a `let` annotation, a decode.
 -- An alias refused at its declaration is not refused again where it is
 -- used (`Big`, `Early`), and a type written 40 or 60 deep is refused once,
--- with no error after it about the rest of it.
+-- with no error after it about the rest of it; a type given too many
+-- arguments around a part refused is told that too.
 import json
 
 type Pr(a, b) { x: a, y: b }
@@ -61,5 +62,6 @@ fn main() {
   let z = json.parse("1", Big)
   let w = json.parse("1", Early)
   let v = json.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
-  println("{x} {y} {z} {w} {v}")
+  let u = json.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))), Int))
+  println("{x} {y} {z} {w} {v} {u}")
 }
