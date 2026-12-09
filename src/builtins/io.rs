@@ -589,7 +589,9 @@ pub(crate) mod fs {
 
     #[cfg(test)]
     mod tests {
-        use super::{refused_by_remove_all, removed_as, without_trailing_separators};
+        #[cfg(unix)]
+        use super::removed_as;
+        use super::{refused_by_remove_all, without_trailing_separators};
 
         /// What `fs.remove_all` refuses, on every system: `.`, `..` and a
         /// root; on Windows a drive alone too, which elsewhere is a name.
