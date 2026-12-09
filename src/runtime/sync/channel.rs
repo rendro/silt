@@ -550,10 +550,30 @@ impl Channel {
     /// ([`Channel::relay_from`]) and holds no value it took, from that
     /// one.
     pub fn try_receive(&self, wake: &dyn Wake) -> TryReceive {
+        self.try_receive_unless(None, wake)
+            .unwrap_or_else(|| unreachable!("a receive with no stop is never stopped"))
+    }
+
+    /// [`Channel::try_receive`] by a task that may be stopped: `stop` (its
+    /// cancel flag) is read under the lock of the channel, and when it is
+    /// set nothing is taken (`None`). So a value that is sent after the
+    /// stop was set, by the thread that set it, is never taken: a stage
+    /// that ran when `channel.close` stopped it takes nothing that is sent
+    /// after the close has returned. (Read before the lock, a stage that
+    /// ran between the look and the take took it.)
+    pub(crate) fn try_receive_unless(
+        &self,
+        stop: Option<&AtomicBool>,
+        wake: &dyn Wake,
+    ) -> Option<TryReceive> {
+        let stopped = || stop.is_some_and(|stop| stop.load(Ordering::SeqCst));
         let mut wakes = Wakes::default();
         let result = match self.relay.get() {
-            Some((from, passing)) => self.receive_relayed(from, passing, &mut wakes),
-            None => self.state.lock().receive(&mut wakes),
+            Some((from, passing)) => self.receive_relayed(from, passing, stopped, &mut wakes),
+            None => {
+                let mut state = self.state.lock();
+                (!stopped()).then(|| state.receive(&mut wakes))
+            }
         };
         wakes.send(wake);
         result
@@ -581,8 +601,9 @@ impl Channel {
         &self,
         from: &Channel,
         passing: &AtomicBool,
+        stopped: impl Fn() -> bool,
         wakes: &mut Wakes,
-    ) -> TryReceive {
+    ) -> Option<TryReceive> {
         // In address order, as a wait on several channels locks them.
         let (mut state, mut fed) = if std::ptr::from_ref(self) < std::ptr::from_ref(from) {
             let state = self.state.lock();
@@ -591,7 +612,7 @@ impl Channel {
             let fed = from.state.lock();
             (self.state.lock(), fed)
         };
-        state.receive_relayed(&mut fed, passing, wakes)
+        (!stopped()).then(|| state.receive_relayed(&mut fed, passing, wakes))
     }
 
     /// Close the channel. Every parked sender and receiver is woken
@@ -657,13 +678,16 @@ impl Channel {
     }
 
     /// The reader of the channel reads no more. If the channel is the
-    /// output of a feeder ([`Channel::stop_feeder_with`]), it is closed
-    /// and the feeder is told to stop; any other channel is left as it
-    /// is, for its other readers.
+    /// output of a feeder ([`Channel::stop_feeder_with`]), the feeder is
+    /// told to stop, and the channel is closed; any other channel is left
+    /// as it is, for its other readers. The stop comes first: it takes
+    /// hold of what it cuts with it before the close wakes the feeder,
+    /// which lets go of that then. (A stage's stop closes its output
+    /// itself once it holds them: `stage_on`.)
     pub fn abandon(&self, wake: &dyn Wake) {
         if let Some(stop) = self.on_abandon.get() {
-            self.close(Close::default(), wake);
             stop(true);
+            self.close(Close::default(), wake);
         }
     }
 

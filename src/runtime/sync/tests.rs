@@ -1664,6 +1664,55 @@ fn letting_go_of_the_end_of_a_chain_lets_go_of_every_feeder_once() {
     assert_eq!(counts(), [1, 1, 1, 1]);
 }
 
+/// A reader that cuts a feeder's output stops the feeder before the
+/// output closes: the stop takes hold of what it cuts with it while the
+/// feeder still holds it. (Closed first, a stage that the close woke let
+/// go of its inputs, the stop found none to cut, and the stage before it
+/// was stopped later, from wherever its output was dropped: a
+/// `stream.buffered` took a value sent after `channel.close` had
+/// returned.)
+#[test]
+fn a_cut_stops_the_feeder_before_the_output_closes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let d = Double::new();
+    let out = Channel::fed(0, 2, 0);
+    let open_at_the_stop = Arc::new(AtomicBool::new(false));
+    let (flag, watched) = (open_at_the_stop.clone(), Arc::downgrade(&out));
+    out.stop_feeder_with(Vec::new, move |cut| {
+        let open = watched.upgrade().is_some_and(|out| !out.is_closed());
+        flag.store(cut && open, Ordering::SeqCst);
+    });
+    out.abandon(&d);
+    assert!(
+        open_at_the_stop.load(Ordering::SeqCst),
+        "the output closed before the stop"
+    );
+    assert!(out.is_closed());
+}
+
+/// A receive by a task whose cancel is set takes nothing, though a value
+/// is there: the flag is read under the lock of the channel, so a value
+/// sent after the cancel was set is never taken. Without a stop, or with
+/// one not set, it is a receive.
+#[test]
+fn a_receive_of_a_stopped_task_takes_nothing() {
+    use std::sync::atomic::AtomicBool;
+
+    let d = Double::new();
+    let ch = Channel::new(0, 2);
+    assert!(matches!(ch.try_send(Value::Int(1), &d), TrySend::Sent));
+    let stop = AtomicBool::new(true);
+    assert!(ch.try_receive_unless(Some(&stop), &d).is_none());
+    assert_eq!(ch.len(), 1, "the value stays");
+    stop.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(
+        ch.try_receive_unless(Some(&stop), &d),
+        Some(TryReceive::Value(Value::Int(1)))
+    ));
+    assert!(matches!(ch.try_receive(&d), TryReceive::Empty));
+}
+
 // ── Threads ─────────────────────────────────────────────────────────
 
 /// Four threads cross two rendezvous channels with selects whose arms
