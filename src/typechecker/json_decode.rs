@@ -332,6 +332,13 @@ impl TypeChecker {
     /// `json.parse(s, Box(b))`: `Box(a)`).
     pub(super) fn note_bound_within(&mut self, r: RigidId, asker: Option<Asker>, span: Span) {
         let var = self.rigid_rep_var(r.var);
+        // (The first type it is given inside is kept: each use of `r` in
+        // a type of thousands asks again.)
+        if self.bound_within.contains_key(&var) {
+            return;
+        }
+        #[cfg(test)]
+        BOUND_WITHIN.with(|calls| calls.set(calls.get() + 1));
         let Some(given) = self.decoded_at.get(&span).cloned() else {
             return;
         };
@@ -349,7 +356,7 @@ impl TypeChecker {
             }
             _ => return,
         };
-        self.bound_within.entry(var).or_insert(within);
+        self.bound_within.insert(var, within);
     }
 
     /// A body hands its annotation variable `r` to a decoder or an
@@ -1610,6 +1617,10 @@ impl TypeChecker {
 
 #[cfg(test)]
 thread_local! {
+    /// The calls of `TypeChecker::note_bound_within` that look for the
+    /// type a bound's variable is given inside: what a test reads to lock
+    /// that each variable is looked for until one is kept, not at each use.
+    pub(super) static BOUND_WITHIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The decoders `refuse_undecided_decoder_types` judged given a type
     /// nothing decides, also where an earlier refusal speaks for the use:
     /// what a test reads to lock the one check.

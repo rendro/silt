@@ -10,6 +10,7 @@
 //! the part of it no decoder has, the record and enum types it holds) is
 //! asked of each type once, from the answers of its parts.
 
+use super::decodable::PAST_LIMIT;
 use super::*;
 use crate::builtins::registry::decoding::{
     ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Family, Kind, Lack, Leaf, Typed, Types,
@@ -160,6 +161,9 @@ pub(super) type Patterns = (Vec<Option<Vec<FieldType>>>, bool);
 
 #[cfg(test)]
 thread_local! {
+    /// The calls of `TypeChecker::in_decoded` on a type with a variable
+    /// in it: what a test reads to lock that the walk is not exponential.
+    pub(super) static IN_DECODED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Where a test sets it: each type `decode_impl_at` fitted by ids,
     /// with whether the fit found an impl and whether unification does.
     pub(super) static FITS_COMPARED: std::cell::RefCell<Option<Vec<(String, bool, bool)>>> =
@@ -192,6 +196,16 @@ pub(super) struct WalkState {
     pub(super) way: super::decodable::Way,
     past: usize,
     pub(super) constant: bool,
+    /// Of `TypeChecker::in_decoded`: at each place of the walk on its
+    /// way (the top, then a field of each instance it entered), each
+    /// instance met there with `constant`, and how many parts past a
+    /// decoder's limits its arguments and it passed over (up to
+    /// [`PAST_LIMIT`](super::decodable::PAST_LIMIT)). A place the walk
+    /// left is cleared: it is not met again.
+    met: Vec<std::collections::HashMap<(Id, bool), usize>>,
+    /// Of `TypeChecker::in_decoded` too: the arguments of a type at the
+    /// top whose walks of their own found nothing, shared by those walks.
+    clear: std::collections::HashSet<Id>,
 }
 
 /// What the enter step of a [`WalkState`] finds of an instance.
@@ -253,18 +267,12 @@ impl WalkState {
 
     /// The one enter step of a walk that passes over what is past a
     /// decoder's limits, which is refused where the type is decoded, and
-    /// goes on with the fields beside it: the instance `at` (`head` at
-    /// `args`) past the limits, looked into before, past
+    /// goes on with the fields beside it: the instance `at`, past the
+    /// limits (`past`, of `past_limits`), looked into before, past
     /// [`WALK_LIMIT`](super::decodable::WALK_LIMIT) instances, or new.
     /// Past the limits or the count, it passed over one more part.
-    pub(super) fn enter(
-        &mut self,
-        checker: &TypeChecker,
-        arena: &Arena,
-        (head, args, at): (TypeRef, &[Id], Id),
-        deep: bool,
-    ) -> Step {
-        let step = match self.past_limits(checker, arena, (head, args), (false, deep)) {
+    pub(super) fn enter(&mut self, past: bool, at: Id) -> Step {
+        let step = match past {
             true => Step::Past,
             false => self.note(at, super::decodable::WALK_LIMIT),
         };
@@ -272,6 +280,32 @@ impl WalkState {
             self.past += 1;
         }
         step
+    }
+
+    /// How many parts past a decoder's limits `TypeChecker::in_decoded`
+    /// passed over at `id` met where the walk is, if it met it there.
+    fn passed_at(&self, id: Id) -> Option<usize> {
+        self.met
+            .get(self.way.len())?
+            .get(&(id, self.constant))
+            .copied()
+    }
+
+    /// How many parts past a decoder's limits `TypeChecker::in_decoded`
+    /// passed over in `ids` met where the walk is, each walked again.
+    fn passed(&self, ids: &[Id]) -> usize {
+        (ids.iter())
+            .filter_map(|id| self.passed_at(*id))
+            .fold(0, |all, passed| (all + passed).min(PAST_LIMIT))
+    }
+
+    /// Note `id` met where the walk is, having passed over `passed`.
+    fn meet(&mut self, id: Id, passed: usize) {
+        let at = self.way.len();
+        if self.met.len() <= at {
+            self.met.resize_with(at + 1, Default::default);
+        }
+        self.met[at].insert((id, self.constant), passed.min(PAST_LIMIT));
     }
 
     /// A walk of its own on the way of this one.
@@ -1032,7 +1066,10 @@ impl TypeChecker {
     /// (`WalkState::enter`). The arguments of a type at the top of the
     /// walk are each looked into on a walk of their own, as no decoder may
     /// read them (`Page(G(Int), c)` of `type Page(a, c) { next: N(c) }`):
-    /// a growth there ends nothing else.
+    /// a growth there ends nothing else. Each walk of its own of a type
+    /// is walked once, and an instance met again at a place of the walk
+    /// (`WalkState::met`) is not looked into again: `D(D(..(t)))` of
+    /// `type D(x) = P(x, x)` holds its type twice at each level.
     pub(super) fn in_decoded<R>(
         &self,
         arena: &mut Arena,
@@ -1044,6 +1081,14 @@ impl TypeChecker {
         if !arena.counts[id as usize].open {
             return None;
         }
+        #[cfg(test)]
+        IN_DECODED.with(|calls| calls.set(calls.get() + 1));
+        // (Met at this place before: it found nothing then, and it passes
+        // over again what it passed over then.)
+        if let Some(passed) = walk.passed_at(id) {
+            walk.past = (walk.past).max((walk.past + passed).min(PAST_LIMIT));
+            return None;
+        }
         if let Some(found) = each(self, arena, id) {
             return Some(found);
         }
@@ -1052,14 +1097,26 @@ impl TypeChecker {
             Node::Channel(_) if !channels => return None,
             _ => {
                 let parts = self.parts_of(arena, id);
-                return (parts.iter())
+                let found = (parts.iter())
                     .find_map(|part| self.in_decoded(arena, *part, walk, channels, each));
+                walk.meet(id, walk.passed(&parts));
+                return found;
             }
         };
         let top = walk.way.is_empty();
         for arg in args.iter() {
             let found = match top {
-                true => self.in_decoded(arena, *arg, &mut WalkState::default(), channels, each),
+                true if walk.clear.contains(arg) => None,
+                true => {
+                    let own = &mut WalkState {
+                        clear: std::mem::take(&mut walk.clear),
+                        ..WalkState::default()
+                    };
+                    let found = self.in_decoded(arena, *arg, own, channels, each);
+                    walk.clear = std::mem::take(&mut own.clear);
+                    walk.clear.insert(*arg);
+                    found
+                }
                 false => self.in_decoded(arena, *arg, walk, channels, each),
             };
             if found.is_some() {
@@ -1069,11 +1126,14 @@ impl TypeChecker {
         let builtin = crate::defs::builtin_types()
             .get(head.id.0.0 as usize)
             .is_some();
-        if builtin
-            || self.has_impl(arena, head)
-            || walk.ended()
-            || walk.enter(self, arena, (head, &args, id), true) != Step::New
-        {
+        let read = !builtin && !self.has_impl(arena, head);
+        let here = read && walk.past_limits(self, arena, (head, &args), (false, true));
+        let below = match top {
+            true => 0,
+            false => walk.passed(&args),
+        };
+        walk.meet(id, below + usize::from(here));
+        if !read || walk.ended() || walk.enter(here, id) != Step::New {
             return None;
         }
         let declared = self.declared_fields(arena, head);
@@ -1086,6 +1146,9 @@ impl TypeChecker {
         });
         walk.constant = around;
         walk.way.pop();
+        if let Some(left) = walk.met.get_mut(walk.way.len() + 1) {
+            left.clear();
+        }
         found
     }
 }
