@@ -1,0 +1,35 @@
+-- The help of type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route
+-- followed: `D` declared as a record type is not expanded, so the type
+-- written 22 deep checks, given as a value and through a generic
+-- function, and runs.
+import json
+
+type Pr(a, b) { x: a, y: b }
+
+type D(x) { v: Pr(x, x) }
+
+type Box(a) { v: a }
+
+trait json.Decode for Box(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Box { v: 1 })
+  }
+}
+
+fn open(s, t) {
+  json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(t))))))))))))))))))))))))
+}
+
+fn show(r) {
+  match r {
+    Ok(_) -> println("Ok")
+    Err(e) -> println("Err {e}")
+  }
+}
+
+fn main() {
+  let x: Option(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) = None
+  println("{x}")
+  show(json.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))))
+  show(open("1", Int))
+}

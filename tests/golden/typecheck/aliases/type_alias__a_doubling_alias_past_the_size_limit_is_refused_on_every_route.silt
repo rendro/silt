@@ -1,0 +1,59 @@
+-- cmd: check
+-- exit: 1
+-- An alias that doubles its argument, written 22 deep, would expand to
+-- about eight million parts. It is refused where it is written, before
+-- it is built, on every route: an impl header, a record field, a field
+-- naming an alias declared after its record, an alias, an alias naming
+-- one declared after it, a signature, a type given as a value in a
+-- generic function (open and bounded), a `let` annotation, a decode.
+-- An alias refused at its declaration is not refused again where it is
+-- used (`Big`, `Early`).
+import json
+
+type Pr(a, b) { x: a, y: b }
+
+type D(x) = Pr(x, x)
+
+type Box(a) { v: a }
+
+trait Named {
+  fn name(self) -> String
+}
+
+trait Named for Box(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) {
+  fn name(self) -> String {
+    "big"
+  }
+}
+
+type Field { f: D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))) }
+
+type Later { f: E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(Int)))))))))))))))))))))) }
+
+type E(x) = Pr(x, x)
+
+type Big = D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))
+
+type Early = F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(Int))))))))))))))))))))))
+
+type F(x) = Pr(x, x)
+
+fn annotated(x: D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) -> Int {
+  1
+}
+
+fn open(s, t) {
+  json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(t))))))))))))))))))))))))
+}
+
+fn bounded(s: String, type c) where c: json.Decode {
+  json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(c))))))))))))))))))))))))
+}
+
+fn main() {
+  let x: Option(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) = None
+  let y = json.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))))
+  let z = json.parse("1", Big)
+  let w = json.parse("1", Early)
+  println("{x} {y} {z} {w}")
+}

@@ -9,7 +9,8 @@
 //!
 //! - User `type Foo = Bar` alias expansion: a `Type::Generic(name, args)`
 //!   whose `name` is registered in the [`Resolver`] alias registry
-//!   expands to its stored target with `args` substituted (Phase D).
+//!   expands to its stored target with `args` substituted (Phase D),
+//!   up to [`EXPANSION_LIMIT`] parts.
 //!
 //! ## Phase history (A through D — all live)
 //!
@@ -90,8 +91,8 @@ pub struct AliasInfo {
     pub param_var_ids: Vec<TyVar>,
     /// The resolved target type: the right-hand side of the alias decl
     /// after `resolve_type_expr`. This is *not* canonicalised here —
-    /// the canonicaliser canonicalises after substituting the call-
-    /// site args, which lets nested aliases expand correctly.
+    /// the canonicaliser expands it at each use, then substitutes the
+    /// call-site args.
     pub target: Type,
 }
 
@@ -161,51 +162,93 @@ impl Resolver {
 ///
 /// Every other variant is rebuilt structurally with each contained
 /// type recursively canonicalised. Primitive variants and type
-/// variables are returned unchanged.
+/// variables are returned unchanged. A type an alias would expand past
+/// [`EXPANSION_LIMIT`] is `Type::Error` ([`expand`] says which alias).
 pub(crate) fn canonicalize(resolver: &Resolver, ty: &Type) -> Type {
+    expand(resolver, ty).unwrap_or(Type::Error)
+}
+
+/// The most parts a type may have where an alias is expanded: a type
+/// node (`Int`, `Pr(_, _)`, a tuple, a function) is one part. An alias
+/// that doubles its argument (`type D(x) = Pr(x, x)`) gives `2^k`
+/// parts in `D(D(...(Int)))` written `k` deep.
+pub(crate) const EXPANSION_LIMIT: usize = 100_000;
+
+/// The alias whose expansion would have more than [`EXPANSION_LIMIT`]
+/// parts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TooLarge(pub(crate) TypeRef);
+
+/// [`canonicalize`], or the alias whose expansion passes
+/// [`EXPANSION_LIMIT`]. The size of each expansion is counted before
+/// it is built, so nothing larger than the limit is ever built.
+pub(crate) fn expand(resolver: &Resolver, ty: &Type) -> Result<Type, TooLarge> {
     match ty {
-        // ── Phase D: user-declared aliases ─────────────────────────
-        // A `Type::Generic(name, args)` whose `name` is a registered
-        // alias expands by substituting `args` into the alias's
-        // params and canonicalising the substituted target. This
-        // catches both parametric aliases (`type Pair(a) = (a, a);
-        // Pair(Int) -> (Int, Int)`) and zero-arity aliases that the
-        // typechecker happens to produce as `Generic(name, [])` (e.g.
-        // when the user wrote `Bytes` bare).
+        // An alias given its arguments, `type Pair(a) = (a, a)` in
+        // `Pair(Int)` (a bare `Bytes` is `Generic(name, [])`): its target,
+        // expanded with its parameters as they are, and the arguments,
+        // expanded, put in for the parameters.
         Type::Generic(name, args) if resolver.lookup_alias(*name).is_some() => {
             let info = resolver.lookup_alias(*name).expect("checked just above");
-            // Canonicalise args first so nested alias references in
-            // the args resolve before substitution. The targeted
-            // substitution then operates on already-canonical types.
-            let canon_args: Vec<Type> = args.iter().map(|t| canonicalize(resolver, t)).collect();
-            let substituted = expand_alias(&info, &canon_args);
-            canonicalize(resolver, &substituted)
+            let args: Vec<Type> = (args.iter())
+                .map(|t| expand(resolver, t))
+                .collect::<Result<_, _>>()?;
+            let target = expand(resolver, &info.target)?;
+            let sizes: HashMap<TyVar, usize> = (info.param_var_ids.iter().zip(&args))
+                .map(|(&var, arg)| (var, size_within(arg, &HashMap::new())))
+                .collect();
+            if size_within(&target, &sizes) > EXPANSION_LIMIT {
+                return Err(TooLarge(*name));
+            }
+            Ok(expand_alias(&info, &target, &args))
         }
-
-        // ── Every other shape: its parts canonicalised (a leaf as it is)
-        _ => ty.map_parts(|t| canonicalize(resolver, t)),
+        // ── Every other shape: its parts expanded (a leaf as it is)
+        _ => {
+            let mut too_large = None;
+            let ty = ty.map_parts(|t| {
+                expand(resolver, t).unwrap_or_else(|e| {
+                    too_large.get_or_insert(e);
+                    Type::Error
+                })
+            });
+            too_large.map_or(Ok(ty), Err)
+        }
     }
 }
 
-/// Substitute call-site `args` into an alias's stored target.
+/// The number of parts of `ty` with each variable of `sizes` counted
+/// as its size there, counted up to one past [`EXPANSION_LIMIT`].
+fn size_within(ty: &Type, sizes: &HashMap<TyVar, usize>) -> usize {
+    let own = match ty {
+        Type::Var(v) => sizes.get(v).copied().unwrap_or(1),
+        _ => 1,
+    };
+    ty.parts()
+        .fold(own, |sum, part| match sum > EXPANSION_LIMIT {
+            true => sum,
+            false => sum + size_within(part, sizes),
+        })
+}
+
+/// Substitute call-site `args` into `target`, an alias's stored target
+/// expanded.
 ///
 /// `args.len()` is expected to match `info.params.len()` — the
 /// typechecker enforces alias-arity at the annotation site. If a
 /// caller passes fewer args than params (e.g. the typechecker fell
 /// back to `Type::Generic(name, vec![])` for a bare alias name),
-/// missing params are left as their original `TyVar`s, which the
-/// outer canonicalisation will return as-is (silt's inference treats
-/// them as fresh polymorphic variables — same outcome the existing
-/// "bare parameterised name" path produces for built-ins like
-/// `List`).
-fn expand_alias(info: &AliasInfo, args: &[Type]) -> Type {
+/// missing params are left as their original `TyVar`s (silt's
+/// inference treats them as fresh polymorphic variables — same outcome
+/// the existing "bare parameterised name" path produces for built-ins
+/// like `List`).
+fn expand_alias(info: &AliasInfo, target: &Type, args: &[Type]) -> Type {
     let mut mapping: HashMap<TyVar, Type> = HashMap::new();
     for (i, &var_id) in info.param_var_ids.iter().enumerate() {
         if let Some(arg) = args.get(i) {
             mapping.insert(var_id, arg.clone());
         }
     }
-    crate::types::substitute_vars(&info.target, &mapping)
+    crate::types::substitute_vars(target, &mapping)
 }
 
 /// Type identity check.
@@ -715,6 +758,34 @@ mod tests {
             canonicalize(&res, &ty),
             Type::Container(Container::Tuple(vec![Type::Int, Type::Int]))
         );
+    }
+
+    /// An expansion is counted before it is built: `type Twice(a) = (a,
+    /// a)` written 15 deep (65,535 parts) expands, 16 deep (131,071) is
+    /// refused with the alias named, and 60 deep (about 2^61 parts, which
+    /// could never be built) is refused as well.
+    #[test]
+    fn an_expansion_past_the_limit_is_refused_before_it_is_built() {
+        let mut res = Resolver::new();
+        let name = user_type("CanonTest_Twice");
+        let var_id: TyVar = 999;
+        res.register_alias(
+            name,
+            AliasInfo {
+                params: vec![intern::intern("a")],
+                param_var_ids: vec![var_id],
+                target: Type::Container(Container::Tuple(vec![
+                    Type::Var(var_id),
+                    Type::Var(var_id),
+                ])),
+            },
+        );
+        let deep = |k: usize| (0..k).fold(Type::Int, |t, _| Type::Generic(name, vec![t]));
+        let size = |t: Type| size_within(&t, &HashMap::new());
+        assert_eq!(expand(&res, &deep(15)).map(size), Ok(65_535));
+        assert_eq!(expand(&res, &deep(16)), Err(TooLarge(name)));
+        assert_eq!(expand(&res, &deep(60)), Err(TooLarge(name)));
+        assert_eq!(canonicalize(&res, &deep(16)), Type::Error);
     }
 
     /// Chained alias: `B = A; A = List(Int)` — `B` canonicalises to

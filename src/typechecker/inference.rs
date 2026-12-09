@@ -3710,11 +3710,7 @@ impl TypeChecker {
                     if expected != args.len() {
                         return Some(self.type_arguments_mismatch(alias, span));
                     }
-                    let ty = Type::Generic(alias, args);
-                    return Some(crate::types::canonical::canonicalize(
-                        &self.tables.resolver,
-                        &ty,
-                    ));
+                    return Some(self.expanded(&Type::Generic(alias, args), span));
                 }
                 let head = self.spell(callee, env)?;
                 // (A type whose parameters the value leaves open.)

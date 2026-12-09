@@ -244,6 +244,14 @@ an alias with arguments gives them (`type IntBox = Box(Int)`, then
 `IntBox { value: 1 }` is a `Box(Int)`), and an alias is a type argument
 as its type is (`json.parse(text, Q)`).
 
+An alias is written out in full wherever it is used, so an alias that
+writes its parameter twice (`type D(x) = Pair(x, x)`) doubles the type at
+each level it is written: `D(D(D(Int)))` is eight `Int`s. A type written
+through aliases may expand to at most 100,000 parts (each type in it,
+`Int` or `Pair(_, _)`, is one part); past that the checker refuses it
+where it is written. A record or enum type is not expanded: declare
+such an alias as one (`type D(x) { both: Pair(x, x) }`).
+
 ## Tuples
 
 Fixed-size, heterogeneous:
