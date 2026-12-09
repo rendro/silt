@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import json\ntype Pr(a, b) { x: a, y: b }\ntype D(x) = Pr(x, x)\njson.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))))\n1 + 1\n
+-- An alias that doubles its argument, written 22 deep in a REPL entry,
+-- is refused before it is built, and the session goes on.

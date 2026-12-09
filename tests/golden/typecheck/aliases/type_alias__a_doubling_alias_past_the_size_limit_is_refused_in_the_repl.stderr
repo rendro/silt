@@ -1,0 +1,6 @@
+error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
+ --> <repl:4>:1:29
+   |
+ 1 | json.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))))
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
+  = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written

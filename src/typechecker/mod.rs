@@ -574,6 +574,9 @@ pub(crate) struct TypeChecker {
     /// parts stay as written (`Option(A)` keeps `A`, not what `A`
     /// stands for), so that a cycle through them names each alias.
     pub(super) alias_parts_as_written: bool,
+    /// How many types were refused for an alias expanded past the limit
+    /// of a type: a written type around one is that error as a whole.
+    pub(super) size_refusals: usize,
     /// Where a signature first writes each of its type constructor
     /// variables applied (`xs: m(Int)`), for the error of an annotation
     /// in its body that writes one without a type argument.
@@ -1509,34 +1512,46 @@ impl TypeChecker {
         // tables wherever a value of the type is used (and a variant's
         // constructor from its scheme): with every alias of the module
         // declared, an alias a field's type names (declared before or
-        // after the type) is written out.
+        // after the type) is written out. An alias is judged again first:
+        // one it names may be declared after it.
+        for decl in &program.decls {
+            if let Decl::Type(td) = decl
+                && let TypeBody::Alias(target) = &td.body
+            {
+                self.judge_alias_size(self.own_type(td.name), target.span);
+            }
+        }
         for decl in &program.decls {
             let Decl::Type(td) = decl else { continue };
             let ty = self.own_type(td.name);
-            let expand = |checker: &Self, t: &Type| {
-                crate::types::canonical::canonicalize(&checker.tables.resolver, t)
-            };
-            match td.body {
-                TypeBody::Record(_) => {
+            match &td.body {
+                TypeBody::Record(written) => {
                     if let Some(info) = self.tables.records.get(&ty).cloned() {
                         let fields = (info.fields.iter())
-                            .map(|(n, t)| (*n, expand(self, t)))
+                            .map(|(n, t)| {
+                                let at = written.iter().find(|f| f.name == *n);
+                                (*n, self.expanded(t, at.map_or(td.span, |f| f.ty.span)))
+                            })
                             .collect();
                         if let Some(info) = self.tables.records.get_mut(&ty) {
                             info.fields = fields;
                         }
                     }
                 }
-                TypeBody::Enum(_) => {
+                TypeBody::Enum(written) => {
                     if let Some(info) = self.tables.enums.get(&ty).cloned() {
                         let variants = (info.variants.iter())
-                            .map(|v| VariantInfo {
-                                name: v.name,
-                                field_types: v
-                                    .field_types
-                                    .iter()
-                                    .map(|t| expand(self, t))
-                                    .collect(),
+                            .map(|v| {
+                                let at = written.iter().find(|w| w.name == v.name);
+                                VariantInfo {
+                                    name: v.name,
+                                    field_types: (v.field_types.iter().enumerate())
+                                        .map(|(i, t)| {
+                                            let field = at.and_then(|w| w.fields.get(i));
+                                            self.expanded(t, field.map_or(td.span, |f| f.span))
+                                        })
+                                        .collect(),
+                                }
                             })
                             .collect();
                         if let Some(info) = self.tables.enums.get_mut(&ty) {
@@ -1548,11 +1563,11 @@ impl TypeChecker {
                             continue;
                         };
                         if let Some(scheme) = self.tables.schemes.get(id).cloned() {
-                            let scheme = Scheme {
-                                ty: expand(self, &scheme.ty),
-                                ..scheme
-                            };
-                            self.tables.schemes.insert(*id, scheme);
+                            let ty = crate::types::canonical::canonicalize(
+                                &self.tables.resolver,
+                                &scheme.ty,
+                            );
+                            self.tables.schemes.insert(*id, Scheme { ty, ..scheme });
                         }
                     }
                 }

@@ -547,6 +547,20 @@ impl TypeChecker {
                 target: target_ty,
             },
         );
+        self.judge_alias_size(alias, target_te.span);
+    }
+
+    /// An alias whose target, written at `span`, would expand past the
+    /// limit of a type: the error, and the alias stands for
+    /// `Type::Error`, so its uses are not told again.
+    pub(super) fn judge_alias_size(&mut self, alias: TypeRef, span: Span) {
+        let Some(mut info) = self.tables.resolver.lookup_alias(alias) else {
+            return;
+        };
+        if info.target != Type::Error && self.expanded(&info.target, span) == Type::Error {
+            info.target = Type::Error;
+            self.tables.resolver.register_alias(alias, info);
+        }
     }
 
     /// Walk a resolved type and return the visited-alias chain that

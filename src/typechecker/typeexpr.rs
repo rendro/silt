@@ -621,8 +621,44 @@ impl TypeChecker {
         // so the recursive `self.resolve_type_expr(...)` calls inside
         // the match each canonicalise their subtree, and the outer
         // call canonicalises the already-canonical result — a no-op.
+        let told = self.size_refusals;
         let resolved = self.resolve_type_expr_inner(te, param_vars);
-        crate::types::canonical::canonicalize(&self.tables.resolver, &resolved)
+        match self.size_refusals == told {
+            true => self.expanded(&resolved, te.span),
+            false => Type::Error,
+        }
+    }
+
+    /// `ty`, written at `span`, with its aliases expanded; `Type::Error`
+    /// and an error where an alias would expand past the limit of a type
+    /// (a written type around a part refused so is `Type::Error` whole,
+    /// `resolve_type_expr`, `spell`).
+    pub(super) fn expanded(&mut self, ty: &Type, span: Span) -> Type {
+        use crate::types::canonical::{EXPANSION_LIMIT, TooLarge, expand};
+        match expand(&self.tables.resolver, ty) {
+            Ok(ty) => ty,
+            Err(TooLarge(alias)) => {
+                let message = format!(
+                    "type alias '{}' expands here to more than {} parts, the most a type may have",
+                    alias.name,
+                    super::shape::thousands(EXPANSION_LIMIT)
+                );
+                let params = (self.tables.resolver.lookup_alias(alias))
+                    .map(|info| info.params.iter().map(|p| resolve(*p)).collect::<Vec<_>>())
+                    .filter(|params| !params.is_empty())
+                    .map_or_else(String::new, |params| format!("({})", params.join(", ")));
+                let help = format!(
+                    "declare '{}' as a record or enum type, `type {}{params} {{ ... }}`: a record or \
+                     enum type is not expanded where it is written",
+                    alias.name, alias.name
+                );
+                (self.errors).push(
+                    Diagnostic::error(Code::InvalidTypeAnnotation, span, message).with_help(help),
+                );
+                self.size_refusals += 1;
+                Type::Error
+            }
+        }
     }
 
     /// A part of a type being resolved (an argument, an element, a

@@ -3701,63 +3701,68 @@ impl TypeChecker {
                 let is_alias = (self.res_def(callee.res))
                     .is_some_and(|def| def.kind == crate::defs::DefKind::TypeAlias);
                 let alias = self.res_type(callee.res).filter(|_| is_alias);
+                let told = self.size_refusals;
                 let args: Vec<Type> = (args.iter_mut())
                     .map(|a| self.spell(a, env))
                     .collect::<Option<_>>()?;
-                // An alias given its arguments: the type it stands for.
-                if let Some(alias) = alias {
-                    let expected = self.type_arity(alias).unwrap_or(0);
-                    if expected != args.len() {
-                        return Some(self.type_arguments_mismatch(alias, span));
-                    }
-                    let ty = Type::Generic(alias, args);
-                    return Some(crate::types::canonical::canonicalize(
-                        &self.tables.resolver,
-                        &ty,
-                    ));
-                }
-                let head = self.spell(callee, env)?;
-                // (A type whose parameters the value leaves open.)
-                let open = |t: &Type| matches!(t, Type::Var(_));
-                match (head, args.as_slice()) {
-                    (Type::Error, _) => Some(Type::Error),
-                    (Type::Container(Container::List(p)), [t]) if open(&p) => {
-                        Some(Type::Container(Container::List(Box::new(t.clone()))))
-                    }
-                    (Type::Container(Container::Set(p)), [t]) if open(&p) => {
-                        Some(Type::Container(Container::Set(Box::new(t.clone()))))
-                    }
-                    (Type::Container(Container::Channel(p)), [t]) if open(&p) => {
-                        Some(Type::Container(Container::Channel(Box::new(t.clone()))))
-                    }
-                    (Type::Container(Container::Map(pk, pv)), [k, v]) if open(&pk) && open(&pv) => {
-                        Some(Type::Container(Container::Map(
-                            Box::new(k.clone()),
-                            Box::new(v.clone()),
-                        )))
-                    }
-                    (Type::Generic(r, params), _)
-                        if !params.is_empty()
-                            && params.len() == args.len()
-                            && params.iter().all(open) =>
-                    {
-                        Some(Type::Generic(r, args))
-                    }
-                    // A type given more or fewer types than it takes.
-                    (head, _) => {
-                        let (ty, expected) = match head.head_and_args() {
-                            Some((Head::Named(r), _)) if r.is_builtin(crate::defs::TYPE_OF) => {
-                                return None;
-                            }
-                            Some((head, params)) => (head.type_ref(), params.len()),
-                            None => return None,
-                        };
-                        if expected == args.len() {
-                            return None;
+                // A type around a part refused for its size is that error,
+                // once the type's own arguments are checked.
+                let refused = self.size_refusals != told;
+                let spelled = 'spelled: {
+                    // An alias given its arguments: the type it stands for.
+                    if let Some(alias) = alias {
+                        let expected = self.type_arity(alias).unwrap_or(0);
+                        if expected != args.len() {
+                            break 'spelled Some(self.type_arguments_mismatch(alias, span));
                         }
-                        Some(self.type_arguments_mismatch(ty, span))
+                        break 'spelled Some(self.expanded(&Type::Generic(alias, args), span));
                     }
-                }
+                    let head = self.spell(callee, env)?;
+                    // (A type whose parameters the value leaves open.)
+                    let open = |t: &Type| matches!(t, Type::Var(_));
+                    match (head, args.as_slice()) {
+                        (Type::Error, _) => Some(Type::Error),
+                        (Type::Container(Container::List(p)), [t]) if open(&p) => {
+                            Some(Type::Container(Container::List(Box::new(t.clone()))))
+                        }
+                        (Type::Container(Container::Set(p)), [t]) if open(&p) => {
+                            Some(Type::Container(Container::Set(Box::new(t.clone()))))
+                        }
+                        (Type::Container(Container::Channel(p)), [t]) if open(&p) => {
+                            Some(Type::Container(Container::Channel(Box::new(t.clone()))))
+                        }
+                        (Type::Container(Container::Map(pk, pv)), [k, v])
+                            if open(&pk) && open(&pv) =>
+                        {
+                            Some(Type::Container(Container::Map(
+                                Box::new(k.clone()),
+                                Box::new(v.clone()),
+                            )))
+                        }
+                        (Type::Generic(r, params), _)
+                            if !params.is_empty()
+                                && params.len() == args.len()
+                                && params.iter().all(open) =>
+                        {
+                            Some(Type::Generic(r, args))
+                        }
+                        // A type given more or fewer types than it takes.
+                        (head, _) => {
+                            let (ty, expected) = match head.head_and_args() {
+                                Some((Head::Named(r), _)) if r.is_builtin(crate::defs::TYPE_OF) => {
+                                    break 'spelled None;
+                                }
+                                Some((head, params)) => (head.type_ref(), params.len()),
+                                None => return None,
+                            };
+                            if expected == args.len() {
+                                break 'spelled None;
+                            }
+                            Some(self.type_arguments_mismatch(ty, span))
+                        }
+                    }
+                };
+                spelled.map(|ty| if refused { Type::Error } else { ty })
             }
             ExprKind::Tuple(elems) => (elems.iter_mut())
                 .map(|e| self.spell(e, env))
