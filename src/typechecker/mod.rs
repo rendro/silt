@@ -574,6 +574,9 @@ pub(crate) struct TypeChecker {
     /// parts stay as written (`Option(A)` keeps `A`, not what `A`
     /// stands for), so that a cycle through them names each alias.
     pub(super) alias_parts_as_written: bool,
+    /// How many types were refused for an alias expanded past the limit
+    /// of a type: a written type around one is that error as a whole.
+    pub(super) size_refusals: usize,
     /// Where a signature first writes each of its type constructor
     /// variables applied (`xs: m(Int)`), for the error of an annotation
     /// in its body that writes one without a type argument.

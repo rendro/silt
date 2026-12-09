@@ -7,7 +7,8 @@
 -- one declared after it, a signature, a type given as a value in a
 -- generic function (open and bounded), a `let` annotation, a decode.
 -- An alias refused at its declaration is not refused again where it is
--- used (`Big`, `Early`).
+-- used (`Big`, `Early`), and a type written 40 or 60 deep is refused once,
+-- with no error after it about the rest of it.
 import json
 
 type Pr(a, b) { x: a, y: b }
@@ -42,6 +43,10 @@ fn annotated(x: D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))
   1
 }
 
+fn deeper(x: D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))))))))))))))))))))) -> Int {
+  1
+}
+
 fn open(s, t) {
   json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(t))))))))))))))))))))))))
 }
@@ -55,5 +60,6 @@ fn main() {
   let y = json.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))))
   let z = json.parse("1", Big)
   let w = json.parse("1", Early)
-  println("{x} {y} {z} {w}")
+  let v = json.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+  println("{x} {y} {z} {w} {v}")
 }

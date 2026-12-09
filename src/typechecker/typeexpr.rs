@@ -621,12 +621,18 @@ impl TypeChecker {
         // so the recursive `self.resolve_type_expr(...)` calls inside
         // the match each canonicalise their subtree, and the outer
         // call canonicalises the already-canonical result — a no-op.
+        let told = self.size_refusals;
         let resolved = self.resolve_type_expr_inner(te, param_vars);
-        self.expanded(&resolved, te.span)
+        match self.size_refusals == told {
+            true => self.expanded(&resolved, te.span),
+            false => Type::Error,
+        }
     }
 
     /// `ty`, written at `span`, with its aliases expanded; `Type::Error`
-    /// and an error where an alias would expand past the limit of a type.
+    /// and an error where an alias would expand past the limit of a type
+    /// (a written type around a part refused so is `Type::Error` whole,
+    /// `resolve_type_expr`, `spell`).
     pub(super) fn expanded(&mut self, ty: &Type, span: Span) -> Type {
         use crate::types::canonical::{EXPANSION_LIMIT, TooLarge, expand};
         match expand(&self.tables.resolver, ty) {
@@ -649,6 +655,7 @@ impl TypeChecker {
                 (self.errors).push(
                     Diagnostic::error(Code::InvalidTypeAnnotation, span, message).with_help(help),
                 );
+                self.size_refusals += 1;
                 Type::Error
             }
         }

@@ -1,69 +1,84 @@
 error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:23:33
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:24:33
     |
- 23 | trait Named for Box(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) {
+ 24 | trait Named for Box(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) {
     |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:29:29
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:30:29
     |
- 29 | type Field { f: D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))) }
+ 30 | type Field { f: D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))) }
     |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'E' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:31:17
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:32:17
     |
- 31 | type Later { f: E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(Int)))))))))))))))))))))) }
+ 32 | type Later { f: E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(Int)))))))))))))))))))))) }
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'E' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'E' as a record or enum type, `type E(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:35:12
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:36:12
     |
- 35 | type Big = D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))
+ 36 | type Big = D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))
     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'F' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:37:14
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:38:14
     |
- 37 | type Early = F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(Int))))))))))))))))))))))
+ 38 | type Early = F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(F(Int))))))))))))))))))))))
     |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'F' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'F' as a record or enum type, `type F(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:41:29
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:42:29
     |
- 41 | fn annotated(x: D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) -> Int {
+ 42 | fn annotated(x: D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) -> Int {
     |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:46:29
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:46:62
     |
- 46 |   json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(t))))))))))))))))))))))))
+ 46 | fn deeper(x: D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))))))))))))))))))))) -> Int {
+    |                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
+  = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
+
+error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:51:29
+    |
+ 51 |   json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(t))))))))))))))))))))))))
     |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:50:29
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:55:29
     |
- 50 |   json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(c))))))))))))))))))))))))
+ 55 |   json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(c))))))))))))))))))))))))
     |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:54:29
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:59:29
     |
- 54 |   let x: Option(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) = None
+ 59 |   let x: Option(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))))))))))) = None
     |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:55:39
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:60:39
     |
- 55 |   let y = json.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))))
+ 60 |   let y = json.parse("1", D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))))
     |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most a type may have
+  = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
+
+error[type]: type alias 'D' expands here to more than 100,000 parts, the most a type may have
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:63:115
+    |
+ 63 | …D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+    |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |                                                                  type alias 'D' expands here to more than 100,000 parts, the most a type may have
   = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written

@@ -246,11 +246,11 @@ as its type is (`json.parse(text, Q)`).
 
 An alias is written out in full wherever it is used, so an alias that
 writes its parameter twice (`type D(x) = Pair(x, x)`) doubles the type at
-each level it is written: `D(D(D(Int)))` is eight `Int`s. A type written
-through aliases may expand to at most 100,000 parts (each type in it,
-`Int` or `Pair(_, _)`, is one part); past that the checker refuses it
-where it is written. A record or enum type is not expanded: declare
-such an alias as one (`type D(x) { both: Pair(x, x) }`).
+each level it is written: `D(D(D(Int)))` is eight `Int`s. Each alias,
+where it is used, may expand to at most 100,000 parts (each type in what
+it stands for, `Int` or `Pair(_, _)`, is one part); past that the checker
+refuses the type where it is written. A record or enum type is not
+expanded: declare such an alias as one (`type D(x) { both: Pair(x, x) }`).
 
 ## Tuples
 

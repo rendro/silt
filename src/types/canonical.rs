@@ -198,7 +198,12 @@ pub(crate) fn expand(resolver: &Resolver, ty: &Type) -> Result<Type, TooLarge> {
                 .map(|(&var, arg)| (var, size_within(arg, &HashMap::new())))
                 .collect();
             if size_within(&target, &sizes) > EXPANSION_LIMIT {
-                return Err(TooLarge(*name));
+                // (Past the limit around a part already refused, the
+                // error was told there: the whole is that error.)
+                return match args.iter().any(Type::holds_error) {
+                    true => Ok(Type::Error),
+                    false => Err(TooLarge(*name)),
+                };
             }
             Ok(expand_alias(&info, &target, &args))
         }
@@ -763,7 +768,8 @@ mod tests {
     /// An expansion is counted before it is built: `type Twice(a) = (a,
     /// a)` written 15 deep (65,535 parts) expands, 16 deep (131,071) is
     /// refused with the alias named, and 60 deep (about 2^61 parts, which
-    /// could never be built) is refused as well.
+    /// could never be built) is refused once, at the innermost alias past
+    /// the limit.
     #[test]
     fn an_expansion_past_the_limit_is_refused_before_it_is_built() {
         let mut res = Resolver::new();
@@ -786,6 +792,9 @@ mod tests {
         assert_eq!(expand(&res, &deep(16)), Err(TooLarge(name)));
         assert_eq!(expand(&res, &deep(60)), Err(TooLarge(name)));
         assert_eq!(canonicalize(&res, &deep(16)), Type::Error);
+        // Around a part already refused nothing is refused again.
+        let around_error = (0..16).fold(Type::Error, |t, _| Type::Generic(name, vec![t]));
+        assert_eq!(expand(&res, &around_error), Ok(Type::Error));
     }
 
     /// Chained alias: `B = A; A = List(Int)` — `B` canonicalises to

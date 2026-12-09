@@ -3701,9 +3701,14 @@ impl TypeChecker {
                 let is_alias = (self.res_def(callee.res))
                     .is_some_and(|def| def.kind == crate::defs::DefKind::TypeAlias);
                 let alias = self.res_type(callee.res).filter(|_| is_alias);
+                let told = self.size_refusals;
                 let args: Vec<Type> = (args.iter_mut())
                     .map(|a| self.spell(a, env))
                     .collect::<Option<_>>()?;
+                // A type around a part refused for its size: that error.
+                if self.size_refusals != told {
+                    return Some(Type::Error);
+                }
                 // An alias given its arguments: the type it stands for.
                 if let Some(alias) = alias {
                     let expected = self.type_arity(alias).unwrap_or(0);
