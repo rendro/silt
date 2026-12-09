@@ -167,8 +167,8 @@ pub(crate) mod channel {
         // only closed: its other readers get what is buffered.
         fn close(vm, ch: Chan) {
             let wake = vm.scheduler().wake();
-            ch.close(Close::default(), wake);
             ch.abandon(wake);
+            ch.close(Close::default(), wake);
         }
 
         // `true` if the value was sent, `false` if there is no room and

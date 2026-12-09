@@ -559,7 +559,14 @@ impl Pipe {
                     let Some(input) = self.input(index) else {
                         return Ok(self.stopped(vm));
                     };
-                    match input.try_receive(vm.scheduler().wake()) {
+                    // A stage that is stopped meanwhile takes nothing: its
+                    // cancel is read again under the lock of the input.
+                    let wake = vm.scheduler().wake();
+                    let Some(taken) = input.try_receive_unless(vm.cancelled.as_deref(), wake)
+                    else {
+                        return Ok(self.stopped(vm));
+                    };
+                    match taken {
                         TryReceive::Value(value) => Got::Value(index, value),
                         TryReceive::Closed(close) => self.ended(index, close)?,
                         TryReceive::Empty => {
@@ -885,24 +892,33 @@ fn stage_on(
             }
         }
     };
+    let output = Arc::downgrade(&out);
     out.stop_feeder_with(let_go, move |cut| {
         if done.swap(true, Ordering::SeqCst) {
             return;
         }
-        // The connection first: a stage that is cancelled before it has
+        // What a reader that cut the output cuts with it: held from before
+        // the output closes and the stage is cancelled, after either of
+        // which the stage may let go of its inputs at once. (Taken after
+        // the close, a stage that the close woke had let go of them, and
+        // their stops came later, from wherever they were dropped: a
+        // `stream.buffered` before a `stream.map` took a value sent after
+        // `channel.close` had returned.)
+        let cuts: Vec<Arc<Channel>> = match cut {
+            true => feeds.iter().filter_map(Weak::upgrade).collect(),
+            false => Vec::new(),
+        };
+        let scheduler = scheduler.upgrade();
+        if let (true, Some(out), Some(scheduler)) = (cut, output.upgrade(), &scheduler) {
+            out.close(Close::default(), scheduler.wake());
+        }
+        // The connection next: a stage that is cancelled before it has
         // run may be ended by a worker at once, and nothing of it runs
         // then.
         if let Some(shut) = &shut {
             shut.fire();
         }
-        // What a reader that cut the output cuts with it: held from before
-        // the cancel, after which the stage may let go of its inputs at
-        // once.
-        let cuts: Vec<Arc<Channel>> = match cut {
-            true => feeds.iter().filter_map(Weak::upgrade).collect(),
-            false => Vec::new(),
-        };
-        if let Some(scheduler) = scheduler.upgrade() {
+        if let Some(scheduler) = scheduler {
             #[cfg(test)]
             scheduler.count_a_stage_stop();
             scheduler.cancel(&stopped);
