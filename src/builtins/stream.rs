@@ -1692,6 +1692,12 @@ fn fed_by_a_function(vm: &mut Vm, feed: Value) -> Result<Step, VmError> {
     // running. One that failed is, as every stage that is stopped: that
     // dismisses a failure nobody will read.
     let stop: Stop = Arc::new(move || {
+        // The feeder is being stopped with its stream: a call that waits
+        // for a task that held the stream waits for its end
+        // (`runtime::family::ending_below`). Not only where `into` is let
+        // go of with the stream: a source that found its output gone let
+        // go of `into` itself first, and then nobody did.
+        stopped.unhold();
         let returned = matches!(stopped.try_get(), Some(Ok(_)));
         if let Some(scheduler) = scheduler.upgrade()
             && !returned
