@@ -550,16 +550,20 @@ pub(crate) mod fs {
     /// separator at the end makes the system follow a link (`link/` is
     /// the directory it leads to, which `remove_dir_all` would empty):
     /// a link to a directory given so is removed as the link, without
-    /// the separators. Any other path is as given, so the system's own
-    /// check stays: `f/` of a file, or of a link to a file, is "not a
-    /// directory", and nothing is removed.
-    fn removed_as(path: &str) -> &str {
+    /// the separators. On Unix `f/` of a file, or of a link to a file,
+    /// is "not a directory", and nothing is removed: looked at here, as
+    /// macOS now and then removes the file it is given so. Any other
+    /// path is as given, to the system's own check.
+    fn removed_as(path: &str) -> std::io::Result<&str> {
         let trimmed = without_trailing_separators(path);
-        let a_link = trimmed != path
-            && std::fs::symlink_metadata(trimmed).is_ok_and(|md| md.file_type().is_symlink());
-        match a_link && std::fs::metadata(path).is_ok_and(|md| md.is_dir()) {
-            true => trimmed,
-            false => path,
+        if trimmed == path {
+            return Ok(path);
+        }
+        let a_link = || std::fs::symlink_metadata(trimmed).is_ok_and(|md| md.is_symlink());
+        match std::fs::metadata(trimmed) {
+            Ok(md) if cfg!(unix) && !md.is_dir() => Err(std::io::ErrorKind::NotADirectory.into()),
+            Ok(md) if md.is_dir() && a_link() => Ok(trimmed),
+            _ => Ok(path),
         }
     }
 
@@ -585,6 +589,8 @@ pub(crate) mod fs {
 
     #[cfg(test)]
     mod tests {
+        #[cfg(unix)]
+        use super::removed_as;
         use super::{refused_by_remove_all, without_trailing_separators};
 
         /// What `fs.remove_all` refuses, on every system: `.`, `..` and a
@@ -611,6 +617,32 @@ pub(crate) mod fs {
             for drive in ["C:", "c:", "C:\\", "C:/", "C:."] {
                 assert_eq!(refused_by_remove_all(drive), cfg!(windows), "{drive}");
             }
+        }
+
+        /// `f/` of a file, or of a link to a file, is "not a directory"
+        /// before the system is asked to remove anything (macOS now and
+        /// then removed the file so); a link to a directory given so is
+        /// the link, and any other path is as given.
+        #[cfg(unix)]
+        #[test]
+        fn a_file_given_with_a_separator_at_its_end_is_refused_here() {
+            let dir = std::env::temp_dir().join(format!("silt_removed_as_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("d")).unwrap();
+            std::fs::write(dir.join("f"), "f").unwrap();
+            std::os::unix::fs::symlink(dir.join("f"), dir.join("flink")).unwrap();
+            std::os::unix::fs::symlink(dir.join("d"), dir.join("dlink")).unwrap();
+            let at = |name: &str| format!("{}/{name}", dir.display());
+            for refused in ["f/", "f//", "flink/"] {
+                let refused = at(refused);
+                let kind = removed_as(&refused).map_err(|e| e.kind());
+                assert_eq!(kind, Err(std::io::ErrorKind::NotADirectory), "{refused}");
+            }
+            assert_eq!(removed_as(&at("dlink//")).unwrap(), at("dlink"));
+            for kept in ["d/", "f", "dlink", "gone/"] {
+                assert_eq!(removed_as(&at(kept)).unwrap(), at(kept), "{kept}");
+            }
+            std::fs::remove_dir_all(&dir).unwrap();
         }
 
         /// A path that ends in separators is looked at without them, where
@@ -673,8 +705,8 @@ pub(crate) mod fs {
         }
 
         fn remove(path: &str) -> Value {
-            let at = Path::new(removed_as(path));
-            result(remove_one(at), path, unit)
+            let removed = removed_as(path).and_then(|at| remove_one(Path::new(at)));
+            result(removed, path, unit)
         }
 
         // A directory goes with everything in it; a file or a link goes
@@ -694,12 +726,13 @@ pub(crate) mod fs {
                     ))],
                 ));
             }
-            let at = Path::new(removed_as(path));
-            let removed = match std::fs::symlink_metadata(at) {
-                Ok(md) if md.is_dir() => std::fs::remove_dir_all(at),
-                Ok(_) => remove_one(at),
-                Err(e) => Err(e),
-            };
+            let removed = removed_as(path).and_then(|at| {
+                let at = Path::new(at);
+                match std::fs::symlink_metadata(at)?.is_dir() {
+                    true => std::fs::remove_dir_all(at),
+                    false => remove_one(at),
+                }
+            });
             result(removed, path, unit)
         }
 
