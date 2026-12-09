@@ -2949,7 +2949,9 @@ fn a_function_type_given_to_a_decoder_has_no_value_as_a_type_where_an_impl_fits(
 /// each argument of a type at the top on a walk of its own once: given
 /// through a generic function, `D^k(Box(t))`, `D^k(Option(t))` and
 /// `D^k(Box(c))` of `type D(x) = Pr(x, x)` cost calls in proportion
-/// to `k`, not to the `2^k` types the walk would otherwise read.
+/// to `k`, not to the `2^k` types the walk would otherwise read. And
+/// the type the bound's variable `c` is given inside is looked for
+/// once (`note_bound_within`), not at each of its `2^k` uses.
 #[test]
 fn the_walk_for_a_decoded_type_s_variables_meets_a_doubled_type_once() {
     let program = |k: usize, inner: &str, header: &str| {
@@ -2978,10 +2980,12 @@ fn the_walk_for_a_decoded_type_s_variables_meets_a_doubled_type_once() {
     for (inner, header, refused) in routes {
         let calls = |k| {
             super::arena::IN_DECODED.set(0);
+            super::json_decode::BOUND_WITHIN.set(0);
             let errors = check_errors(&program(k, inner, header));
-            (super::arena::IN_DECODED.get(), errors)
+            let within = super::json_decode::BOUND_WITHIN.get();
+            (super::arena::IN_DECODED.get(), within, errors)
         };
-        let ((small, errors), (large, _)) = (calls(6), calls(12));
+        let ((small, within, errors), (large, within_large, _)) = (calls(6), calls(12));
         let messages: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();
         let lacking = |m: &&str| m.contains("`Box(c)` has no decoder");
         assert_eq!(
@@ -2993,6 +2997,12 @@ fn the_walk_for_a_decoded_type_s_variables_meets_a_doubled_type_once() {
         assert!(
             large < small * 8,
             "{inner}: {large} calls at D^12, {small} at D^6"
+        );
+        // (The type `c` is given inside is looked for until one is kept,
+        // once, not at each of its 2^k uses.)
+        assert!(
+            within == within_large && within == usize::from(refused),
+            "{inner}: looked for the type c is in {within_large} times at D^12, {within} at D^6"
         );
     }
 }

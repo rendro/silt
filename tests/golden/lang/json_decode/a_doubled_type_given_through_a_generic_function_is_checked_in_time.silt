@@ -1,17 +1,18 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: `json.parse` cannot decode `Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Box(t), Box(t))
--- stderr-contains: `json.parse` cannot decode `Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Option(t), Option(t))
--- stderr-contains: `json.parse` cannot decode `Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Box(c), Box(c))
+-- stderr-contains: `json.parse` cannot decode `Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Box(t), Box(t))
+-- stderr-contains: `json.parse` cannot decode `Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Option(t), Option(t))
+-- stderr-contains: `json.parse` cannot decode `Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Pr(Box(c), Box(c))
 -- A doubling alias given to a decoder through a generic function,
--- with a type variable at the bottom: D^14 holds 16,383 types, past
+-- with a type variable at the bottom: D^12 holds 8,191 types, past
 -- the decoder's limits. The checker's walk for the variables in it
 -- meets each instance once at each place (the lib test
 -- the_walk_for_a_decoded_type_s_variables_meets_a_doubled_type_once
 -- counts), a message settles each named type once
 -- (a_message_settles_each_named_type_once), and a bound's variable
--- keeps the first type it is given inside: this took from 3 to 20
--- seconds to check, and D^18 over a minute.
+-- keeps the first type it is given inside (the first lib test counts
+-- that too): at D^14 this took from 3 to 20 seconds to check, and D^18
+-- over a minute.
 import json
 
 type Pr(a, b) {
@@ -32,15 +33,15 @@ trait json.Decode for Box(Int) {
 }
 
 fn held(s, t) {
-  json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(t))))))))))))))))
+  json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(Box(t))))))))))))))
 }
 
 fn optional(s, t) {
-  json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(Option(t))))))))))))))))
+  json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(Option(t))))))))))))))
 }
 
-fn bounded(s: String, type c) -> Result(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(c))))))))))))))), json.JsonError) where c: json.Decode {
-  json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(D(D(Box(c))))))))))))))))
+fn bounded(s: String, type c) -> Result(D(D(D(D(D(D(D(D(D(D(D(D(Box(c))))))))))))), json.JsonError) where c: json.Decode {
+  json.parse(s, D(D(D(D(D(D(D(D(D(D(D(D(Box(c))))))))))))))
 }
 
 fn main() {
