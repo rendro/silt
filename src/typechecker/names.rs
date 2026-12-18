@@ -190,11 +190,11 @@ pub(crate) struct Resolution {
     pub hidden_modules: Vec<HiddenModule>,
     /// The module's guesses of unknown names so far: the checker's go on
     /// from them, under the same cap.
-    pub guesser: Guesser,
+    pub(crate) guesser: Guesser,
     /// The accesses `v.f` where a local `f` hides the item `f` an
     /// import binds: a help that calls the function there does not
     /// write it bare.
-    pub hidden_items: HashSet<Span>,
+    pub(crate) hidden_items: HashSet<Span>,
 }
 
 /// An access `m.x` whose head `m` is a local, where the module `m` that
