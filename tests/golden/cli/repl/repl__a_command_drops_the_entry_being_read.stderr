@@ -1,0 +1,5 @@
+the entry being read is dropped: a line that starts with ':' is a command
+the entry being read is dropped: a line that starts with ':' is a command
+no builtin and no declaration of this session is named 'a'
+the entry being read is dropped: a line that starts with ':' is a command
+unknown REPL command ':x'; type :help for the list

@@ -196,11 +196,32 @@ pub(crate) fn run_repl() {
                 // spaces at its end can be in a string that goes on.)
                 let mut line = line.as_str();
 
+                // A line that starts with `:` is a command, also while
+                // an entry is being read: the entry is dropped, and the
+                // REPL says so. (No code goes on in a line that starts
+                // with `:`; in the text of a string or a block comment
+                // that is still open, a line is text.)
+                if !buffer.is_empty()
+                    && is_command(line)
+                    && !Lexer::new(FileId::default(), &buffer)
+                        .tokenize()
+                        .is_cut_short()
+                {
+                    buffer.clear();
+                    delimiter_open = false;
+                    typing = false;
+                    crate::scheduler::report(|| {
+                        eprintln!(
+                            "the entry being read is dropped: a line that starts with ':' is a command"
+                        )
+                    });
+                }
+
                 if buffer.is_empty() {
                     // (A command between a comment and a declaration: the
                     // comment documents nothing, as nothing can stand
                     // between them in a file.)
-                    if line.trim().starts_with(':') && !line.trim().starts_with("::") {
+                    if is_command(line.trim_start()) {
                         repl.borrow_mut().pending_doc.clear();
                     }
                     match line.trim() {
@@ -229,7 +250,7 @@ pub(crate) fn run_repl() {
                             show_doc(&repl.borrow(), command(other, ":doc").unwrap_or_default());
                             continue;
                         }
-                        other if other.starts_with(':') && !other.starts_with("::") => {
+                        other if is_command(other) => {
                             crate::scheduler::report(|| {
                                 eprintln!("unknown REPL command '{other}'; type :help for the list")
                             });
@@ -310,6 +331,11 @@ pub(crate) fn run_repl() {
     if let Some(code) = exited {
         crate::scheduler::exit_with_status(i32::from(code));
     }
+}
+
+/// Whether `line` is a REPL command: it starts with `:` (not `::`).
+fn is_command(line: &str) -> bool {
+    line.starts_with(':') && !line.starts_with("::")
 }
 
 /// What follows the command `name` on the line `line` (`:type 1 + 2`
@@ -480,7 +506,7 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
         None => line,
     };
     if let Some(module) = registry.module(name) {
-        let mut text = docs::module_lines(module).join("\n");
+        let mut text = docs::module_lines(module, true).join("\n");
         if let Some(feature) = module.feature.filter(|_| !module.enabled) {
             let needs = crate::module::needs_feature(&format!("`{name}`"), feature);
             text.push_str(&format!("\n{needs}"));
@@ -527,14 +553,12 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
             .or_else(|| docs::type_summary(&enum_name));
         return Some(with_summary(line, summary));
     }
-    // A method of a trait of a module (`json.Encode.encode`): the
-    // trait's declaration and what its section says first.
+    // A method of a trait of a module (`json.Encode.encode`).
     if let Some((owner, member)) = name.rsplit_once('.')
         && owner.contains('.')
-        && let Some(line) = docs::trait_line(owner)
-        && line.contains(&format!("fn {member}("))
+        && let Some(text) = docs::trait_method_text(owner, member)
     {
-        return Some(with_summary(line, docs::section_summary(owner)));
+        return Some(text);
     }
     // A variant by its enum (`Option.Some`) and a method by its trait
     // (`Number.from_int`), as code writes them.
@@ -544,7 +568,7 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
         if docs::variant_enum(member).is_some_and(|(_, enum_name)| enum_name == owner) {
             return doc_text(member);
         }
-        return docs::prelude_method_text(owner, member);
+        return docs::trait_method_text(owner, member);
     }
     let builtin = (crate::types::builtins::BUILTIN_TYPES.iter()).find(|t| {
         t.name == name
@@ -817,8 +841,9 @@ impl Repl {
     ///   sees it (`Session::declared_text`), and its doc comment;
     /// - a variant (`A`, `T.A`): the declaration of its type and that
     ///   type's doc comment;
-    /// - a method of a trait (`Sh.sh`): the declaration of the trait,
-    ///   and the method's doc comment, else the trait's.
+    /// - a method of a trait (`Sh.sh`): its signature as the trait
+    ///   writes it (`Session::declared_method_text`), and the method's
+    ///   doc comment, else the trait's.
     pub(crate) fn session_doc(&self, name: &str) -> Option<String> {
         let (text, doc) = self.session_doc_parts(name)?;
         Some(match doc {
@@ -980,21 +1005,18 @@ impl Repl {
                     Decl::Trait(t) if t.name_span == entry.span => Some(t),
                     _ => None,
                 })?;
-                let text = session.declared_text(def, true)?;
                 let own = doc_text(decl.doc.as_ref(), decl.name_span);
-                let doc = match method {
-                    None => own,
-                    Some(method) => {
-                        let method =
-                            (decl.methods.iter()).find(|m| intern::resolve(m.name) == method)?;
-                        method
-                            .doc
-                            .as_ref()
-                            .map(|doc| doc.trim_end().to_string())
-                            .or(own)
-                    }
+                let Some(method) = method else {
+                    return Some(with_doc(session.declared_text(def, true)?, own));
                 };
-                Some(with_doc(text, doc))
+                // A method by its trait: the method as hover shows it,
+                // its signature and its doc comment, else the trait's.
+                let found = (decl.methods.iter()).find(|m| intern::resolve(m.name) == method)?;
+                let doc = (found.doc.as_ref())
+                    .map(|doc| doc.trim_end().to_string())
+                    .filter(|doc| !doc.trim().is_empty())
+                    .or(own);
+                Some(with_doc(session.declared_method_text(def, method)?, doc))
             }
             // A `let`: its name and type, as `:type` writes it.
             DefKind::Let => {
@@ -1024,18 +1046,23 @@ impl Repl {
     /// end adds none and takes none away.
     /// What <Tab> offers for the word that ends at `pos` in `line`: where
     /// the word starts, and the names that start with it (none for no
-    /// word).
+    /// word). The word is what the lexer reads before `pos`, as the
+    /// editor's completion reads it (`lexer::before_word`), with the
+    /// names and dots right in front of it (`string.sp`, which only
+    /// the names of `string` start with), and a command's colon first
+    /// on the line (`:d`).
     pub fn completions_at(&self, line: &str, pos: usize) -> (usize, Vec<String>) {
-        // Find the word being completed (go back from cursor to whitespace/delimiter).
-        // IMPORTANT: `.` is deliberately NOT a word boundary here, so that
-        // typing `string.` keeps the full `string.` as the completion
-        // prefix and narrows candidates to `string.*` entries. Adding `.`
-        // to this set re-introduces the DX2 regression — see
-        // `test_repl_completion_filters_on_module_prefix`.
-        let start = line[..pos]
-            .rfind(|c: char| c.is_whitespace() || c == '(' || c == ',' || c == '|')
-            .map(|i| i + 1)
-            .unwrap_or(0);
+        use crate::lexer::{Token, before_word, is_word};
+        let lexed = Lexer::new(FileId::default(), &line[..pos]).tokenize();
+        let (before, mut start) = before_word(&lexed.tokens, pos);
+        for (at, tok) in before.iter().enumerate().rev() {
+            let joined = tok.span.end as usize == start;
+            let command = at == 0 && tok.kind == Token::Colon;
+            if !joined || !(is_word(tok) || tok.kind == Token::Dot || command) {
+                break;
+            }
+            start = tok.span.start as usize;
+        }
         let prefix = &line[start..pos];
         if prefix.is_empty() {
             return (pos, Vec::new());
@@ -1199,6 +1226,9 @@ fn print_help() {
         "Multi-line input: an open brace, paren, bracket, string or block comment, or a line that ends in an operator (+, |>, =, -> ...), continues on the next line."
     );
     println!("A brace in a string starts an interpolation: write \\{{ for the character itself.");
+    println!(
+        "A line that starts with : is a command, also while an input goes on: the lines read so far are dropped."
+    );
 }
 
 #[cfg(test)]
@@ -1302,6 +1332,33 @@ mod tests {
             (N..3 * N).contains(&steps),
             "the walk of `g` added {steps} methods for {N} impls"
         );
+    }
+
+    /// An entry's check walks no declaration of the entries before it
+    /// while none of them left a check waiting, a session's usual state,
+    /// so an entry costs no more the more entries came before it (R15
+    /// RP-7: 2,000 entries took 27 s). Once an earlier entry leaves a
+    /// check waiting, the walk finds what is still in reach.
+    #[test]
+    fn an_entry_walks_the_earlier_entries_only_when_a_check_waits() {
+        let mut repl = repl();
+        for i in 0..200 {
+            value(&mut repl, &format!("let v{i} = {i}"));
+            value(&mut repl, &format!("fn f{i}(x: Int) -> Int {{ x + v{i} }}"));
+        }
+        let before = crate::typechecker::cell_walk_steps();
+        assert_eq!(value(&mut repl, "f199(1)"), "200");
+        assert_eq!(crate::typechecker::cell_walk_steps() - before, 0);
+        value(&mut repl, "import channel");
+        value(&mut repl, "let ch = channel.new(4)");
+        value(
+            &mut repl,
+            "fn g() {\n  match channel.receive(ch) {\n    Some(m) -> println(m * m)\n    None -> ()\n  }\n}",
+        );
+        let before = crate::typechecker::cell_walk_steps();
+        assert_eq!(value(&mut repl, "f1(1)"), "2");
+        let walked = crate::typechecker::cell_walk_steps() - before;
+        assert!(walked >= 400, "{walked}");
     }
 
     /// A bound an entry leaves to a later entry, which decides the type
@@ -2048,7 +2105,12 @@ mod tests {
         value(&mut repl, "trait Sh { fn sh(self) -> String }");
         let sh = "trait Sh {\n  fn sh(self) -> String\n}\nShows it short.";
         assert_eq!(repl.session_doc("Sh").as_deref(), Some(sh));
-        assert_eq!(repl.session_doc("Sh.sh").as_deref(), Some(sh));
+        // (A method: its signature, and the trait's doc comment, the
+        // method having none.)
+        assert_eq!(
+            repl.session_doc("Sh.sh").as_deref(),
+            Some("fn sh(self) -> String\nShows it short.")
+        );
         assert_eq!(repl.session_doc("Sh.other"), None);
         // (After a later input too: the variants the next input sees.)
         for name in ["T", "A", "T.B"] {
@@ -2069,17 +2131,12 @@ mod tests {
         }
         assert_eq!(doc_text("Option.Ok"), None);
         let text = doc_text("Number.from_int").expect(":doc Number.from_int");
-        assert!(
-            text.starts_with(
-                "trait Number: Equal + Compare + Hash + Display { fn from_int(n: Int) -> Self }\n"
-            ),
-            "{text}"
-        );
+        assert!(text.starts_with("fn from_int(n: Int) -> Self\n"), "{text}");
         assert_eq!(doc_text("Number.to_int"), None);
         // (A method of a trait of a module.)
         let text = doc_text("json.Encode.encode").expect(":doc json.Encode.encode");
         assert!(
-            text.starts_with("trait json.Encode { fn encode(self) -> json.Value }\n"),
+            text.starts_with("fn encode(self) -> json.Value\n"),
             "{text}"
         );
         assert_eq!(doc_text("json.Encode.decode"), None);

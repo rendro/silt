@@ -413,11 +413,13 @@ pub fn signature_block(module: &str, name: &str) -> Option<String> {
 /// and constant in the order of their names, as its signature block
 /// writes it; a row of a cargo feature beyond its module's says so. A
 /// name of the module's own is written as a program writes it, with the
-/// module (`json.Value`).
-pub(crate) fn module_lines(module: &'static Module) -> Vec<String> {
+/// module (`json.Value`). With `block`, a type or a trait is written
+/// as hover writes it, a member a line; without, on one line (the
+/// language card).
+pub(crate) fn module_lines(module: &'static Module, block: bool) -> Vec<String> {
     let q = Qualify::of(module);
-    let mut lines = declared_lines(module.types, Some(&q));
-    lines.extend(declared_lines(module.traits, Some(&q)));
+    let mut lines = declared_lines(module.types, Some(&q), block);
+    lines.extend(declared_lines(module.traits, Some(&q), block));
     let opaque =
         |(name, arity): &(&str, usize)| opaque_line(&format!("{}.{name}", module.name), *arity);
     lines.extend(module.opaque.iter().map(opaque));
@@ -435,8 +437,8 @@ pub(crate) fn module_lines(module: &'static Module) -> Vec<String> {
 
 /// The lines that state the prelude: its types, its opaque types and
 /// its functions, as [`module_lines`] writes a module's.
-pub(crate) fn prelude_lines() -> Vec<String> {
-    let mut lines = declared_lines(super::PRELUDE_TYPES, None);
+pub(crate) fn prelude_lines(block: bool) -> Vec<String> {
+    let mut lines = declared_lines(super::PRELUDE_TYPES, None, block);
     lines.extend(
         (super::PRELUDE_OPAQUE.iter())
             .filter(|(name, _)| *name != crate::defs::TYPE_OF)
@@ -453,7 +455,7 @@ pub(crate) fn prelude_lines() -> Vec<String> {
                 crate::defs::builtin_trait_id(&resolve(decl.name))
                     .is_some_and(crate::defs::has_dictionary)
             })
-            .map(|decl| trait_declaration(decl, None, false)),
+            .map(|decl| trait_declaration(decl, None, block)),
     );
     let mut rows: Vec<&Row> = registry().prelude.iter().collect();
     rows.sort_by_key(|row| row.name);
@@ -467,13 +469,13 @@ fn prelude_signature(row: &Row) -> String {
     row.signature.trim_start_matches("fn ").to_string()
 }
 
-/// The types and traits the text `source` declares, one a line, their
-/// names written as `q` says.
-fn declared_lines(source: &str, q: Option<&Qualify>) -> Vec<String> {
+/// The types and traits the text `source` declares, each on a line or
+/// with `block` a member a line, their names written as `q` says.
+fn declared_lines(source: &str, q: Option<&Qualify>, block: bool) -> Vec<String> {
     (super::parse(source).decls.iter())
         .filter_map(|decl| match decl {
-            Decl::Type(td) => Some(type_declaration(td, q, false)),
-            Decl::Trait(t) => Some(trait_declaration(t, q, false)),
+            Decl::Type(td) => Some(type_declaration(td, q, block)),
+            Decl::Trait(t) => Some(trait_declaration(t, q, block)),
             _ => None,
         })
         .collect()
@@ -511,11 +513,11 @@ fn declaring<'a>(lines: &'a [String], keyword: &str, name: &str) -> Option<&'a S
 }
 
 /// The lines of the module of `name` (`json` of `json.Value`), or the
-/// prelude's for a bare name.
+/// prelude's for a bare name, a type and a trait a member a line.
 fn lines_of(name: &str) -> Option<Vec<String>> {
     match name.split_once('.') {
-        Some((module, _)) => Some(module_lines(registry().module(module)?)),
-        None => Some(prelude_lines()),
+        Some((module, _)) => Some(module_lines(registry().module(module)?, true)),
+        None => Some(prelude_lines(true)),
     }
 }
 
@@ -528,14 +530,14 @@ pub(crate) fn type_line(name: &str) -> Option<String> {
 
 /// The declaration of the builtin trait `name`: a trait of a module
 /// as its module states it (`json.Encode`), one of the prelude
-/// (`Display`) as the checker declares it, on one line.
+/// (`Display`) as the checker declares it, a method a line.
 pub(crate) fn trait_line(name: &str) -> Option<String> {
     if name.contains('.') {
         return declaring(&lines_of(name)?, "trait", name).cloned();
     }
     let decl = (crate::typechecker::builtin_trait_decls().into_iter())
         .find(|t| resolve(t.name) == name)?;
-    Some(trait_declaration(&decl, None, false))
+    Some(trait_declaration(&decl, None, true))
 }
 
 /// What the documentation of the prelude's trait `name` says first: its
@@ -547,17 +549,30 @@ pub(crate) fn prelude_trait_summary(name: &str) -> Option<String> {
 }
 
 /// What `:doc Trait.method` shows of the method `method` of the
-/// prelude's trait `trait_name` (`Number.from_int`): the declaration
-/// of the trait, and the first sentence of the method's documentation,
-/// else of the trait's.
-pub(crate) fn prelude_method_text(trait_name: &str, method: &str) -> Option<String> {
-    let decl = (crate::typechecker::builtin_trait_decls().into_iter())
-        .find(|t| resolve(t.name) == trait_name)?;
+/// builtin trait `trait_name` (`Number.from_int`, `json.Encode.encode`):
+/// the method's signature, as hover writes it (`fn from_int(n: Int) ->
+/// Self`), and the first sentence of the method's documentation, else
+/// what the trait's says first.
+pub(crate) fn trait_method_text(trait_name: &str, method: &str) -> Option<String> {
+    let (decl, q, trait_doc) = match trait_name.split_once('.') {
+        None => {
+            let decl = (crate::typechecker::builtin_trait_decls().into_iter())
+                .find(|t| resolve(t.name) == trait_name)?;
+            let doc = decl.doc.as_deref().and_then(summary);
+            (decl, None, doc)
+        }
+        Some((module, name)) => {
+            let of = registry().module(module)?;
+            let decl = (super::parse(of.traits).decls.into_iter()).find_map(|decl| match decl {
+                Decl::Trait(t) if resolve(t.name) == name => Some(t),
+                _ => None,
+            })?;
+            (decl, Some(Qualify::of(of)), section_summary(trait_name))
+        }
+    };
     let found = (decl.methods.iter()).find(|m| resolve(m.name) == method)?;
-    let doc = (found.doc.as_deref())
-        .and_then(summary)
-        .or_else(|| summary(decl.doc.as_deref()?));
-    let text = trait_declaration(&decl, None, false);
+    let doc = found.doc.as_deref().and_then(summary).or(trait_doc);
+    let text = signature("fn ", found, q.as_ref()).0;
     Some(match doc {
         Some(doc) => format!("{text}\n{doc}"),
         None => text,
@@ -1088,14 +1103,14 @@ pub fn render_card(card: &str) -> Option<String> {
     let (prose, _) = card.split_once(CARD_MARKER)?;
     let mut out = format!("{prose}{CARD_MARKER}\n");
     out.push_str("\n### Prelude\n\n```\n");
-    out.push_str(&(prelude_lines().join("\n") + "\n```\n"));
+    out.push_str(&(prelude_lines(false).join("\n") + "\n```\n"));
     for module in &registry().modules {
         let heading = match module.feature {
             Some(feature) => format!("{} (cargo feature `{feature}`)", module.name),
             None => module.name.to_string(),
         };
         out.push_str(&format!("\n### {heading}\n\n```\n"));
-        out.push_str(&(module_lines(module).join("\n") + "\n```\n"));
+        out.push_str(&(module_lines(module, false).join("\n") + "\n```\n"));
     }
     Some(out)
 }

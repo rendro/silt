@@ -1,0 +1,6 @@
+-- cmd: repl
+-- stdin: let a = 1 +\n:type 1\nlet xs = [1, 2].\n:doc a\n[1,\n:x\nlet s = "one\n:two"\ns\n{- a comment\n:three -}\nfn g(n\n  : Int) -> Int { n }\ng(4)\n:quit\n
+-- A line that starts with ':' is a command also while an entry is being
+-- read: the entry is dropped, and the REPL says so. In a string or a
+-- block comment that is still open, such a line is text; a line that
+-- goes on with code starts with a space.

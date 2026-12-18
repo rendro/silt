@@ -146,10 +146,7 @@ fn parse_module(
 ) -> (ast::Program, Vec<Diagnostic>, bool, bool) {
     let lexed = Lexer::new(file, text).tokenize();
     let cut_short = lexed.is_cut_short();
-    let mut parser = Parser::new(lexed, text);
-    if cell.is_none() {
-        parser = parser.with_docs();
-    }
+    let mut parser = Parser::new(lexed, text).with_docs();
     if host {
         parser = parser.with_signatures().for_host();
     }

@@ -1,0 +1,12 @@
+Silt REPL (type :quit to exit, :help for commands)
+trait Named: Display {
+  fn name(self) -> String
+}
+trait Display {
+  fn display(self) -> String
+}
+How a value is shown: `println`, `print`, interpolation and `string.from` show it so.
+trait json.Encode {
+  fn encode(self) -> json.Value
+}
+What `json.stringify` and `json.pretty` need of the value they write.
