@@ -2,7 +2,8 @@
 -- exit: 1
 -- stderr-contains: unknown type 'Secrte'
 -- stderr-contains: unknown type 'SECRET'
--- stderr-contains: unknown type 'Opn' — did you mean `geo.Open`?
+-- stderr-contains: unknown type 'Opn'
+-- stderr-contains: help: did you mean `geo.Open`?
 -- stderr-not-contains: Secret`
 import geo
 

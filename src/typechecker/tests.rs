@@ -2605,7 +2605,7 @@ fn the_reach_of_a_cell_follows_a_long_chain_in_one_pass() {
 fn unknown_type_guesses(source: &str) -> Vec<bool> {
     (check_errors(source).iter())
         .filter(|d| d.message.contains("unknown type"))
-        .map(|d| d.message.contains("did you mean"))
+        .map(|d| d.help.iter().any(|h| h.contains("did you mean")))
         .collect()
 }
 

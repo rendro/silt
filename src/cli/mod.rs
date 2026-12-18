@@ -245,7 +245,7 @@ fn suggest_subcommand(typo: &str) -> Option<&'static str> {
     };
     let mut best: Option<(&'static str, usize)> = None;
     for &candidate in pool {
-        let d = crate::text::levenshtein(typo, candidate);
+        let d = crate::text::edit_distance(typo, candidate);
         if d <= 2 {
             match best {
                 Some((_, bd)) if d >= bd => {}

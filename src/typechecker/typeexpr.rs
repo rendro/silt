@@ -736,9 +736,9 @@ impl TypeChecker {
                         // in lowercase (`x: int`): that is a typo for
                         // the type, not a type variable.
                         if self.case_mismatched_type_name(&name_str, false).is_some() {
-                            self.error(
+                            self.error_help(
                                 Code::UnknownType,
-                                self.unknown_type_message((*module, &name_str), false, te.res),
+                                self.unknown_type_message(None, (*module, &name_str), te.res),
                                 te.span,
                             );
                             return Type::Error;
@@ -753,9 +753,9 @@ impl TypeChecker {
                     // ghost type that cascades into "does not implement
                     // Display" and "type mismatch" far from the
                     // annotation.
-                    self.error(
+                    self.error_help(
                         Code::UnknownType,
-                        self.unknown_type_message((*module, &name_str), false, te.res),
+                        self.unknown_type_message(None, (*module, &name_str), te.res),
                         te.span,
                     );
                     return Type::Error;
@@ -770,9 +770,9 @@ impl TypeChecker {
                 match self.type_instance(ty) {
                     Some(t) => t,
                     None => {
-                        self.error(
+                        self.error_help(
                             Code::UnknownType,
-                            self.unknown_type_message((*module, &name_str), false, te.res),
+                            self.unknown_type_message(None, (*module, &name_str), te.res),
                             te.span,
                         );
                         Type::Error
@@ -874,9 +874,9 @@ impl TypeChecker {
                 }
                 let Some((ty, expected)) = ty.and_then(|ty| Some((ty, self.type_arity(ty)?)))
                 else {
-                    self.error(
+                    self.error_help(
                         Code::UnknownType,
-                        self.unknown_type_message((*module, &name_str), true, te.res),
+                        self.unknown_type_message(None, (*module, &name_str), te.res),
                         te.span,
                     );
                     return Type::Error;
