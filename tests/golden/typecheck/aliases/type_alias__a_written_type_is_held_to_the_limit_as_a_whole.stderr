@@ -1,0 +1,12 @@
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_alias__a_written_type_is_held_to_the_limit_as_a_whole.silt:17:11
+    |
+ 17 | fn two(x: Option((T15, T15))) -> Int {
+    |           ^^^^^^^^^^^^^^^^^^ the type here has more than 100,000 parts, the most a type may have
+
+error[type]: type alias 'D' expands here to more than 100,000 parts, the most an alias may expand to
+ --> type_alias__a_written_type_is_held_to_the_limit_as_a_whole.silt:21:20
+    |
+ 21 | fn both(x: Option((D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))), D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))) -> Int {
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'D' expands here to more than 100,000 parts, the most an alias may expand to
+  = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written

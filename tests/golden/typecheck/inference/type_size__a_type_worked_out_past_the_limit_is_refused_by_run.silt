@@ -1,0 +1,14 @@
+-- cmd: run
+-- exit: 1
+-- A type worked out past the limit of a type (a function that doubles
+-- its argument's type, called 16 deep) is refused before the program
+-- runs.
+fn p(x) {
+  (x, x)
+}
+
+fn main() {
+  let z = p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(1))))))))))))))))
+  let _ = z
+  println("not run")
+}

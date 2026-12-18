@@ -208,35 +208,63 @@ impl TypeChecker {
 
     /// After all passes, walk the AST and resolve any remaining type variables
     /// in the `expr.ty` annotations using the final substitution.
-    pub(super) fn resolve_all_types(&self, program: &mut Program) {
+    pub(super) fn resolve_all_types(&mut self, program: &mut Program) {
         self.resolve_decl_types(&mut program.decls);
     }
 
     /// `resolve_all_types` for the declarations `decls`.
-    pub(super) fn resolve_decl_types(&self, decls: &mut [Decl]) {
+    pub(super) fn resolve_decl_types(&mut self, decls: &mut [Decl]) {
+        // (One a pass after the checks of the declarations met is not of
+        // the first expression written here: it waits for the end of the
+        // check, `check_program_in`.)
+        let pending = self.too_large.take();
         for decl in decls {
             match decl {
-                Decl::Fn(f) => self.resolve_expr_types(&mut f.body),
+                Decl::Fn(f) => self.resolve_expr_types(f.span, &mut f.body),
                 Decl::TraitImpl(ti) => {
                     for m in &mut ti.methods {
-                        self.resolve_expr_types(&mut m.body);
+                        self.resolve_expr_types(m.span, &mut m.body);
                     }
                 }
                 Decl::Trait(t) => {
                     for m in t.methods.iter_mut().filter(|m| !m.is_signature_only) {
-                        self.resolve_expr_types(&mut m.body);
+                        self.resolve_expr_types(m.span, &mut m.body);
                     }
                 }
-                Decl::Let { value, .. } => self.resolve_expr_types(value),
+                Decl::Let { value, span, .. } => self.resolve_expr_types(*span, value),
                 _ => {}
             }
         }
+        if pending {
+            self.too_large.set(true);
+        }
     }
 
-    fn resolve_expr_types(&self, expr: &mut Expr) {
+    /// Write the final types into `expr`, of the declaration at `owner`.
+    /// A type too large to build (`apply`) is reported at the smallest
+    /// expression of that type (an expression holds the ones inside it),
+    /// unless the declaration's check reported one.
+    fn resolve_expr_types(&mut self, owner: Span, expr: &mut Expr) {
+        let mut too_large = Vec::new();
+        self.write_types(expr, &mut too_large);
+        if let Some(span) = too_large
+            .into_iter()
+            .min_by_key(|span| span.end - span.start)
+            && !self.too_large_decls.contains(&owner)
+        {
+            self.too_large.set(true);
+            self.too_large_told = false;
+            self.report_too_large(span);
+        }
+    }
+
+    fn write_types(&self, expr: &mut Expr, too_large: &mut Vec<Span>) {
         expr.for_each_expr_mut(&mut |expr| {
             if let Some(ty) = &expr.ty {
                 expr.ty = Some(self.apply(ty));
+                if self.too_large.take() {
+                    too_large.push(expr.span);
+                }
             }
             self.select(expr);
         });
