@@ -1618,7 +1618,9 @@ impl TypeChecker {
                 .and_then(|pred| self.trait_argument_of(header.0, pred))
                 .and_then(|j| self.trait_arg_spans.get(&(origin.span, j)).copied());
             for error in &mut self.errors[before..] {
-                if error.code == Code::MissingTraitImpl {
+                // (Said once: a type that grows meets the one bound at
+                // every step of its header.)
+                if error.code == Code::MissingTraitImpl && !error.notes.contains(&note) {
                     error.notes.push(note.clone());
                 }
                 // (So is the bound a generic caller does not declare:

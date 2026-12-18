@@ -705,7 +705,8 @@ fn watch_test_of_a_package_reruns_on_a_test_file_made_in_examples() {
 
 /// Directories the watcher cannot watch (here: ones it may not read) are
 /// said on stderr in one line, how many and the first, and the watch goes
-/// on.
+/// on. A rerun that finds the same ones does not say them again (FAILS
+/// on the base: one line a run).
 #[cfg(target_os = "linux")]
 #[test]
 fn watch_says_unwatchable_directories_in_one_line() {
@@ -735,12 +736,22 @@ fn watch_says_unwatchable_directories_in_one_line() {
         .stderr(Stdio::from(fs::File::create(&err).unwrap()))
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline
-        && !fs::read_to_string(&err).is_ok_and(|text| text.contains("Watching for changes"))
-    {
-        thread::sleep(Duration::from_millis(50));
-    }
+    let runs = |count: usize| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline
+            && !fs::read_to_string(&err)
+                .is_ok_and(|text| text.matches("Watching for changes").count() >= count)
+        {
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    runs(1);
+    fs::write(
+        dir.path().join("src/main.silt"),
+        "fn main() {\n  println(\"again\")\n}\n",
+    )
+    .unwrap();
+    runs(2);
     let _ = child.kill();
     let _ = child.wait();
     for path in &locked {
@@ -750,6 +761,7 @@ fn watch_says_unwatchable_directories_in_one_line() {
         return;
     }
     let text = fs::read_to_string(&err).unwrap();
+    assert_eq!(text.matches("Watching for changes").count(), 2, "{text}");
     let lines: Vec<&str> = (text.lines())
         .filter(|line| line.starts_with("watch error:"))
         .collect();
