@@ -279,6 +279,18 @@ impl State {
         None
     }
 
+    /// [`Channel::close_after`] under the lock.
+    #[cfg(feature = "postgres")]
+    fn close_after(&mut self, last: Value, close: Close, wakes: &mut Wakes) -> bool {
+        if self.closed.is_some() {
+            return false;
+        }
+        if let TrySend::Full(last) = self.send(last, wakes) {
+            self.buf.push_back(last);
+        }
+        self.close(close, wakes)
+    }
+
     fn close(&mut self, close: Close, wakes: &mut Wakes) -> bool {
         if self.closed.is_some() {
             return false;
@@ -622,6 +634,19 @@ impl Channel {
     pub fn close(&self, close: Close, wake: &dyn Wake) -> bool {
         let mut wakes = Wakes::default();
         let closed = self.state.lock().close(close, &mut wakes);
+        wakes.send(wake);
+        closed
+    }
+
+    /// Close the channel after one more value, `last`: a parked receiver
+    /// takes it, or it goes in after the values the buffer holds, past
+    /// the channel's capacity if need be (a stream cut short ends with
+    /// what says so). `false` when the channel was closed already: the
+    /// first close stands, and `last` is dropped.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn close_after(&self, last: Value, close: Close, wake: &dyn Wake) -> bool {
+        let mut wakes = Wakes::default();
+        let closed = self.state.lock().close_after(last, close, &mut wakes);
         wakes.send(wake);
         closed
     }

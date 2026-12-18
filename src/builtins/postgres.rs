@@ -1216,7 +1216,14 @@ fn cursor_tx_ended(id: u64) -> bool {
 // A stream opened on a `PgTx` holds the transaction's connection for
 // as long as its worker runs. When the transaction ends, its streams
 // are closed: a worker that waits for room ends, and gives the
-// connection back for the COMMIT or ROLLBACK.
+// connection back for the COMMIT or ROLLBACK. A stream still open then
+// (its worker had not sent its last row and closed it) ends with one
+// `Err` after the rows it holds ([`TX_ENDED_FIRST`]): its reader can
+// tell it from a query that had no more rows.
+
+/// The last element of a stream of a transaction that ended before the
+/// stream's worker had sent its last row.
+const TX_ENDED_FIRST: &str = "postgres: the transaction ended before the stream did";
 
 fn tx_streams() -> &'static Mutex<BTreeMap<u64, Vec<Weak<Channel>>>> {
     static REG: OnceLock<Mutex<BTreeMap<u64, Vec<Weak<Channel>>>>> = OnceLock::new();
@@ -1228,14 +1235,16 @@ fn register_tx_stream(tx_id: u64, channel: &Arc<Channel>) {
     reg.entry(tx_id).or_default().push(Arc::downgrade(channel));
 }
 
-/// Close the streams of the transaction `tx_id` that are still there.
+/// Close the streams of the transaction `tx_id` that are still there:
+/// one that is still open, after one more element, `Err` of
+/// [`TX_ENDED_FIRST`].
 fn close_tx_streams(tx_id: u64, wake: &dyn crate::runtime::sync::Wake) {
     let streams = {
         let mut reg = tx_streams().lock().unwrap_or_else(|e| e.into_inner());
         reg.remove(&tx_id).unwrap_or_default()
     };
     for stream in streams.iter().filter_map(Weak::upgrade) {
-        stream.close(Close::default(), wake);
+        stream.close_after(err(other_error(TX_ENDED_FIRST)), Close::default(), wake);
     }
 }
 

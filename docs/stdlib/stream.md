@@ -370,13 +370,14 @@ fn main() {
   that fails, nor a stage that is stopped, that fails, or
   whose readers let it go: the stream is its caller's, and stays whole,
   less what was taken (what the sink took, and what a stage between them
-  held: the value it was on, the values of a `stream.chunks` list not
-  yet full, what `stream.buffered` read ahead), for whoever still has
-  it. So it is the same
-  whether the stream is read directly or through stages:
-  `channel.each(s |> stream.map(f), g)` leaves `s` whole as
-  `channel.each(s, g)` does. A read that is stopped asks for nothing
-  more: the stages of the stream go back to waiting for a reader, and
+  held: the value it was on, up to 16 values it worked ahead for a sink
+  that reads to the end, the values of a `stream.chunks` list not yet
+  full, what `stream.buffered` read ahead), for whoever still has it.
+  Read directly, a stream loses only what the sink took; read through
+  stages, each stage may lose up to 16 more:
+  `channel.each(s |> stream.map(f), g)` stopped after `g` took two
+  values leaves `s` without up to 18 of them. A read that is stopped
+  asks for nothing more: the stages of the stream go back to waiting for a reader, and
   compute nothing for the read that is over (at most the value each was
   on). A stream that nobody else has is let go of with the read, and
   stops. `channel.each`, `channel.fold_until` and the workers of a

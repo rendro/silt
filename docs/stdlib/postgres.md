@@ -760,7 +760,11 @@ room in the channel (nobody reads it), the worker is dropped there, as
 a task that waits to send is. A stream
 opened on a `PgTx` ends with the transaction: its channel is closed
 when the transaction commits or rolls back, and the rows it holds can
-still be received. While it is open it holds the transaction's
+still be received. A stream whose worker had not yet come to the end of
+its rows then ends with one more element after them,
+`Err(Other("postgres: the transaction ended before the stream did"))`,
+so that its reader can tell a stream cut short from a query with no
+more rows. While it is open it holds the transaction's
 connection: the transaction's other statements wait while its worker
 fetches rows, until it has sent the last row or has stopped. While the
 worker waits for room in the channel (nobody reads it), a statement of

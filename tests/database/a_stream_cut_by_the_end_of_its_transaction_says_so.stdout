@@ -1,0 +1,3 @@
+cut: fewer than 100000 rows: true, then Other(postgres: the transaction ended before the stream did)
+after that: None
+whole: Ok([Ok(N { n: 1 }), Ok(N { n: 2 }), Ok(N { n: 3 })])
