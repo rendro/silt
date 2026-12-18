@@ -1,0 +1,5 @@
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> <repl:2>:1:9
+   |
+ 1 | let z = p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(1))))))))))))))))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the type here has more than 100,000 parts, the most a type may have

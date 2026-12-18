@@ -1,0 +1,23 @@
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_type_worked_out_past_the_limit_is_refused.silt:36:11
+    |
+ 36 |   let z = p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(1))))))))))))))))
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the type here has more than 100,000 parts, the most a type may have
+
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_type_worked_out_past_the_limit_is_refused.silt:41:11
+    |
+ 41 |   let z = q(q(q(q(q(q(q(q(q(q(q(q(q(q(q(q(1))))))))))))))))
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the type here has more than 100,000 parts, the most a type may have
+
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_type_worked_out_past_the_limit_is_refused.silt:46:11
+    |
+ 46 |   let z = g(g(1))
+    |           ^^^^^^^ the type here has more than 100,000 parts, the most a type may have
+
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_type_worked_out_past_the_limit_is_refused.silt:69:3
+    |
+ 69 |   r
+    |   ^ the type here has more than 100,000 parts, the most a type may have

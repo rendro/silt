@@ -69,7 +69,7 @@ repros/type_soundness/deep8.silt	holds	reject E0112	TS-11: block nesting
 repros/type_soundness/deep9_10.silt	holds	accept	TS-11: tuple type doubling, 10 levels
 repros/type_soundness/deep9_12.silt	holds	accept	TS-11: tuple type doubling, 12 levels
 repros/type_soundness/deep9_14.silt	holds	accept	TS-11: tuple type doubling, 14 levels
-repros/type_soundness/deep9_16.silt	holds	accept	TS-11: tuple type doubling, 16 levels
+repros/type_soundness/deep9_16.silt	holds	reject E0335	TS-11: tuple type doubling, 16 levels: 131,071 parts, past the limit of a type
 repros/type_soundness/e1.silt	-	obsolete	anonymous records and open rows (removed)
 repros/type_soundness/e10.silt	holds	accept	TS-2.6: interpolation of a closure parameter typed by the call
 repros/type_soundness/e11.silt	holds	accept	TS-2.6: a user method on a closure parameter, pipe form
