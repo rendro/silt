@@ -223,7 +223,7 @@ pub(crate) fn expand(resolver: &Resolver, ty: &Type) -> Result<Type, TooLarge> {
 
 /// The number of parts of `ty` with each variable of `sizes` counted
 /// as its size there, counted up to one past [`EXPANSION_LIMIT`].
-fn size_within(ty: &Type, sizes: &HashMap<TyVar, usize>) -> usize {
+pub(crate) fn size_within(ty: &Type, sizes: &HashMap<TyVar, usize>) -> usize {
     let own = match ty {
         Type::Var(v) => sizes.get(v).copied().unwrap_or(1),
         _ => 1,

@@ -1,0 +1,27 @@
+-- cmd: check
+-- exit: 1
+-- A written type has at most 100,000 parts as a whole: one of several
+-- aliases, each within the limit (`T15` is 65,535 parts), is refused
+-- where it is written; one alias within the limit in it checks. A written
+-- type with two parts past the limit is reported once, at the first.
+type Pr(a, b) { x: a, y: b }
+
+type D(x) = Pr(x, x)
+
+type T15 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))
+
+fn one(x: Option(T15)) -> Int {
+  1
+}
+
+fn two(x: Option((T15, T15))) -> Int {
+  1
+}
+
+fn both(x: Option((D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))), D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))))))) -> Int {
+  1
+}
+
+fn main() {
+  println("not run")
+}

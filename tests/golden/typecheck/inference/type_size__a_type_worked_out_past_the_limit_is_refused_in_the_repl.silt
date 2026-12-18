@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: fn p(x) { (x, x) }\nlet z = p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(1))))))))))))))))\n1 + 1\n
+-- A type worked out past the limit of a type (a function that doubles
+-- its argument's type, called 16 deep) is refused in a REPL entry before
+-- it is built, and the session goes on.

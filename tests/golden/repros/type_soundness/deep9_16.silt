@@ -1,4 +1,7 @@
 -- verdict: same
+-- 16 levels make a type of 131,071 parts, past the limit of a type
+-- (100,000): every door refuses it alike. deep9_14 (32,767) is the largest
+-- of the series that checks.
 fn main() {
   let p0 = (1, 1)
   let p1 = (p0, p0)

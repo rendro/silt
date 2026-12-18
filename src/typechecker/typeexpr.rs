@@ -6,6 +6,15 @@ use super::*;
 pub(super) const NEVER_ELSEWHERE: &str = "`Never` is written only as the whole return type of a function \
      declared with `fn` (not of a trait's or an impl's method): `fn fail(message: String) -> Never`";
 
+/// The error of a type of more than `EXPANSION_LIMIT` parts: written
+/// (`resolve_type_expr`) or worked out (`apply`).
+pub(super) fn too_large_text() -> String {
+    format!(
+        "the type here has more than {} parts, the most a type may have",
+        super::shape::thousands(crate::types::canonical::EXPANSION_LIMIT)
+    )
+}
+
 impl TypeChecker {
     // ── Resolved names ──────────────────────────────────────────────
 
@@ -622,11 +631,32 @@ impl TypeChecker {
         // the match each canonicalise their subtree, and the outer
         // call canonicalises the already-canonical result — a no-op.
         let told = self.size_refusals;
+        let outermost = self.written_told.is_none();
+        if outermost {
+            self.written_told = Some(told);
+        }
         let resolved = self.resolve_type_expr_inner(te, param_vars);
-        match self.size_refusals == told {
+        let ty = match self.size_refusals == told {
             true => self.expanded(&resolved, te.span),
             false => Type::Error,
+        };
+        if !outermost {
+            return ty;
         }
+        self.written_told = None;
+        // (A written type of several aliases, each within the limit,
+        // may have more parts than a type may have.)
+        use crate::types::canonical::{EXPANSION_LIMIT, size_within};
+        if size_within(&ty, &HashMap::new()) > EXPANSION_LIMIT {
+            (self.errors).push(Diagnostic::error(
+                Code::InvalidTypeAnnotation,
+                te.span,
+                too_large_text(),
+            ));
+            self.size_refusals += 1;
+            return Type::Error;
+        }
+        ty
     }
 
     /// `ty`, written at `span`, with its aliases expanded; `Type::Error`
@@ -638,8 +668,17 @@ impl TypeChecker {
         match expand(&self.tables.resolver, ty) {
             Ok(ty) => ty,
             Err(TooLarge(alias)) => {
+                self.size_refusals += 1;
+                // (A written type is reported once, at its first part
+                // too large.)
+                if self
+                    .written_told
+                    .is_some_and(|told| self.size_refusals > told + 1)
+                {
+                    return Type::Error;
+                }
                 let message = format!(
-                    "type alias '{}' expands here to more than {} parts, the most a type may have",
+                    "type alias '{}' expands here to more than {} parts, the most an alias may expand to",
                     alias.name,
                     super::shape::thousands(EXPANSION_LIMIT)
                 );
@@ -655,7 +694,6 @@ impl TypeChecker {
                 (self.errors).push(
                     Diagnostic::error(Code::InvalidTypeAnnotation, span, message).with_help(help),
                 );
-                self.size_refusals += 1;
                 Type::Error
             }
         }

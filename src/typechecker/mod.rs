@@ -574,9 +574,25 @@ pub(crate) struct TypeChecker {
     /// parts stay as written (`Option(A)` keeps `A`, not what `A`
     /// stands for), so that a cycle through them names each alias.
     pub(super) alias_parts_as_written: bool,
-    /// How many types were refused for an alias expanded past the limit
-    /// of a type: a written type around one is that error as a whole.
+    /// How many written types were refused for their size (an alias
+    /// expanded past the limit, or the whole): a written type around one
+    /// is that error as a whole.
     pub(super) size_refusals: usize,
+    /// While a written type is resolved: `size_refusals` when it began.
+    /// Of its parts too large, the first is reported (`expanded`).
+    pub(super) written_told: Option<usize>,
+    /// Whether `apply` refused to build a type for its size since the
+    /// last such error was reported (`report_too_large`).
+    pub(super) too_large: std::cell::Cell<bool>,
+    /// Whether that error was reported in the declaration being checked
+    /// (one is said of a declaration).
+    pub(super) too_large_told: bool,
+    /// The declarations whose check reported that error: their types are
+    /// not reported again as they are written into the program
+    /// (`resolve_decl_types`).
+    pub(super) too_large_decls: std::collections::HashSet<Span>,
+    /// Whether that error was reported anywhere in the program.
+    pub(super) too_large_any: bool,
     /// Where a signature first writes each of its type constructor
     /// variables applied (`xs: m(Int)`), for the error of an annotation
     /// in its body that writes one without a type argument.
@@ -1652,6 +1668,10 @@ impl TypeChecker {
         // call means is known now.
         self.let_order = self.init_order(&program.decls, &env);
 
+        // (A type too large that a pass after the declarations' checks
+        // met, of no expression: said of the program, unless one was.)
+        self.too_large_told = self.too_large_any;
+        self.report_too_large(program.decls.first().map_or_else(Span::default, Decl::span));
         self.drop_repeated_errors();
         env
     }
@@ -1668,6 +1688,7 @@ impl TypeChecker {
         component: &order::Component,
         env: &mut TypeEnv,
     ) {
+        self.too_large_told = false;
         // Inside the group each definition has one type.
         self.group_rigid.clear();
         if component.members.len() > 1 {
@@ -1895,6 +1916,14 @@ impl TypeChecker {
         self.settle_bounds();
         self.local_statement_units.clear();
         self.enter_level();
+        // (A type too large that no expression of the group reported.)
+        if let Some(&first) = component.members.first() {
+            self.report_too_large(decls[first].span());
+        }
+        if self.too_large_told {
+            let spans = component.members.iter().map(|&i| decls[i].span());
+            self.too_large_decls.extend(spans);
+        }
     }
 
     /// Check a top-level `let`: its value against its annotation, and
@@ -2071,12 +2100,17 @@ impl TypeChecker {
     }
 
     fn check_method_body(&mut self, method: &mut FnDecl, sig: &FnSig, env: &mut TypeEnv) {
+        self.too_large_told = false;
         self.enter_level();
         self.check_body(method, sig, env);
         self.solve_wanted(0);
         self.exit_level();
         self.settle_bounds();
         self.local_statement_units.clear();
+        self.report_too_large(method.span);
+        if self.too_large_told {
+            self.too_large_decls.insert(method.span);
+        }
     }
 }
 

@@ -239,20 +239,57 @@ impl TypeChecker {
     // ── Substitution / apply ────────────────────────────────────────
 
     /// Walk the substitution chain to find the most resolved type.
+    ///
+    /// A type of more than `EXPANSION_LIMIT` parts is never built: one
+    /// that would be (`fn p(x) { (x, x) }` called 16 deep, which doubles
+    /// its argument's type each time) is `Type::Error`, and `too_large`
+    /// says so until the error is reported (`report_too_large`).
     pub(super) fn apply(&self, ty: &Type) -> Type {
+        // (One more than the limit: a type of that many is too large.)
+        let mut left = crate::types::canonical::EXPANSION_LIMIT + 1;
+        let applied = self.apply_within(ty, &mut left);
+        if left == 0 {
+            self.too_large.set(true);
+            return Type::Error;
+        }
+        applied
+    }
+
+    /// The error of a type `apply` refused to build for its size, at
+    /// `span`, the expression whose type it is (or the declaration
+    /// whose check built it).
+    pub(super) fn report_too_large(&mut self, span: Span) {
+        // (One such error is enough: a type built from the one too large
+        // is too large too.)
+        if self.too_large.take() && !std::mem::replace(&mut self.too_large_told, true) {
+            let message = super::typeexpr::too_large_text();
+            (self.errors).push(Diagnostic::error(
+                Code::InvalidTypeAnnotation,
+                span,
+                message,
+            ));
+            self.too_large_any = true;
+        }
+    }
+
+    /// `apply`, with at most `left` parts more: past them a part is
+    /// `Type::Error` (and `left` is 0).
+    fn apply_within(&self, ty: &Type, left: &mut usize) -> Type {
+        if let Type::Var(v) = ty
+            && let Some(Some(resolved)) = self.tables.vars.subst.get(*v)
+        {
+            return self.apply_within(resolved, left);
+        }
+        *left = left.saturating_sub(1);
+        if *left == 0 {
+            return Type::Error;
+        }
         match ty {
-            Type::Var(v) => {
-                if let Some(Some(resolved)) = self.tables.vars.subst.get(*v) {
-                    self.apply(resolved)
-                } else {
-                    ty.clone()
-                }
-            }
             Type::Rigid(r) if !self.rigid_alias.is_empty() => Type::Rigid(self.rigid_rep(*r)),
             // (A constructor variable applied, once the variable is a
             // constructor, is the full type: `Option(_)` at `Int` is
             // `Option(Int)`.)
-            _ => ty.map_parts(|t| self.apply(t)),
+            _ => ty.map_parts(|t| self.apply_within(t, left)),
         }
     }
 

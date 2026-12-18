@@ -91,7 +91,7 @@ missing belong to codes that are gone.
 | `E0332` | An impl written in a module that declares neither its trait nor its type. |
 | `E0333` | Two declarations of one name. |
 | `E0334` | A record, enum or alias declaration that is not well-formed. |
-| `E0335` | A type annotation or bound that is not well-formed. |
+| `E0335` | A type annotation or bound that is not well-formed, or a type of more than 100,000 parts (see [Type Aliases](types.md#type-aliases)). |
 | `E0336` | A name that hides another one where both are needed. |
 | `E0338` | A field named twice in a record type, literal, pattern or update, or a key written twice as the same constant in a map literal or pattern. |
 | `E0339` | A top-level `let` whose initialiser can reach the `let` itself. |

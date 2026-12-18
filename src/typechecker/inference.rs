@@ -4829,7 +4829,9 @@ impl TypeChecker {
         };
         self.note_prelude_variant_use(expr);
         if !matches!(expr.kind, ExprKind::Ident(_) | ExprKind::FieldAccess(..)) {
-            return self.infer_expr_kind(expr, env);
+            let ty = self.infer_expr_kind(expr, env);
+            self.report_too_large(expr.span);
+            return ty;
         }
         // A use of a definition with bounds: the evidence of each.
         self.ev.use_ev = None;
@@ -4837,6 +4839,7 @@ impl TypeChecker {
         if let Some(owed) = self.ev.use_ev.take() {
             self.ev.refs.insert(expr.span, owed);
         }
+        self.report_too_large(expr.span);
         ty
     }
 

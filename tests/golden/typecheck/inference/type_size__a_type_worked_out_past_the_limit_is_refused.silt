@@ -1,0 +1,78 @@
+-- cmd: check
+-- exit: 1
+-- A type the checker works out has at most 100,000 parts, as a written
+-- one does. A function that doubles its argument's type, called 16 deep,
+-- gives a type of 131,071 parts: the call whose type that is is refused
+-- before the type is built, once in each function. The same through a
+-- generic record, through a generic function whose result writes an
+-- alias 11 deep, and with the variables bound outermost first. Called 15
+-- deep (65,535 parts) it checks.
+type Pr(a, b) { x: a, y: b }
+
+type D(x) = Pr(x, x)
+
+fn p(x) {
+  (x, x)
+}
+
+fn q(v: a) -> Pr(a, a) {
+  Pr { x: v, y: v }
+}
+
+fn g(v: t) -> D(D(D(D(D(D(D(D(D(D(D(t))))))))))) {
+  panic("not called")
+}
+
+fn same(a: t, b: t) {
+  ()
+}
+
+fn fits() {
+  let z = p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(1)))))))))))))))
+  z
+}
+
+fn tuples() {
+  let z = p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(1))))))))))))))))
+  z
+}
+
+fn records() {
+  let z = q(q(q(q(q(q(q(q(q(q(q(q(q(q(q(q(1))))))))))))))))
+  z
+}
+
+fn through_an_alias() {
+  let z = g(g(1))
+  z
+}
+
+fn outermost_first(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17) {
+  let r = p(a0)
+  same(a0, p(a1))
+  same(a1, p(a2))
+  same(a2, p(a3))
+  same(a3, p(a4))
+  same(a4, p(a5))
+  same(a5, p(a6))
+  same(a6, p(a7))
+  same(a7, p(a8))
+  same(a8, p(a9))
+  same(a9, p(a10))
+  same(a10, p(a11))
+  same(a11, p(a12))
+  same(a12, p(a13))
+  same(a13, p(a14))
+  same(a14, p(a15))
+  same(a15, p(a16))
+  same(a16, p(a17))
+  r
+}
+
+fn main() {
+  let _ = fits()
+  let _ = tuples()
+  let _ = records()
+  let _ = through_an_alias()
+  println("not run")
+}

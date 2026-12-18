@@ -1,0 +1,5 @@
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_type_worked_out_past_the_limit_is_refused_by_run.silt:11:11
+    |
+ 11 |   let z = p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(p(1))))))))))))))))
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the type here has more than 100,000 parts, the most a type may have
