@@ -196,11 +196,10 @@ pub(crate) fn run_repl() {
                 // spaces at its end can be in a string that goes on.)
                 let mut line = line.as_str();
 
-                // A line that starts with `:` is a command, also while
-                // an entry is being read: the entry is dropped, and the
-                // REPL says so. (No code goes on in a line that starts
-                // with `:`; in the text of a string or a block comment
-                // that is still open, a line is text.)
+                // A command (`is_command`) is one also while an entry is
+                // being read: the entry is dropped, and the REPL says so.
+                // (In the text of a string or a block comment that is
+                // still open, a line is text.)
                 if !buffer.is_empty()
                     && is_command(line)
                     && !Lexer::new(FileId::default(), &buffer)
@@ -211,9 +210,7 @@ pub(crate) fn run_repl() {
                     delimiter_open = false;
                     typing = false;
                     crate::scheduler::report(|| {
-                        eprintln!(
-                            "the entry being read is dropped: a line that starts with ':' is a command"
-                        )
+                        eprintln!("the entry being read is dropped: the line is a REPL command")
                     });
                 }
 
@@ -221,7 +218,7 @@ pub(crate) fn run_repl() {
                     // (A command between a comment and a declaration: the
                     // comment documents nothing, as nothing can stand
                     // between them in a file.)
-                    if is_command(line.trim_start()) {
+                    if starts_with_colon(line.trim()) {
                         repl.borrow_mut().pending_doc.clear();
                     }
                     match line.trim() {
@@ -250,7 +247,9 @@ pub(crate) fn run_repl() {
                             show_doc(&repl.borrow(), command(other, ":doc").unwrap_or_default());
                             continue;
                         }
-                        other if is_command(other) => {
+                        // (No entry starts with `:`: a line that does and
+                        // is no command is a command mistyped.)
+                        other if starts_with_colon(other) => {
                             crate::scheduler::report(|| {
                                 eprintln!("unknown REPL command '{other}'; type :help for the list")
                             });
@@ -333,8 +332,26 @@ pub(crate) fn run_repl() {
     }
 }
 
-/// Whether `line` is a REPL command: it starts with `:` (not `::`).
+/// The names of the REPL's commands, each written after a `:`.
+const COMMANDS: [&str; 6] = ["help", "h", "quit", "q", "type", "doc"];
+
+/// Whether `line` is a REPL command: after its leading spaces, `:` and
+/// the name of a command (`:type 1`, `:quit`), then the end of the line
+/// or a space. Any other line is code, also one that starts with `:` in
+/// an entry being read (`: Int) -> Int { n }`, a parameter's type on a
+/// line of its own), however far in it stands.
 fn is_command(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix(':') else {
+        return false;
+    };
+    COMMANDS.iter().any(|name| {
+        (rest.strip_prefix(name))
+            .is_some_and(|after| after.chars().next().is_none_or(char::is_whitespace))
+    })
+}
+
+/// Whether `line` starts with `:` (not `::`).
+fn starts_with_colon(line: &str) -> bool {
     line.starts_with(':') && !line.starts_with("::")
 }
 
@@ -1185,10 +1202,7 @@ fn report_task_failures(repl: &Repl) {
 /// keywords and the prelude's names. A builtin module's members are
 /// offered once it is imported (see `ModuleScope::completion_names`).
 pub fn builtin_names() -> Vec<String> {
-    let mut names: Vec<String> = vec![":quit", ":q", ":help", ":h", ":type", ":doc"]
-        .into_iter()
-        .map(String::from)
-        .collect();
+    let mut names: Vec<String> = COMMANDS.iter().map(|name| format!(":{name}")).collect();
     // Language keywords + reserved-word-shaped literals, from the lexer.
     // Parity lock: `tests/cli/repl_keyword_parity_with_lexer_tests.rs`.
     for kw in crate::lexer::KEYWORDS {
@@ -1227,7 +1241,7 @@ fn print_help() {
     );
     println!("A brace in a string starts an interpolation: write \\{{ for the character itself.");
     println!(
-        "A line that starts with : is a command, also while an input goes on: the lines read so far are dropped."
+        "A command (:type, :doc, :help, :quit) is one also while an input goes on: the lines read so far are dropped."
     );
 }
 
@@ -1332,6 +1346,34 @@ mod tests {
             (N..3 * N).contains(&steps),
             "the walk of `g` added {steps} methods for {N} impls"
         );
+    }
+
+    /// A command is `:` and a command's name, then the end of the line or
+    /// a space, however far in the line stands; any other line is code
+    /// (R15 review of #611: the column must not decide).
+    #[test]
+    fn a_command_is_a_colon_and_a_command_name_wherever_the_line_starts() {
+        for line in [
+            ":type 1",
+            "  :type 1",
+            ":q",
+            "\t:doc list.map",
+            ":help",
+            ":quit  ",
+        ] {
+            assert!(is_command(line), "`{line}`");
+        }
+        for line in [
+            ": Int) -> Int { n }",
+            "  : Int)",
+            ":x",
+            ":typex",
+            "::q",
+            "q",
+            ":type(1)",
+        ] {
+            assert!(!is_command(line), "`{line}`");
+        }
     }
 
     /// An entry's check walks no declaration of the entries before it
