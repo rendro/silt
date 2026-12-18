@@ -93,7 +93,7 @@ fn body_within(
     let mut body = Vec::new();
     let reader = response.body_mut().as_reader();
     match packed {
-        true => Unpacked(flate2::read::MultiGzDecoder::new(reader))
+        true => Unpacked(flate2::read::MultiGzDecoder::new(Wire(reader)))
             .take(most)
             .read_to_end(&mut body)?,
         false => reader.take(most).read_to_end(&mut body)?,
@@ -102,23 +102,54 @@ fn body_within(
 }
 
 /// The unpacker of a gzip body over the reader of the transport
-/// library. A failure of the library (the connection, a time) is given
-/// as it is; any other is the unpacker's, an [`Unpacking`].
-struct Unpacked<R>(flate2::read::MultiGzDecoder<R>);
+/// library ([`Wire`]). A failure of that reader (the connection, a
+/// time) is given as it is, as for a body that is not packed; any other
+/// is the unpacker's, an [`Unpacking`].
+struct Unpacked<R>(flate2::read::MultiGzDecoder<Wire<R>>);
 
 impl<R: std::io::Read> std::io::Read for Unpacked<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         self.0.read(buf).map_err(|e| {
-            match e.get_ref().is_some_and(|inner| inner.is::<ureq::Error>()) {
-                true => e,
-                false => std::io::Error::other(Unpacking(e)),
+            let kind = e.kind();
+            let own = |e| std::io::Error::other(Unpacking(e));
+            match e.into_inner().map(|inner| inner.downcast::<FromWire>()) {
+                Some(Ok(from_wire)) => from_wire.0,
+                Some(Err(inner)) => own(std::io::Error::new(kind, inner)),
+                None => own(kind.into()),
             }
         })
     }
 }
 
-/// A failure while a packed body is unpacked: of the connection under
-/// it, or of the packed bytes.
+/// The reader of the transport library under the unpacker. Each of its
+/// failures is marked ([`FromWire`]), so that it is told apart from the
+/// unpacker's own, whatever its kind: a body cut short by the
+/// connection and packed bytes that stop short are both
+/// `UnexpectedEof`.
+struct Wire<R>(R);
+
+impl<R: std::io::Read> std::io::Read for Wire<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0
+            .read(buf)
+            .map_err(|e| std::io::Error::new(e.kind(), FromWire(e)))
+    }
+}
+
+/// A failure of the reader under the unpacker ([`Wire`]).
+#[derive(Debug)]
+struct FromWire(std::io::Error);
+
+impl std::fmt::Display for FromWire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for FromWire {}
+
+/// A failure of the packed bytes of a body: they do not unpack, or
+/// they stop short in a body that is all there.
 #[derive(Debug)]
 struct Unpacking(std::io::Error);
 
@@ -307,27 +338,8 @@ fn http_error(error: &ureq::Error, url: &str) -> Value {
         _ => None,
     };
     if let Some(unpacking) = unpacking {
-        let under = &unpacking.0;
-        let why = || {
-            vec![Value::string(redact_http_url_userinfo(
-                &unpacking.to_string(),
-            ))]
-        };
-        return match under.kind() {
-            ErrorKind::ConnectionReset
-            | ErrorKind::ConnectionAborted
-            | ErrorKind::BrokenPipe
-            | ErrorKind::NotConnected => Value::variant(bv::HTTP_CLOSED_EARLY, []),
-            // Two things end a packed body before its end, and both are
-            // this kind: the connection, which the library reports
-            // with an error of its own inside, and packed bytes that
-            // stop short in a body that is all there, which the
-            // unpacker reports as the bare kind.
-            ErrorKind::UnexpectedEof if under.get_ref().is_some() => {
-                Value::variant(bv::HTTP_CLOSED_EARLY, [])
-            }
-            _ => Value::variant(bv::HTTP_INVALID_RESPONSE, why()),
-        };
+        let why = redact_http_url_userinfo(&unpacking.to_string());
+        return Value::variant(bv::HTTP_INVALID_RESPONSE, [Value::string(why)]);
     }
     match error {
         Error::Timeout(_) => Value::variant(bv::HTTP_TIMEOUT, []),
@@ -1013,17 +1025,18 @@ fn client_resolving(
     global: Duration,
     resolver: impl ureq::unversioned::resolver::Resolver,
 ) -> ureq::Agent {
-    client_of(connect, global, resolver, ureq::tls::TlsConfig::default())
+    client_of(connect, global, resolver, ureq::tls::TlsConfig::builder())
 }
 
-/// A client as [`client_resolving`] makes it, whose TLS is `tls`. On top
+/// A client as [`client_resolving`] makes it, whose TLS is `tls` on
+/// [`tls_provider`](crate::builtins::tls_provider). On top
 /// of its connections, which may be TLS, it notes when the answer begins
 /// ([`Answering`]).
 fn client_of(
     connect: Duration,
     global: Duration,
     resolver: impl ureq::unversioned::resolver::Resolver,
-    tls: ureq::tls::TlsConfig,
+    tls: ureq::tls::TlsConfigBuilder,
 ) -> ureq::Agent {
     use ureq::unversioned::transport::{ConnectProxyConnector, Connector, RustlsConnector};
     let config = ureq::Agent::config_builder()
@@ -1032,7 +1045,10 @@ fn client_of(
         .timeout_global(Some(global))
         .user_agent(format!("silt/{}", crate::VERSION))
         .accept_encoding("gzip")
-        .tls_config(tls)
+        .tls_config(
+            tls.unversioned_rustls_crypto_provider(crate::builtins::tls_provider())
+                .build(),
+        )
         // Each request names its own ([`Proxies`]).
         .proxy(None)
         .build();
@@ -6369,7 +6385,9 @@ mod keep_alive_tests {
         let chain = vec![CertificateDer::from(cert.cert.der().to_vec())];
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
         let config = Arc::new(
-            rustls::ServerConfig::builder()
+            rustls::ServerConfig::builder_with_provider(crate::builtins::tls_provider())
+                .with_safe_default_protocol_versions()
+                .expect("the protocol versions")
                 .with_no_client_auth()
                 .with_single_cert(chain, key)
                 .expect("a server config"),
@@ -6414,9 +6432,7 @@ mod keep_alive_tests {
                 }
             }
         });
-        let tls = ureq::tls::TlsConfig::builder()
-            .disable_verification(true)
-            .build();
+        let tls = ureq::tls::TlsConfig::builder().disable_verification(true);
         let agent = client_of(
             Duration::from_secs(5),
             Duration::from_secs(10),
@@ -6441,7 +6457,9 @@ mod keep_alive_tests {
         let chain = vec![CertificateDer::from(cert.cert.der().to_vec())];
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
         let config = Arc::new(
-            rustls::ServerConfig::builder()
+            rustls::ServerConfig::builder_with_provider(crate::builtins::tls_provider())
+                .with_safe_default_protocol_versions()
+                .expect("the protocol versions")
                 .with_no_client_auth()
                 .with_single_cert(chain, key)
                 .expect("a server config"),
@@ -6491,9 +6509,7 @@ mod keep_alive_tests {
                 let _ = tls.flush();
             }
         });
-        let tls = ureq::tls::TlsConfig::builder()
-            .disable_verification(true)
-            .build();
+        let tls = ureq::tls::TlsConfig::builder().disable_verification(true);
         let agent = client_of(
             Duration::from_secs(5),
             Duration::from_secs(10),

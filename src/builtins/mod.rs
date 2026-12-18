@@ -37,6 +37,25 @@ pub(crate) mod typed;
 pub(crate) mod url;
 pub(crate) mod uuid;
 
+/// The crypto of every TLS connection silt makes or takes
+/// (`tcp.connect_tls`, `tcp.tls_server`, `tcp.tls_server_mtls`, the
+/// http client): rustls's `ring`. The one place silt names it; each
+/// TLS config is built on it, and no process-wide default is installed.
+/// One `Arc` for the process: the http client pools its connections by
+/// the provider's identity.
+///
+/// rustls deprecates `ring`'s provider (it has no post-quantum key
+/// exchange); the one that has, `aws-lc-rs`, would bring a C build
+/// (cmake) into every build of silt.
+#[cfg(any(feature = "http", feature = "tcp-tls"))]
+pub fn tls_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    use std::sync::{Arc, LazyLock};
+    #[allow(deprecated)]
+    static PROVIDER: LazyLock<Arc<rustls::crypto::CryptoProvider>> =
+        LazyLock::new(|| Arc::new(rustls::crypto::ring::default_provider()));
+    PROVIDER.clone()
+}
+
 /// The text of a variant of a builtin error enum, as it is shown
 /// (`"{e}"`, the `error:` line of a `main` that returns it). `None` if
 /// the variant is of no builtin error enum that is built (a program's

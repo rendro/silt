@@ -10,8 +10,8 @@
 //! cargo calls pass `--locked` and `build.sh` checks its lock before
 //! wasm-pack (whose own `cargo metadata` would rewrite a stale one); the
 //! fuzz jobs (cargo-fuzz has no `--locked`) first check the fuzz lock; a
-//! release writes its version into all three locks; the weekly audit
-//! reads all three.
+//! release writes its version into all three locks; the audit reads
+//! all three.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -217,7 +217,7 @@ fn the_playground_is_built_locked_and_the_fuzz_lock_is_checked() {
 }
 
 #[test]
-fn the_weekly_audit_reads_the_three_locks() {
+fn the_audit_reads_the_three_locks() {
     let audit = repo_file(".github/workflows/audit.yml");
     for line in [
         "cargo audit\n",

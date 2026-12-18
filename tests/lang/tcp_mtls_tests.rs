@@ -100,7 +100,10 @@ fn build_client_config(trust_ca_pem: &str, client_identity: Option<(&str, &str)>
     for cert in pem_certs_to_der(trust_ca_pem) {
         roots.add(cert).expect("add ca root");
     }
-    let builder = ClientConfig::builder().with_root_certificates(roots);
+    let builder = ClientConfig::builder_with_provider(silt::testing::builtins::tls_provider())
+        .with_safe_default_protocol_versions()
+        .expect("the protocol versions")
+        .with_root_certificates(roots);
     match client_identity {
         Some((cert_pem, key_pem)) => {
             let chain = pem_certs_to_der(cert_pem);

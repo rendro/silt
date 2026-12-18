@@ -1,17 +1,25 @@
 name: Audit
 
-# Once a week, the lock files (the root's, and those of the playground,
-# from which the released module is built, and of the fuzz crate) are
-# checked against the RustSec advisory database (https://rustsec.org). The run fails when a dependency has a
-# known vulnerability; the warnings (unmaintained, unsound, yanked) are
+# Every day, and on every push to main and pull request that changes a
+# manifest or a lock file, the lock files (the root's, and those of the
+# playground, from which the released module is built, and of the fuzz
+# crate) are checked against the RustSec advisory database
+# (https://rustsec.org). The run fails when a dependency has a known
+# vulnerability; the warnings (unmaintained, unsound, yanked) are
 # printed and do not fail it. A failed scheduled run opens a GitHub
 # issue (the `report` job), and a release is refused while the newest
-# finished run of this workflow on main is not green (release.yml).
+# finished run of this workflow on main is not green (release.yml): a
+# merged fix of a lock file makes that run at once.
 
 on:
   schedule:
-    # Mondays at 07:00 UTC.
-    - cron: '0 7 * * 1'
+    # Every day at 07:00 UTC.
+    - cron: '0 7 * * *'
+  push:
+    branches: [main]
+    paths: ['Cargo.toml', 'Cargo.lock', 'playground/Cargo.*', 'fuzz/Cargo.*']
+  pull_request:
+    paths: ['Cargo.toml', 'Cargo.lock', 'playground/Cargo.*', 'fuzz/Cargo.*']
   workflow_dispatch:
 
 permissions:
@@ -37,7 +45,7 @@ jobs:
           cargo audit --file playground/Cargo.lock
           cargo audit --file fuzz/Cargo.lock
 
-  # A failed scheduled run opens one issue, "weekly: cargo audit failed",
+  # A failed scheduled run opens one issue, "daily: cargo audit failed",
   # or adds the run to it while it is open (see fuzz-nightly.yml).
   report:
     name: Report failed jobs
@@ -59,4 +67,4 @@ jobs:
       - name: Open or update an issue for each failed job
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/report-failed-jobs.sh weekly
+        run: bash .github/scripts/report-failed-jobs.sh daily

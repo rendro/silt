@@ -48,7 +48,7 @@ fn main() {
         channel.send(answer, match tcp.accept(listener) {
           Ok(conn) -> match tcp.tls_server(conn, bad_cert, bad_key) {
             Ok(_) -> "wrong: should error"
-            Err(_) -> "errored"
+            Err(e) -> "{e}"
           }
           Err(e) -> "accept-err:{e}"
         })
@@ -67,8 +67,13 @@ fn main() {
 import host
 "#
     .to_string();
+    // The text says why: a failure of TLS itself (rustls finding no
+    // crypto provider, which panics) is no PEM error.
     let v = run(&src);
-    assert_eq!(v, Value::string("errored"));
+    assert_eq!(
+        v,
+        Value::string("tcp TLS error: cert PEM contains no certificates")
+    );
 }
 
 #[test]

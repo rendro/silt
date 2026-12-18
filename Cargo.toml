@@ -22,7 +22,7 @@ repl = ["dep:rustyline"]
 lsp = ["dep:lsp-server", "dep:lsp-types", "dep:percent-encoding"]
 watch = ["dep:notify"]
 local-clock = ["chrono/clock"]
-http = ["tcp", "dep:ureq", "dep:httparse", "dep:flate2"]
+http = ["tcp", "dep:ureq", "dep:rustls", "dep:httparse", "dep:flate2"]
 postgres = ["dep:tokio-postgres", "dep:tokio", "dep:futures-util", "dep:postgres-protocol", "dep:r2d2", "dep:fallible-iterator", "dep:percent-encoding"]
 postgres-tls = ["postgres", "dep:native-tls", "dep:postgres-native-tls"]
 tcp = ["dep:socket2"]
@@ -78,7 +78,9 @@ toml_edit = "0.22"
 unicode-width = "0.2"
 # Without its gzip: the client unpacks a body itself, deciding on all of
 # a response's Content-Encoding headers (ureq looks at the first).
-ureq = { version = "3.5.1", optional = true, default-features = false, features = ["rustls"] }
+# Without a crypto provider of its own: silt hands it the one of its TLS
+# (src/builtins/mod.rs, tls_provider).
+ureq = { version = "3.5.1", optional = true, default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 flate2 = { version = "1", optional = true }
 # The socket of `tcp.connect`, made before it connects, so that a connect
 # nobody waits for any more can be shut down (src/builtins/tcp.rs,
