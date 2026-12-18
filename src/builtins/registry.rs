@@ -120,6 +120,11 @@ pub struct Row {
     /// Whether the row's first argument is a connection: a `PgPool` or
     /// a `PgTx`, whose type is a variable in its signature.
     pub connection: bool,
+    /// Whether the row changes the collection it is given in place where
+    /// the call's argument alone holds it (`map.set`): the reading ahead
+    /// lets go of the frame's copy of it before the call
+    /// (`bytecode::ahead::puts`).
+    pub(crate) in_place: bool,
     pub id: BuiltinId,
     pub(crate) body: Body,
 }
@@ -242,6 +247,7 @@ pub(crate) struct RowSpec {
     writes: Option<Decoding>,
     statement: bool,
     connection: bool,
+    in_place: bool,
 }
 
 /// A function row with its typed body (see [`super::typed`]).
@@ -264,6 +270,7 @@ fn off(signature: &'static str, summary: &'static str) -> RowSpec {
         writes: None,
         statement: false,
         connection: false,
+        in_place: false,
     }
 }
 
@@ -326,6 +333,13 @@ impl RowSpec {
     /// transaction.
     fn connection(mut self) -> RowSpec {
         self.connection = true;
+        self
+    }
+
+    /// The row changes the collection it is given in place where the
+    /// call's argument alone holds it.
+    fn in_place(mut self) -> RowSpec {
+        self.in_place = true;
         self
     }
 }
@@ -665,6 +679,7 @@ fn rows(name: &'static str, enabled: bool, specs: Vec<RowSpec>) -> Vec<Row> {
                 writes: spec.writes,
                 statement: spec.statement,
                 connection: spec.connection,
+                in_place: spec.in_place,
                 // (Its place among all rows: the registry's to say.)
                 id: BuiltinId(0),
                 body: match (spec.constant, spec.typed) {

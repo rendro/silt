@@ -21,22 +21,28 @@ use crate::cli::run::render_runtime_error;
 
 /// Dispatch `silt test [--filter <pat>] [<path>...]`.
 pub(crate) fn dispatch(args: &[String]) {
-    let (paths, filter) = arguments(args);
+    let (paths, filter, watch) = arguments(args);
+    if let Some(at) = watch {
+        return crate::cli::watch::watch("test", args, at, paths);
+    }
     crate::cli::refuse_bad_settings("test");
     run_tests(&paths, filter);
 }
 
-/// The paths and the `--filter` of `silt test <args>` (`args[0]` is the
-/// binary, `args[1]` the command). A usage error (an unknown flag, a
+/// The paths, the `--filter` and the place of `--watch` of `silt test
+/// <args>` (`args[0]` is the binary, `args[1]` the command). A usage error (an unknown flag, a
 /// `--`) ends the process with 1, before anything is read: also before
 /// `silt test --watch` watches.
-pub(crate) fn arguments(args: &[String]) -> (Vec<String>, Option<String>) {
+pub(crate) fn arguments(args: &[String]) -> (Vec<String>, Option<String>, Option<usize>) {
     let mut paths: Vec<String> = Vec::new();
     let mut filter: Option<String> = None;
+    let mut watch = None;
     let mut i = 2;
     while i < args.len() {
-        if crate::cli::value_flag("test", args, &mut i, ("--filter", "a pattern"), &mut filter) {
-            // (An empty pattern would select every test.)
+        // (An empty pattern would select every test.)
+        if crate::cli::value_flag("test", args, &mut i, ("--filter", "a pattern"), &mut filter)
+            || crate::cli::watch_flag("test", args, &mut i, &mut watch)
+        {
             continue;
         }
         if args[i] == "--" {
@@ -69,7 +75,7 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, Option<String>) {
             i += 1;
         }
     }
-    (paths, filter)
+    (paths, filter, watch)
 }
 
 /// Print what the session found in `path` (`diagnostics`) and was not

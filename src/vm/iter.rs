@@ -186,6 +186,12 @@ where
     }
 }
 
+/// Whether the registry row of the builtin `name` says that it changes
+/// a collection in place.
+fn in_place(name: &str) -> bool {
+    (crate::builtins::registry::registry().named(name)).is_some_and(|row| row.in_place)
+}
+
 /// The builtin `name`, whose value `make()` makes once the call's
 /// arguments are let go of: a value they alone held is then held by
 /// `make` alone (`map.set` of the map a fold hands over changes it in
@@ -194,6 +200,12 @@ pub(crate) fn after_args<F>(name: &'static str, make: F) -> Step
 where
     F: FnOnce() -> Result<Value, VmError> + Send + 'static,
 {
+    // (Its row says so, or the reading ahead lets the frame keep a copy
+    // and nothing is ever changed in place.)
+    debug_assert!(
+        in_place(name),
+        "{name} changes a collection in place: its registry row is to say so (.in_place())"
+    );
     Step::Run(Box::new(AfterArgs {
         name,
         make: Some(make),

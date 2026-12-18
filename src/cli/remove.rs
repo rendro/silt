@@ -61,9 +61,13 @@ pub(crate) fn dispatch(args: &[String]) {
 /// which the package graph rewrites. If the graph does not resolve
 /// without it, silt.toml gets its old text back.
 fn remove(args: &[String]) -> Result<(), RemoveError> {
-    // One name, which is no flag.
+    // `silt remove` takes no flag but `--help` (read before this).
+    if let Some(flag) = args.iter().find(|arg| arg.starts_with('-')) {
+        crate::cli::usage_error("remove", &crate::cli::unknown_flag(flag, &[]));
+    }
+    // One name.
     let name = match args {
-        [name] if !name.starts_with('-') => name.clone(),
+        [name] => name.clone(),
         _ => crate::cli::usage_error(
             "remove",
             "expected the name of one dependency: silt remove <name>",

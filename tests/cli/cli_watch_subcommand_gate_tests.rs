@@ -33,10 +33,20 @@ fn silt_cmd() -> Command {
 /// hasn't exited (which would indicate the watch loop entered), and
 /// return (exit-code-or-None, stdout, stderr, timed_out).
 fn run_with_timeout(args: &[&str], timeout: Duration) -> (Option<i32>, String, String, bool) {
+    run_in(std::path::Path::new("."), args, timeout)
+}
+
+/// [`run_with_timeout`] in the directory `dir`.
+fn run_in(
+    dir: &std::path::Path,
+    args: &[&str],
+    timeout: Duration,
+) -> (Option<i32>, String, String, bool) {
     use std::io::Read;
     use std::process::Stdio;
     let mut child = silt_cmd()
         .args(args)
+        .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -172,6 +182,51 @@ fn watch_gate_error_names_runnable_subcommands() {
     );
 }
 
+/// `-w` or `--watch` as the value of a value flag is that flag's value,
+/// as `--filter=-w` is, and `--watch` is read where the command reads
+/// its flags: one reading of the command line. FAIL on the base: a scan
+/// before the command's own took `-w` for `--watch` and left
+/// "--filter requires a pattern" (and `silt add` refused a path `-w`
+/// as a `--watch` it does not support).
+#[test]
+fn the_value_of_a_value_flag_is_never_watch() {
+    let dir = std::env::temp_dir().join(format!("silt_watch_value_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a_test.silt"), "fn test_one() {\n  ()\n}\n").unwrap();
+    for (args, expected) in [
+        (
+            &["test", "--filter", "-w"][..],
+            "no test matches --filter '-w'",
+        ),
+        (
+            &["test", "--filter", "--watch"],
+            "no test matches --filter '--watch'",
+        ),
+        (&["test", "--filter=-w"], "no test matches --filter '-w'"),
+    ] {
+        let out = silt_cmd().args(args).current_dir(&dir).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stderr.contains(expected) || stdout.contains(expected),
+            "{args:?}: expected {expected:?}\nstdout={stdout}\nstderr={stderr}"
+        );
+        assert!(!stderr.contains("requires a pattern"), "{args:?}: {stderr}");
+    }
+    let out = silt_cmd()
+        .args(["add", "lib", "--path", "-w"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("--watch"),
+        "silt add took the path -w for --watch: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A runnable subcommand with an argument it refuses (an unknown flag, a
 /// second file) is refused with `--watch` as without it, before anything
 /// is watched. FAIL on the base: the first run printed "unknown flag" and
@@ -195,4 +250,64 @@ fn watch_refuses_what_the_subcommand_refuses() {
             "{args:?}: {stderr}"
         );
     }
+}
+
+/// `--watch` before a command that takes it is refused with the command
+/// to write: the command's name, then the other arguments in their
+/// places, the flag once; written, it watches. Before another command, or
+/// a flag of `silt` itself, the flag is one it does not support. FAIL on
+/// the first commit of #608: "--watch requires a runnable subcommand".
+#[cfg(feature = "watch")]
+#[test]
+fn watch_before_its_command_names_the_command_to_write() {
+    let dir = std::env::temp_dir().join(format!("silt_watch_before_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // (A relative path: the temporary directory's own path may hold a
+    // character no pasted command holds as it stands, `~` on Windows.)
+    std::fs::write(dir.join("x.silt"), "fn main() {\n  println(\"ran x\")\n}\n").unwrap();
+    for (args, command) in [
+        (&["-w", "run", "x.silt"][..], "run -w x.silt"),
+        (&["--watch", "run", "x.silt"], "run --watch x.silt"),
+        (&["-w", "-w", "check", "x.silt"], "check -w x.silt"),
+    ] {
+        let (code, _, stderr, _) = run_in(&dir, args, Duration::from_secs(5));
+        assert_eq!(code, Some(1), "{args:?}: {stderr}");
+        let said = format!("Did you mean 'silt {command}'?");
+        assert!(
+            stderr.contains(&said),
+            "{args:?}: expected {said:?} in {stderr}"
+        );
+        // The command it names watches: it runs until it is stopped.
+        let written: Vec<&str> = command.split(' ').collect();
+        let (_, stdout, stderr, timed_out) = run_in(&dir, &written, Duration::from_secs(4));
+        assert!(
+            timed_out,
+            "silt {command} did not watch:\n{stdout}\n{stderr}"
+        );
+        let all = format!("{stdout}{stderr}");
+        assert!(all.contains("[watch]"), "silt {command}:\n{all}");
+        if written[0] == "run" {
+            assert!(stdout.contains("ran x"), "silt {command}:\n{all}");
+        }
+    }
+    for (args, expected) in [
+        (
+            &["-w", "help"][..],
+            "error: silt help: does not support --watch",
+        ),
+        (
+            &["-w", "--version"],
+            "error: silt --version: does not support --watch",
+        ),
+        (
+            &["--watch", "fmt"],
+            "error: silt fmt: does not support --watch",
+        ),
+    ] {
+        let (code, _, stderr, _) = run_with_timeout(args, Duration::from_secs(5));
+        assert_eq!(code, Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

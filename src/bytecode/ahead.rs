@@ -2,8 +2,8 @@
 //! `crate::vm::give`, which lets go of what it does not read).
 //!
 //! A builtin that changes a collection where it is when it is given
-//! the one holder of it (`map.set`, `map.update`, `set.insert`,
-//! `list.append`, `list.prepend`, `list.set`:
+//! the one holder of it (its registry row says so,
+//! `builtins::registry::Row::in_place`: `map.set`, for one, with
 //! [`crate::value::Map::put`]) is called with the collection (and a
 //! list literal that joins lists, `[x, ..acc]`, is given its lists), and the frame often holds a copy of it still:
 //! the local it was read from. From the call on, the code is read along
@@ -24,31 +24,18 @@ use super::ops::{Flow, Instr, Operand, Takes, decode};
 /// The most instructions the reading ahead reads, on all paths.
 const AHEAD: usize = 64;
 
-/// The builtins that change a collection they are given in place.
-const PUTS: [&str; 6] = [
-    "map.set",
-    "map.update",
-    "set.insert",
-    "list.append",
-    "list.prepend",
-    "list.set",
-];
-
-/// Whether the builtin `id` is one that changes a collection in place.
+/// Whether the builtin `id` is one that changes a collection in place:
+/// its registry row says so (`Row::in_place`).
 #[inline]
 pub(crate) fn puts(id: BuiltinId) -> bool {
     static IDS: OnceLock<Box<[bool]>> = OnceLock::new();
     let ids = IDS.get_or_init(|| {
-        let rows: Vec<usize> = PUTS
-            .iter()
-            .filter_map(|name| registry().named(name))
-            .map(|row| usize::from(row.id.0))
-            .collect();
-        let mut ids = vec![false; rows.iter().max().map_or(0, |most| most + 1)];
-        for row in rows {
-            ids[row] = true;
-        }
-        ids.into_boxed_slice()
+        // (The ids are the places of a table, from 0 on.)
+        (0..=u16::MAX)
+            .map(|id| registry().builtin(BuiltinId(id)))
+            .take_while(Option::is_some)
+            .map(|row| row.is_some_and(|row| row.in_place))
+            .collect()
     });
     ids.get(usize::from(id.0)).copied().unwrap_or(false)
 }

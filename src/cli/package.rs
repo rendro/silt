@@ -50,7 +50,15 @@ pub(crate) fn edit_manifest<E: From<String>>(
         format!("invalid manifest {shown}: {reason}")
     })?;
     change(&mut doc)?;
-    std::fs::write(&path, doc.to_string()).map_err(|e| format!("failed to write {shown}: {e}"))?;
+    // `toml_edit` writes its lines with `\n`: a file whose lines end in
+    // `\r\n` (its first line's) keeps that ending on every line.
+    let edited = match text.split_once('\n') {
+        Some((first, _)) if first.ends_with('\r') => {
+            doc.to_string().replace("\r\n", "\n").replace('\n', "\r\n")
+        }
+        _ => doc.to_string(),
+    };
+    std::fs::write(&path, edited).map_err(|e| format!("failed to write {shown}: {e}"))?;
     let mut sources = SourceMap::new();
     let Err(failure) = resolve_packages(root, LockPolicy::Update, &mut sources) else {
         return Ok(());

@@ -34,7 +34,10 @@ pub(crate) fn dispatch(args: &[String]) {
         println!("  silt disasm main.silt");
         process::exit(0);
     }
-    let positional = arguments(args);
+    let (positional, watch) = arguments(args);
+    if let Some(at) = watch {
+        return crate::cli::watch::watch("disasm", args, at, positional.into_iter().collect());
+    }
     // The path given is what the five commands that take one make of
     // it (`paths::path_arg`): a package's directory is its program.
     let path = match positional.as_deref().map(path_arg) {
@@ -60,15 +63,22 @@ pub(crate) fn dispatch(args: &[String]) {
     disasm_file(&path);
 }
 
-/// The path of `silt disasm <args>` (`args[0]` is the binary, `args[1]`
-/// the command). A usage error (an unknown flag, a second path) ends
+/// The path and the place of `--watch` of `silt disasm <args>`
+/// (`args[0]` is the binary, `args[1]` the command). A usage error (an unknown flag, a second path) ends
 /// the process with 1, before anything is read: also before `silt
 /// disasm --watch` watches.
-pub(crate) fn arguments(args: &[String]) -> Option<String> {
+pub(crate) fn arguments(args: &[String]) -> (Option<String>, Option<usize>) {
     // Reject unknown flags before interpreting args as filenames, and
     // every positional after the first.
     let mut positional: Option<String> = None;
-    for arg in &args[2..] {
+    let mut watch = None;
+    let mut i = 2;
+    while i < args.len() {
+        if crate::cli::watch_flag("disasm", args, &mut i, &mut watch) {
+            continue;
+        }
+        let arg = &args[i];
+        i += 1;
         if arg == "--" {
             // `silt disasm` runs no program, so it takes no program
             // arguments: `--` is an argument too many.
@@ -83,7 +93,7 @@ pub(crate) fn arguments(args: &[String]) -> Option<String> {
             positional = Some(arg.clone());
         }
     }
-    positional
+    (positional, watch)
 }
 
 /// Disassemble a file's bytecode without running it: the program that

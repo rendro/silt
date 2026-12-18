@@ -1,0 +1,53 @@
+-- A stream on a transaction that the callback returns at once, before
+-- its worker has come to the end of its rows (100,000 of them, more than
+-- its channel holds), ends with the transaction: the rows it holds come,
+-- then one Err that says the transaction ended first, not the clean end
+-- that a query with fewer rows gives. A stream read to its end inside
+-- the transaction ends cleanly, with no such Err.
+import channel
+import env
+import postgres
+import stream
+
+type N {
+  n: Int,
+}
+
+fn url() -> String {
+  match env.get("SILT_TEST_POSTGRES_URL") {
+    Some(url) -> url
+    None -> ""
+  }
+}
+
+fn main() {
+  match postgres.connect(url()) {
+    Ok(db) -> {
+      let cut = postgres.transact(db) { tx ->
+        postgres.stream(tx, "SELECT g::int8 AS n FROM generate_series(1, 100000) g", (), N)
+      }
+      match cut {
+        Ok(rows) -> {
+          let (got, last) = channel.fold_until(rows, (0, "no Err")) { acc, row ->
+            let (n, _) = acc
+            match row {
+              Ok(_) -> Continue((n + 1, "no Err"))
+              Err(postgres.Other(text)) -> Stop((n, "Other({text})"))
+              Err(e) -> Stop((n, "{e}"))
+            }
+          }
+          println("cut: fewer than 100000 rows: {got < 100000}, then {last}")
+          println("after that: {channel.receive(rows)}")
+        }
+        Err(e) -> println("cut: {e}")
+      }
+      let whole = postgres.transact(db) { tx ->
+        let rows = postgres.stream(tx, "SELECT g::int8 AS n FROM generate_series(1, 3) g", (), N)?
+        Ok(stream.collect(rows))
+      }
+      println("whole: {whole}")
+      postgres.close(db)
+    }
+    Err(e) -> println("connect: {e}")
+  }
+}

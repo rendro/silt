@@ -233,7 +233,7 @@ pub(crate) fn fits(name: &str, kind: Kind, len: usize) -> Result<(), VmError> {
 pub(crate) fn capacity(name: &str, n: i64) -> Result<usize, VmError> {
     let Ok(n) = usize::try_from(n) else {
         return Err(VmError::new(format!(
-            "{name} capacity must be a non-negative integer"
+            "{name}: capacity must be a non-negative integer"
         )));
     };
     fits(name, Kind::Capacity, n)?;
