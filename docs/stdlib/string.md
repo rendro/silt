@@ -433,8 +433,9 @@ Returns `x` as `Display` shows it (as in `"{x}"`), with spaces after it up to
 `width` characters: the text sits at the left of the column. Any value that
 has `Display` will do, so a number needs no conversion first. A text as wide
 as `width` or wider comes back as it is, as it does for a negative `width`. A
-`width` over 10,000,000 is a runtime error. For another pad character than a
-space, use `string.pad_right`.
+result of more than 10,000,000 bytes (a `width` over 10,000,000, or less with
+characters of several bytes) is a runtime error. For another pad character
+than a space, use `string.pad_right`.
 
 ```silt
 import string
@@ -501,7 +502,8 @@ Pads `s` on the left with `pad`, which must be exactly one character,
 until it is `width` characters long. To pad with spaces, use `string.right`,
 which also takes any value that has `Display`. Returns `s` unchanged if already at or
 beyond `width`, as it is for a negative `width`. A `pad` of any other length
-and a `width` over 10,000,000 are runtime errors.
+is a runtime error, and so is a result of more than 10,000,000 bytes (a
+`width` over 10,000,000, or less with characters of several bytes).
 
 ```silt
 import string
@@ -522,7 +524,8 @@ Pads `s` on the right with `pad`, which must be exactly one character,
 until it is `width` characters long. To pad with spaces, use `string.left`,
 which also takes any value that has `Display`. Returns `s` unchanged if already at or
 beyond `width`, as it is for a negative `width`. A `pad` of any other length
-and a `width` over 10,000,000 are runtime errors.
+is a runtime error, and so is a result of more than 10,000,000 bytes (a
+`width` over 10,000,000, or less with characters of several bytes).
 
 ```silt
 import string
@@ -578,9 +581,10 @@ string.right(x: a, width: Int) -> String where a: Display
 Returns `x` as `Display` shows it (as in `"{x}"`), with spaces before it up to
 `width` characters: the text sits at the right of the column, as numbers do in
 a table. Any value that has `Display` will do. A text as wide as `width` or
-wider comes back as it is, as it does for a negative `width`. A `width` over
-10,000,000 is a runtime error. For another pad character than a space, use
-`string.pad_left`.
+wider comes back as it is, as it does for a negative `width`. A result of more
+than 10,000,000 bytes (a `width` over 10,000,000, or less with characters of
+several bytes) is a runtime error. For another pad character than a space,
+use `string.pad_left`.
 
 ```silt
 import list

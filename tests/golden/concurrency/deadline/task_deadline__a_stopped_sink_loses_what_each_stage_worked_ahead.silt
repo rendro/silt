@@ -1,0 +1,34 @@
+-- A sink stopped by its deadline leaves its stream whole but for what
+-- was taken (docs/stdlib/stream.md): read directly, what the sink took;
+-- read through stages, each stage may lose up to 16 more, the values it
+-- worked ahead for a sink that reads to the end. The sink takes two
+-- values and is stopped while it handles the second.
+import channel
+import list
+import stream
+import task
+import time
+
+fn left(stages: Int) -> Int {
+  let s = stream.from_range(1, 100)
+  let _ = task.deadline(time.ms(30)) { ->
+    let read = match stages {
+      0 -> s
+      1 -> stream.map(s) { x -> x }
+      _ -> stream.map(s) { x -> x } |> stream.filter { x -> x > 0 }
+    }
+    channel.each(read) { x ->
+      match x == 2 {
+        true -> time.sleep(time.ms(500))
+        false -> ()
+      }
+    }
+  }
+  list.length(stream.collect(s))
+}
+
+fn main() {
+  println("directly, at least 98 left: {left(0) >= 98}")
+  println("through a map, at least 82 left: {left(1) >= 82}")
+  println("through a map and a filter, at least 66 left: {left(2) >= 66}")
+}

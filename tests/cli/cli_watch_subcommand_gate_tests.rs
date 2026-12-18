@@ -172,6 +172,51 @@ fn watch_gate_error_names_runnable_subcommands() {
     );
 }
 
+/// `-w` or `--watch` as the value of a value flag is that flag's value,
+/// as `--filter=-w` is, and `--watch` is read where the command reads
+/// its flags: one reading of the command line. FAIL on the base: a scan
+/// before the command's own took `-w` for `--watch` and left
+/// "--filter requires a pattern" (and `silt add` refused a path `-w`
+/// as a `--watch` it does not support).
+#[test]
+fn the_value_of_a_value_flag_is_never_watch() {
+    let dir = std::env::temp_dir().join(format!("silt_watch_value_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a_test.silt"), "fn test_one() {\n  ()\n}\n").unwrap();
+    for (args, expected) in [
+        (
+            &["test", "--filter", "-w"][..],
+            "no test matches --filter '-w'",
+        ),
+        (
+            &["test", "--filter", "--watch"],
+            "no test matches --filter '--watch'",
+        ),
+        (&["test", "--filter=-w"], "no test matches --filter '-w'"),
+    ] {
+        let out = silt_cmd().args(args).current_dir(&dir).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stderr.contains(expected) || stdout.contains(expected),
+            "{args:?}: expected {expected:?}\nstdout={stdout}\nstderr={stderr}"
+        );
+        assert!(!stderr.contains("requires a pattern"), "{args:?}: {stderr}");
+    }
+    let out = silt_cmd()
+        .args(["add", "lib", "--path", "-w"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("--watch"),
+        "silt add took the path -w for --watch: {stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A runnable subcommand with an argument it refuses (an unknown flag, a
 /// second file) is refused with `--watch` as without it, before anything
 /// is watched. FAIL on the base: the first run printed "unknown flag" and

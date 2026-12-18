@@ -3024,6 +3024,7 @@ fn test_builtin_panic_converted_to_vm_error() {
         writes: None,
         statement: false,
         connection: false,
+        in_place: false,
         id: println.id,
         body: Body::Typed(boom),
     };
@@ -4120,6 +4121,7 @@ mod builtin_args {
             writes: None,
             statement: false,
             connection: false,
+            in_place: false,
             id: registry().named("println").expect("println").id,
             body: Body::Typed(body),
         }

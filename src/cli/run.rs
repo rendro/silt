@@ -24,7 +24,10 @@ pub(crate) fn dispatch(args: &[String]) {
         print!("{}", run_help_text());
         process::exit(0);
     }
-    let (file, program_args) = arguments(args);
+    let (file, program_args, watch) = arguments(args);
+    if let Some(at) = watch {
+        return crate::cli::watch::watch("run", args, at, file.into_iter().collect());
+    }
     // Publish the forwarded args before compile/run so `io.args()`
     // sees them. Always set (even when empty) so a stale snapshot
     // from a prior in-process invocation doesn't leak through.
@@ -86,11 +89,11 @@ pub(crate) fn dispatch(args: &[String]) {
     vm_run_file(&file);
 }
 
-/// The file and the program's arguments of `silt run <args>` (`args[0]`
-/// is the binary, `args[1]` the command). A usage error (an unknown
-/// flag, a second file) ends the process with 1, before anything is
-/// read: also before `silt run --watch` watches.
-pub(crate) fn arguments(args: &[String]) -> (Option<String>, Vec<String>) {
+/// The file, the program's arguments and the place of `--watch` of
+/// `silt run <args>` (`args[0]` is the binary, `args[1]` the command).
+/// A usage error (an unknown flag, a second file) ends the process with
+/// 1, before anything is read: also before `silt run --watch` watches.
+pub(crate) fn arguments(args: &[String]) -> (Option<String>, Vec<String>, Option<usize>) {
     let mut file: Option<String> = None;
     // Positionals after `--` are forwarded to the running
     // program (surfaced via `io.args()`), not interpreted as silt CLI
@@ -99,13 +102,17 @@ pub(crate) fn arguments(args: &[String]) -> (Option<String>, Vec<String>) {
     // the rejection of bare extra positionals had broken — there
     // was no other channel to reach `io.args()`.
     let mut program_args: Vec<String> = Vec::new();
-    let mut iter = args[2..].iter();
-    while let Some(arg) = iter.next() {
+    let mut watch = None;
+    let mut i = 2;
+    while i < args.len() {
+        if crate::cli::watch_flag("run", args, &mut i, &mut watch) {
+            continue;
+        }
+        let arg = &args[i];
+        i += 1;
         if arg == "--" {
             // Everything past the separator is verbatim program args.
-            for rest in iter.by_ref() {
-                program_args.push(rest.clone());
-            }
+            program_args.extend(args[i..].iter().cloned());
             break;
         } else if arg.starts_with('-') {
             crate::cli::usage_error("run", &crate::cli::unknown_flag(arg, &[]));
@@ -133,7 +140,7 @@ pub(crate) fn arguments(args: &[String]) -> (Option<String>, Vec<String>) {
             process::exit(1);
         }
     }
-    (file, program_args)
+    (file, program_args, watch)
 }
 
 /// Run a file using the bytecode VM (default path): the session analyses

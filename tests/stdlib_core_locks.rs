@@ -231,7 +231,7 @@ import host
     "#,
     );
     assert!(
-        err.contains("channel.new capacity must be a non-negative integer"),
+        err.contains("channel.new: capacity must be a non-negative integer"),
         "expected negative-capacity rejection, got: {err}"
     );
 }

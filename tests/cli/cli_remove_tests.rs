@@ -114,6 +114,31 @@ fn test_remove_drops_the_dependency_from_silt_toml_and_silt_lock() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// `silt remove` and `silt add` keep the line ending of a silt.toml
+/// whose lines end in CRLF: only the dependency's line changes. FAIL on
+/// the base: the whole file was written back with LF endings.
+#[test]
+fn remove_and_add_keep_a_crlf_manifest_crlf() {
+    let (ws, app) = workspace_with_two_deps("crlf");
+    let lf = fs::read_to_string(app.join("silt.toml")).unwrap();
+    fs::write(app.join("silt.toml"), lf.replace('\n', "\r\n")).unwrap();
+
+    let out = silt(&app, &["remove", "calc"]);
+    assert!(out.status.success(), "silt remove failed: {}", stderr(&out));
+    let kept = "[package]\r\nname = \"app\"\r\nversion = \"0.1.0\"\r\n\r\n\
+                # the deps of the app\r\n[dependencies]\r\n\
+                util = { path = \"../util\" }\r\n";
+    assert_eq!(fs::read_to_string(app.join("silt.toml")).unwrap(), kept);
+
+    let out = silt(&app, &["add", "deep", "--path", "../deep"]);
+    assert!(out.status.success(), "silt add failed: {}", stderr(&out));
+    assert_eq!(
+        fs::read_to_string(app.join("silt.toml")).unwrap(),
+        format!("{kept}deep = {{ path = \"../deep\" }}\r\n")
+    );
+    let _ = fs::remove_dir_all(&ws);
+}
+
 #[test]
 fn test_remove_of_an_undeclared_name_changes_nothing() {
     let (ws, app) = workspace_with_two_deps("undeclared");

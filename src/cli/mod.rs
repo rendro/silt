@@ -13,7 +13,8 @@
 //!     file (`silt run|check|disasm|test` each drive it themselves).
 //!   - `help` — usage banners and the top-level `--help` text.
 //!   - `features` — `cfg!(feature = ...)` list for the help footer.
-//!   - `watch` — the `--watch` interceptor.
+//!   - `watch` — what `--watch` of `run`, `check`, `test` and `disasm`
+//!     watches.
 
 pub(crate) mod add;
 pub(crate) mod check;
@@ -37,7 +38,6 @@ use std::env;
 use std::process;
 
 use help::{GLOBAL_FLAGS, usage_text};
-use watch::maybe_handle_watch;
 
 // Windows defaults to a 1 MiB main-thread stack which is too tight for
 // silt's recursive walks (type canonicalization, the structural judgement,
@@ -136,14 +136,6 @@ fn run_main(args: Vec<String>) {
         process::exit(1);
     }
 
-    // Handle --watch / -w flag: re-invoke without the flag on file changes.
-    // Returns true when the watch interceptor ran (either looping or
-    // surfacing a dry-validation error); returns false when we should
-    // continue with normal dispatch.
-    if maybe_handle_watch(&args) {
-        return;
-    }
-
     match args[1].as_str() {
         // `-v` is the lowercase long-form convention some UNIX tools accept
         // for `--version`. silt has no verbose flag, so treating `-v` as a
@@ -155,6 +147,14 @@ fn run_main(args: Vec<String>) {
         "--help" | "-h" => {
             print!("{}", usage_text());
             process::exit(0);
+        }
+        // `--watch` is a flag of the commands that run again on a change
+        // (each reads it among its own flags: `cli::watch_flag`).
+        "--watch" | "-w" => {
+            eprintln!(
+                "error: silt: --watch requires a runnable subcommand (run, check, test, disasm)"
+            );
+            process::exit(1);
         }
         // `silt help` with no extra args mirrors `silt --help`. With a
         // trailing token (`silt help fmt`) it drills into the
@@ -277,8 +277,12 @@ pub(crate) fn usage_error(command: &str, message: &str) -> ! {
 /// What a usage error says of `flag`, a flag the command does not take,
 /// with the flag it most likely stands for: `near` pairs misspellings
 /// with the flag each stands for, and `--h` and `-help` stand for
-/// `--help` in every command.
+/// `--help` in every command. Of `--watch` (`-w`) it says which
+/// commands take it.
 pub(crate) fn unknown_flag(flag: &str, near: &[(&[&str], &str)]) -> String {
+    if is_watch_flag(flag) {
+        return "does not support --watch (only run, check, test, disasm do)".to_string();
+    }
     let shown = crate::git::escape_for_display(flag);
     let help: (&[&str], &str) = (&["--h", "-help"], "--help");
     match (near.iter().chain([&help])).find(|(misspelled, _)| misspelled.contains(&flag)) {
@@ -317,6 +321,39 @@ pub(crate) fn value_flag(
         }
     }
     *at += taken;
+    true
+}
+
+/// `--watch` or its short form `-w`.
+pub(crate) fn is_watch_flag(arg: &str) -> bool {
+    arg == "--watch" || arg == "-w"
+}
+
+/// Whether `args[*at]` is `--watch` (`-w`) of `silt <command>`, one
+/// of the commands that run again on a change (`run`, `check`,
+/// `test`, `disasm`): then its place is put in `slot` and `*at`
+/// moves past it. Each of them reads it among its own flags, so the
+/// value of a value flag (`--filter -w`) is that flag's, and an
+/// argument after `--` is the program's. Given twice, or where the
+/// watch feature is not built, it is a usage error.
+pub(crate) fn watch_flag(
+    command: &str,
+    args: &[String],
+    at: &mut usize,
+    slot: &mut Option<usize>,
+) -> bool {
+    if !is_watch_flag(&args[*at]) {
+        return false;
+    }
+    if !cfg!(feature = "watch") {
+        eprintln!("The 'watch' feature is not enabled. Rebuild with: cargo build --features watch");
+        std::process::exit(1);
+    }
+    if slot.is_some() {
+        once_only(command, "--watch");
+    }
+    *slot = Some(*at);
+    *at += 1;
     true
 }
 

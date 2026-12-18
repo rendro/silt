@@ -1,9 +1,9 @@
-//! Watch-mode interceptor: when `--watch` (or `-w`) is present on the
-//! command line, strip the flag and hand off to `crate::watch` after
-//! doing a dry-validation pass so we don't enter the watch loop on
-//! inputs the underlying subcommand would refuse up front. The watcher
-//! is given the entry files of the programs the subcommand runs; it
-//! watches the files of their analysis.
+//! What `--watch` (`-w`) of `silt run`, `check`, `test` and `disasm`
+//! does: each of them reads the flag among its own flags
+//! (`cli::watch_flag`) and, before it reads anything else, hands its
+//! arguments here. The command runs again, without the flag, on each
+//! change: the watcher is given the entry files of the programs the
+//! command runs; it watches the files of their analysis.
 
 #[cfg(feature = "watch")]
 use std::env;
@@ -19,184 +19,25 @@ use crate::session::LockPolicy;
 #[cfg(feature = "watch")]
 use crate::watch::Target;
 
-/// If `--watch` / `-w` is present in `args`, handle the watch loop and
-/// return `true`. Return `false` to let the caller proceed with normal
-/// dispatch.
-///
-/// On builds without the `watch` feature, the flag is rejected with a
-/// fixed message and the process exits.
-pub(crate) fn maybe_handle_watch(args: &[String]) -> bool {
-    #[cfg(feature = "watch")]
-    {
-        if has_watch_flag_before_separator(args) {
-            handle_watch(args);
-            return true;
-        }
-    }
-
-    #[cfg(not(feature = "watch"))]
-    {
-        if has_watch_flag_before_separator(args) {
-            eprintln!(
-                "The 'watch' feature is not enabled. Rebuild with: cargo build --features watch"
-            );
-            std::process::exit(1);
-        }
-    }
-
-    false
-}
-
-/// Index (into `args`) of the first standalone `--` token in `args[1..]`,
-/// or `args.len()` when there is none. The `--` separator marks the end of
-/// silt's own CLI flags: everything after it is verbatim program args (see
-/// `cli::run::dispatch` and `cli::check::dispatch`). We skip `args[0]` (the
-/// binary path) so a literal `--` program name can't be misread — argv[0]
-/// is never a separator.
-fn separator_index(args: &[String]) -> usize {
-    args.iter()
-        .enumerate()
-        .skip(1)
-        .find(|(_, a)| a.as_str() == "--")
-        .map(|(i, _)| i)
-        .unwrap_or(args.len())
-}
-
-/// True iff `--watch` / `-w` appears as a silt CLI flag — i.e. BEFORE the
-/// first standalone `--` separator. A `-w` (or even `--watch`) that the user
-/// passes as a program argument (`silt run prog.silt -- -w`) lives after the
-/// separator and must NOT trigger watch mode; it is forwarded to the program
-/// via `io.args()` instead. Scanning the entire arg vector (the pre-fix
-/// behavior) hijacked such program args and forced watch mode.
-fn has_watch_flag_before_separator(args: &[String]) -> bool {
-    let sep = separator_index(args);
-    args[..sep].iter().any(|a| a == "--watch" || a == "-w")
-}
-
+/// `silt <sub> <args>`, whose reader found `--watch` at `args[at]`,
+/// read the paths `all` and refused nothing: run it again, without the
+/// flag, on each change of a file of its programs. What it would refuse
+/// on each run (stdin, no file outside a package) is refused here,
+/// before anything is watched: the loop would wait for a change for
+/// ever.
 #[cfg(feature = "watch")]
-fn handle_watch(args: &[String]) {
-    // Strip `--watch` / `-w` ONLY from the CLI-flag region (before the
-    // first standalone `--`). Everything from the separator onward is
-    // forwarded verbatim into the re-invoked subprocess, so a `-w` /
-    // `--watch` the user passes as a program arg (`silt run prog.silt
-    // -- -w`) survives to `io.args()` instead of being silently dropped.
-    // `separator_index` works on the full `args` (it skips `args[0]`); the
-    // post-`--` tail starts at `sep` and is spliced through unchanged.
-    let sep = separator_index(args);
-    if args[1..sep]
-        .iter()
-        .filter(|a| *a == "--watch" || *a == "-w")
-        .count()
-        > 1
-    {
-        let sub = args[1..sep]
-            .iter()
-            .find(|a| !a.starts_with('-'))
-            .map_or("", String::as_str);
-        crate::cli::once_only(sub, "--watch");
-    }
-    let mut filtered: Vec<String> = args[1..sep]
-        .iter()
-        .filter(|a| *a != "--watch" && *a != "-w")
-        .cloned()
+pub(crate) fn watch(sub: &str, args: &[String], at: usize, all: Vec<String>) {
+    // The command without the flag; the program's arguments after `--`
+    // as they are.
+    let rerun: Vec<String> = (args.iter().enumerate())
+        .filter(|&(i, _)| i != 0 && i != at)
+        .map(|(_, arg)| arg.clone())
         .collect();
-    filtered.extend(args[sep..].iter().cloned());
-
-    // BEFORE entering the watcher, dry-validate the underlying subcommand
-    // so we don't spawn a watcher for a command that's going to fail
-    // immediately on every rerun. Three failure modes we catch up front:
-    //
-    //   1. `--help` / `-h` combined with `--watch` — the user wants
-    //      help, not a watcher. Run the subcommand once (which will
-    //      print help and exit 0) and return without watching.
-    //
-    //   2. The subcommand isn't runnable in a watch context (no
-    //      subcommand at all; or `repl`, `init`, `lsp`, `fmt`,
-    //      `update`, `add`, `self-update`; or an unknown subcommand).
-    //      Re-running these on each save has no meaningful semantics
-    //      — they're either interactive (`repl`, `lsp`), one-shot
-    //      mutators (`init`, `add`, `update`, `self-update`), or
-    //      would create feedback loops (`fmt` rewrites in place).
-    //      Reject with a clear error and exit 1 — NOT enter the loop.
-    //
-    //   3. A runnable subcommand that requires a positional file arg
-    //      is missing one outside a silt package — print usage and
-    //      exit 1 WITHOUT entering the watch loop (which would
-    //      otherwise hang silently forever, because the initial rerun
-    //      prints a 1-line usage banner and the loop just sits there
-    //      waiting for saves).
-    let wants_help = crate::cli::help::asks_for_help(&filtered);
-    if wants_help {
-        // Run the subcommand once so its own help handler fires, then
-        // return without entering the watch loop.
-        let exe = std::env::current_exe().unwrap_or_else(|e| {
-            eprintln!("error: failed to get executable path: {e}");
-            process::exit(1);
-        });
-        let status = std::process::Command::new(&exe).args(&filtered).status();
-        match status {
-            Ok(s) => process::exit(s.code().unwrap_or(0)),
-            Err(e) => {
-                eprintln!("error: failed to invoke subcommand for --help: {e}");
-                process::exit(1);
-            }
-        }
-    }
-
-    // Gate non-runnable subcommands BEFORE entering the watch loop.
-    // Only `run`, `check`, `disasm`, and `test` have meaningful
-    // re-execute-on-save semantics. Anything else (no subcommand,
-    // `repl`, `init`, `lsp`, `fmt`, `update`, `add`, `self-update`,
-    // or an unknown subcommand) entered the loop pre-fix and silently
-    // sat there waiting for file changes — exactly the failure mode
-    // the doc-comment above warns about.
-    //
-    // We reject the empty-argv case and any subcommand outside the
-    // runnable allowlist with a fixed error and exit 1, so users get
-    // a clear pointer to the supported subcommands instead of a
-    // hanging process.
-    const RUNNABLE: &[&str] = &["run", "check", "disasm", "test"];
-    let sub = filtered.first().map(|s| s.as_str());
-    let runnable = sub.map(|s| RUNNABLE.contains(&s)).unwrap_or(false);
-    if !runnable {
-        match sub {
-            None => {
-                eprintln!(
-                    "error: silt: --watch requires a runnable subcommand (run, check, test, disasm)"
-                );
-            }
-            // A file is run by `silt run`, which watches: the command to
-            // write keeps the flags where they are.
-            Some(s) if s.ends_with(".silt") => crate::cli::help::file_is_no_command(s, &args[1..]),
-            Some(s) => {
-                eprintln!(
-                    "error: silt {s}: does not support --watch (only run, check, test, disasm do)"
-                );
-            }
-        }
-        process::exit(1);
-    }
-
-    let sub = sub.expect("runnable check above guarantees Some");
     // Stdin is read once: there is no file to watch.
-    if sub == "check" && filtered.iter().any(|a| a == "-") {
+    if sub == "check" && all.iter().any(|a| a == "-") {
         eprintln!("error: silt check: --watch cannot watch stdin ('-'): name the files");
         process::exit(1);
     }
-    // What the subcommand refuses without `--watch` (an unknown flag, a
-    // second file, a `--` for `check` and `disasm`) it refuses here, by
-    // its own reading of its arguments, before anything is watched: the
-    // first run would print the refusal, and the loop would wait for a
-    // change for ever. Its paths are what it read.
-    let argv: Vec<String> = std::iter::once(args[0].clone())
-        .chain(filtered.iter().cloned())
-        .collect();
-    let all: Vec<String> = match sub {
-        "run" => crate::cli::run::arguments(&argv).0.into_iter().collect(),
-        "check" => crate::cli::check::arguments(&argv).0,
-        "test" => crate::cli::test::arguments(&argv).0,
-        _ => crate::cli::disasm::arguments(&argv).into_iter().collect(),
-    };
     // `run`, `check` and `disasm` with no path take the package of the
     // working directory; outside one they need a file. (`silt test` alone
     // runs the tests found in the working directory.)
@@ -237,7 +78,12 @@ fn handle_watch(args: &[String]) {
         discovery,
         lock,
     };
-    crate::watch::watch_and_rerun(target, &filtered);
+    crate::watch::watch_and_rerun(target, &rerun);
+}
+
+#[cfg(not(feature = "watch"))]
+pub(crate) fn watch(_: &str, _: &[String], _: usize, _: Vec<String>) {
+    unreachable!("--watch is refused where the watch feature is not built (cli::watch_flag)")
 }
 
 /// The entry files of the programs `silt <sub> <paths>` runs, each path

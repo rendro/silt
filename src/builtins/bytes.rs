@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 
-use super::common::{cut, nibble_to_hex, ok, text_fits};
+use super::common::{bytes_fit, cut, nibble_to_hex, ok, text_fits};
 use super::typed::{Bytes, List, builtins, unsound};
 use crate::typeinfo::bv;
 use crate::value::Value;
@@ -232,7 +232,7 @@ builtins! {
     }
 
     fn concat(a: Bytes, b: Bytes) -> Result<Vec<u8>, VmError> {
-        text_fits("bytes.concat", a.len().saturating_add(b.len()))?;
+        bytes_fit("bytes.concat", a.len().saturating_add(b.len()))?;
         Ok([a.as_slice(), b.as_slice()].concat())
     }
 
@@ -247,7 +247,7 @@ builtins! {
             };
             size = size.saturating_add(part.len());
         }
-        text_fits("bytes.concat_all", size)?;
+        bytes_fit("bytes.concat_all", size)?;
         let mut out = Vec::with_capacity(size);
         for part in parts.iter() {
             if let Value::Bytes(part) = part {
