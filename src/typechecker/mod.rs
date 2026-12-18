@@ -198,6 +198,10 @@ pub(crate) struct TypeChecker {
     /// The place of the type argument whose refusal is being written: its
     /// variables are shown by those names (`written_names`).
     pub(super) shown_at: std::cell::Cell<Option<Span>>,
+    /// The types known in full a decoder took, judged once
+    /// (`decode_refusal`).
+    pub(super) decoded_types:
+        std::cell::RefCell<std::collections::HashSet<builtin_checks::DecodedKey>>,
     /// The module's functions that can take a parameter for a type
     /// (every function but `main` and a REPL entry's): a use refused as
     /// needing its type in full outside one says that nothing decides

@@ -384,6 +384,15 @@ impl Globals {
         (0u16..).map_while(move |n| self.decoded_at.get(&(ty, n)))
     }
 
+    /// The instantiations of `ty` (`[Int]` of `Box(Int)`) the program
+    /// wrote `json.Decode` impls for, in the order it wrote them.
+    pub(crate) fn decoded_patterns(
+        &self,
+        ty: TypeId,
+    ) -> impl Iterator<Item = &Arc<[crate::typeinfo::FieldType]>> {
+        self.decoded_instances(ty).map(|(pattern, _)| pattern)
+    }
+
     /// Whether the program wrote a `json.Decode` impl for the type `ty`,
     /// for every instantiation or for some.
     pub fn decoded_any(&self, ty: TypeId) -> bool {

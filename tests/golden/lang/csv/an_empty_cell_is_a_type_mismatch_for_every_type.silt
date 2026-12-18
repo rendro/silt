@@ -1,0 +1,48 @@
+-- An empty cell for a field that is no Option and no String is
+-- `TypeMismatch` naming the field's type and "an empty cell", for a date,
+-- a time, a date-time and a URL as for a number or a Bool.
+import csv
+import time
+import url
+
+type I {
+  n: Int,
+}
+
+type B {
+  b: Bool,
+}
+
+type D {
+  d: time.Date,
+}
+
+type T {
+  t: time.Time,
+}
+
+type DT {
+  dt: time.DateTime,
+}
+
+type U {
+  u: url.Url,
+}
+
+type S {
+  s: String,
+}
+
+fn main() {
+  println(csv.parse("n\n\"\"\n", I))
+  println(csv.parse("b\n\"\"\n", B))
+  println(csv.parse("d\n\"\"\n", D))
+  println(csv.parse("t\n\"\"\n", T))
+  println(csv.parse("dt\n\"\"\n", DT))
+  println(csv.parse("u\n\"\"\n", U))
+  println(csv.parse("s\n\"\"\n", S))
+  match csv.parse("d\n\"\"\n", D) {
+    Err(csv.TypeMismatch(_, _)) -> println("TypeMismatch")
+    _ -> println("another")
+  }
+}

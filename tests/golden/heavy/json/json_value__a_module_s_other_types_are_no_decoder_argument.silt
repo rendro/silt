@@ -6,4 +6,5 @@ import time
 fn main() {
   println(json.parse("1", json.Value))
   println(json.parse("1", time.Date))
+  println(json.parse("1", time.Weekday))
 }

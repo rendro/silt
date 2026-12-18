@@ -12,14 +12,16 @@ error[type]: `Dec.again` cannot decode `S(Int)`: field `s` has type `Set(Int)`, 
     |           ^^^^^^^^^ `Dec.again` cannot decode `S(Int)`: field `s` has type `Set(Int)`, which has no decoder
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: type `Bx(String)` does not implement trait `json.Decode`: the only impl is for `Bx(Int)`
+error[type]: `Bx.make` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
  --> a_generic_type_through_a_supertrait_call_on_the_type_or_the_trait.silt:44:11
     |
  44 |   println(Bx(String).make("""{"v": "t"}"""))
-    |           ^^^^^^^^^^^^^^^ type `Bx(String)` does not implement trait `json.Decode`: the only impl is for `Bx(Int)`
+    |           ^^^^^^^^^^^^^^^ `Bx.make` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: type `Bx(String)` does not implement trait `json.Decode`: the only impl is for `Bx(Int)`
+error[type]: `Dec.again` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
  --> a_generic_type_through_a_supertrait_call_on_the_type_or_the_trait.silt:45:11
     |
  45 |   println(Dec.again(Bx { v: "s" }, """{"v": "t"}"""))
-    |           ^^^^^^^^^ type `Bx(String)` does not implement trait `json.Decode`: the only impl is for `Bx(Int)`
+    |           ^^^^^^^^^ `Dec.again` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

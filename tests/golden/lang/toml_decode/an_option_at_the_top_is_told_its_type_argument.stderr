@@ -1,0 +1,21 @@
+error[type]: `toml.parse` cannot decode `Option(P)`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
+ --> an_option_at_the_top_is_told_its_type_argument.silt:18:31
+    |
+ 18 |   println(toml.parse("x = 1", Option(P)))
+    |                               ^^^^^^^^^ here
+  = help: declare a record type with a field of the type you want, and decode into the record
+
+error[type]: `toml.parse` cannot decode `Option(P)`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
+ --> an_option_at_the_top_is_told_its_type_argument.silt:19:25
+    |
+ 19 |   println(load("x = 1", Option(P)))
+    |                         ^^^^^^^^^ here
+  = note: `load` passes it to `toml.parse`
+  = help: declare a record type with a field of the type you want, and decode into the record
+
+error[type]: `toml.parse` cannot decode `List(P)`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
+ --> an_option_at_the_top_is_told_its_type_argument.silt:20:31
+    |
+ 20 |   println(toml.parse("x = 1", List(P)))
+    |                               ^^^^^^^ here
+  = help: use `toml.parse_list` for a list

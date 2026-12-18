@@ -164,6 +164,18 @@ pub(super) fn passes_note(passer: Symbol, links: &[Symbol], builtin: Symbol) -> 
     note
 }
 
+/// A type a decoder took ([`TypeChecker::decode_refusal`]): the type
+/// known in full (by its ids), the decoder, how it decodes, the alias the
+/// call names it by, and the modules whose opaque types it may decode.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct DecodedKey {
+    ty: String,
+    builtin: Symbol,
+    decoding: Decoding,
+    written: Option<Symbol>,
+    owner: Vec<crate::defs::ModuleId>,
+}
+
 impl TypeChecker {
     /// The key in `refused` of a builtin's refusal of the type `ty` at
     /// `span`: a type given to a function whose body hands it to a decoder
@@ -414,8 +426,30 @@ impl TypeChecker {
         owner: &[crate::defs::ModuleId],
         span: Span,
     ) -> Option<Diagnostic> {
+        // (A type known in full that the decoder takes is taken at each
+        // use: judged once, as the run-time decoder walks it once.)
+        let known = free_vars_in(ty).is_empty()
+            && super::inference::rigid_vars(ty).is_empty()
+            && !self.open_type_arguments.contains(&span);
+        let key = known.then(|| DecodedKey {
+            ty: format!("{ty:?}"),
+            builtin: intern(builtin_name),
+            decoding,
+            written,
+            owner: owner.to_vec(),
+        });
+        if let Some(key) = &key
+            && self.decoded_types.borrow().contains(key)
+        {
+            return None;
+        }
         let counted = &mut Counted::default();
-        self.decode_refusal_in(builtin_name, decoding, written, ty, owner, span, counted)
+        let refusal =
+            self.decode_refusal_in(builtin_name, decoding, written, ty, owner, span, counted);
+        if let (None, Some(key)) = (&refusal, key) {
+            self.decoded_types.borrow_mut().insert(key);
+        }
+        refusal
     }
 
     /// [`Self::decode_refusal`] of `ty`, a part of the decoded type
@@ -668,11 +702,11 @@ impl TypeChecker {
                     self.met_by_impls.borrow_mut().push(ty.clone());
                     return None;
                 }
-                // (As a decode of it through its trait says: the one impl
-                // there is, if one.)
+                // (As in a part of a decoded type: the impls there are.)
                 if !self.has_decode_impl_at(head, args) {
-                    let message = self.not_decoding(ty, head);
-                    return Some(Diagnostic::error(Code::MissingTraitImpl, span, message));
+                    let impls = super::solve::impls_named(&self.decode_impls_shown(head));
+                    let lack = Lack::NoImpl(shown_short(self, ty), impls);
+                    return Some(self.lacking(builtin_name, decoding, ty, lack, span));
                 }
                 // (An impl whose header the run time's fit cannot find, a
                 // part no decoder reads in the way, `Map(Int, Bool)` of
@@ -860,7 +894,10 @@ impl TypeChecker {
                 record_help,
             );
         }
-        if !crate::typeinfo::builtin_type(head.id).variants().is_empty() {
+        // (An `Option` is decoded as a list or a map is: by its part.)
+        if head.id != crate::typeinfo::ty::OPTION
+            && !crate::typeinfo::builtin_type(head.id).variants().is_empty()
+        {
             let why = match family.decodes_enums() {
                 true => "it is a builtin enum type, which has no decoder",
                 false => "it is an enum type, and enums have no decoder",
@@ -877,7 +914,8 @@ impl TypeChecker {
         // `List`, need a record type (or `json.Value`).
         let builtin = crate::defs::builtin_types()[head.id.0.0 as usize].0;
         let is_primitive = crate::module::BUILTIN_PRIMITIVE_NAMES.contains(&builtin);
-        let is_container = crate::module::BUILTIN_GENERIC_CONTAINER_NAMES.contains(&builtin);
+        let is_container = crate::module::BUILTIN_GENERIC_CONTAINER_NAMES.contains(&builtin)
+            || head.id == crate::typeinfo::ty::OPTION;
         if is_container || (is_primitive && !decoding.primitives) {
             let accepted = decoding.type_arguments(str::to_string, |n| self.written_builtin(n));
             // A container type the call gives its arguments by its
@@ -927,6 +965,11 @@ impl TypeChecker {
             };
             let decoded = (family.leaves().iter()).any(|leaf| leaf.name() == own)
                 || [crate::typeinfo::ty::INSTANT, crate::typeinfo::ty::DURATION].contains(&head.id);
+            // (A decoder that takes a field's type takes these as it takes
+            // them in a part of one, `Option(time.Date)`.)
+            if decoded && decoding.primitives {
+                return None;
+            }
             let help = match decoded {
                 true => {
                     // (A field named as what it holds.)
@@ -1031,6 +1074,11 @@ impl TypeChecker {
             checker: self,
             arena: &mut counted.arena,
         };
+        // (A part decoded whole is measured as a field's type is; on a
+        // route the decoder keeps the limits.)
+        let past = !decoding.routed
+            && matches!(part, Type::Generic(t, _) if !is_builtin_type(*t))
+            && walked.past(id).1;
         let lack = match part {
             // A record or enum type of the program, but one with impls for
             // other instantiations only, known in full: no decoder has it.
@@ -1045,8 +1093,12 @@ impl TypeChecker {
                         in_option: false,
                         routed: decoding.routed,
                     };
-                    let refusal = self
-                        .decode_refusal_in(builtin, decoding, None, part, owner, span, counted)?;
+                    let Some(refusal) =
+                        self.decode_refusal_in(builtin, decoding, None, part, owner, span, counted)
+                    else {
+                        let lack = Lack::Nested(shown_short(self, part));
+                        return past.then(|| self.lacking(builtin, decoding, whole, lack, span));
+                    };
                     // (Needed in full: the whole type the use gives, its
                     // list too, `List(Box(Option(a)))`.)
                     return match refusal.code == Code::InvalidMethodCall {
@@ -1075,6 +1127,10 @@ impl TypeChecker {
         let help = family.help(|n| self.written_builtin(n));
         let help = match &lack {
             Lack::Part(leaf, _) if leaf == "Bytes" => format!("{help}{}", family.bytes_help()),
+            Lack::Nested(_) => format!(
+                "write a part of it as `{}` in a field, and decode that value on its own",
+                self.written_builtin("json.Value")
+            ),
             _ => help,
         };
         let message = format!(

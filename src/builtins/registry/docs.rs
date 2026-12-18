@@ -1191,7 +1191,7 @@ mod tests {
         );
         assert!(
             page.contains(
-                "| `toml.parse_map` | `Int`, `Float`, `String`, `Bool`, `json.Value`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |"
+                "| `toml.parse_map` | `Int`, `Float`, `String`, `Bool`, `json.Value`, `time.Date`, `time.Time`, `time.DateTime`, `url.Url`, `time.Instant`, `time.Duration`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |"
             ),
             "{page}"
         );

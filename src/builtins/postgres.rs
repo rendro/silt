@@ -3545,7 +3545,7 @@ fn mend(expected: &str, actual: &str) -> Mend {
     // `Instant` (infinity, out of its range, of more dimensions than the
     // list) says what is wrong, which no cast mends; any other column
     // says which columns fill one.
-    if element == "Instant" {
+    if element == "time.Instant" {
         let cell = ["Infinity", "-Infinity"].contains(&actual);
         let list = expected.starts_with("List(");
         // (A cast keeps the column's shape: a `timestamp` mends a field
@@ -4188,8 +4188,8 @@ mod tests {
             let instant = |array| Mend::Instant { array };
             // (An infinity is no Instant whatever the column: below.)
             if actual != "-Infinity" {
-                assert_eq!(mend("Instant", actual), instant(false), "{actual}");
-                assert_eq!(mend("List(Option(Instant))", actual), instant(true));
+                assert_eq!(mend("time.Instant", actual), instant(false), "{actual}");
+                assert_eq!(mend("List(Option(time.Instant))", actual), instant(true));
             }
             assert_eq!(
                 mend("List(List(Meta))", actual),
@@ -4211,25 +4211,27 @@ mod tests {
         // A timestamp is cast to a timestamptz; a timestamptz that is no
         // Instant has no cast that mends it.
         let pair = |a| Mend::Timestamptz { array: a };
-        assert_eq!(mend("Instant", "timestamp"), pair(false));
-        assert_eq!(mend("Option(Instant)", "timestamp"), pair(false));
-        assert_eq!(mend("List(Instant)", "timestamp[]"), pair(true));
-        assert_eq!(mend("List(List(Instant))", "timestamp[]"), pair(true));
+        assert_eq!(mend("time.Instant", "timestamp"), pair(false));
+        // (A record of the program named `Instant` is no `time.Instant`.)
+        assert_eq!(mend("Instant", "timestamp"), Mend::Json);
+        assert_eq!(mend("Option(time.Instant)", "timestamp"), pair(false));
+        assert_eq!(mend("List(time.Instant)", "timestamp[]"), pair(true));
+        assert_eq!(mend("List(List(time.Instant))", "timestamp[]"), pair(true));
         // A cast of another shape than the field's mends nothing; a
         // timestamptz cell that is no Instant (in an array too, whose
         // element's type the mismatch names), or an array of more
         // dimensions than the list has levels, says what is wrong. (These
         // are the texts the plan and the cells give.)
         for (expected, not) in [
-            ("Instant", "timestamp[]"),
-            ("Option(Instant)", "timestamp[]"),
-            ("List(Instant)", "timestamp"),
-            ("Instant", "timestamptz[]"),
-            ("List(Instant)", "timestamptz"),
-            ("Instant", "Infinity"),
-            ("Instant", "-Infinity"),
-            ("Instant", "a timestamptz out of Instant's range"),
-            ("List(Instant)", "timestamptz[] with 2 dimensions"),
+            ("time.Instant", "timestamp[]"),
+            ("Option(time.Instant)", "timestamp[]"),
+            ("List(time.Instant)", "timestamp"),
+            ("time.Instant", "timestamptz[]"),
+            ("List(time.Instant)", "timestamptz"),
+            ("time.Instant", "Infinity"),
+            ("time.Instant", "-Infinity"),
+            ("time.Instant", "a timestamptz out of Instant's range"),
+            ("List(time.Instant)", "timestamptz[] with 2 dimensions"),
         ] {
             assert_eq!(mend(expected, not), Mend::None, "{expected} {not}");
         }

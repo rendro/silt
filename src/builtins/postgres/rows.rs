@@ -504,8 +504,7 @@ impl Plan {
         row: &RowType,
         columns: &[tokio_postgres::Column],
     ) -> Result<Plan, Value> {
-        let written = |id, args: &dyn Arguments| impls.decoded(id, args);
-        let r = &Reader::with_impls(rt, &written);
+        let r = &Reader::with_impls(rt, &impls);
         let kind = match row {
             RowType::Value | RowType::Decoded(..) => {
                 let mut seen = std::collections::HashSet::new();
@@ -546,20 +545,13 @@ impl Plan {
                     .map(|(name, field)| (name.clone(), field.instantiated(args).into_owned()))
                     .collect();
                 // A field no decoder fills (in a record or enum type it
-                // names too) is refused whatever the result holds, before
-                // any column is matched. (The checker refuses such a
-                // type wherever a program gives one: the decoders'
+                // names too), or impls written for the type and none for
+                // these arguments, is refused whatever the result holds,
+                // before any column is matched. (The checker refuses such
+                // a type wherever a program gives one: the decoders'
                 // guard.)
                 if let Some(message) = decode::record_refusal(r, Family::Postgres, ty, args) {
                     return Err(super::other_error(message));
-                }
-                // (Impls written for the type, none for these arguments:
-                // no decoder has it, nor do its fields make it.)
-                if r.written(ty.id, &args.as_slice()) == decode::Impl::Unfit {
-                    let shown = decode::shown(rt, &FieldType::Applied(ty.id, args.clone()));
-                    return Err(super::other_error(format!(
-                        "a value of type {shown} cannot be decoded"
-                    )));
                 }
                 let mut fields = Vec::with_capacity(declared.len());
                 for (name, field) in &declared {
@@ -609,8 +601,7 @@ impl Plan {
             Ok(Raw(raw)) => Ok(raw),
             Err(e) => Err(super::other_error(format!("postgres: {e}"))),
         };
-        let written = |id, args: &dyn Arguments| self.impls.decoded(id, args);
-        let r = &Reader::with_impls(rt, &written);
+        let r = &Reader::with_impls(rt, &self.impls);
         match &self.kind {
             PlanKind::Record { ty, fields } => {
                 let mut values = Vec::with_capacity(fields.len());
@@ -873,8 +864,7 @@ impl Partial {
                 error,
             } => (ty, values, cells, error),
         };
-        let written = |id, args: &dyn Arguments| impls.decoded(id, args);
-        let r = &Reader::with_impls(rt, &written);
+        let r = &Reader::with_impls(rt, impls);
         let mut given = given.into_iter();
         for cell in cells {
             let supplying = cell.documents.iter().map(|(found, keep_fields)| {
@@ -1190,7 +1180,7 @@ fn dynamic(rt: &Runtime, c: &ColumnPlan, col: &Col, raw: &[u8]) -> Result<Value,
             let malformed = || Mismatch::new(rt, &field, of_a_document(c, MALFORMED.into()));
             let text = document(col, raw).map_err(|_| malformed())?;
             let none = |_, _: &dyn Arguments| decode::Impl::None;
-            let reader = Reader::with_impls(rt, &none);
+            let reader = Reader::with_written(rt, &none);
             // A document is a json.Value, save one with a number beyond
             // `Float`: that is the column's mismatch, as of a plain column.
             json::decode_field(&reader, text, &FieldType::JsonValue, &Parts::finding())

@@ -1,0 +1,25 @@
+-- cmd: check
+-- exit: 1
+-- A record type in a list, an option, a map or a tuple given to a decoder
+-- is measured as the type of a field is: `N` 33 times around `Int`
+-- is refused there as in a field, and decoded at the top (the type given
+-- is not counted) and at 32 times in a list.
+import json
+
+type N(a) {
+  v: a,
+}
+
+type F {
+  f: N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int))))))))))))))))))))))))))))))))),
+}
+
+fn main() {
+  println(json.parse("1", N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int)))))))))))))))))))))))))))))))))))
+  println(json.parse("[]", List(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int)))))))))))))))))))))))))))))))))))
+  println(json.parse("[]", List(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int))))))))))))))))))))))))))))))))))))
+  println(json.parse("null", Option(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int))))))))))))))))))))))))))))))))))))
+  println(json.parse("\{}", Map(String, N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int))))))))))))))))))))))))))))))))))))
+  println(json.parse("[1, 1]", (Int, N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int))))))))))))))))))))))))))))))))))))
+  println(json.parse("\{}", F))
+}

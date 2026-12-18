@@ -70,9 +70,9 @@ names the type to decode into:
 
 | Function | Type argument |
 |----------|---------------|
-| `json.parse` | `Int`, `Float`, `String`, `Bool`, `json.Value`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
-| `json.parse_with` | `Int`, `Float`, `String`, `Bool`, `json.Value`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
-| `json.decode` | `Int`, `Float`, `String`, `Bool`, `json.Value`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
+| `json.parse` | `Int`, `Float`, `String`, `Bool`, `json.Value`, `time.Date`, `time.Time`, `time.DateTime`, `url.Url`, `time.Instant`, `time.Duration`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
+| `json.parse_with` | `Int`, `Float`, `String`, `Bool`, `json.Value`, `time.Date`, `time.Time`, `time.DateTime`, `url.Url`, `time.Instant`, `time.Duration`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
+| `json.decode` | `Int`, `Float`, `String`, `Bool`, `json.Value`, `time.Date`, `time.Time`, `time.DateTime`, `url.Url`, `time.Instant`, `time.Duration`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
 
 A type argument is written in full, at any depth: `json.parse(text,
 List(User))`, `json.parse(text, (Int, String))`, `json.parse(text,
@@ -120,8 +120,10 @@ one that holds more than 4,096 types at their arguments in all (types
 whose fields each hold the next at two other arguments, `l: T1(L(a))`
 and `r: T1(R(a))`, make twice as many with every level, though none
 grows and none is deep). The type given to the decoder is not counted
-itself; the parts of a tuple given to it (also in a list, an option or a
-map) are counted together, as the fields of a record are. A type in a
+itself; a record or enum type in a list, an option, a map or a tuple
+given to it is measured as the type of a field is (`List(W(...))` with
+`W` 33 times is refused as a field of that type is), and the parts of a
+tuple given to it are counted together, as the fields of a record are. A type in a
 type argument that no field reads (`G(Int)` of `Q(G(Int))`, where no
 field of `Q` names its parameter) is not decoded, and none of this is
 asked of it. A field of type `json.Value` can hold such a part, to be
@@ -423,9 +425,7 @@ types](#decodable-types) have it, a record or enum type of the program
 when the types of its fields do, and a generic one at its type arguments
 when the types of its fields do with the arguments in their places
 (`Box(Int)` of `type Box(a) { v: a }`; `json.parse(text, Box(a))` in a
-function with `where a: json.Decode`). A date and a time are decoded as
-the type of a field or of a part of a list, an option, a map or a tuple,
-not as the type a decoder is given. A
+function with `where a: json.Decode`). A
 function with a `type a` parameter (any annotation names the variable)
 that hands it to a decoder writes `where a: json.Decode`; only a function
 with no annotation at all (`fn load(text, t) { json.parse(text, t) }`) is

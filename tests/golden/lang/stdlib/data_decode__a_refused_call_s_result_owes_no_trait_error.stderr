@@ -1,8 +1,8 @@
-error[type]: `json.parse` cannot decode `T(Int)`: field `n` of `T`, a record type nested in it, has type `Option(T(List(a)))`, which grows with every level
+error[type]: `json.parse` cannot decode `T(Int)`: field `n` has type `Option(T(List(a)))`, which grows with every level
  --> data_decode__a_refused_call_s_result_owes_no_trait_error.silt:26:27
     |
  26 |   println(json.parse("x", T(Int)))
-    |                           ^^^^^^ here
+    |                           ^^^^^^ `json.parse` cannot decode `T(Int)`: field `n` has type `Option(T(List(a)))`, which grows with every level
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
 error[type]: `toml.parse` cannot decode `R`: field `f` has type `Fn(Int) -> Int`, which has no decoder

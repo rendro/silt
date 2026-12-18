@@ -2,6 +2,7 @@ use super::arena::Step;
 use super::inference::*;
 use super::*;
 use crate::builtins::registry::decoding::grows_at;
+pub(super) use crate::builtins::registry::decoding::impls_named;
 
 /// A predicate a use owes (`TypeChecker::want`), until it is solved:
 /// checked against the impls once its subject is known, or against the
@@ -104,19 +105,6 @@ pub(super) fn not_implemented(ty: &str, tr: &str, impls: &[String]) -> String {
             "type `{ty}` does not implement trait `{tr}`: {}",
             impls_named(impls)
         ),
-    }
-}
-
-/// The clause that names the impls a type has, shown `impls` (one or
-/// more): "the only impl is for `Box(Int)`", "the impls are for
-/// `Box(Int)` and `Box(List(a))`".
-pub(super) fn impls_named(impls: &[String]) -> String {
-    let quoted: Vec<String> = impls.iter().map(|i| format!("`{i}`")).collect();
-    match quoted.as_slice() {
-        [init @ .., last] if !init.is_empty() => {
-            format!("the impls are for {} and {last}", init.join(", "))
-        }
-        _ => format!("the only impl is for {}", quoted.concat()),
     }
 }
 
@@ -1830,7 +1818,21 @@ impl TypeChecker {
         {
             let owners = self.owners_at(ev);
             self.want_decode(&resolved, origin, asker, owners);
-            if self.open_type_arguments.contains(&origin.span) {
+            // (Of impls for some instantiations, none for this one, known
+            // in full and given to a decoder: the decoder's refusal, as of
+            // such a part, is the one error, `Bx(String)` beside an impl
+            // for `Bx(Int)`.)
+            let decoder = (self.bound_decoder(asker)).and_then(|decoder| {
+                crate::builtins::registry::registry()
+                    .named(&resolve(decoder))?
+                    .decoding
+            });
+            if self.open_type_arguments.contains(&origin.span)
+                || (decoder.is_some()
+                    && free_vars_in(&resolved).is_empty()
+                    && super::inference::rigid_vars(&resolved).is_empty()
+                    && (self.impls_fitting(trait_name, type_name, Some(&resolved), &[])).is_empty())
+            {
                 return;
             }
         }
