@@ -12,9 +12,9 @@ use crate::session::{Entry, LockPolicy, Session};
 use crate::cli::help::usage;
 use crate::cli::package::{EntryPointKind, resolve_package_entry_point_in};
 use crate::cli::paths::{
-    CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProgramFiles, STDIN_NAME, door_diagnostics,
-    find_silt_files, open_entry, open_stdin, package_test_files, path_arg, refuse_empty_walk,
-    refuse_path, unicode_path,
+    CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProgramFiles, STDIN_NAME, find_silt_files,
+    open_entry, open_stdin, package_test_files, path_arg, refuse_empty_walk, refuse_path,
+    unicode_path,
 };
 
 /// Output format for `silt check` — human-readable by default, or
@@ -355,7 +355,7 @@ pub(crate) fn check_package(
     let mut seen: HashSet<Diagnostic> = HashSet::new();
     let mut check = |session: &mut Session, file| {
         let compiled = session.compile(file, Entry::Module);
-        for d in door_diagnostics(session, file, &compiled) {
+        for d in session.door_diagnostics(file, &compiled) {
             if seen.insert(d.clone()) {
                 diagnostics.push(d);
             }

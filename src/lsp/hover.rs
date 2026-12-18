@@ -55,6 +55,19 @@ impl Server {
             ))));
         }
 
+        // A field's name in a record literal, an update or a record
+        // pattern (`val` of `Rec { val: 1 }`): the field, at the type of
+        // the record there, as in a field access.
+        if let Some((field, span)) = self.field_label_at(uri, cursor)
+            && let Some(ty) = self.field_label_type(doc, program, field, span)
+        {
+            return Some(markdown(super::conversions::code_block(&format!(
+                "{}: {}",
+                resolve(field),
+                self.written_here(doc, &ty)
+            ))));
+        }
+
         // A keyword (`let`, `match`) is no name and has no type; one that
         // names a field (`r.type`, `type: 1`) is the field's name.
         if on_keyword(doc.tokens(), cursor) {
@@ -287,6 +300,41 @@ impl Server {
             contents: HoverContents::Markup(super::conversions::markdown(value)),
             range: None,
         })
+    }
+}
+
+impl Server {
+    /// The type of the field `field` whose name is written at `span` in
+    /// a record literal, an update or a record pattern of `doc`: the
+    /// field's at the type of the record built, updated or matched
+    /// there.
+    fn field_label_type(
+        &self,
+        doc: &super::state::Document,
+        program: &crate::ast::Program,
+        field: crate::intern::Symbol,
+        span: crate::source::Span,
+    ) -> Option<crate::types::Type> {
+        use crate::ast::ExprKind;
+        use crate::types::Type;
+        let known = |ty: &Type| !matches!(ty, Type::Var(_) | Type::Error);
+        // (A pattern's field name has its field's type, as the walk of
+        // the bindings found it.)
+        if let Some(name) = doc.pattern_name_at(span.start as usize) {
+            return name.ty.clone().filter(known);
+        }
+        let at = span.start as usize;
+        let record = (super::ast_walk::exprs_at(program, at).into_iter().rev()).find(|expr| {
+            matches!(&expr.kind,
+                ExprKind::RecordCreate { fields, .. } | ExprKind::RecordUpdate { fields, .. }
+                    if fields.iter().any(|(name, _)| *name == field))
+        })?;
+        let Some(Type::Generic(ty, args)) = &record.ty else {
+            return None;
+        };
+        let fields = self.checked_tables(doc)?.record_fields_at(*ty, args)?;
+        let (_, found) = fields.into_iter().find(|(name, _)| *name == field)?;
+        Some(found).filter(known)
     }
 }
 

@@ -1,0 +1,9 @@
+7:18 error module 'lib' has no member 't'\nhelp: did you mean `A`?
+12:7 warning 's' is never used\nhelp: remove it, or name it `_s`
+12:11 error undefined variable 'Sha'
+> completion 12:14
+Shape
+Shape.Circle
+Shape.Square
+> completion 7:19
+tok

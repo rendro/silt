@@ -1,0 +1,7 @@
+-- Secret id.
+pub opaque type Id = Int
+
+pub opaque type Tok { SecretA, SecretB(Int) }
+
+pub fn mk() -> Id { 5 }
+pub fn tok() -> Tok { SecretA }

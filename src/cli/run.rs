@@ -14,8 +14,8 @@ use crate::cli::package::{
     EntryPointKind, find_project_root, resolve_package_entry_point, resolve_package_entry_point_in,
 };
 use crate::cli::paths::{
-    FILE_OR_PACKAGE, HeldProgramFiles, PathArg, ProgramFiles, door_diagnostics, open_entry_or_exit,
-    path_arg, refuse_path,
+    FILE_OR_PACKAGE, HeldProgramFiles, PathArg, ProgramFiles, open_entry_or_exit, path_arg,
+    refuse_path,
 };
 
 /// Dispatch `silt run [<file>] [-- <program-args>...]`.
@@ -141,7 +141,7 @@ pub(crate) fn arguments(args: &[String]) -> (Option<String>, Vec<String>) {
 pub(crate) fn vm_run_file(path: &str) {
     let (mut session, file) = open_entry_or_exit(path, LockPolicy::Update);
     let compiled = session.compile(file, Entry::Main);
-    let diagnostics = door_diagnostics(&mut session, file, &compiled);
+    let diagnostics = session.door_diagnostics(file, &compiled);
     // F14: print diagnostics with a blank line between
     // consecutive errors so multi-error output doesn't form a solid wall
     // of text. Matches rustc/gcc convention.

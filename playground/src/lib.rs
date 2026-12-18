@@ -15,8 +15,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use silt::playground::{Diagnostic, FileId, Severity, render_diagnostic, returned};
-use silt::session::{Config, Entry, LockPolicy, Program, ProjectSetup, Session};
+use silt::playground::{
+    Diagnostic, FileId, Severity, door_diagnostics, render_diagnostic, returned,
+};
+use silt::session::{Config, Entry, LockPolicy, ProjectSetup, Session};
 use silt::{Clock, HostIo, Output, Vm};
 
 pub use silt::playground::TOKEN_KINDS;
@@ -79,29 +81,6 @@ fn open(source: &str) -> (Session, FileId) {
     (session, file)
 }
 
-/// Every static diagnostic of `file`, in the order the `silt` command
-/// prints them (`playground::in_print_order`): the analysis's and what
-/// compiling found. `compiled` is what [`Session::compile`] returned for
-/// it.
-fn static_diagnostics(
-    session: &mut Session,
-    file: FileId,
-    compiled: &Result<Program, Vec<Diagnostic>>,
-) -> Vec<Diagnostic> {
-    let analysis = session.analyze(file);
-    let analysed_with_errors = analysis.has_errors();
-    let mut diagnostics = analysis.diagnostics.clone();
-    match compiled {
-        Ok(_) => {}
-        // A program whose analysis has errors is not compiled: `compile`
-        // hands back the analysis's errors, which are listed already.
-        Err(_) if analysed_with_errors => {}
-        Err(errors) => diagnostics.extend(errors.iter().cloned()),
-    }
-    silt::playground::in_print_order(session, &mut diagnostics);
-    diagnostics
-}
-
 /// `diagnostics` as the `silt` command prints them, a blank line between
 /// two of them.
 fn render(session: &Session, diagnostics: &[Diagnostic]) -> String {
@@ -136,7 +115,7 @@ pub struct Run {
 pub fn run(source: &str, clock: impl Clock + 'static, steps: u64) -> Run {
     let (mut session, file) = open(source);
     let compiled = session.compile(file, Entry::Main);
-    let diagnostics = static_diagnostics(&mut session, file, &compiled);
+    let diagnostics = door_diagnostics(&mut session, file, &compiled);
     let rendered = render(&session, &diagnostics);
     let program = match compiled {
         Ok(program) if !diagnostics.iter().any(Diagnostic::is_error) => program,
@@ -305,11 +284,13 @@ pub struct Problem {
     pub message: String,
 }
 
-/// What `silt check` finds in `source`.
+/// What `silt check` finds in `source`: the program checked as a
+/// module, as `silt check` checks a file (a function named `test_*` is
+/// no test there).
 pub fn check(source: &str) -> Vec<Problem> {
     let (mut session, file) = open(source);
-    let compiled = session.compile(file, Entry::Tests { filter: None });
-    let diagnostics = static_diagnostics(&mut session, file, &compiled);
+    let compiled = session.compile(file, Entry::Module);
+    let diagnostics = door_diagnostics(&mut session, file, &compiled);
     diagnostics
         .iter()
         .map(|d| {

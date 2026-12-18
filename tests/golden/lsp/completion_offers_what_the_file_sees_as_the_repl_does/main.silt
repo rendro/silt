@@ -1,0 +1,14 @@
+-- cmd: lsp
+-- lsp: completion 12:14
+-- lsp: completion 7:19
+-- The names offered at the top level are the ones the REPL and the
+-- playground offer (an enum's variants through it, `Shape.Circle`); in the
+-- braces of `import m.{ }` what `m` exports, but what is listed there.
+import lib.{ mk, t }
+
+type Shape { Circle(Int), Square(Int) }
+
+fn main() {
+  let s = Sha
+  println(mk())
+}

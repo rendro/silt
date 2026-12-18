@@ -686,6 +686,25 @@ impl Tables {
         })
     }
 
+    /// The fields of the record type `ty`, each with its type at the
+    /// record's type arguments `args` (`item` of `Box(Int)`: `Int`);
+    /// `None` if `ty` is no record.
+    #[cfg(feature = "lsp")]
+    pub(crate) fn record_fields_at(
+        &self,
+        ty: TypeRef,
+        args: &[Type],
+    ) -> Option<Vec<(Symbol, Type)>> {
+        let info = self.records.get(&ty)?;
+        let params = (self.record_param_var_ids.get(&ty)).map_or(&[][..], |ids| &ids[..]);
+        let at: HashMap<TyVar, Type> = (params.iter().copied()).zip(args.iter().cloned()).collect();
+        Some(
+            (info.fields.iter())
+                .map(|(name, t)| (*name, substitute_vars(t, &at)))
+                .collect(),
+        )
+    }
+
     /// The types of the fields of the variant `variant` of the enum type
     /// `ty` at the enum's type arguments `args` (`Some` of `Option(Int)`:
     /// `[Int]`); `None` if `ty` has no such variant.

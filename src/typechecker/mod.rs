@@ -687,6 +687,13 @@ pub(crate) struct TypeChecker {
     /// The module's top-level `let`s, by the span of each, in the order
     /// they are initialised in (`init_order`).
     pub(super) let_order: Vec<Span>,
+    /// Whether to keep what only an editor reads (`binders`).
+    pub(super) for_editor: bool,
+    /// For an editor: each name a pattern binds (a parameter's, a
+    /// `let`'s, an arm's, a closure's), by the span of the name, with
+    /// the type it binds; the last check of a pattern goes
+    /// (`ModuleCheck::binders`).
+    pub(super) binders: Vec<(Span, Type)>,
     /// Those of them, by the span of each, that are reported because
     /// they reach themselves.
     pub(super) let_rings: std::collections::HashSet<Span>,
@@ -2244,6 +2251,10 @@ pub(crate) struct ModuleCheck {
     /// The names the module binds the builtin modules it imports to
     /// (`TypeChecker::builtin_bindings`), for the session's helps.
     pub(crate) builtin_bindings: HashMap<crate::defs::ModuleId, Symbol>,
+    /// The type of each name a pattern of the module binds, by the span
+    /// of the name, as the check left it: for the editor's hover and
+    /// hints (`TypeChecker::binders`). Empty unless `for_editor`.
+    pub(crate) binders: HashMap<Span, Type>,
 }
 
 impl TypeChecker {
@@ -2514,6 +2525,7 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
         }
     }
     checker.signatures_only = kind == names::ModuleKind::Host;
+    checker.for_editor = for_editor;
     checker.is_cell = kind == names::ModuleKind::Cell;
     checker.reach = reach;
     checker.cells = cells;
@@ -2665,6 +2677,9 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
     // chain of imports it costs as much as the check.)
     let builtin_bindings = checker.builtin_bindings();
     let module_names = for_editor.then(|| checker.module_names());
+    let binders = (std::mem::take(&mut checker.binders).into_iter())
+        .map(|(span, ty)| (span, checker.apply(&ty)))
+        .collect();
     *tables = std::mem::take(&mut checker.tables);
     let rows = tables.take_rows();
     tables.rows.insert(module, rows);
@@ -2689,6 +2704,7 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
         entry_display,
         module_names,
         builtin_bindings,
+        binders,
     }
 }
 
