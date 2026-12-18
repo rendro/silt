@@ -60,7 +60,7 @@ fn file_program(source: &str, kind: &str, n: usize) -> String {
         .split("\nfn main()")
         .next()
         .expect("the file has a main");
-    format!("{body}\nfn main() {{\n  {kind}({n})\n}}\n")
+    format!("{body}\nfn main() {{\n  let _ = {kind}({n})\n}}\n")
 }
 
 fn bench_compile(name: &str, source: &str) -> Duration {
@@ -115,7 +115,7 @@ fn countdown(n) {
     _ -> countdown(n - 1)
   }
 }
-fn main() { countdown(1000000) }
+fn main() { let _ = countdown(1000000) }
     "#,
     );
 
@@ -128,7 +128,7 @@ fn sum(n, acc) {
     _ -> sum(n - 1, acc + n)
   }
 }
-fn main() { sum(100000, 0) }
+fn main() { let _ = sum(100000, 0) }
     "#,
     );
 
@@ -142,7 +142,7 @@ deep fn fib(n) {
     _ -> fib(n - 1) + fib(n - 2)
   }
 }
-fn main() { fib(25) }
+fn main() { let _ = fib(25) }
     "#,
     );
 
@@ -167,7 +167,7 @@ fn walk(n: Int, acc: Int) -> Int {
     }
   }
 }
-fn main() { walk(200000, 0) }
+fn main() { let _ = walk(200000, 0) }
     "#,
     );
 
@@ -181,7 +181,7 @@ fn main() { walk(200000, 0) }
         r#"
 import list
 fn main() {
-  1..10001
+  let _ = 1..10001
   |> list.map { x -> x * 2 }
   |> list.length
 }
@@ -193,7 +193,7 @@ fn main() {
         r#"
 import list
 fn main() {
-  1..10001
+  let _ = 1..10001
   |> list.filter { x -> x % 2 == 0 }
   |> list.length
 }
@@ -205,7 +205,7 @@ fn main() {
         r#"
 import list
 fn main() {
-  1..10001
+  let _ = 1..10001
   |> list.fold(0) { acc, x -> acc + x }
 }
     "#,
@@ -216,7 +216,7 @@ fn main() {
         r#"
 import list
 fn main() {
-  1..10001
+  let _ = 1..10001
   |> list.map { x -> x * 2 }
   |> list.filter { x -> x % 3 == 0 }
   |> list.fold(0) { acc, x -> acc + x }
@@ -230,7 +230,7 @@ fn main() {
 import list
 fn main() {
   let xs = list.reverse(1..5001)
-  list.sort_by(xs, { x -> x })
+  let _ = list.sort_by(xs, { x -> x })
   |> list.length
 }
     "#,
@@ -242,7 +242,7 @@ fn main() {
 import list
 fn main() {
   let xs = list.map(1..101) { i -> list.map(1..101) { j -> i * 100 + j } }
-  list.flatten(xs) |> list.length
+  let _ = list.flatten(xs) |> list.length
 }
     "#,
     );
@@ -259,7 +259,7 @@ import string
 import list
 fn main() {
   let s = string.join(list.map(1..1001) { n -> "{n}" }, ",")
-  string.split(s, ",") |> list.length
+  let _ = string.split(s, ",") |> list.length
 }
     "#,
     );
@@ -269,7 +269,7 @@ fn main() {
         r#"
 import list
 fn main() {
-  list.map(1..10001) { n ->
+  let _ = list.map(1..10001) { n ->
     "item-{n}"
   } |> list.length
 }
@@ -345,7 +345,7 @@ fn classify(n) {
   }
 }
 fn main() {
-  list.map(1..100001) { n -> classify(n) } |> list.length
+  let _ = list.map(1..100001) { n -> classify(n) } |> list.length
 }
     "#,
     );
@@ -362,7 +362,7 @@ fn eval(e) {
   }
 }
 fn main() {
-  list.map(1..50001) { n ->
+  let _ = list.map(1..50001) { n ->
     eval(Add(Num(n), Add(Num(1), Num(2))))
   } |> list.fold(0) { acc, x -> acc + x }
 }
@@ -380,7 +380,7 @@ fn is_vowel(s) {
   }
 }
 fn main() {
-  list.map(1..100001) { n ->
+  let _ = list.map(1..100001) { n ->
     match n % 5 {
       0 -> is_vowel("a")
       1 -> is_vowel("b")
@@ -407,7 +407,7 @@ fn make_adder(n) {
 }
 fn main() {
   let add5 = make_adder(5)
-  list.map(1..100001) { n -> add5(n) }
+  let _ = list.map(1..100001) { n -> add5(n) }
   |> list.fold(0) { acc, x -> acc + x }
 }
     "#,
@@ -424,7 +424,7 @@ fn main() {
   let double = { x -> x * 2 }
   let inc = { x -> x + 1 }
   let double_then_inc = compose(inc, double)
-  list.map(1..50001) { n -> double_then_inc(n) }
+  let _ = list.map(1..50001) { n -> double_then_inc(n) }
   |> list.fold(0) { acc, x -> acc + x }
 }
     "#,
@@ -444,7 +444,7 @@ fn main() {
   let m = list.fold(1..1001, #{}) { acc, n ->
     map.set(acc, "{n}", n)
   }
-  list.fold(1..1001, 0) { acc, n ->
+  let _ = list.fold(1..1001, 0) { acc, n ->
     match map.get(m, "{n}") {
       Some(v) -> acc + v
       None -> acc
@@ -526,7 +526,7 @@ fn main() {
       None -> acc
     }
   }
-  take(0)
+  let _ = take(0)
 }
         "#;
         bench("channel: send/receive 10K", source);
@@ -537,7 +537,7 @@ fn main() {
 import task
 import list
 fn main() {
-  task.map(1..11, 10) { n -> n * n }
+  let _ = task.map(1..11, 10) { n -> n * n }
   |> list.fold(0) { acc, x -> acc + x }
 }
         "#;
@@ -570,7 +570,7 @@ fn main() {
       }
     }
   }
-  take(0, 0)
+  let _ = take(0, 0)
 }
         "#;
         bench("channel.select: 2ch x 500 msg", source);
@@ -601,7 +601,7 @@ fn total(x: a, n: Int, acc: Int) -> Int where a: Score {{
     _ -> total(x, n - 1, acc + Score.score(x))
   }}
 }}
-fn main() {{ total(P {{ n: 1 }}, 200000, 0) }}
+fn main() {{ let _ = total(P {{ n: 1 }}, 200000, 0) }}
 "#
         ),
     );
@@ -616,7 +616,7 @@ fn total(n: Int, acc: Int) -> Int {{
     _ -> total(n - 1, acc + Score.score(P {{ n: 1 }}))
   }}
 }}
-fn main() {{ total(200000, 0) }}
+fn main() {{ let _ = total(200000, 0) }}
 "#
         ),
     );
@@ -632,7 +632,7 @@ fn nest(x: a, n: Int) -> Int where a: Score {{
     _ -> nest(Bx(x), n - 1)
   }}
 }}
-fn main() {{ list.fold(1..20, 0) {{ acc, _ -> acc + nest(P {{ n: 1 }}, 1000) }} }}
+fn main() {{ let _ = list.fold(1..20, 0) {{ acc, _ -> acc + nest(P {{ n: 1 }}, 1000) }} }}
 "#
         ),
     );
@@ -645,7 +645,7 @@ import list
 fn twice(x: a) -> Int where a: Score {{ Score.score(x) * 2 }}
 fn main() {{
   let ps = list.map(1..50000) {{ n -> P {{ n: n }} }}
-  list.length(list.map(ps, twice))
+  let _ = list.length(list.map(ps, twice))
 }}
 "#
         ),
@@ -665,7 +665,7 @@ fn compute(n, acc) {
     _ -> compute(n - 1, acc + n * n - n / 2)
   }
 }
-fn main() { compute(1000000, 0) }
+fn main() { let _ = compute(1000000, 0) }
     "#,
     );
 
@@ -679,7 +679,7 @@ fn compute(n, acc) {
     false -> compute(n - 1, acc + 1.5 * 2.3 + 0.7)
   }
 }
-fn main() { compute(100000, 0.0) }
+fn main() { let _ = compute(100000, 0.0) }
     "#,
     );
 
@@ -696,6 +696,6 @@ fn generate_large_program(num_fns: usize) -> String {
     for i in 0..num_fns {
         s.push_str(&format!("fn f{i}(x) {{ x + {i} }}\n"));
     }
-    s.push_str("fn main() { f0(1) }\n");
+    s.push_str("fn main() { let _ = f0(1) }\n");
     s
 }

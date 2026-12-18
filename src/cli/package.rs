@@ -40,11 +40,15 @@ pub(crate) fn edit_manifest<E: From<String>>(
         let error = crate::diagnostic::io_error_text(&e);
         format!("failed to read {shown}: {error}")
     })?;
-    // Reported the way loading the manifest reports it. The parser's
-    // own rendering of the error is not used: it quotes a line of the
-    // file.
-    let mut doc = (text.parse::<toml_edit::DocumentMut>())
-        .map_err(|e| format!("silt.toml is not TOML: {}", e.message()))?;
+    // Reported in the words loading the manifest uses
+    // (`text::toml_reason`). The parser's own rendering of the error is
+    // not used: it quotes a line of the file.
+    let mut doc = (text.parse::<toml_edit::DocumentMut>()).map_err(|e| {
+        let start = e.span().map_or(0, |span| span.start);
+        let reason = crate::text::toml_reason(e.message(), text.get(start..).unwrap_or(""));
+        let reason = crate::git::escape_for_display(&reason);
+        format!("invalid manifest {shown}: {reason}")
+    })?;
     change(&mut doc)?;
     std::fs::write(&path, doc.to_string()).map_err(|e| format!("failed to write {shown}: {e}"))?;
     let mut sources = SourceMap::new();
@@ -214,5 +218,31 @@ pub(crate) fn package_entry(root: &Path, kind: EntryPointKind) -> PathBuf {
     match kind == EntryPointKind::AllowLib && !main.is_file() && lib.is_file() {
         true => lib,
         false => main,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A silt.toml that is not TOML is said by `edit_manifest` in the
+    /// words loading the manifest says it in (`text::toml_reason`), not
+    /// in the parser's own (FAILS on the base: "silt.toml is not TOML:
+    /// invalid string ...").
+    #[test]
+    fn a_manifest_that_is_not_toml_is_said_as_loading_says_it() {
+        let root = std::env::temp_dir().join(format!("silt_edit_manifest_{}", process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("silt.toml");
+        let text = "[package]\nname = \"app\"\nversion = \n";
+        std::fs::write(&path, text).unwrap();
+        let loaded = Manifest::load(&path, &mut SourceMap::new()).err().unwrap();
+        let edited = edit_manifest::<String>(&root, ("add", false), |_| Ok(()), |_| String::new());
+        std::fs::remove_dir_all(&root).unwrap();
+        let shown = crate::source::shown_path(&path);
+        let reason = (loaded.message.strip_prefix("invalid manifest: ")).unwrap();
+        assert_eq!(reason, "a value is missing at the end of the line");
+        assert_eq!(edited, Err(format!("invalid manifest {shown}: {reason}")));
     }
 }

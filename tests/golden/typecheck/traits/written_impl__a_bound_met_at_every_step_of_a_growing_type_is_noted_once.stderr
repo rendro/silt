@@ -1,0 +1,6 @@
+error[type]: type 'Slot(Rec(List(Int)))' cannot be shown to implement trait 'Display': it is nested too deeply, or its definition recurs at ever larger types
+ --> written_impl__a_bound_met_at_every_step_of_a_growing_type_is_noted_once.silt:24:11
+    |
+ 24 |   println(r)
+    |           ^ here
+  = note: the impl of 'Display' for 'Slot(a)' asks `a: Display`
