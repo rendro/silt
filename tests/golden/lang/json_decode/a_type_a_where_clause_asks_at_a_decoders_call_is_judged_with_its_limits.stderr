@@ -1,15 +1,15 @@
-error[type]: `W.decode` cannot decode `Gr(Int)`: field `k` of `Gr`, a record type nested in it, has type `Option(Gr(List(a)))`, which grows with every level
+error[type]: `W.decode` cannot decode `Gr(Int)`: field `k` has type `Option(Gr(List(a)))`, which grows with every level
  --> a_type_a_where_clause_asks_at_a_decoders_call_is_judged_with_its_limits.silt:33:27
     |
  33 |   println(json.parse("1", W(Gr(Int))))
-    |                           ^^^^^^^^^^ here
+    |                           ^^^^^^^^^^ `W.decode` cannot decode `Gr(Int)`: field `k` has type `Option(Gr(List(a)))`, which grows with every level
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `W.decode` cannot decode `Gr(Int)`: field `k` of `Gr`, a record type nested in it, has type `Option(Gr(List(a)))`, which grows with every level
+error[type]: `W.decode` cannot decode `Gr(Int)`: field `k` has type `Option(Gr(List(a)))`, which grows with every level
  --> a_type_a_where_clause_asks_at_a_decoders_call_is_judged_with_its_limits.silt:34:34
     |
  34 |   println(json.decode(json.Null, W(Gr(Int))))
-    |                                  ^^^^^^^^^^ here
+    |                                  ^^^^^^^^^^ `W.decode` cannot decode `Gr(Int)`: field `k` has type `Option(Gr(List(a)))`, which grows with every level
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
 error[type]: `W.decode` cannot decode `N^35(Int)`: field `v` has type `N^34(Int)`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
