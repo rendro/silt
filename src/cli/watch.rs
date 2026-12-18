@@ -255,21 +255,20 @@ fn entries(sub: &str, paths: &[String]) -> Vec<PathBuf> {
     use crate::cli::package::{EntryPointKind, package_entry};
     use crate::cli::paths::{PathArg, path_arg};
     let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
-    let package_of = |dir: &Path| -> Vec<PathBuf> {
-        let Ok(Some((root, _))) = find_project_root(dir) else {
-            return Vec::new();
-        };
+    let root_of = |dir: &Path| find_project_root(dir).ok().flatten().map(|(root, _)| root);
+    let package_files = |root: &Path| -> Vec<PathBuf> {
         if sub == "run" || sub == "disasm" {
-            return vec![package_entry(&root, EntryPointKind::RequireMain)];
+            return vec![package_entry(root, EntryPointKind::RequireMain)];
         }
         let files =
-            crate::cli::check::files_of_package(&package_entry(&root, EntryPointKind::AllowLib));
+            crate::cli::check::files_of_package(&package_entry(root, EntryPointKind::AllowLib));
         let rest = files.modules.into_iter().chain(files.tests);
         std::iter::once(files.entry)
             .chain(rest)
             .map(PathBuf::from)
             .collect()
     };
+    let package_of = |dir: &Path| root_of(dir).map_or_else(Vec::new, |root| package_files(&root));
     if sub == "test" {
         // Each path given, or the working directory.
         let given: Vec<Option<&str>> = match paths.is_empty() {
@@ -278,33 +277,38 @@ fn entries(sub: &str, paths: &[String]) -> Vec<PathBuf> {
         };
         let mut files = Vec::new();
         for positional in given {
-            let (dir, found) = match positional.map(path_arg) {
+            // (The file given, or none: the test files of the directory.)
+            let (dir, given_file) = match positional.map(path_arg) {
                 Some(PathArg::File(file)) => {
                     let dir = Path::new(&file)
                         .parent()
                         .filter(|d| !d.as_os_str().is_empty());
                     (
                         dir.unwrap_or(Path::new(".")).to_path_buf(),
-                        vec![file.into()],
+                        Some(PathBuf::from(file)),
                     )
                 }
-                Some(PathArg::Package(dir) | PathArg::Dir(dir)) => {
-                    let found = crate::cli::paths::package_test_files(Path::new(&dir));
-                    (
-                        PathBuf::from(dir),
-                        found.into_iter().map(PathBuf::from).collect(),
-                    )
-                }
+                Some(PathArg::Package(dir) | PathArg::Dir(dir)) => (PathBuf::from(dir), None),
                 Some(PathArg::NotSilt(_)) => return Vec::new(),
-                None => {
-                    let found = crate::cli::paths::package_test_files(&cwd);
-                    (cwd.clone(), found.into_iter().map(PathBuf::from).collect())
-                }
+                None => (cwd.clone(), None),
             };
-            files.extend(found);
+            let root = root_of(&dir);
+            // The test files of a package's own directory are among the
+            // package's files: the directory is walked once.
+            let at_root = (root.as_deref()).is_some_and(|root| {
+                crate::source::canonical_path(root) == crate::source::canonical_path(&dir)
+            });
+            match given_file {
+                Some(file) => files.push(file),
+                None if at_root => {}
+                None => files.extend(
+                    (crate::cli::paths::package_test_files(&dir).into_iter()).map(PathBuf::from),
+                ),
+            }
             // `silt test` checks the package first: its files are the
             // program's too.
-            files.extend(package_of(&dir).into_iter().filter(|p| p.is_file()));
+            let package = root.map_or_else(Vec::new, |root| package_files(&root));
+            files.extend(package.into_iter().filter(|p| p.is_file()));
         }
         return files;
     }

@@ -1,0 +1,25 @@
+-- cmd: check
+-- exit: 1
+-- A type that grows through a written impl meets the impl's bound at
+-- every step of its header, until the search gives up. The note of what
+-- the impl asks is said once under the error, not once a step (8 times
+-- on the base).
+type Slot(a) {
+  Empty,
+  Full(a),
+}
+
+type Rec(b) {
+  f0: Slot(Rec(List(b))),
+}
+
+trait Display for Slot(a) where a: Display {
+  fn display(self) -> String {
+    "Slot"
+  }
+}
+
+fn main() {
+  let r: Rec(Int) = Rec { f0: Empty }
+  println(r)
+}

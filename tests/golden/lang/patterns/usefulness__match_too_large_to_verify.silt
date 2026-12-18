@@ -1,5 +1,6 @@
 -- cmd: check
 -- exit: 1
+-- timeout: 60
 -- stderr-contains: error[type]: could not verify that the match is exhaustive
 -- stderr-contains: add a wildcard arm
 -- A match the usefulness search cannot finish within its bound is an
@@ -10,7 +11,8 @@
 -- random (python: random.Random(1), per arm sample(range(48), 3), then a
 -- choice of true/false for each). No order of the columns decides it in
 -- less than many times the bound; 28 columns and 140 arms are decided in
--- a quarter of a second.
+-- a quarter of a second. The bounded search takes a third of a second in
+-- a release build and many times that in a debug one, hence the timeout.
 fn f(v: (Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool)) -> Int {
   match v {
     (_, _, _, _, false, _, _, _, false, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, true, _, _, _, _, _, _, _, _, _, _, _) -> 0

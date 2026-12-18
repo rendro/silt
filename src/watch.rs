@@ -489,6 +489,9 @@ pub(crate) fn watch_and_rerun(target: Target, args: &[String]) {
     #[cfg(unix)]
     forward_termination_to_the_child();
     let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
+    // The directories last said to be unwatchable: said again only when
+    // they are others.
+    let mut said: BTreeSet<PathBuf> = BTreeSet::new();
     let mut first = true;
     run(
         &rx,
@@ -506,9 +509,10 @@ pub(crate) fn watch_and_rerun(target: Target, args: &[String]) {
             // A directory that does not exist (that of a missing module, a
             // `tests/` not made yet) cannot be watched now: it is tried
             // again next time. Those that exist and cannot be watched (the
-            // OS limit) are said in one line.
+            // OS limit) are said in one line, when they are others than
+            // those said before.
             let mut added = Vec::new();
-            let mut unwatchable = Vec::new();
+            let mut unwatchable = BTreeSet::new();
             let mut reason = None;
             let mut last_error = None;
             for dir in watches.difference(&watched) {
@@ -516,7 +520,7 @@ pub(crate) fn watch_and_rerun(target: Target, args: &[String]) {
                     Ok(()) => added.push(dir.clone()),
                     Err(e) => {
                         if dir.is_dir() {
-                            unwatchable.push(dir.clone());
+                            unwatchable.insert(dir.clone());
                             reason.get_or_insert_with(|| reason_of(&e));
                         }
                         last_error = Some(e);
@@ -541,9 +545,13 @@ pub(crate) fn watch_and_rerun(target: Target, args: &[String]) {
                 }
             }
             first = false;
-            if let Some(reason) = reason {
-                eprintln!("{}", unwatchable_line(&unwatchable, &reason));
+            if let Some(reason) = reason
+                && unwatchable != said
+            {
+                let dirs: Vec<PathBuf> = unwatchable.iter().cloned().collect();
+                eprintln!("{}", unwatchable_line(&dirs, &reason));
             }
+            said = unwatchable;
         },
         &mut runner,
         SETTLE,
