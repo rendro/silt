@@ -1,0 +1,44 @@
+> hover 35:28
+```silt
+Int
+```
+> hover 38:17
+```silt
+Int
+```
+> hover 42:29
+```silt
+Int
+```
+> hover 45:19
+```silt
+List(Rec)
+```
+> hover 29:18
+```silt
+Int
+```
+> hover 47:13
+```silt
+a
+```
+> hover 33:17
+```silt
+val: Int
+```
+> hover 40:17
+```silt
+item: List(Rec)
+```
+> hover 46:16
+```silt
+val: Int
+```
+> hover 42:11
+```silt
+item: List(Rec)
+```
+> hover 42:24
+```silt
+val: Int
+```

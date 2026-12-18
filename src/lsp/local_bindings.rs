@@ -12,10 +12,10 @@ use crate::intern::{Symbol, resolve};
 use crate::types::{Container, Type};
 
 use crate::defs::Res;
+use crate::source::Span;
 use crate::typechecker::Tables;
 
-use super::definitions::find_param_type;
-use super::fields::{RecordFields, record_field_types};
+use super::fields::RecordFields;
 use super::state::{LocalBinding, PatternName};
 
 // ── Local binding collection (for hover/goto on locals) ──────────────
@@ -32,6 +32,10 @@ struct Collect<'a> {
     /// The checks of the module's session, if it has them: the variants
     /// of each enum.
     tables: Option<&'a Tables>,
+    /// The type the check gave each name a pattern binds, by the span
+    /// of the name (`ModuleAnalysis::binders`), if the module has a
+    /// check: a binding has its type from there alone.
+    binders: Option<&'a HashMap<Span, Type>>,
     bindings: Vec<LocalBinding>,
     names: Vec<PatternName>,
     /// Whether the pattern being walked matches a value whose type the
@@ -42,18 +46,22 @@ struct Collect<'a> {
 /// Every local binding of `program`, and every constructor its patterns
 /// name.
 ///
-/// A top-level function's parameters have the types of the checker's
-/// type of the function (`top_level`), when there is one.
+/// Each binding has the type the check gave it (`binders`, by the span
+/// of its name). A top-level function's parameters are matched against
+/// the checker's type of the function (`top_level`), when there is one,
+/// for the names their patterns write that bind nothing.
 pub(super) fn collect_local_bindings(
     program: &Program,
     source: &str,
     top_level: Option<&HashMap<Symbol, Type>>,
+    binders: Option<&HashMap<Span, Type>>,
     records: &RecordFields,
     tables: Option<&Tables>,
 ) -> (Vec<LocalBinding>, Vec<PatternName>) {
     let mut out = Collect {
         records,
         tables,
+        binders,
         bindings: Vec::new(),
         names: Vec::new(),
         untyped: false,
@@ -71,18 +79,8 @@ pub(super) fn collect_local_bindings(
                 };
                 // The parameters, each name at its own span.
                 for (i, param) in f.params.iter().enumerate() {
-                    let ty = match (&param.pattern.kind, param_types) {
-                        (_, Some(types)) => Some(types[i].clone()),
-                        (PatternKind::Ident(name), None) => find_param_type(&f.body, *name),
-                        _ => None,
-                    };
-                    collect_pattern_bindings(
-                        &param.pattern,
-                        body_start,
-                        ty.as_ref(),
-                        body_end,
-                        &mut out,
-                    );
+                    let ty = param_types.map(|types| &types[i]);
+                    collect_pattern_bindings(&param.pattern, body_start, ty, body_end, &mut out);
                 }
                 collect_local_bindings_in_expr(&f.body, body_end, &mut out);
             }
@@ -116,21 +114,31 @@ fn collect_method_bindings(method: &FnDecl, out: &mut Collect) {
 }
 
 /// The names the parameters `params` of a function or closure with the
-/// body `body` bind, visible in the body. A parameter has its type of
-/// `types` (a closure's, from the checker's type of it), else, if it is
-/// one name, the type the body uses it at.
+/// body `body` bind, visible in the body. A parameter's pattern is
+/// matched against its type of `types` (a closure's, from the checker's
+/// type of it).
 fn param_bindings(params: &[Param], types: Option<&[Type]>, body: &Expr, out: &mut Collect) {
     let body_start = body.span.start as usize;
     let body_end = body.span.end as usize;
     let types = types.filter(|types| types.len() == params.len());
     for (i, param) in params.iter().enumerate() {
-        match (&param.pattern.kind, types.map(|types| &types[i])) {
-            (PatternKind::Ident(name), None | Some(Type::Var(_))) => {
-                let ty = find_param_type(body, *name);
-                collect_pattern_bindings(&param.pattern, body_start, ty.as_ref(), body_end, out);
+        let ty = types.map(|types| &types[i]);
+        match param.pattern.kind {
+            PatternKind::Ident(_) => {
+                collect_pattern_bindings(&param.pattern, body_start, ty, body_end, out);
             }
-            (_, ty) => collect_matched(&param.pattern, body_start, ty, body_end, out),
+            _ => collect_matched(&param.pattern, body_start, ty, body_end, out),
         }
+    }
+}
+
+impl Collect<'_> {
+    /// The type the check gave the name at `span` that a pattern binds:
+    /// none where nothing about it is known (no check, an error).
+    fn binder_type(&self, span: Span) -> Option<Type> {
+        (self.binders?.get(&span))
+            .filter(|ty| !matches!(ty, Type::Error))
+            .cloned()
     }
 }
 
@@ -281,7 +289,7 @@ fn collect_pattern_bindings(
                 binding_len: resolve(*name).len(),
                 scope_start: visible_from,
                 scope_end,
-                ty: expr_ty.cloned(),
+                ty: out.binder_type(pattern.span),
                 same_as: None,
             });
             if out.untyped {
@@ -386,10 +394,15 @@ fn collect_pattern_bindings(
                     matched: Some(ty.clone()),
                 });
             }
-            // Propagate each declared field's type when the value's type
-            // is a nominal record, so hover on a destructured field shows
-            // the right type.
-            let field_tys = expr_ty.and_then(|ty| record_field_types(ty, out.records));
+            // Each field's type at the type of the value it matches
+            // (`item` of `Box(Int)`: `Int`), when that is a record the
+            // module sees.
+            let field_tys = match (expr_ty, out.tables) {
+                (Some(Type::Generic(ty, args)), Some(tables)) if out.records.contains_key(ty) => {
+                    tables.record_fields_at(*ty, args)
+                }
+                _ => None,
+            };
             let lookup_field_ty = |fname: Symbol| -> Option<Type> {
                 field_tys
                     .as_ref()
@@ -412,7 +425,7 @@ fn collect_pattern_bindings(
                         binding_len: resolve(*name).len(),
                         scope_start: visible_from,
                         scope_end,
-                        ty: lookup_field_ty(*name),
+                        ty: out.binder_type(*name_span),
                         same_as: None,
                     });
                 }
@@ -460,7 +473,7 @@ fn collect_pattern_bindings(
                 binding_len: resolve(*name).len(),
                 scope_start: visible_from,
                 scope_end,
-                ty: expr_ty.cloned(),
+                ty: out.binder_type(*name_span),
                 same_as: None,
             });
             if out.untyped {
@@ -537,7 +550,7 @@ mod tests {
     fn visible_names(source: &str, cursor: usize) -> Vec<String> {
         let program = checked_program(source);
         let (locals, _) =
-            collect_local_bindings(&program, source, None, &RecordFields::new(), None);
+            collect_local_bindings(&program, source, None, None, &RecordFields::new(), None);
         (visible_at(&locals, cursor).iter())
             .map(|b| resolve(b.name))
             .collect()

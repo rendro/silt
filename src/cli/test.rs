@@ -14,8 +14,8 @@ use crate::vm::{Exit, Vm};
 
 use crate::cli::help::usage;
 use crate::cli::paths::{
-    FILE_OR_DIRECTORY, HeldProgramFiles, PathArg, ProgramFiles, door_diagnostics, open_entry,
-    package_test_files, path_arg, refuse_path,
+    FILE_OR_DIRECTORY, HeldProgramFiles, PathArg, ProgramFiles, open_entry, package_test_files,
+    path_arg, refuse_path,
 };
 use crate::cli::run::render_runtime_error;
 
@@ -369,7 +369,7 @@ fn run_tests(given: &[String], filter: Option<String>) {
                 filter: filter.clone(),
             },
         );
-        let diagnostics = door_diagnostics(&mut session, file, &compiled);
+        let diagnostics = session.door_diagnostics(file, &compiled);
         let files = ProgramFiles::new(shown, session.sources());
         let new: Vec<Diagnostic> = (diagnostics.iter())
             .filter(|d| shown_before.insert(render_human(&files, d)))

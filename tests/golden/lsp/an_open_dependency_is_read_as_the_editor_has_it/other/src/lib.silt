@@ -1,0 +1,9 @@
+import geom
+
+pub type O { n: Int }
+
+trait geom.Sz for O {
+  fn sz(self) -> Int { self.n }
+}
+
+pub fn use_it() -> Int { geom.Sz.sz(O { n: 1 }) }

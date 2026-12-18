@@ -33,11 +33,15 @@ pub fn render_diagnostic(session: &Session, diagnostic: &Diagnostic) -> String {
     session.render(diagnostic)
 }
 
-/// Sort `diagnostics`, of `session`'s files, into the order the `silt`
-/// command prints them: by file, then by line, the errors of a line
-/// before its warnings, then by place.
-pub fn in_print_order(session: &Session, diagnostics: &mut [Diagnostic]) {
-    crate::diagnostic::in_print_order(session.sources(), diagnostics)
+/// Every static diagnostic of `file`, as the `silt` command shows
+/// them, in the order it prints them: the analysis's and what compiling
+/// found. `compiled` is what [`Session::compile`] returned for it.
+pub fn door_diagnostics(
+    session: &mut Session,
+    file: FileId,
+    compiled: &Result<crate::session::Program, Vec<Diagnostic>>,
+) -> Vec<Diagnostic> {
+    session.door_diagnostics(file, compiled)
 }
 
 /// The line `silt run` writes for a `main` that returned `Err`, if that

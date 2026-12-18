@@ -1026,6 +1026,7 @@ impl Session {
             entry_display: check.entry_display,
             module_names: check.module_names,
             builtin_bindings: check.builtin_bindings,
+            binders: check.binders,
         })
     }
 
@@ -1161,6 +1162,33 @@ impl Session {
             self.entry_name_problem(entry, path),
             self.entry_name_problem(entry, opened_as),
         )
+    }
+
+    /// Every static diagnostic a door shows for the entry file `file`,
+    /// in the order it prints them: the analysis's and what compiling
+    /// found (its errors, or the compiler's warnings), in the one order
+    /// of every door (`diagnostic::in_print_order`: the files by path,
+    /// each file's by line). `compiled` is what [`Session::compile`]
+    /// returned for it. The `silt` command's doors and the playground
+    /// show these.
+    pub(crate) fn door_diagnostics(
+        &mut self,
+        file: FileId,
+        compiled: &Result<Program, Vec<Diagnostic>>,
+    ) -> Vec<Diagnostic> {
+        let analysis = self.analyze(file);
+        let analysed_with_errors = analysis.has_errors();
+        let mut diagnostics = analysis.diagnostics.clone();
+        match compiled {
+            Ok(_) => {}
+            // A program whose analysis has errors is not compiled:
+            // `compile` hands back the analysis's errors, which are
+            // listed already.
+            Err(_) if analysed_with_errors => {}
+            Err(errors) => diagnostics.extend(errors.iter().cloned()),
+        }
+        crate::diagnostic::in_print_order(&self.sources, &mut diagnostics);
+        diagnostics
     }
 
     /// Compile the entry file `entry` for `target`. An analysis with an

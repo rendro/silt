@@ -82,6 +82,39 @@ fn members(
         .collect()
 }
 
+/// The members the declarations of `program`, a module that was not
+/// checked, export, in declaration order: what [`members`] gives a
+/// checked one, read from the declarations as they parsed.
+fn declared_members(program: &Program) -> Vec<(Symbol, CompletionItemKind)> {
+    let mut out = Vec::new();
+    for decl in &program.decls {
+        match decl {
+            Decl::Fn(f) if f.is_pub => out.push((f.name, CompletionItemKind::FUNCTION)),
+            Decl::Let {
+                pattern,
+                is_pub: true,
+                ..
+            } => out.extend(
+                (pattern.binder_names().into_iter()).map(|n| (n, CompletionItemKind::VARIABLE)),
+            ),
+            Decl::Type(t) if t.is_pub => {
+                out.push((t.name, CompletionItemKind::CLASS));
+                // (Another module cannot build an opaque type's values.)
+                if let crate::ast::TypeBody::Enum(variants) = &t.body
+                    && !t.is_opaque
+                {
+                    out.extend(
+                        (variants.iter()).map(|v| (v.name, CompletionItemKind::CONSTRUCTOR)),
+                    );
+                }
+            }
+            Decl::Trait(t) if t.is_pub => out.push((t.name, CompletionItemKind::INTERFACE)),
+            _ => {}
+        }
+    }
+    out
+}
+
 impl Server {
     /// The session's analysis of the open document `doc`'s module.
     pub(super) fn checked_module(&self, doc: &Document) -> Option<&ModuleAnalysis> {
@@ -308,7 +341,9 @@ impl Server {
                 })?;
         let target_module = graph.module(target);
         target_module.file?;
-        // (A module that failed to load or parse exports nothing.)
+        // (A module that is not checked, being imported while it has a
+        // syntax error or an impl refused at its header, offers what its
+        // text declares, as far as it parses.)
         let (definitions, members) = match session.module_analysis(target) {
             Some(checked) => (
                 super::definitions::with_signatures(
@@ -320,8 +355,7 @@ impl Server {
             ),
             None => {
                 let ast = target_module.ast.as_ref()?;
-                let definitions = build_definitions(ast, None);
-                (definitions, Vec::new())
+                (build_definitions(ast, None), declared_members(ast))
             }
         };
         Some(ModuleView {

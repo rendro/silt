@@ -1,0 +1,13 @@
+-- cmd: lsp
+-- lsp: implementation 12:16
+-- lsp: references 12:19
+-- lsp: rename 12:19 size
+-- The dependency `geom` is open with an unsaved line that moves its impl
+-- down; the package `other`, not open, implements its trait too. Every
+-- answer places `geom` as the editor has it: the impl once, the method
+-- where the buffer has it, and the rename edits no other place.
+import geom
+
+fn main() {
+  println(geom.Sz.sz(geom.Pt { x: 1 }))
+}

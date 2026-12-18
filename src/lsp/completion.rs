@@ -86,6 +86,28 @@ impl Server {
             return Some(CompletionResponse::Array(import_completions(uri)));
         }
 
+        // In the braces of `import m.{ }`: what `m` exports, as after
+        // `m.`, but the items written there already.
+        if let Some(doc) = doc {
+            let cursor = position_to_offset(&doc.source, &pos);
+            if let Some((module, listed)) = import_items_at(doc, cursor) {
+                let builtin = module::builtin_modules()
+                    .iter()
+                    .copied()
+                    .find(|m| *m == module);
+                let mut items = match builtin {
+                    Some(builtin) => {
+                        self.dot_completions(doc, None, &module, Some(builtin), cursor)
+                    }
+                    None => self
+                        .module_member_completions(doc, &module, cursor)
+                        .unwrap_or_default(),
+                };
+                items.retain(|item| !listed.contains(&item.label));
+                return Some(CompletionResponse::Array(items));
+            }
+        }
+
         let mut items: Vec<CompletionItem> = Vec::new();
 
         // Keywords
@@ -114,31 +136,40 @@ impl Server {
         }
 
         // The names in scope at the top level: the prelude, and the
-        // names the module's declarations and imports bind (a module by
-        // `import m`), as the resolver bound them.
+        // names the module sees, as the REPL and the playground offer
+        // them (`ModuleScope::completion_names`): what its declarations
+        // and imports bind, an imported module's members (`geo.mk`) and
+        // an enum's variants (`Shape.Circle`).
         let (_, builtin_scopes) = crate::typechecker::names::builtins();
-        let scope = doc
-            .and_then(|doc| self.checked_module(doc))
-            .map(|m| &m.scope);
-        let defs = doc
+        let session = doc
             .and_then(|doc| doc.module.as_ref())
             .and_then(|m| self.projects.get(&m.project))
-            .map(|p| p.session.defs());
-        let mut names: Vec<(Symbol, CompletionItemKind)> = Vec::new();
-        let prelude = &builtin_scopes.prelude;
-        let layers = scope
-            .into_iter()
-            .flat_map(|s| [&s.values, &s.types])
-            .chain([&prelude.values, &prelude.types]);
-        for layer in layers {
-            for (name, binding) in layer {
-                if let Some(kind) = Self::binding_kind(defs, binding) {
-                    names.push((*name, kind));
-                }
+            .map(|p| &p.session);
+        let mut names: Vec<(String, CompletionItemKind)> = Vec::new();
+        if let Some(doc) = doc
+            && let Some(checked) = self.checked_module(doc)
+            && let Some(session) = session
+        {
+            let defs = session.defs();
+            let seen = (checked.scope).completion_names(defs, |id| {
+                session.module_analysis(id).map(|a| &a.scope.exports)
+            });
+            for (name, def) in seen {
+                let kind = match def {
+                    Some(id) => Self::binding_kind(Some(defs), &Binding::Def(id)),
+                    None => Some(CompletionItemKind::MODULE),
+                };
+                names.extend(kind.map(|kind| (name, kind)));
             }
         }
-        names.sort_by_key(|(name, _)| resolve(*name));
-        names.dedup_by_key(|(name, _)| *name);
+        let prelude = &builtin_scopes.prelude;
+        for (name, binding) in prelude.values.iter().chain(&prelude.types) {
+            if let Some(kind) = Self::binding_kind(session.map(|s| s.defs()), binding) {
+                names.push((resolve(*name), kind));
+            }
+        }
+        names.sort_by(|a, b| a.0.cmp(&b.0));
+        names.dedup_by(|a, b| a.0 == b.0);
         // The document's own definitions and the items of its
         // `import m.{ ... }` are offered below, with their types.
         let mut own: HashSet<String> = doc
@@ -153,8 +184,7 @@ impl Server {
                 }
             }
         }
-        for (name, kind) in names {
-            let label = resolve(name);
+        for (label, kind) in names {
             if own.contains(&label) {
                 continue;
             }
@@ -612,6 +642,7 @@ impl Server {
                 &checked.ast,
                 &fixed,
                 Some(&checked.top_level),
+                Some(&checked.binders),
                 &tables.record_fields(),
                 Some(tables),
             )
@@ -762,6 +793,45 @@ fn dot_receiver(doc: &Document, cursor: usize) -> Option<String> {
     }
     let receiver = &doc.source.text[start..dot.span.start as usize];
     (!receiver.is_empty()).then(|| receiver.to_string())
+}
+
+/// The module of the `import m.{ ... }` whose braces hold byte `cursor`
+/// of `doc` (`m`, `a.b` of `import a.b.{ }`), and the items written in
+/// them but a word being written at `cursor`, as the lexer reads them.
+fn import_items_at(doc: &Document, cursor: usize) -> Option<(String, Vec<String>)> {
+    let tokens = doc.tokens();
+    let (before, _) = before_word(doc, cursor);
+    let item = |tok: &Tok| match tok.kind {
+        Token::Ident(name) => Some(resolve(name)),
+        _ => None,
+    };
+    let in_list = |tok: &&Tok| matches!(tok.kind, Token::Ident(_) | Token::Comma);
+    // Back over the items before the cursor to the brace, then over the
+    // module's name to `import`.
+    let behind = before.iter().rev().take_while(in_list).count();
+    let (brace, head) = before[..before.len() - behind].split_last()?;
+    let (dot, head) = head.split_last()?;
+    if brace.kind != Token::LBrace || dot.kind != Token::Dot {
+        return None;
+    }
+    let name = head
+        .iter()
+        .rev()
+        .take_while(|tok| matches!(tok.kind, Token::Ident(_) | Token::Dot))
+        .count();
+    let import = head.get(head.len().checked_sub(name + 1)?)?;
+    if import.kind != Token::Import || name == 0 {
+        return None;
+    }
+    let module = doc.source.text[import.span.end as usize..dot.span.start as usize].trim();
+    // (The items behind the cursor, to the closing brace, are written
+    // too.)
+    let after = &tokens[tokens.partition_point(|tok| (tok.span.start as usize) < cursor)..];
+    let listed = (before[before.len() - behind..].iter())
+        .chain(after.iter().take_while(in_list))
+        .filter_map(item)
+        .collect();
+    Some((module.to_string(), listed))
 }
 
 /// Whether byte `cursor` of `doc` is at the module name of an import

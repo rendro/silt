@@ -111,7 +111,13 @@ impl ModuleScope {
     /// variant name that is ambiguous for the next REPL input (the input's
     /// own `type D { Red }` beside an earlier `type C { Red }`) and a name
     /// of a module that failed to load are left out. Sorted, each once.
-    #[cfg(any(feature = "repl", feature = "playground", test, feature = "test-hooks"))]
+    #[cfg(any(
+        feature = "lsp",
+        feature = "repl",
+        feature = "playground",
+        test,
+        feature = "test-hooks"
+    ))]
     pub fn completion_names<'a>(
         &self,
         defs: &DefTable,

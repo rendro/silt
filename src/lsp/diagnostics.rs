@@ -193,7 +193,7 @@ pub(super) fn indexed_document(path: PathBuf, text: Arc<str>) -> Document {
     let (program, _) = parse_text(file, &text);
     let definitions = build_definitions(&program, None);
     let (locals, pattern_names) =
-        collect_local_bindings(&program, &text, None, &RecordFields::new(), None);
+        collect_local_bindings(&program, &text, None, None, &RecordFields::new(), None);
     Document {
         source: SourceFile::new(SourceName::Path(path.clone()), text),
         key: path_key(&path),
@@ -565,6 +565,7 @@ impl Server {
                     &checked.ast,
                     &doc.source.text,
                     Some(&checked.top_level),
+                    Some(&checked.binders),
                     &records,
                     Some(project.session.tables()),
                 );
@@ -647,18 +648,11 @@ fn analyse_project(
             let file = project.file(*id);
             project.session.analyze(file);
         }
-        let mut more = false;
-        for (path, text) in texts {
-            if project.has_module(path)
-                && let Some(id) = project.set_text(path, text)
-            {
-                changed.push(id);
-                more = true;
-            }
-        }
-        if !more {
+        let given = project.give_texts(texts);
+        if given.is_empty() {
             break;
         }
+        changed.extend(given);
     }
     project.forget_compiled(&changed);
     modules

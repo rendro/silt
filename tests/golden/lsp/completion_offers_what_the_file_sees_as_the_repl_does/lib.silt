@@ -1,0 +1,4 @@
+pub type Tok { A, B(Int) }
+
+pub fn mk() -> Int { 5 }
+pub fn tok() -> Tok { A }

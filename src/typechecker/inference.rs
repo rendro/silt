@@ -5412,6 +5412,7 @@ impl TypeChecker {
                         } else {
                             Scheme::mono(self.apply(&val_ty))
                         };
+                        self.note_binder(pattern.span, &scheme.ty);
                         env.define(*name, scheme);
                     }
                     _ => {

@@ -1,0 +1,16 @@
+14:7 warning 'i' is never used\nhelp: remove it, or name it `_i`
+lib.silt:6:13 error expected parameter name, found ->
+lib2.silt:2:5 error a type alias cannot be opaque: declare a type, `pub opaque type Id { Id(Int) }`
+> completion 15:15
+A
+B
+Tok
+bad
+mk
+tok
+> completion 16:16
+Tok
+mk
+tok
+> hover 14:10
+(nothing)

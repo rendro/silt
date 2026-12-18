@@ -139,23 +139,6 @@ pub(super) fn fn_param_names(f: &FnDecl) -> Vec<String> {
         .collect()
 }
 
-/// Find the type of the first Ident expression matching `name` in the body.
-pub(super) fn find_param_type(expr: &Expr, name: Symbol) -> Option<Type> {
-    if let ExprKind::Ident(n) = &expr.kind
-        && *n == name
-    {
-        return expr.ty.clone();
-    }
-    // Search children
-    let mut result = None;
-    expr.for_each_child(|child| {
-        if result.is_none() {
-            result = find_param_type(child, name);
-        }
-    });
-    result
-}
-
 // ── Tests ─────────────────────────────────────────────────────────
 
 #[cfg(test)]

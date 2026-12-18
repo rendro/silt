@@ -243,30 +243,6 @@ pub(crate) fn open_entry_or_exit(path: &str, lock: LockPolicy) -> (Session, File
     }
 }
 
-/// Every diagnostic a door shows for the entry file `file`, in the order
-/// it prints them: the analysis's and what compiling found (its errors,
-/// or the compiler's warnings), in the one order of every door
-/// (`diagnostic::in_print_order`: the files by path, each file's by
-/// line). `compiled` is what [`Session::compile`] returned for it.
-pub(crate) fn door_diagnostics(
-    session: &mut Session,
-    file: FileId,
-    compiled: &Result<crate::session::Program, Vec<crate::diagnostic::Diagnostic>>,
-) -> Vec<crate::diagnostic::Diagnostic> {
-    let analysis = session.analyze(file);
-    let analysed_with_errors = analysis.has_errors();
-    let mut diagnostics = analysis.diagnostics.clone();
-    match compiled {
-        Ok(_) => {}
-        // A program whose analysis has errors is not compiled: `compile`
-        // hands back the analysis's errors, which are listed already.
-        Err(_) if analysed_with_errors => {}
-        Err(errors) => diagnostics.extend(errors.iter().cloned()),
-    }
-    crate::diagnostic::in_print_order(session.sources(), &mut diagnostics);
-    diagnostics
-}
-
 /// `paths` with each file once: two paths of one file (two spellings,
 /// or a link and what it points to) are the first of them.
 pub(crate) fn once_each(mut paths: Vec<String>) -> Vec<String> {

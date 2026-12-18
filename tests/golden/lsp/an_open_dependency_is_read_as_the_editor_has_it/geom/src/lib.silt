@@ -1,0 +1,9 @@
+pub trait Sz {
+  fn sz(self) -> Int
+}
+
+pub type Pt { x: Int }
+
+trait Sz for Pt {
+  fn sz(self) -> Int { self.x }
+}

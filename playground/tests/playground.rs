@@ -145,6 +145,15 @@ fn a_program_without_main_is_an_error_of_run_and_not_of_check() {
 }
 
 #[test]
+fn check_takes_the_program_as_silt_check_does_where_a_test_function_is_no_test() {
+    // `silt check` and `silt run` take this program; only `silt test`
+    // asks a test function to take no parameters.
+    let source = "fn test_adds(x: Int) {\n  println(x)\n}\n\nfn main() {\n  test_adds(1)\n}\n";
+    assert_eq!(check(source), vec![]);
+    assert!(run_it(source).ok);
+}
+
+#[test]
 fn a_program_that_loops_for_ever_is_ended_by_the_step_budget() {
     let ran = run(
         "fn spin(n) {\n  spin(n + 1)\n}\nfn main() {\n  println(\"start\")\n  spin(0)\n}\n",
