@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: trait impl target must be a named type
+-- stderr-contains: help: write `trait T for Tuple(Int, String)`
+-- stderr-not-contains: does not implement
+-- An impl header written for a tuple type is told the spelling an impl
+-- header has for it, `Tuple(Int, String)`, and a use the refused header
+-- would be for owes no error of its own.
+trait T {
+  fn t(self) -> String
+}
+trait T for (Int, String) {
+  fn t(self) -> String { "t" }
+}
+fn main() {
+  println(T.t((1, "a")))
+}

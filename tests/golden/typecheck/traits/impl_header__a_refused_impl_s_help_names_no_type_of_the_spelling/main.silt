@@ -1,11 +1,12 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: error[parse]: trait name 'my_shape' must start with an uppercase letter
--- stderr-contains: help: write `trait My_shape for Box`
+-- stderr-not-contains: write `trait My_shape for Box`
 -- stderr-not-contains: write `trait MyShape for Box`
 -- The help of a refused impl header writes the trait the module has
 -- under the name but for case and `_`, never a type: `MyShape` is a
--- type imported from `geo`, so the help writes the name with a capital.
+-- type imported from `geo`, and no trait has the name, so there is no
+-- header to write.
 import geo.{ MyShape }
 
 type Box { w: Int }

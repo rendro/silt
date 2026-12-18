@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: the pin '^println' requires a comparable type, got 'Fn(_) -> ()'
+-- stderr-contains: error[type]: the pin '^Int' requires a comparable type, got 'type Int'
+-- stderr-not-contains: type mismatch
+-- A pin of a function or of a type value is one error: neither is ever
+-- compared. (A mismatch with the scrutinee came first.)
+fn main() {
+  match 1 {
+    ^println -> println("x")
+    _ -> println("no")
+  }
+  match 1 {
+    ^Int -> println("x")
+    _ -> println("no")
+  }
+}

@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: error[type]: `Holds` takes 1 type argument here: write `Holds(a)`
+-- stderr-contains: error[type]: `Holds` takes 1 type argument here: write a type for it, as in `Holds(Int)`
 -- stderr-contains: supertrait_arity__wrong_number_of_arguments.silt:12:12
 -- stderr-contains: supertrait_arity__wrong_number_of_arguments.silt:13:13
 -- stderr-not-contains: supertrait_arity__wrong_number_of_arguments.silt:14:

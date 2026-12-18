@@ -1,0 +1,10 @@
+-- cmd: run
+-- exit: 0
+-- The help above applied: `trait Display for B`.
+type B { v: Int }
+trait Display for B {
+  fn display(self) -> String { "b" }
+}
+fn main() {
+  println(B { v: 1 })
+}

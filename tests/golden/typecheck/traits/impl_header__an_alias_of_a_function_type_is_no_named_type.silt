@@ -1,0 +1,24 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: trait impl target must be a named type (e.g. `Box` or `Box(a)`)
+-- stderr-contains: note: 'F1' is an alias of `Fn(Int) -> Int`
+-- stderr-contains: note: 'F2' is an alias of `Fn(String) -> String`
+-- An impl is for a named type: one for a function type is refused written
+-- out (`trait T for Fn(Int) -> Int`) and through an alias alike. (Through
+-- an alias it was accepted, and two impls for two function types told
+-- apart.)
+type F1 = Fn(Int) -> Int
+type F2 = Fn(String) -> String
+trait T {
+  fn t(self) -> String
+}
+trait T for F1 {
+  fn t(self) -> String { "int fn" }
+}
+trait T for F2 {
+  fn t(self) -> String { "string fn" }
+}
+fn main() {
+  let f: F1 = { x -> x + 1 }
+  println(T.t(f))
+}

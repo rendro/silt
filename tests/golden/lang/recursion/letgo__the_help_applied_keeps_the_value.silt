@@ -1,0 +1,14 @@
+-- cmd: check
+-- exit: 0
+-- stderr-not-contains: warning
+-- The let-go help applied: the call's value is bound, and the block ends
+-- with it; nothing is let go at a tail call.
+fn g(s: String) -> Int { 1 }
+fn f() -> Int {
+  let _keep = [1, 2]
+  let result = g("a  b")
+  result
+}
+fn main() {
+  println(f())
+}

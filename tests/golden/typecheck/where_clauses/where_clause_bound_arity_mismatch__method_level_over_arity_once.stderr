@@ -1,5 +1,5 @@
-error[type]: `Cast` takes 1 type argument here: write `Cast(to)`
+error[type]: `Cast` takes 1 type argument here: write a type for it, as in `Cast(Int)`
  --> where_clause_bound_arity_mismatch__method_level_over_arity_once.silt:8:5
    |
  8 |     fn use_it(self) -> Int where a: Cast(Int, String) { 0 }
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Cast` takes 1 type argument here: write `Cast(to)`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Cast` takes 1 type argument here: write a type for it, as in `Cast(Int)`

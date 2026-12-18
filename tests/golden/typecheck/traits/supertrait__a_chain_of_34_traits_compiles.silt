@@ -1,0 +1,213 @@
+-- cmd: run
+-- exit: 0
+-- An acyclic chain of 34 supertraits, each implemented for Int, used
+-- through a bound on its first: it compiles and runs. (The compiler took
+-- a chain longer than 32 impls for a cycle, "compiler bug".)
+trait A0: A1 {
+  fn a0(self) -> Int
+}
+trait A0 for Int {
+  fn a0(self) -> Int { 0 }
+}
+trait A1: A2 {
+  fn a1(self) -> Int
+}
+trait A1 for Int {
+  fn a1(self) -> Int { 1 }
+}
+trait A2: A3 {
+  fn a2(self) -> Int
+}
+trait A2 for Int {
+  fn a2(self) -> Int { 2 }
+}
+trait A3: A4 {
+  fn a3(self) -> Int
+}
+trait A3 for Int {
+  fn a3(self) -> Int { 3 }
+}
+trait A4: A5 {
+  fn a4(self) -> Int
+}
+trait A4 for Int {
+  fn a4(self) -> Int { 4 }
+}
+trait A5: A6 {
+  fn a5(self) -> Int
+}
+trait A5 for Int {
+  fn a5(self) -> Int { 5 }
+}
+trait A6: A7 {
+  fn a6(self) -> Int
+}
+trait A6 for Int {
+  fn a6(self) -> Int { 6 }
+}
+trait A7: A8 {
+  fn a7(self) -> Int
+}
+trait A7 for Int {
+  fn a7(self) -> Int { 7 }
+}
+trait A8: A9 {
+  fn a8(self) -> Int
+}
+trait A8 for Int {
+  fn a8(self) -> Int { 8 }
+}
+trait A9: A10 {
+  fn a9(self) -> Int
+}
+trait A9 for Int {
+  fn a9(self) -> Int { 9 }
+}
+trait A10: A11 {
+  fn a10(self) -> Int
+}
+trait A10 for Int {
+  fn a10(self) -> Int { 10 }
+}
+trait A11: A12 {
+  fn a11(self) -> Int
+}
+trait A11 for Int {
+  fn a11(self) -> Int { 11 }
+}
+trait A12: A13 {
+  fn a12(self) -> Int
+}
+trait A12 for Int {
+  fn a12(self) -> Int { 12 }
+}
+trait A13: A14 {
+  fn a13(self) -> Int
+}
+trait A13 for Int {
+  fn a13(self) -> Int { 13 }
+}
+trait A14: A15 {
+  fn a14(self) -> Int
+}
+trait A14 for Int {
+  fn a14(self) -> Int { 14 }
+}
+trait A15: A16 {
+  fn a15(self) -> Int
+}
+trait A15 for Int {
+  fn a15(self) -> Int { 15 }
+}
+trait A16: A17 {
+  fn a16(self) -> Int
+}
+trait A16 for Int {
+  fn a16(self) -> Int { 16 }
+}
+trait A17: A18 {
+  fn a17(self) -> Int
+}
+trait A17 for Int {
+  fn a17(self) -> Int { 17 }
+}
+trait A18: A19 {
+  fn a18(self) -> Int
+}
+trait A18 for Int {
+  fn a18(self) -> Int { 18 }
+}
+trait A19: A20 {
+  fn a19(self) -> Int
+}
+trait A19 for Int {
+  fn a19(self) -> Int { 19 }
+}
+trait A20: A21 {
+  fn a20(self) -> Int
+}
+trait A20 for Int {
+  fn a20(self) -> Int { 20 }
+}
+trait A21: A22 {
+  fn a21(self) -> Int
+}
+trait A21 for Int {
+  fn a21(self) -> Int { 21 }
+}
+trait A22: A23 {
+  fn a22(self) -> Int
+}
+trait A22 for Int {
+  fn a22(self) -> Int { 22 }
+}
+trait A23: A24 {
+  fn a23(self) -> Int
+}
+trait A23 for Int {
+  fn a23(self) -> Int { 23 }
+}
+trait A24: A25 {
+  fn a24(self) -> Int
+}
+trait A24 for Int {
+  fn a24(self) -> Int { 24 }
+}
+trait A25: A26 {
+  fn a25(self) -> Int
+}
+trait A25 for Int {
+  fn a25(self) -> Int { 25 }
+}
+trait A26: A27 {
+  fn a26(self) -> Int
+}
+trait A26 for Int {
+  fn a26(self) -> Int { 26 }
+}
+trait A27: A28 {
+  fn a27(self) -> Int
+}
+trait A27 for Int {
+  fn a27(self) -> Int { 27 }
+}
+trait A28: A29 {
+  fn a28(self) -> Int
+}
+trait A28 for Int {
+  fn a28(self) -> Int { 28 }
+}
+trait A29: A30 {
+  fn a29(self) -> Int
+}
+trait A29 for Int {
+  fn a29(self) -> Int { 29 }
+}
+trait A30: A31 {
+  fn a30(self) -> Int
+}
+trait A30 for Int {
+  fn a30(self) -> Int { 30 }
+}
+trait A31: A32 {
+  fn a31(self) -> Int
+}
+trait A31 for Int {
+  fn a31(self) -> Int { 31 }
+}
+trait A32: A33 {
+  fn a32(self) -> Int
+}
+trait A32 for Int {
+  fn a32(self) -> Int { 32 }
+}
+trait A33 {
+  fn a33(self) -> Int
+}
+trait A33 for Int {
+  fn a33(self) -> Int { 33 }
+}
+fn g(x: t) -> Int where t: A0 { A33.a33(x) }
+fn main() {
+  println(g(1))
+}

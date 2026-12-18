@@ -1,0 +1,7 @@
+type Hidden { v: Int }
+pub trait Conv(t) {
+  fn conv(self) -> t
+}
+pub trait P {
+  fn p(self, y: b) -> Int where b: Conv(Hidden)
+}

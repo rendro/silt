@@ -1,0 +1,7 @@
+-- cmd: run
+-- exit: 0
+-- The help above applied: `Hidden` is `pub`.
+import m
+fn main() {
+  println(m.Pub.p(m.K { k: 1 }))
+}

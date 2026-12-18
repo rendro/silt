@@ -1,7 +1,8 @@
 -- cmd: check
--- exit: 0
+-- exit: 1
+-- stderr-contains: error[type]: trait 'Cyc1' is its own supertrait: Cyc1 -> Cyc2 -> Cyc1
 -- stderr-not-contains: panicked
--- A mutual supertrait cycle does not hang or crash the checker (the verdict itself is unspecified).
+-- A mutual supertrait cycle does not hang or crash the checker (it is refused, with the cycle's path).
 trait Cyc1: Cyc2 {
   fn c1(self) -> Int
 }

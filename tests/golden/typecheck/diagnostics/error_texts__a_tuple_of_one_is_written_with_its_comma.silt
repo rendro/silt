@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: type mismatch: expected (Int,), got Int
+-- stderr-contains: error[type]: type mismatch: expected ((Int,), Int), got Int
+-- A tuple of one is written with its comma in a message, as in the program
+-- and as the run time shows it: `(Int)` reads as `Int`.
+fn f(x: (Int,)) -> Int { 1 }
+fn g(x: ((Int,), Int)) -> Int { 1 }
+fn main() {
+  println(f(1))
+  println(g(1))
+}

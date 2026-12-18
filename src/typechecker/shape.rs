@@ -1357,7 +1357,7 @@ impl<'a, 'd> Walk<'a, 'd> {
         if self.held.is_empty() || self.defs.is_none() || !self.leaves_frame(callee) {
             return;
         }
-        let call = self.shown(e.span);
+        let call = self.one_line(e.span).map(str::to_string);
         let to = self.node_named(callee);
         for (name, at) in self.held.clone() {
             let warning = Diagnostic::warning(
@@ -1411,10 +1411,16 @@ impl<'a, 'd> Walk<'a, 'd> {
                          loop, bind it in the function that starts the loop and pass it in"
                     ))
                 }
-                _ => warning.with_help(format!(
-                    "to keep `{name}` until the call returns, bind its value and end with it: \
-                     `let result = {call}`, then `result`"
-                )),
+                _ => warning.with_help(match call {
+                    Some(call) => format!(
+                        "to keep `{name}` until the call returns, bind its value and end with \
+                         it: `let result = {call}`, then `result`"
+                    ),
+                    None => format!(
+                        "to keep `{name}` until the call returns, bind its value with \
+                         `let result = ` before the call, then end with `result`"
+                    ),
+                }),
             };
             self.diagnostics.push(warning);
         }
@@ -1456,6 +1462,14 @@ impl<'a, 'd> Walk<'a, 'd> {
             None => self.text,
         };
         text?.get(span.start as usize..span.end as usize)
+    }
+
+    /// The text of `span` as it is written, when it is one line of at
+    /// most 50 characters: a help may tell the user to write it, so it
+    /// is never cut or respaced.
+    fn one_line(&self, span: Span) -> Option<&'a str> {
+        self.written(span)
+            .filter(|text| !text.contains('\n') && text.chars().count() <= 50)
     }
 
     /// The text of `span` on one line, cut short when it is long.
@@ -2035,11 +2049,9 @@ impl<'a, 'd> Walk<'a, 'd> {
         let stop = match ending {
             // (The call as it is written, so that the help changes nothing
             // in it: one over several lines, or a long one, is pointed at.)
-            Ending::Call => match self.written(span) {
-                Some(text) if !text.contains('\n') && text.chars().count() <= 50 => {
-                    format!("to stop here, write `return {text}`")
-                }
-                _ => "to stop here, write `return` before it".to_string(),
+            Ending::Call => match self.one_line(span) {
+                Some(text) => format!("to stop here, write `return {text}`"),
+                None => "to stop here, write `return` before it".to_string(),
             },
             Ending::Let => "to stop here, end the block with `()`".to_string(),
         };
@@ -2069,8 +2081,8 @@ pub(crate) fn thousands(n: usize) -> String {
 struct LetGo {
     warning: Diagnostic,
     name: Symbol,
-    /// The call, as written.
-    call: String,
+    /// The call, as written, when it is one short line.
+    call: Option<String>,
     /// The node the call is in, and the node it calls.
     from: Option<usize>,
     to: Option<usize>,

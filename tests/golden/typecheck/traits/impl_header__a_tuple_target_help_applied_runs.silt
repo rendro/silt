@@ -1,0 +1,12 @@
+-- cmd: run
+-- exit: 0
+-- The help above applied.
+trait T {
+  fn t(self) -> String
+}
+trait T for Tuple(Int, String) {
+  fn t(self) -> String { "t" }
+}
+fn main() {
+  println(T.t((1, "a")))
+}

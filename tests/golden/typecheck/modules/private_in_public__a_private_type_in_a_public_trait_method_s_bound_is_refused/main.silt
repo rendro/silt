@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: private type 'Hidden' in public trait 'P'
+-- stderr-contains: m.silt:6:41
+-- A private type in a public trait method's where-bound is refused, as one
+-- in a pub fn's bound.
+import m
+fn main() {
+  println(1)
+}

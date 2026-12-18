@@ -1,0 +1,16 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: trait 'Container' is for type constructors, and type 'Int' takes no type arguments, so it is not a type constructor
+-- stderr-contains: .silt:15:26
+-- stderr-not-contains: m(_)
+-- stderr-not-contains: .silt:15:11
+-- A call of a method of a trait of type constructors on a value of a type
+-- that takes no type argument is one error, at the argument, in the words
+-- of the impl header's. (It was the same mismatch twice, naming a
+-- variable 'm' the program never writes.)
+trait Container {
+  fn size(xs: Self(a)) -> Int
+}
+fn main() {
+  println(Container.size(1))
+}

@@ -2765,8 +2765,7 @@ impl TypeChecker {
         // `Rec(b) { f: Slot(Rec(List(b))) }`.)
         let at =
             crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(&resolved));
-        let guarded =
-            linked && !super::evidence::has_dictionary(trait_name) && free_vars_in(&at).is_empty();
+        let guarded = linked && !super::evidence::has_dictionary(trait_name);
         let asking: Vec<Type> = (self.headers_asking.iter())
             .filter(|(key, place, _)| guarded && *key == lookup && *place == span)
             .map(|(_, _, ty)| ty.clone())

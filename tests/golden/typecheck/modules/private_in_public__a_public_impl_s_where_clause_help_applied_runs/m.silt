@@ -1,0 +1,13 @@
+pub trait Hidden {
+  fn h(self) -> Int
+}
+trait Hidden for Int {
+  fn h(self) -> Int { 0 }
+}
+pub trait Pub {
+  fn p(self) -> Int
+}
+pub type K(a) { k: a }
+trait Pub for K(a) where a: Hidden {
+  fn p(self) -> Int { 1 }
+}

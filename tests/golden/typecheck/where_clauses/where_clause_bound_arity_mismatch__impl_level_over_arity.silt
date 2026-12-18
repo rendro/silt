@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: `Cast` takes 1 type argument here: write `Cast(to)`
+-- stderr-contains: `Cast` takes 1 type argument here: write a type for it, as in `Cast(Int)`
 -- An impl-level over-arity bound is an arity error.
 trait Cast(to) { fn cast(self) -> to }
 trait Cast(Float) for Int { fn cast(self) -> Float { 1.5 } }

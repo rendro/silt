@@ -1,0 +1,24 @@
+-- cmd: run
+-- exit: 1
+-- stderr-contains: error[type]: trait 'A' is its own supertrait: A -> B -> A
+-- stderr-contains: .silt:9:10
+-- stderr-not-contains: compiler bug
+-- A trait that is its own supertrait, through another, is refused where
+-- it is declared, with the cycle's path, once. (Its impls then reached
+-- the compiler, which said "compiler bug".)
+trait A: B {
+  fn a(self) -> Int
+}
+trait B: A {
+  fn b(self) -> Int
+}
+trait A for Int {
+  fn a(self) -> Int { 1 }
+}
+trait B for Int {
+  fn b(self) -> Int { 2 }
+}
+fn g(x: t) -> Int where t: A { B.b(x) + A.a(x) }
+fn main() {
+  println(g(1))
+}

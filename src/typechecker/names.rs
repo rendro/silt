@@ -537,6 +537,17 @@ pub(crate) fn resolve_module(
             refused.trait_name,
             refused.trait_name_span,
         );
+        // (The help names a trait the module has and may write an impl
+        // of: no sealed one.)
+        refused.implementable = match refused.trait_res {
+            Some(Res::Def(id)) => {
+                let def = resolver.defs.get(id);
+                matches!(def.kind, DefKind::Trait(_))
+                    && !(def.module.is_builtin()
+                        && crate::defs::SEALED_TRAITS.contains(&resolve(def.name).as_str()))
+            }
+            _ => false,
+        };
         for arg in &mut refused.trait_args {
             resolver.type_expr(arg);
         }
