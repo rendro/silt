@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: -- Says what it is.\ntrait Describe {\n  -- The text of it.\n  fn describe(self) -> String\n  fn size(self, by: Int)\n    -> Int { 0 }\n}\n:doc Describe.describe\n:doc Describe.size\n:doc Describe\n:doc Number.from_int\n:doc json.Encode.encode\n:quit\n
+-- :doc of a method by its trait shows the method's signature, as hover
+-- does, and its own doc comment, else the trait's; the comment of a
+-- method in the entry that declares the trait is its doc comment.

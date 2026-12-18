@@ -10,7 +10,7 @@ use lsp_types::{
 use crate::ast::*;
 use crate::defs::DefKind;
 use crate::intern::{Symbol, intern, resolve};
-use crate::lexer::{KEYWORD_LITERALS, KEYWORDS, Tok, Token};
+use crate::lexer::{KEYWORD_LITERALS, KEYWORDS, Tok, Token, is_word};
 use crate::module;
 use crate::typechecker::names::Binding;
 use crate::types::Type;
@@ -734,27 +734,11 @@ fn import_completions(uri: &Uri) -> Vec<CompletionItem> {
     items
 }
 
-/// Whether `tok` is a word: a name, a keyword, a number, `true` or
-/// `false`.
-fn is_word(tok: &Tok) -> bool {
-    matches!(
-        tok.kind,
-        Token::Ident(_) | Token::Int(_) | Token::Float(_) | Token::Bool(_)
-    ) || tok.kind.keyword().is_some()
-}
-
 /// The tokens of `doc` before byte `cursor`, but a word being written
 /// there (`T` of `time.Weekday.T`, the client's to filter by), and the
 /// byte that word starts at (`cursor` when there is none).
 fn before_word(doc: &Document, cursor: usize) -> (&[Tok], usize) {
-    let tokens = doc.tokens();
-    let before = &tokens[..tokens.partition_point(|tok| (tok.span.start as usize) < cursor)];
-    match before.split_last() {
-        Some((word, rest)) if is_word(word) && word.span.end as usize >= cursor => {
-            (rest, word.span.start as usize)
-        }
-        _ => (before, cursor),
-    }
+    crate::lexer::before_word(doc.tokens(), cursor)
 }
 
 /// What is written before the dot right before byte `cursor` of `doc`

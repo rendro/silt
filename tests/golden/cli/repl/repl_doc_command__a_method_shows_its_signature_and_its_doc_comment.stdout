@@ -1,0 +1,16 @@
+Silt REPL (type :quit to exit, :help for commands)
+fn describe(self) -> String
+The text of it.
+fn size(self, by: Int)
+  -> Int
+Says what it is.
+trait Describe {
+  fn describe(self) -> String
+  fn size(self, by: Int)
+    -> Int
+}
+Says what it is.
+fn from_int(n: Int) -> Self
+The types arithmetic is on, `Int` and `Float`: `+`, `-`, `*`, `/`, `%` and unary `-` need it.
+fn encode(self) -> json.Value
+What `json.stringify` and `json.pretty` need of the value they write.

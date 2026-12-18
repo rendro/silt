@@ -171,3 +171,52 @@ fn an_enum_of_an_imported_module_offers_its_variants() {
         "{names:?}"
     );
 }
+
+/// The word <Tab> completes is the word the lexer reads before the
+/// cursor, with the names and dots right in front of it (`string.tr`)
+/// and a command's colon first on the line (`:d`), as the editor's
+/// completion reads it: also right behind a bracket, a brace, an
+/// operator or an interpolation's brace (R15 RP-6: these offered
+/// nothing, the word ran back to a space, `(`, `,` or `|`).
+#[test]
+fn the_word_completed_is_the_one_the_lexer_reads_before_the_cursor() {
+    let mut repl = Repl::new(ProjectSetup::None);
+    assert!(repl.eval("import string").committed);
+    let tab = |line: &str, pos: usize| repl.completions_at(line, pos);
+    for line in [
+        "prin",
+        "[prin",
+        "{ x -> prin",
+        "1+prin",
+        "!prin",
+        "\"{prin",
+        "(prin",
+        "a,prin",
+        "#{prin",
+    ] {
+        let (start, names) = tab(line, line.len());
+        assert_eq!(start, line.len() - "prin".len(), "`{line}`");
+        assert!(names.iter().any(|n| n == "println"), "`{line}`: {names:?}");
+    }
+    // A word the cursor is in: what is before the cursor.
+    let (start, names) = tab("[prinx]", 5);
+    assert_eq!(start, 1);
+    assert!(names.iter().any(|n| n == "println"), "{names:?}");
+    // A path: the names of the module.
+    let (start, names) = tab("[string.tr", 10);
+    assert_eq!(start, 1);
+    assert!(names.iter().any(|n| n == "string.trim"), "{names:?}");
+    assert!(
+        names.iter().all(|n| n.starts_with("string.tr")),
+        "{names:?}"
+    );
+    // A command, and a name behind one.
+    let (start, names) = tab(":d", 2);
+    assert_eq!((start, names), (0, vec![":doc".to_string()]));
+    let (start, names) = tab(":doc string.tr", 14);
+    assert_eq!(start, 5);
+    assert!(names.iter().any(|n| n == "string.trim"), "{names:?}");
+    // No word: nothing.
+    assert_eq!(tab("[", 1).1, Vec::<String>::new());
+    assert_eq!(tab("1 + ", 4).1, Vec::<String>::new());
+}

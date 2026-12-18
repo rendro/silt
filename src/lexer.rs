@@ -1751,6 +1751,31 @@ fn may_need_escape(bytes: &[u8]) -> bool {
     })
 }
 
+/// Whether `tok` is a word of code: a name, a keyword, or a literal
+/// that is written as one (`1`, `true`).
+#[cfg(any(feature = "repl", feature = "lsp"))]
+pub(crate) fn is_word(tok: &Tok) -> bool {
+    matches!(
+        tok.kind,
+        Token::Ident(_) | Token::Int(_) | Token::Float(_) | Token::Bool(_)
+    ) || tok.kind.keyword().is_some()
+}
+
+/// The tokens of `tokens` before byte `cursor`, but a word being
+/// written there (`T` of `time.Weekday.T`), and the byte that word
+/// starts at (`cursor` when there is none): the word at a cursor, as
+/// completion reads it, the editor's and the REPL's.
+#[cfg(any(feature = "repl", feature = "lsp"))]
+pub(crate) fn before_word(tokens: &[Tok], cursor: usize) -> (&[Tok], usize) {
+    let before = &tokens[..tokens.partition_point(|tok| (tok.span.start as usize) < cursor)];
+    match before.split_last() {
+        Some((word, rest)) if is_word(word) && word.span.end as usize >= cursor => {
+            (rest, word.span.start as usize)
+        }
+        _ => (before, cursor),
+    }
+}
+
 /// Whether `escape_into` writes the character `c` (the first of its
 /// text when `first`) as an escape for what it is, `\n` or `\u{..}`:
 /// a control character (C0 with the tab, DEL, C1), or one a reader

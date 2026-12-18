@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: trait Named: Display { fn name(self) -> String }\n:doc Named\n:doc Display\n:doc json.Encode\n:quit\n
+-- A trait in :doc is laid out one way, a method a line, as hover lays
+-- it out: one an entry declared on one line, and a builtin one.
