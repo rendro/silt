@@ -68,12 +68,9 @@ builtins! {
     fn parse(s: &str) -> Value {
         match ::uuid::Uuid::parse_str(s) {
             Ok(u) => ok(Value::string(u.hyphenated().to_string())),
-            Err(e) => Value::variant(
+            Err(_) => Value::variant(
                 bv::ERR,
-                [Value::variant(
-                    bv::UUID_INVALID,
-                    [Value::string(e.to_string())],
-                )],
+                [Value::variant(bv::UUID_INVALID, [Value::string(reason(s))])],
             ),
         }
     }
@@ -88,5 +85,29 @@ builtins! {
     /// Predicate form of `parse`.
     fn is_valid(s: &str) -> bool {
         ::uuid::Uuid::parse_str(s).is_ok()
+    }
+}
+
+/// Why `s`, which the parser refused, is no UUID, in silt's words (the
+/// crate's own text moved with its versions): the first character that
+/// is in no UUID, at its position counted in characters from 0 as
+/// `string.slice` counts; else the shape. Inside a `urn:uuid:` prefix or
+/// a pair of braces, which the parser reads, only the UUID is looked at.
+fn reason(s: &str) -> String {
+    const PREFIX: &str = "urn:uuid:";
+    let (skipped, inner) = match s.get(..PREFIX.len()) {
+        Some(prefix) if prefix.eq_ignore_ascii_case(PREFIX) => (PREFIX.len(), &s[PREFIX.len()..]),
+        _ => match s.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')) {
+            Some(inner) => (1, inner),
+            None => (0, s),
+        },
+    };
+    let bad = inner
+        .chars()
+        .enumerate()
+        .find(|(_, c)| !c.is_ascii_hexdigit() && *c != '-');
+    match bad {
+        Some((at, c)) => format!("invalid character at position {}: {c:?}", skipped + at),
+        None => "not 32 hex digits, alone or in groups of 8-4-4-4-12 joined by `-`".to_string(),
     }
 }

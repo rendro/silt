@@ -94,7 +94,7 @@ fn main() {
   println(uuid.parse("urn:uuid:550E8400-E29B-41D4-A716-446655440000")) -- Ok("550e8400-e29b-41d4-a716-446655440000")
   match uuid.parse("not-a-uuid") {
     Ok(id) -> println(id)
-    Err(e) -> println("{e}") -- invalid uuid: invalid character: found `n` at 1
+    Err(e) -> println("{e}") -- invalid uuid: invalid character at position 0: 'n'
   }
 }
 ```

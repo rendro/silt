@@ -1,4 +1,8 @@
 550e8400-e29b-41d4-a716-446655440000
 550e8400-e29b-41d4-a716-446655440000
-invalid uuid: invalid character: found `n` at 1
-err
+invalid uuid: invalid character at position 0: 'n'
+invalid uuid: not 32 hex digits, alone or in groups of 8-4-4-4-12 joined by `-`
+Err(invalid uuid: invalid character at position 0: 'é')
+Err(invalid uuid: invalid character at position 36: 'g')
+Err(invalid uuid: invalid character at position 43: 'z')
+Err(invalid uuid: not 32 hex digits, alone or in groups of 8-4-4-4-12 joined by `-`)

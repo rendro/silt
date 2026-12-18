@@ -15,6 +15,13 @@ fn main() {
   }
   match uuid.parse("550e8400e29b41d4a71644665544") {
     Ok(_) -> println("wrong")
-    Err(_) -> println("err")
+    Err(e) -> println(e)
   }
+  -- The reason is silt's, not the uuid crate's: a position counts
+  -- characters from 0, as string.slice does, in the whole text, the
+  -- prefix and the braces too.
+  println(uuid.parse("é50e8400-e29b-41d4-a716-446655440000"))
+  println(uuid.parse("\{550e8400-e29b-41d4-a716-44665544000g}"))
+  println(uuid.parse("URN:UUID:550e8400-e29b-41d4-a716-4466554400zz"))
+  println(uuid.parse("550e8400-e29b41d4-a716-446655440000-"))
 }
