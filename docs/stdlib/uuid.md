@@ -85,7 +85,7 @@ fn main() {
 uuid.parse(s: String) -> Result(String, uuid.UuidError)
 ```
 
-Checks `s` and gives it in the canonical form: lowercase, hyphenated. Any version is accepted, and the nil UUID; upper case, braces and the `urn:uuid:` prefix are read. Other text is `Err(Invalid(why))`.
+Checks `s` and gives it in the canonical form: lowercase, hyphenated. Any version is accepted, and the nil UUID; upper case, braces and the `urn:uuid:` prefix (in lower case) are read. Other text is `Err(Invalid(why))`.
 
 ```silt
 import uuid
