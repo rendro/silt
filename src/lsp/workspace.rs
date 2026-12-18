@@ -33,9 +33,9 @@ use crate::types::Type;
 use super::Server;
 use super::conversions::span_to_range;
 use super::local_bindings::nearest_local_binding_for;
-use super::names::{DefUse, FieldUse, Names};
+use super::names::{DefUse, FieldUse, Names, places_of_binding};
 use super::project::{path_key, project_dir};
-use super::state::{DefInfo, Document};
+use super::state::{DefInfo, Document, LocalBinding};
 
 /// A definition, named the same way in every session.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -577,11 +577,8 @@ impl Server {
         let Some((names, ..)) = self.names_of(doc) else {
             return Vec::new();
         };
-        names
-            .locals
-            .iter()
-            .filter(|l| include_binders || !l.binder)
-            .filter(|l| l.binding(&doc.locals) == Some(binding))
+        places_of_binding(&names.locals, &doc.locals, binding, include_binders)
+            .into_iter()
             .map(|l| Place {
                 location: Location::new(uri.clone(), span_to_range(&l.span, &doc.source)),
                 punned: l.punned,
@@ -971,6 +968,19 @@ impl Server {
         self.location_in(session, module, declared.name_span)
     }
 
+    /// The field whose name is written at byte `cursor` of the open
+    /// document `uri` with a value or a pattern behind it (`x` in `P { x:
+    /// 1 }`, in `p.{ x: 2 }`, in `P { x: a } ->`): its name and the span
+    /// of the name. Not a field's declaration, nor one written alone (`P
+    /// { x }`), whose name is also the name of what it holds.
+    pub(super) fn field_label_at(&self, uri: &Uri, cursor: usize) -> Option<(Symbol, Span)> {
+        let doc = self.documents.get(uri)?;
+        let (names, ..) = self.names_of(doc)?;
+        (names.fields.iter())
+            .find(|f| holds(f.span, cursor) && !f.declaration && !f.punned)
+            .map(|f| (f.field, f.span))
+    }
+
     /// The field named at byte `cursor` of the open document `uri` (`x`
     /// in `Pt { x } ->`, in `P { x: 1 }`, in `p.x`): its declaration.
     pub(super) fn pattern_field_declaration_at(
@@ -1014,13 +1024,18 @@ impl Server {
             .collect();
         // A project of the workspace that has no open document gets a
         // session for the query, which the analyses keep while what it
-        // read is unchanged.
+        // read is unchanged. It reads an open document's file as the
+        // editor has it: one text of a file in every session.
+        let open: Vec<(PathBuf, std::sync::Arc<str>)> = (self.documents.values())
+            .filter(|doc| doc.open)
+            .map(|doc| (doc.path.clone(), doc.source.text.clone()))
+            .collect();
         for path in paths {
             let dir = project_dir(&path);
             self.projects
                 .entry(dir.clone())
                 .or_insert_with(|| super::project::Project::new(&dir))
-                .check_file(&path);
+                .check_file(&path, &open);
         }
     }
 
@@ -1456,12 +1471,25 @@ impl Server {
                 }
             }
         }
-        // The places are sorted by file: each file is looked at once.
+        // The places are sorted by file: each file is looked at once,
+        // its bindings of the new name picked out once.
         let mut top_level_of: Option<(&Uri, bool)> = None;
+        let mut named_new: Option<(&Uri, Vec<LocalBinding>)> = None;
         for place in &places {
             let Some(doc) = self.documents.get(&place.location.uri) else {
                 continue;
             };
+            if named_new
+                .as_ref()
+                .is_none_or(|(uri, _)| **uri != place.location.uri)
+            {
+                let bindings = (doc.locals.iter())
+                    .filter(|b| b.name == new_sym)
+                    .cloned()
+                    .collect();
+                named_new = Some((&place.location.uri, bindings));
+            }
+            let locals = named_new.as_ref().map_or(&[][..], |(_, b)| &b[..]);
             let file = || {
                 doc.path
                     .file_name()
@@ -1470,7 +1498,7 @@ impl Server {
             };
             let at =
                 super::conversions::position_to_offset(&doc.source, &place.location.range.start);
-            if let Some(local) = nearest_local_binding_for(&doc.locals, new_sym, at) {
+            if let Some(local) = nearest_local_binding_for(locals, new_sym, at) {
                 return Some(format!(
                     "`{new}` is already a local name at {}:{} (bound at line {})",
                     file(),

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
@@ -597,6 +597,10 @@ impl Asked<'_> {
                 "textDocument/typeDefinition",
                 json!({"textDocument": doc, "position": at()?}),
             ),
+            "implementation" => (
+                "textDocument/implementation",
+                json!({"textDocument": doc, "position": at()?}),
+            ),
             "completion" => (
                 "textDocument/completion",
                 json!({"textDocument": doc, "position": at()?}),
@@ -635,13 +639,20 @@ impl Asked<'_> {
         })
     }
 
-    /// `uri` as the case names the file, and the file's text.
+    /// `uri` as the case names the file, and the file's text: the text
+    /// the editor has, its buffer's (`<name>.unsaved`) where the case has
+    /// one.
     fn file(&self, uri: &str) -> (String, String) {
         let rel = uri_path(uri)
             .and_then(|p| relative_to(&p, self.roots))
             .unwrap_or_else(|| uri.to_string());
-        let text = std::fs::read(self.root.join(&rel))
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
+        let read = |path: PathBuf| {
+            std::fs::read(path)
+                .ok()
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+        };
+        let text = read(self.root.join(format!("{rel}.unsaved")))
+            .or_else(|| read(self.root.join(&rel)))
             .unwrap_or_default();
         (rel, text)
     }
@@ -678,7 +689,7 @@ impl Asked<'_> {
         let what = request.split_whitespace().next().unwrap_or("");
         let mut lines: Vec<String> = match what {
             // A definition is one location or a list of them.
-            "references" | "definition" | "type-definition" => result
+            "references" | "definition" | "type-definition" | "implementation" => result
                 .as_array()
                 .map(|a| a.as_slice())
                 .unwrap_or(std::slice::from_ref(result))

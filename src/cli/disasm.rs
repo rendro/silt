@@ -15,8 +15,7 @@ use crate::cli::package::{
     EntryPointKind, resolve_package_entry_point, resolve_package_entry_point_in,
 };
 use crate::cli::paths::{
-    FILE_OR_PACKAGE, PathArg, ProgramFiles, door_diagnostics, open_entry_or_exit, path_arg,
-    refuse_path,
+    FILE_OR_PACKAGE, PathArg, ProgramFiles, open_entry_or_exit, path_arg, refuse_path,
 };
 
 /// Dispatch `silt disasm [<file>]`.
@@ -100,7 +99,7 @@ fn disasm_file(path: &str) {
         .is_some_and(|analysis| analysis.top_level.contains_key(&intern(ENTRY_POINT)));
     let target = if binds_main { Entry::Main } else { Entry::Cell };
     let compiled = session.compile(file, target);
-    let diagnostics = door_diagnostics(&mut session, file, &compiled);
+    let diagnostics = session.door_diagnostics(file, &compiled);
     crate::diagnostic::eprint_all(&ProgramFiles::new(path, session.sources()), &diagnostics);
     let program = match compiled {
         Ok(program) if !diagnostics.iter().any(Diagnostic::is_error) => program,

@@ -11,15 +11,6 @@ use crate::types::Type;
 /// written with (`ModuleAnalysis::record_fields`).
 pub(super) type RecordFields = HashMap<crate::types::TypeRef, Vec<(Symbol, Type)>>;
 
-/// The fields of a declared record type, each with its type, from the
-/// checker's records.
-pub(super) fn record_field_types(ty: &Type, records: &RecordFields) -> Option<Vec<(Symbol, Type)>> {
-    match ty {
-        Type::Generic(name, _) => records.get(name).cloned(),
-        _ => None,
-    }
-}
-
 /// Given a type, return the record fields if it is (or wraps) a record type.
 /// A named record's fields are the checker's.
 pub(super) fn record_fields_from_type(

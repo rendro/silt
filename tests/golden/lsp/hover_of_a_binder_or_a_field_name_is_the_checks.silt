@@ -1,0 +1,50 @@
+-- cmd: lsp
+-- lsp: hover 35:28
+-- lsp: hover 38:17
+-- lsp: hover 42:29
+-- lsp: hover 45:19
+-- lsp: hover 29:18
+-- lsp: hover 47:13
+-- lsp: hover 33:17
+-- lsp: hover 40:17
+-- lsp: hover 46:16
+-- lsp: hover 42:11
+-- lsp: hover 42:24
+-- A name a pattern binds has the type the check gave it: a binder in a
+-- record pattern of a generic record (at the type matched, not the declared
+-- `a` or `()`), a method's parameter, a closure's parameter nothing uses
+-- (a letter, not the closure's type). A field's name in a record literal, an
+-- update or a pattern is the field at the type of the record there.
+type Rec { val: Int, name: String }
+
+type Box(a) { item: a }
+
+type P { n: Int }
+
+trait Scale {
+  fn scale(self, by: Int) -> Int
+}
+
+trait Scale for P {
+  fn scale(self, by: Int) -> Int { self.n }
+}
+
+fn main() {
+  let r = Rec { val: 1, name: "a" }
+  match Box { item: r } {
+    Box { item: Rec { val: v1, .. } } -> println(v1)
+  }
+  match Box { item: 5 } {
+    Box { item: v3 } -> println(v3)
+  }
+  let b = Box { item: [r] }
+  match b {
+    Box { item: [Rec { val: v4, .. }] } -> println(v4)
+    _ -> println(0)
+  }
+  let Box { item: v5 } = b
+  let r2 = r.{ val: 3 }
+  let k = { x -> 1 }
+  let p = P { n: 1 }
+  println("{v5} {r2.name} {k(2)} {Scale.scale(p, 2)}")
+}

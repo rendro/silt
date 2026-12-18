@@ -1,0 +1,17 @@
+-- cmd: lsp
+-- lsp: completion 15:15
+-- lsp: completion 16:16
+-- lsp: hover 14:10
+-- An imported module that is not checked (`lib` ends in a syntax error,
+-- `lib2` declares an opaque alias, which is refused) offers after `m.`
+-- what its text declares; an imported type of it written in an annotation
+-- has no type to show (not `()`).
+import lib
+import lib2
+import lib2.{ Id }
+
+fn main() {
+  let i: Id = lib2.mk()
+  println(lib.mk())
+  println(lib2.tok())
+}

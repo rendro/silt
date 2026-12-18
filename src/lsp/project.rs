@@ -136,8 +136,10 @@ impl Project {
     /// Check the workspace file at `path`, which is not open, as an
     /// entry, unless the session has checked it: a query needs what its
     /// names mean. Its stamp is recorded, as for every file the session
-    /// reads from disk.
-    pub(super) fn check_file(&mut self, path: &Path) {
+    /// reads from disk. A file of its graph that the editor has open
+    /// (`open`: the path and text of each open document) is read as the
+    /// editor has it, as in every other session.
+    pub(super) fn check_file(&mut self, path: &Path, open: &[(PathBuf, Arc<str>)]) {
         let checked = self
             .session
             .graph()
@@ -148,8 +150,28 @@ impl Project {
         }
         if let Ok(file) = self.session.open(path) {
             self.session.analyze(file);
+            while !self.give_texts(open).is_empty() {
+                self.session.analyze(file);
+            }
             self.disk.insert(path.to_path_buf(), stamp_of(path));
         }
+    }
+
+    /// Give the session the text of each file of `texts` (a path and its
+    /// text) that its graph reads, unless it has that text already: an
+    /// editor's text of a file is the file's in every session. Returns
+    /// the modules whose text was new; the analyses that read them are
+    /// to run again, which can read further files of `texts`.
+    pub(super) fn give_texts(&mut self, texts: &[(PathBuf, Arc<str>)]) -> Vec<ModuleId> {
+        let mut changed = Vec::new();
+        for (path, text) in texts {
+            if self.has_module(path)
+                && let Some(id) = self.set_text(path, text)
+            {
+                changed.push(id);
+            }
+        }
+        changed
     }
 
     /// Whether the session has a module for the file at `path`.

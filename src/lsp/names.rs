@@ -41,6 +41,31 @@ pub(super) struct LocalName {
     pub(super) punned: bool,
 }
 
+/// The names of `names` (a module's local names) that are or resolve
+/// to the binding `binding` of `locals` (its binders only with
+/// `include_binders`). Only the bindings of the binding's name are
+/// looked through, once for each name of that spelling: a look through
+/// all of them for each name of the file took time in the square of the
+/// file's size.
+pub(super) fn places_of_binding<'a>(
+    names: &'a [LocalName],
+    locals: &[LocalBinding],
+    binding: usize,
+    include_binders: bool,
+) -> Vec<&'a LocalName> {
+    let Some(name) = (locals.iter()).find(|b| b.id() == binding).map(|b| b.name) else {
+        return Vec::new();
+    };
+    let same_name: Vec<LocalBinding> = (locals.iter())
+        .filter(|b| b.name == name)
+        .cloned()
+        .collect();
+    (names.iter())
+        .filter(|l| l.name == name && (include_binders || !l.binder))
+        .filter(|l| l.binding(&same_name) == Some(binding))
+        .collect()
+}
+
 impl LocalName {
     /// The binding it is or resolves to (see [`LocalBinding::id`]), when
     /// the document's local bindings have it.
@@ -798,5 +823,63 @@ impl<'a> Names<'a> {
                 None => self.local(*span, *name, true, true),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A binding of `name` at byte `at`, visible in `scope`.
+    fn binding(name: &str, at: usize, scope: std::ops::Range<usize>) -> LocalBinding {
+        LocalBinding {
+            name: crate::intern::intern(name),
+            binding_offset: at,
+            binding_len: name.len(),
+            scope_start: scope.start,
+            scope_end: scope.end,
+            ty: None,
+            same_as: None,
+        }
+    }
+
+    /// A name `name` written at byte `at`.
+    fn written(name: &str, at: u32, binder: bool) -> LocalName {
+        LocalName {
+            span: Span {
+                file: crate::source::FileId::default(),
+                start: at,
+                end: at + name.len() as u32,
+            },
+            name: crate::intern::intern(name),
+            binder,
+            punned: false,
+        }
+    }
+
+    /// The places of a local in a file of 40,000 bindings and their
+    /// uses, each of another name: found in one pass over each name
+    /// (a look through every binding for each name of the file takes
+    /// minutes).
+    #[test]
+    fn the_places_of_a_local_take_one_pass_over_a_large_file() {
+        let n = 40_000;
+        let mut locals = Vec::new();
+        let mut names = Vec::new();
+        for i in 0..n {
+            let at = i * 100;
+            locals.push(binding(&format!("v{i}"), at, at..at + 99));
+            names.push(written(&format!("v{i}"), at as u32, true));
+            names.push(written(&format!("v{i}"), at as u32 + 50, false));
+        }
+        // `v7` bound again in another scope: a use there is not the first's.
+        locals.push(binding("v7", n * 100, n * 100..n * 100 + 99));
+        names.push(written("v7", n as u32 * 100 + 50, false));
+        let started = std::time::Instant::now();
+        let found = places_of_binding(&names, &locals, 700, true);
+        let took = started.elapsed();
+        let at: Vec<u32> = found.iter().map(|l| l.span.start).collect();
+        assert_eq!(at, [700, 750]);
+        assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
     }
 }

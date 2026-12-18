@@ -18,6 +18,8 @@
 //!   * Generic `Type::Var(_)` placeholders — suppressed to avoid
 //!     showing `?17` to users.
 
+use std::collections::HashMap;
+
 use lsp_types::{InlayHint, InlayHintKind, InlayHintLabel};
 
 use crate::ast::*;
@@ -38,9 +40,13 @@ impl Server {
         let start_offset = position_to_offset(source, &params.range.start);
         let end_offset = position_to_offset(source, &params.range.end);
 
+        // (The type the check gave each binding, by where its name is.)
+        let binders: HashMap<usize, &Type> = (doc.locals.iter())
+            .filter_map(|b| Some((b.binding_offset, b.ty.as_ref()?)))
+            .collect();
         let mut hints: Vec<HintRecord> = Vec::new();
         for decl in &program.decls {
-            walk_decl(decl, &mut hints);
+            walk_decl(decl, &binders, &mut hints);
         }
 
         let lsp_hints: Vec<InlayHint> = hints
@@ -73,10 +79,10 @@ struct HintRecord {
     ty: Type,
 }
 
-fn walk_decl(decl: &Decl, out: &mut Vec<HintRecord>) {
+fn walk_decl(decl: &Decl, binders: &HashMap<usize, &Type>, out: &mut Vec<HintRecord>) {
     match decl {
         Decl::Fn(f) => {
-            collect_fn_hints(f, out);
+            collect_fn_hints(f, binders, out);
         }
         Decl::Let {
             pattern, ty, value, ..
@@ -90,7 +96,7 @@ fn walk_decl(decl: &Decl, out: &mut Vec<HintRecord>) {
         }
         Decl::TraitImpl(ti) => {
             for method in &ti.methods {
-                collect_fn_hints(method, out);
+                collect_fn_hints(method, binders, out);
             }
         }
         Decl::Trait(td) => {
@@ -100,29 +106,27 @@ fn walk_decl(decl: &Decl, out: &mut Vec<HintRecord>) {
             // empty body. (A catch-all `_ => {}` arm here once
             // dropped the hints of default bodies.)
             for method in &td.methods {
-                collect_fn_hints(method, out);
+                collect_fn_hints(method, binders, out);
             }
         }
         _ => {}
     }
 }
 
-fn collect_fn_hints(f: &FnDecl, out: &mut Vec<HintRecord>) {
+fn collect_fn_hints(f: &FnDecl, binders: &HashMap<usize, &Type>, out: &mut Vec<HintRecord>) {
     // Param hints: only for params whose author didn't write `: T`.
     for param in &f.params {
         if param.ty.is_some() || param.kind != ParamKind::Data {
             continue;
         }
-        if let PatternKind::Ident(name) = &param.pattern.kind {
-            // Pull the inferred param type by finding the ident in the
-            // typed body.
-            let inferred = super::definitions::find_param_type(&f.body, *name);
-            if let Some(ty) = inferred
-                && !has_unresolved_vars(&ty)
+        if let PatternKind::Ident(_) = &param.pattern.kind {
+            // The type the check gave the parameter.
+            if let Some(ty) = binders.get(&(param.pattern.span.start as usize))
+                && !has_unresolved_vars(ty)
             {
                 out.push(HintRecord {
                     ident_span: param.pattern.span,
-                    ty,
+                    ty: (*ty).clone(),
                 });
             }
         }

@@ -1,0 +1,15 @@
+> implementation 12:16
+geom/src/lib.silt:8:1-10:2
+other/src/lib.silt:5:1-7:2
+> references 12:19
+geom/src/lib.silt:2:6-2:8
+geom/src/lib.silt:9:6-9:8
+other/src/lib.silt:6:6-6:8
+other/src/lib.silt:9:34-9:36
+src/main.silt:12:19-12:21
+> rename 12:19 size
+geom/src/lib.silt:2:6-2:8 => size
+geom/src/lib.silt:9:6-9:8 => size
+other/src/lib.silt:6:6-6:8 => size
+other/src/lib.silt:9:34-9:36 => size
+src/main.silt:12:19-12:21 => size

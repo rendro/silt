@@ -51,9 +51,9 @@
 -- Builtin and program enums, qualified and bare, nested, generic, in a
 -- `match`, a `let`, a `when let`, a parameter, a closure's parameter.
 -- A record's name in a pattern shows its declaration. A field's name in
--- a record pattern has the field's type, `_` the type of what it matches;
+-- a record pattern reads as the field (`a: Int`), `_` the type it matches;
 -- a map pattern's value the map's value type. A name whose type is still
--- a variable (`_`, `y` in `unknown`) shows nothing.
+-- a variable shows it by a letter (`y` in `unknown`); `_` shows nothing.
 -- The head of an arm's pattern too (`B` in `B(Some(...)) ->`); the type
 -- definition of a record's name in a pattern is the record.
 import json

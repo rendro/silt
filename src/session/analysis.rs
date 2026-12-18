@@ -37,4 +37,8 @@ pub struct ModuleAnalysis {
     /// The names the module binds the builtin modules it imports to, for
     /// the session's helps (`Session::written_builtin`).
     pub(crate) builtin_bindings: HashMap<crate::defs::ModuleId, crate::intern::Symbol>,
+    /// The type of each name a pattern binds, by the span of the name
+    /// (`ModuleCheck::binders`). Kept only in a session `for_editor`.
+    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
+    pub(crate) binders: HashMap<crate::source::Span, Type>,
 }

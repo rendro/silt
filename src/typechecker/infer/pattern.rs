@@ -586,6 +586,7 @@ impl TypeChecker {
                 {
                     self.open_bindings.push(v);
                 }
+                self.note_binder(pattern_span, expected);
                 env.define(*name, Scheme::mono(expected.clone()));
                 Pat::Wild
             }
@@ -763,6 +764,7 @@ impl TypeChecker {
                         Some(sp) => self.type_pattern(sp, &field_ty, env, cx),
                         None => {
                             // Shorthand `{ x }` binds `x`.
+                            self.note_binder(*field_span, &field_ty);
                             env.define(*field_name, Scheme::mono(field_ty));
                             Pat::Wild
                         }
@@ -945,16 +947,29 @@ impl TypeChecker {
             }
             // The name is the whole value: what the pattern tests is the
             // inner pattern's test.
-            PatternKind::As { pattern, name, .. } => {
+            PatternKind::As {
+                pattern,
+                name,
+                name_span,
+            } => {
                 let pat = self.type_pattern(pattern, expected, env, cx);
                 if let Type::Var(v) = self.apply(expected)
                     && !self.met_never_class(v)
                 {
                     self.open_bindings.push(v);
                 }
+                self.note_binder(*name_span, expected);
                 env.define(*name, Scheme::mono(expected.clone()));
                 pat
             }
+        }
+    }
+
+    /// For an editor (`TypeChecker::binders`): the name at `span` of a
+    /// pattern binds a value of type `ty`.
+    pub(in crate::typechecker) fn note_binder(&mut self, span: Span, ty: &Type) {
+        if self.for_editor {
+            self.binders.push((span, ty.clone()));
         }
     }
 

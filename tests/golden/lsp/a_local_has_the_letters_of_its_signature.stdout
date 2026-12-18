@@ -1,0 +1,16 @@
+> hover 10:4
+```silt
+fn pair(x: a, y: b) -> (a, b)
+```
+> hover 10:12
+```silt
+b
+```
+> hover 11:7
+```silt
+b
+```
+> hover 12:7
+```silt
+b
+```
