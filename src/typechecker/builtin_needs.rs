@@ -615,6 +615,16 @@ impl TypeChecker {
             true => vec![0; need_parts(&need).len()].into(),
             false => grown,
         };
+        // (The method of a `json.Decode` impl decoding its own variable,
+        // `a.decode(value)`, asks what the impl's `where` clause asks of
+        // it wherever the impl is used: nothing more to owe.)
+        if Self::decode_impl_body(in_body)
+            && Self::is_decode(need.tr)
+            && need.method == intern("decode")
+            && self.apply(&need.receiver) == Type::Rigid(r)
+        {
+            return false;
+        }
         let key = (self.rigid_rep_var(r.var), in_body);
         let needs = self.via_needs.entry(key).or_default();
         let growth = self.via_growth.entry(key).or_default();
@@ -657,6 +667,9 @@ impl TypeChecker {
         (path, owners): (Vec<Symbol>, Vec<crate::defs::ModuleId>),
         within: Option<Type>,
     ) -> bool {
+        if within.is_none() && self.decoded_as_its_clause(in_body, &check) {
+            return false;
+        }
         let key = (self.rigid_rep_var(r.var), in_body);
         let need = super::builtin_checks::rerouted(check.unwritten(), Decoding::unrouted);
         let needs = self.builtin_needs.entry(key).or_default();
@@ -2193,6 +2206,27 @@ impl TypeChecker {
             }
         }
         self.owe_decode_body(ty, origin, passer);
+    }
+
+    /// Whether `body` is the method of a written `json.Decode` impl.
+    pub(super) fn decode_impl_body(body: Option<Symbol>) -> bool {
+        let prefix = format!("{:?}/", TraitKey::builtin("Decode"));
+        body.is_some_and(|body| {
+            let body = resolve(body);
+            body.starts_with(&prefix) && body.ends_with(".decode")
+        })
+    }
+
+    /// Whether `check`, which the body `body` gives one of its variables
+    /// as it is, asks only what the variable's `json.Decode` does: a json
+    /// decoder's, not in an Option, in the method of a `json.Decode`
+    /// impl, whose `where` clause asks that of the variable wherever the
+    /// impl is used.
+    pub(super) fn decoded_as_its_clause(&self, body: Option<Symbol>, check: &BuiltinCheck) -> bool {
+        Self::decode_impl_body(body)
+            && matches!(check, BuiltinCheck::Decodes { decoding, .. }
+                if decoding.family == crate::builtins::registry::decoding::Family::Json
+                    && !decoding.in_option)
     }
 
     /// Whether a written `json.Decode` impl has a `where` clause: only

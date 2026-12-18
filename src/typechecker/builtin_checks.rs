@@ -224,6 +224,9 @@ impl TypeChecker {
         // An annotation variable: what the body asks of it, each use of
         // its function asks of the type it gives (`settle_builtin_needs`).
         if let Type::Rigid(r) = ty {
+            if self.owing_within.is_none() && self.decoded_as_its_clause(self.body_owner, &check) {
+                return;
+            }
             let key = (self.rigid_rep_var(r.var), self.body_owner);
             let need = rerouted(check.unwritten(), Decoding::unrouted);
             let needs = self.builtin_needs.entry(key).or_default();
