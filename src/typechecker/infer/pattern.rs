@@ -901,6 +901,24 @@ impl TypeChecker {
                 // has outside the pattern. A name the pattern binds
                 // itself (`(x, ^x)`) is not that name.
                 if let Some(pinned_ty) = cx.pins.get(name).cloned().flatten() {
+                    // A function or a type value is never compared: that
+                    // is the one error, not also a mismatch with the
+                    // scrutinee.
+                    let resolved = self.apply(&pinned_ty);
+                    let never_equal = match &resolved {
+                        Type::Fun(..) => true,
+                        Type::Generic(head, args) => {
+                            head.is_builtin(crate::defs::TYPE_OF) && args.len() == 1
+                        }
+                        _ => false,
+                    };
+                    if never_equal {
+                        let shown = self.show_type(&resolved);
+                        let message =
+                            format!("the pin '^{name}' requires a comparable type, got '{shown}'");
+                        self.error(Code::UnsupportedOperation, message, pattern_span);
+                        return Pat::Lit;
+                    }
                     self.unify_pattern(&pinned_ty, expected, pattern_span);
                     // A pin compares as `==` does: the type has `Equal`.
                     self.want(

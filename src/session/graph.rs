@@ -211,7 +211,12 @@ impl ModuleGraph {
             let at =
                 |d: &&mut Diagnostic| d.code == Code::NameCase && d.span == refused.trait_name_span;
             if let Some(problem) = problems.iter_mut().find(at) {
-                problem.help = vec![refused.help()];
+                problem.help = match refused.implementable {
+                    true => vec![refused.help()],
+                    // (No trait of that name the module may implement:
+                    // no header to write.)
+                    false => Vec::new(),
+                };
             }
         }
     }

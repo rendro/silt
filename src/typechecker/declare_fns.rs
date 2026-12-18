@@ -188,16 +188,28 @@ impl TypeChecker {
                  `{type_param}: {trait_name}`"
             ),
         };
+        self.where_not_written(type_param, (&format!("'{shown}'"), place), help, f.span);
+    }
+
+    /// The error of a `where` clause on `type_param`, a variable that
+    /// `place` of the function, method or impl `shown` does not write.
+    pub(super) fn where_not_written(
+        &mut self,
+        type_param: Symbol,
+        (shown, place): (&str, &str),
+        help: String,
+        span: Span,
+    ) {
         self.error_help(
             Code::InvalidTypeAnnotation,
             (
                 format!(
-                    "type variable '{type_param}' in the where clause of '{shown}' is not in \
+                    "type variable '{type_param}' in the where clause of {shown} is not in \
                      {place}"
                 ),
                 Some(help),
             ),
-            f.span,
+            span,
         );
     }
 

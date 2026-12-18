@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: the impl of trait 'Display' for type 'List' is written in module
+-- stderr-not-contains: for every instantiation
+-- An impl of a builtin trait for a builtin type is no module's to write:
+-- that is its one error, before any other the impl has (an instance it
+-- would be for alone, whose help wrote a header no module may write).
+trait Display for List(Int) {
+  fn display(self) -> String { "ints" }
+}
+fn main() {
+  println([1])
+}

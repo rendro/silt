@@ -1,0 +1,16 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: duplicate type variable 'a' in impl target
+-- stderr-not-contains: does not implement
+-- A use an impl refused for a variable written twice would be for owes no
+-- error of its own.
+type Box(a) { v: a }
+trait T {
+  fn t(self) -> String
+}
+trait T for Box((a, a)) {
+  fn t(self) -> String { "same" }
+}
+fn main() {
+  println(T.t(Box { v: (1, 1) }))
+}

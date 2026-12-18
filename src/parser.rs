@@ -2857,6 +2857,28 @@ impl<'src> Parser<'src> {
             .collect())
     }
 
+    /// Keep the header of an impl refused at its target (`trait T for
+    /// (Int, String)`, `trait T for Box((a, a))`): a use it would be for
+    /// owes no error of its own (`Program::refused_impls`).
+    fn refuse_impl_header(
+        &mut self,
+        trait_module: Option<Qualifier>,
+        (trait_name, trait_name_span): (Symbol, Span),
+        trait_args: &[TypeExpr],
+        target: TypeExpr,
+    ) {
+        self.refused_impls.push(RefusedImpl {
+            trait_module,
+            trait_name,
+            trait_name_span,
+            trait_res: None,
+            trait_args: trait_args.to_vec(),
+            target,
+            header: None,
+            implementable: false,
+        });
+    }
+
     /// The text of `span` as written, when it stands on one line (for a
     /// help that repeats what the program wrote).
     fn written(&self, span: Span) -> Option<&'src str> {
@@ -3132,6 +3154,7 @@ impl<'src> Parser<'src> {
                     trait_args: trait_args.clone(),
                     target,
                     header,
+                    implementable: false,
                 };
                 let help = refused.help();
                 self.refused_impls.push(refused);
@@ -3163,15 +3186,41 @@ impl<'src> Parser<'src> {
                     name_span,
                     args,
                 } => (module, name, name_span, args),
-                TypeExprKind::Tuple(elems) if elems.is_empty() => {
+                TypeExprKind::Tuple(ref elems) if elems.is_empty() => {
                     (None, intern::intern("()"), target_te.span, Vec::new())
                 }
                 _ => {
-                    return Err(Diagnostic::error(
+                    let refusal = Diagnostic::error(
                         Code::InvalidDeclaration,
                         target_span,
                         "trait impl target must be a named type (e.g. `Box` or `Box(a)`)",
-                    ));
+                    );
+                    // (A tuple type is named `Tuple`: the header in that
+                    // spelling.)
+                    let help = match &target_te.kind {
+                        TypeExprKind::Tuple(elems) if elems.len() >= 2 => {
+                            let before = self.written(Span {
+                                end: target_te.span.start,
+                                ..span
+                            });
+                            let parts: Option<Vec<&str>> =
+                                elems.iter().map(|e| self.written(e.span)).collect();
+                            before.zip(parts).map(|(before, parts)| {
+                                format!("write `{before}Tuple({})`", parts.join(", "))
+                            })
+                        }
+                        _ => None,
+                    };
+                    self.refuse_impl_header(
+                        trait_module,
+                        (name, name_span),
+                        &trait_args,
+                        target_te,
+                    );
+                    return Err(match help {
+                        Some(help) => refusal.with_help(help),
+                        None => refusal,
+                    });
                 }
             };
 
@@ -3189,6 +3238,21 @@ impl<'src> Parser<'src> {
                 arg.each_type_var(&mut |name, _, _| binders.push(name));
                 for arg_sym in binders {
                     if !seen.insert(arg_sym) {
+                        let target = TypeExpr::new(
+                            TypeExprKind::Generic {
+                                module: target_module,
+                                name: target,
+                                name_span: target_type_span,
+                                args: target_type_args.clone(),
+                            },
+                            target_span,
+                        );
+                        self.refuse_impl_header(
+                            trait_module,
+                            (name, name_span),
+                            &trait_args,
+                            target,
+                        );
                         return Err(Diagnostic::error(
                             Code::InvalidDeclaration,
                             target_span,

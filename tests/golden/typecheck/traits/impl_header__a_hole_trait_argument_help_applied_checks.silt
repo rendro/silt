@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 0
+-- The help above applied: the header checks.
+type Box(a) { v: a }
+trait Q(t) {
+  fn q(self) -> Int
+}
+trait Q(t) for Box(a) {
+  fn q(self) -> Int { 1 }
+}
+fn main() {
+  println(1)
+}

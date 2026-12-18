@@ -1,0 +1,22 @@
+-- cmd: run
+-- exit: 0
+-- The arity help of a bound and of a supertrait, `Sz(Int)`, applied: the
+-- program checks and runs. (The help wrote `Sz(t)`: at a supertrait `t` is
+-- no argument, at a bound no call could decide it.)
+trait Sz(t) {
+  fn sz(self) -> Int
+}
+trait B: Sz(Int) {
+  fn b(self) -> Int
+}
+trait Sz(Int) for Int {
+  fn sz(self) -> Int { 2 }
+}
+trait B for Int {
+  fn b(self) -> Int { 1 }
+}
+fn f(x: a) -> Int where a: Sz(Int) { Sz.sz(x) }
+fn main() {
+  println(B.b(1))
+  println(f(1))
+}

@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: private trait 'Hidden' in public impl 'Pub for K(a)'
+-- stderr-contains: m.silt:8:29
+-- stderr-contains: help: mark `Hidden` `pub`
+-- stderr-not-contains: drop the `pub`
+-- An impl of a public trait for a public type is public: a private trait
+-- its where clause asks is refused as one a pub fn's asks, at the impl.
+-- (Importers were told of a trait they can neither name nor implement.)
+import m
+fn main() {
+  println(m.Pub.p(m.K { k: 1 }))
+}

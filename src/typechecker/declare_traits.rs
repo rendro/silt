@@ -1271,6 +1271,90 @@ impl TypeChecker {
         }
     }
 
+    /// Refuse every cycle among the supertraits of the module's traits
+    /// (`trait A: B`, `trait B: A`, or `trait A: A`), once per cycle, at
+    /// its first trait, with its path. (A trait of another module is
+    /// declared before this one's: a cycle is the module's own.)
+    pub(super) fn refuse_supertrait_cycles(&mut self, decls: &[Decl]) {
+        let traits: Vec<&TraitDecl> = (decls.iter())
+            .filter_map(|d| match d {
+                Decl::Trait(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        let index: HashMap<TraitKey, usize> = (traits.iter().enumerate())
+            .map(|(i, t)| (self.own_trait(t.name), i))
+            .collect();
+        // (Each edge with the place its supertrait is written.)
+        let edges: Vec<Vec<(usize, Span)>> = (traits.iter())
+            .map(|t| {
+                (t.supertraits.iter())
+                    .filter_map(|r| {
+                        let sup = self.named_trait(r.res, r.name)?;
+                        Some((*index.get(&sup)?, r.span))
+                    })
+                    .collect()
+            })
+            .collect();
+        let next: Vec<Vec<usize>> = (edges.iter())
+            .map(|e| e.iter().map(|(to, _)| *to).collect())
+            .collect();
+        let nodes: Vec<usize> = (0..traits.len()).collect();
+        let mut rings: Vec<Vec<usize>> = super::order::strong_parts(&nodes, &next)
+            .into_iter()
+            .filter(|part| super::order::is_ring(part, &next))
+            .collect();
+        for ring in &mut rings {
+            ring.sort_unstable();
+        }
+        rings.sort_unstable();
+        for ring in rings {
+            // The shortest way from the ring's first trait back to it.
+            let start = ring[0];
+            let mut from: HashMap<usize, (usize, Span)> = HashMap::new();
+            let mut queue = std::collections::VecDeque::from([start]);
+            let mut closing = None;
+            'search: while let Some(node) = queue.pop_front() {
+                for &(to, at) in &edges[node] {
+                    if !ring.contains(&to) {
+                        continue;
+                    }
+                    if to == start {
+                        closing = Some((node, at));
+                        break 'search;
+                    }
+                    if let std::collections::hash_map::Entry::Vacant(e) = from.entry(to) {
+                        e.insert((node, at));
+                        queue.push_back(to);
+                    }
+                }
+            }
+            let Some((last, _)) = closing else { continue };
+            let mut path = vec![start];
+            let mut node = last;
+            while node != start {
+                path.push(node);
+                node = from[&node].0;
+            }
+            path[1..].reverse();
+            path.push(start);
+            let at = match path.get(1) {
+                Some(&second) if second != start => from[&second].1,
+                _ => closing.map_or(traits[start].span, |(_, at)| at),
+            };
+            let shown: Vec<String> = path.iter().map(|&i| traits[i].name.to_string()).collect();
+            self.error(
+                Code::InvalidTraitDeclaration,
+                format!(
+                    "trait '{}' is its own supertrait: {}",
+                    traits[start].name,
+                    shown.join(" -> ")
+                ),
+                at,
+            );
+        }
+    }
+
     /// Report each supertrait of `t`, and each bound of its methods (with a
     /// body or without), written with another number of type arguments
     /// than its trait has parameters (`trait Bad: Holds(Int, String)` for
@@ -1285,7 +1369,7 @@ impl TypeChecker {
                         tr,
                         (wc.trait_module, wc.trait_name),
                         wc.trait_args.len(),
-                        m.span,
+                        (m.span, false),
                     );
                 }
             }
@@ -1297,7 +1381,7 @@ impl TypeChecker {
             else {
                 continue;
             };
-            self.trait_args_fit(sup, (r.module, r.name), r.args.len(), r.span);
+            self.trait_args_fit(sup, (r.module, r.name), r.args.len(), (r.span, false));
             // (A supertrait's arguments are types and the trait's own
             // parameters: what else they wrote was read as no type at all,
             // which every impl's type then met.)
@@ -1884,7 +1968,25 @@ impl TypeChecker {
     /// The trait of the impl `ti` with the arguments it writes
     /// (`Conv(Int)`), as a header a help writes names it.
     fn impl_trait_written(&self, ti: &TraitImpl) -> String {
-        let args: Vec<String> = ti.trait_args.iter().map(type_expr_text).collect();
+        // (A `_` trait argument is no type: the trait's parameter in its
+        // place, by a name the header does not use, as the arity help
+        // writes `Q(t)`.)
+        let params: Vec<Symbol> = (self.impl_trait(ti))
+            .and_then(|tr| self.tables.traits.get(&tr))
+            .map_or_else(Vec::new, |info| info.params.clone());
+        let taken = |name: &str| ti.target_param_names.iter().any(|p| resolve(*p) == name);
+        let mut spare = ('a'..='z')
+            .map(|c| c.to_string())
+            .filter(|name| !taken(name));
+        let args: Vec<String> = (ti.trait_args.iter().enumerate())
+            .map(|(i, arg)| match is_hole(arg) {
+                true => match params.get(i).map(|p| resolve(*p)) {
+                    Some(param) if !taken(&param) => param,
+                    _ => spare.next().unwrap_or_else(|| "_".to_string()),
+                },
+                false => type_expr_text(arg),
+            })
+            .collect();
         match args.is_empty() {
             true => self.impl_trait_name(ti),
             false => format!("{}({})", self.impl_trait_name(ti), args.join(", ")),
@@ -1981,6 +2083,77 @@ impl TypeChecker {
     /// constructors writes `_` for its type's first type argument
     /// (`trait Functor for Result(_, e)`), an impl of a trait of types
     /// names every type argument. What does not fit is reported.
+    /// The parser's rules for an impl's target, a named type whose type
+    /// variables are each written once, judged of the type an alias in
+    /// the header stands for: `type Same(a) = Box((a, a))` makes `trait T
+    /// for Same(a)` a header that writes `a` twice, `type F = Fn(Int) ->
+    /// Int` makes `trait T for F` one for a function type. (An alias of a
+    /// tuple names a `Tuple(..)` the header could write.)
+    fn alias_header_refusal(&mut self, ti: &TraitImpl, written: TypeRef) -> Option<Diagnostic> {
+        let info = self.tables.resolver.lookup_alias(written)?.clone();
+        // (Given another number of arguments than it takes: that error.)
+        let args = ti.target_type_args.len();
+        if args != 0 && args != info.params.len() {
+            return None;
+        }
+        let mut names: HashMap<Symbol, Type> = HashMap::new();
+        for &name in &ti.target_param_names {
+            names.insert(name, self.fresh_var());
+        }
+        // (The alias's own parameters stand for themselves where the
+        // header writes none.)
+        let mut named: Vec<(TyVar, Symbol)> = Vec::new();
+        let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+        let reported = self.errors.len();
+        for (i, (&param, &var)) in info.params.iter().zip(&info.param_var_ids).enumerate() {
+            let arg = match ti.target_type_args.get(i) {
+                Some(te) if is_hole(te) => continue,
+                Some(te) => self.resolve_type_expr(te, &mut names),
+                None if ti.target_type_args.is_empty() => {
+                    let (ty, fresh) = self.fresh_tv();
+                    named.push((fresh, param));
+                    ty
+                }
+                None => continue,
+            };
+            mapping.insert(var, arg);
+        }
+        self.errors.truncate(reported);
+        for (name, ty) in &names {
+            if let Type::Var(var) = ty {
+                named.push((*var, *name));
+            }
+        }
+        let expanded = crate::types::canonical::canonicalize(
+            &self.tables.resolver,
+            &substitute_vars(&info.target, &mapping),
+        );
+        let note = format!(
+            "'{}' is an alias of `{}`",
+            impl_target_written(ti),
+            self.show_type(&self.with_names(&expanded, &named))
+        );
+        let span = Span {
+            start: ti.target_type_span.start,
+            ..ti.header_span
+        };
+        if matches!(expanded, Type::Fun(..)) {
+            let message = "trait impl target must be a named type (e.g. `Box` or `Box(a)`)";
+            return Some(Diagnostic::error(Code::InvalidTraitImpl, span, message).with_note(note));
+        }
+        let mut count: HashMap<TyVar, usize> = HashMap::new();
+        expanded.each(&mut |t| {
+            if let Type::Var(var) = t {
+                *count.entry(*var).or_default() += 1;
+            }
+        });
+        let (_, twice) = (named.iter()).find(|(var, _)| count.get(var).is_some_and(|n| *n > 1))?;
+        let message = format!(
+            "duplicate type variable '{twice}' in impl target; each binder must be distinct"
+        );
+        Some(Diagnostic::error(Code::InvalidTraitImpl, span, message).with_note(note))
+    }
+
     fn impl_header_fits(&mut self, ti: &TraitImpl, tr: TraitKey, written: TypeRef) -> bool {
         // A type variable of the target is a type: one written applied
         // (`Box(m(Int))`) fits no type.
@@ -1999,6 +2172,10 @@ impl TypeChecker {
             });
         }
         if !applied.is_empty() {
+            return false;
+        }
+        if let Some(refusal) = self.alias_header_refusal(ti, written) {
+            self.errors.push(refusal);
             return false;
         }
         let holes: Vec<usize> = (ti.target_type_args.iter().enumerate())
@@ -2209,20 +2386,21 @@ impl TypeChecker {
             self.duplicated_impls.insert((trait_key, target_type));
             return;
         }
+        // A builtin trait's impl for a builtin type is no module's to
+        // write, though silt has one (`trait Functor for List(_)`): that
+        // is the error, not a duplicate of silt's, nor any other of the
+        // impl (nothing makes it one a module may write).
+        if self.trait_and_type_are_builtin(trait_key, target_type)
+            && !self.impl_in_its_module(ti, target_type)
+        {
+            return;
+        }
         if Self::reached_at_any_depth(trait_key)
             && !trait_key.is_builtin("Decode")
             && let Some(head) = (header.head.as_ref()).filter(|head| self.is_instance(head))
         {
             self.instance_impl_reached_by_type(ti, trait_key, target_type, head, &header);
             self.duplicated_impls.insert((trait_key, target_type));
-            return;
-        }
-        // A builtin trait's impl for a builtin type is no module's to
-        // write, though silt has one (`trait Functor for List(_)`): that
-        // is the error, not a duplicate of silt's.
-        if self.trait_and_type_are_builtin(trait_key, target_type)
-            && !self.impl_in_its_module(ti, target_type)
-        {
             return;
         }
         let met = self.impl_met(ti, trait_key, target_type, args_key);
@@ -2551,7 +2729,7 @@ impl TypeChecker {
                 trait_key,
                 (ti.trait_module, ti.trait_name),
                 ti.trait_args.len(),
-                ti.span,
+                (ti.span, true),
             )
         {
             let kind = match ti.target_type_args.is_empty() {
@@ -2873,7 +3051,7 @@ impl TypeChecker {
             *trait_name,
             (wc.trait_module, wc.trait_name),
             trait_args.len(),
-            ti.span,
+            (ti.span, false),
         ) {
             return;
         }
@@ -2949,20 +3127,13 @@ impl TypeChecker {
             }
             None if self.where_subject_is_type(*type_param, ti.span) => {}
             None => {
-                // (The example keeps the trait's arguments as written.)
-                let head = self.impl_trait_written(ti);
-                self.error(
-                    Code::InvalidTypeAnnotation,
-                    format!(
-                        "type variable '{}' in impl-level where clause is written neither in the \
-                         target type's arguments nor in the trait's; declare it as a target \
-                         parameter: `trait {head} for {}({}, ...)`",
-                        resolve(*type_param),
-                        resolve(ti.target_type),
-                        resolve(*type_param)
-                    ),
-                    ti.span,
+                let shown = format!(
+                    "the impl of '{}' for '{}'",
+                    self.impl_trait_name(ti),
+                    impl_target_written(ti)
                 );
+                let help = format!("remove the bound `{type_param}: {}`", wc.trait_name);
+                self.where_not_written(*type_param, (&shown, "its header"), help, ti.span);
             }
         }
     }
@@ -3433,7 +3604,7 @@ impl TypeChecker {
             tr,
             (wc.trait_module, wc.trait_name),
             wc.trait_args.len(),
-            span,
+            (span, false),
         )
         .then_some(tr)
     }
@@ -3524,21 +3695,25 @@ impl TypeChecker {
                                     self.show_bound(*trait_name, &resolved_bound_args)
                                 ),
                             )
-                            .with_help(match of_trait_arg {
-                                // (A trait argument's bound is
-                                // refused on the impl's header.)
-                                true => format!(
-                                    "a call through the trait would not owe it: declare \
+                            .with_help(
+                                match of_trait_arg || !ti.target_param_names.contains(type_param) {
+                                    // (A trait argument's bound is
+                                    // refused on the impl's header, and
+                                    // so is one of a variable the header
+                                    // does not write: the method's own.)
+                                    true => format!(
+                                        "a call through the trait would not owe it: declare \
                                      the bound on the method in trait '{}'",
-                                    self.impl_trait_name(ti)
-                                ),
-                                false => format!(
-                                    "a call through the trait would not owe it: declare \
+                                        self.impl_trait_name(ti)
+                                    ),
+                                    false => format!(
+                                        "a call through the trait would not owe it: declare \
                                      the bound on the method in trait '{}', or on the \
                                      impl's header",
-                                    self.impl_trait_name(ti)
-                                ),
-                            }),
+                                        self.impl_trait_name(ti)
+                                    ),
+                                },
+                            ),
                         );
                         // (A bound refused beside the trait's
                         // own bound of its trait is not the
@@ -4577,8 +4752,10 @@ impl TypeChecker {
     /// supertrait; if not, reported at `span` in the one form for a number
     /// of type arguments, as a type's, with the trait as it is `written`
     /// there: "`Sup` takes no type arguments: write `Sup`", "`geo.Holds`
-    /// takes 1 type argument here: write `geo.Holds(a)`". (`true` for a
-    /// trait not known: reported where it is named.)
+    /// takes 1 type argument here: write `geo.Holds(a)`". An impl's
+    /// `header` may name the trait's parameters, a bound or a supertrait
+    /// writes types: "write a type for it, as in `Holds(Int)`". (`true`
+    /// for a trait not known: reported where it is named.)
     ///
     /// A bound of another number is no bare "implements Cast" check:
     /// `verify_trait_obligation` compares the arguments only at one
@@ -4589,7 +4766,7 @@ impl TypeChecker {
         tr: TraitKey,
         written: (Option<Qualifier>, Symbol),
         got: usize,
-        span: Span,
+        (span, header): (Span, bool),
     ) -> bool {
         let Some(info) = self.tables.traits.get(&tr) else {
             return true;
@@ -4599,12 +4776,22 @@ impl TypeChecker {
             return true;
         }
         let name = Qualifier::written(written.0, written.1);
-        let msg = match params.len() {
-            0 => format!("`{name}` takes no type arguments: write `{name}`"),
-            n => format!(
-                "`{name}` takes {n} {} here: write `{name}({})`",
-                inference::plural(n, "type argument", "type arguments"),
+        let n = params.len();
+        let what = inference::plural(n, "type argument", "type arguments");
+        let msg = match (n, header) {
+            (0, _) => format!("`{name}` takes no type arguments: write `{name}`"),
+            (_, true) => format!(
+                "`{name}` takes {n} {what} here: write `{name}({})`",
                 params.join(", ")
+            ),
+            // (Of a bound or a supertrait, a parameter of the trait is no
+            // type the place has.)
+            (1, false) => {
+                format!("`{name}` takes 1 {what} here: write a type for it, as in `{name}(Int)`")
+            }
+            (_, false) => format!(
+                "`{name}` takes {n} {what} here: write a type for each, as in `{name}({})`",
+                vec!["Int"; n].join(", ")
             ),
         };
         self.error(Code::ArityMismatch, msg, span);
@@ -4825,7 +5012,7 @@ fn no_supertrait_parts(
 
 /// The impl's type as its header writes it (`Box(a)`, `m.Shape`), for a
 /// message that says what `Self` is in the impl.
-fn impl_target_written(ti: &TraitImpl) -> String {
+pub(super) fn impl_target_written(ti: &TraitImpl) -> String {
     let head = Qualifier::written(ti.target_module, ti.target_type);
     match ti.target_type_args.is_empty() {
         true => head,

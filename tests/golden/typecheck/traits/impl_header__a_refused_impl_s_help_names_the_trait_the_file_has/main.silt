@@ -2,14 +2,14 @@
 -- exit: 1
 -- stderr-contains: error[parse]: trait name 'my_shape' must start with an uppercase letter
 -- stderr-contains: help: write `trait MyShape for Box`
--- stderr-contains: help: write `trait Sized_thing for Box`
+-- stderr-not-contains: help: write `trait Sized_thing for Box`
 -- stderr-contains: help: write `trait geo.MyArea for Box`
 -- stderr-not-contains: does not implement trait
 -- A lower-case trait name in an impl's header is refused; the help
 -- writes the trait the file declares under that name but for case and
 -- `_` (`MyShape` of `my_shape`, declared after the impl or before it),
 -- and the uses of that trait for the type are not reported again. With
--- no such trait, the help writes the name with a capital. Of another
+-- no such trait (`sized_thing`), there is no header to write. Of another
 -- module's trait (`geo.my_area`), the help writes the module's trait of
 -- that name but for case and `_` (`geo.MyArea`), whose uses are not
 -- reported again.

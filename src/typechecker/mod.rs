@@ -1085,6 +1085,24 @@ impl TypeChecker {
                     }
                     ("trait", t.name, t.name_span)
                 }
+                // An impl of a public trait for a public type is public:
+                // what its header asks an importer owes.
+                Decl::TraitImpl(ti) => {
+                    let public = |res: Option<Res>| match res {
+                        Some(Res::Def(id)) => private(id).is_none(),
+                        _ => false,
+                    };
+                    if !public(ti.trait_res) || !public(ti.target_res) {
+                        continue;
+                    }
+                    bounds(&ti.where_clauses, &mut written);
+                    let header = format!(
+                        "{} for {}",
+                        Qualifier::written(ti.trait_module, ti.trait_name),
+                        declare_traits::impl_target_written(ti)
+                    );
+                    ("impl", intern(&header), ti.header_span)
+                }
                 _ => continue,
             };
             self.report_private_parts(&private, &written, &types, (kind, name, name_span));
@@ -1133,10 +1151,11 @@ impl TypeChecker {
                     def.span,
                     format!("'{}' is declared without `pub`", def.name),
                 )
-                .with_help(format!(
-                    "mark `{}` `pub`, or drop the `pub` of '{name}'",
-                    def.name
-                )),
+                .with_help(match kind {
+                    // (An impl is public by its trait and its type.)
+                    "impl" => format!("mark `{}` `pub`", def.name),
+                    _ => format!("mark `{}` `pub`, or drop the `pub` of '{name}'", def.name),
+                }),
             );
         }
     }
@@ -1589,6 +1608,7 @@ impl TypeChecker {
                 self.register_trait_decl_user(t);
             }
         }
+        self.refuse_supertrait_cycles(&program.decls);
         self.refuse_impls();
         // Each supertrait is given as many arguments as it has
         // parameters: checked where it is written, once every trait of

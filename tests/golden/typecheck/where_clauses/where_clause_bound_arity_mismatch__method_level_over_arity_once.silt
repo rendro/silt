@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: `Cast` takes 1 type argument here: write `Cast(to)`
+-- stderr-contains: `Cast` takes 1 type argument here: write a type for it, as in `Cast(Int)`
 -- A method-level over-arity bound is reported exactly once (exact stderr).
 trait Cast(to) { fn cast(self) -> to }
 trait Use { fn use_it(self) -> Int }

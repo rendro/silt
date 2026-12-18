@@ -1,9 +1,10 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form.silt:22:1
+-- stderr-contains: impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form.silt:23:1
 -- stderr-contains: `Conv` takes 1 type argument here: write `Conv(t)`
--- stderr-contains: impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form.silt:26:1
--- stderr-contains: impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form.silt:34:12
+-- stderr-contains: `Conv` takes 1 type argument here: write a type for it, as in `Conv(Int)`
+-- stderr-contains: impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form.silt:27:1
+-- stderr-contains: impl_header__a_trait_given_another_number_of_arguments_is_refused_in_the_one_form.silt:35:12
 -- stderr-not-contains: expects 1 type argument
 -- stderr-not-contains: type mismatch
 -- stderr-not-contains: Fn(Box)

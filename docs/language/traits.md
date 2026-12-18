@@ -66,7 +66,12 @@ one case of an unannotated parameter that
 [A dot after a value](#a-dot-after-a-value) gives.
 
 An impl is for a named type (`Int`, `Shape`, `Box(a)`) or for the unit
-type, written as everywhere else: `trait Greet for () { ... }`.
+type, written as everywhere else: `trait Greet for () { ... }`. A type
+alias in the header is the type it stands for, and is judged so: an
+alias of a function type (`type F = Fn(Int) -> Int`) is no named type,
+and one whose type writes a type variable twice (`type Same(a) =
+Box((a, a))`) makes a header with a variable twice; both are refused,
+as the header written out would be.
 
 A trait declares complete signatures: every parameter but `self` has a
 type annotation, and a method declared without a return type returns
@@ -214,7 +219,15 @@ A supertrait is given as many type arguments as it has parameters:
 ```silt
 trait Holds(a) { fn held(self) -> a }
 trait Bad: Holds(Int, String) { ... }
--- error: `Holds` takes 1 type argument here: write `Holds(a)`
+-- error: `Holds` takes 1 type argument here: write a type for it, as in `Holds(Int)`
+```
+
+A trait is not its own supertrait, directly or through others:
+
+```silt
+trait A: B { ... }
+trait B: A { ... }
+-- error: trait 'A' is its own supertrait: A -> B -> A
 ```
 
 Implementing a subtrait without the supertrait fails:

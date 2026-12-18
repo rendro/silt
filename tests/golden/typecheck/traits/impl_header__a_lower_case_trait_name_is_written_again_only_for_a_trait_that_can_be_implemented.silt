@@ -1,0 +1,23 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: trait name 'shape' must start with an uppercase letter
+-- stderr-contains: trait name 'equal' must start with an uppercase letter
+-- stderr-contains: help: write `trait Display for B`
+-- stderr-not-contains: trait Shape for B
+-- stderr-not-contains: trait Equal for B
+-- The help of an impl header refused for a trait name in lower case writes
+-- the header again only with a trait the module has and may implement:
+-- none for a name no trait has (`shape`) or a sealed trait's (`equal`).
+type B { v: Int }
+trait shape for B {
+  fn s(self) -> Int { 1 }
+}
+trait equal for B {
+  fn equal(self, o: B) -> Bool { true }
+}
+trait display for B {
+  fn display(self) -> String { "b" }
+}
+fn main() {
+  println(1)
+}

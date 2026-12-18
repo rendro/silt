@@ -772,6 +772,11 @@ impl std::fmt::Display for Shown<'_> {
                     }
                     write!(f, "{}", self.of(e))?;
                 }
+                // (A tuple of one is written with its comma, as in the
+                // program and as the run time shows it: `(Int,)`.)
+                if elems.len() == 1 {
+                    write!(f, ",")?;
+                }
                 write!(f, ")")
             }
             Type::Generic(name, args) => {

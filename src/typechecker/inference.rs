@@ -1675,6 +1675,33 @@ impl TypeChecker {
                 return self.apply(&ty);
             }
         }
+        // Of a trait of type constructors, a receiver of a type that
+        // takes no type argument is refused once, at the receiver, in the
+        // words of the impl header's refusal.
+        if info.constructor
+            && let Some((recv, recv_at)) = &receiver
+        {
+            let recv = self.apply(recv);
+            let plain = !matches!(
+                recv,
+                Type::Var(_) | Type::Rigid(_) | Type::App(..) | Type::Error | Type::Never
+            ) && recv.split_constructor().is_none();
+            if plain {
+                let message = format!(
+                    "trait '{}' is for type constructors, and type '{}' takes no type \
+                     arguments, so it is not a type constructor",
+                    self.show_trait(tr),
+                    self.show_type(&recv)
+                );
+                self.errors.push(
+                    Diagnostic::error(Code::KindMismatch, *recv_at, message).with_note(
+                        "a value of a type with a type argument fits, like 'List(Int)' or \
+                         'Option(Int)'",
+                    ),
+                );
+                return Type::Error;
+            }
+        }
         // `Self` is the receiver's type, or, of a trait of type
         // constructors, its constructor (`Option(_)` of `Option(Int)`).
         let (self_ty, self_var) = self.fresh_tv();
