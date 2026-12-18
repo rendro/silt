@@ -1,5 +1,5 @@
 Err(json syntax error at line 1, column 7: a \u escape of half a surrogate pair)
-Err(json type mismatch: expected Int, got a json.Float)
+Err(json type mismatch: expected Int, got a Float)
 Err(json type mismatch: expected Int, got a number with a fraction)
 Err(toml syntax error at line 1, column 4: a character that is not allowed here)
 Err(toml syntax error at line 1, column 5: number too large)
