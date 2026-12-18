@@ -1,0 +1,9 @@
+-- cmd: repl
+-- stderr-contains: cannot be entered after its type
+-- stderr-not-contains: error[runtime]
+-- stdin: import json\nimport toml\nlet s = """{"n": 1}"""\ntype Ph(a) { n: Int }\nfn f(t) { json.parse(t, Ph(Set(Int))) }\nfn g(t) { toml.parse(t, Ph(Set(Int))) }\nprintln(f(s))\ntrait json.Decode for Ph(a) where a: json.Decode { fn decode(value: json.Value) -> Result(Self, json.JsonError) { match a.decode(value) { Ok(_) -> Ok(Ph { n: 7 })\n Err(e) -> Err(e) } } }\nprintln(f(s))\nprintln(g("n = 1"))\ntype Q { n: Int }\ntrait json.Decode for Q { fn decode(value: json.Value) -> Result(Self, json.JsonError) { Ok(Q { n: 9 }) } }\nprintln(json.parse(s, Q))\n:quit\n
+-- A `json.Decode` impl with a `where` clause entered after its type is
+-- refused: a call checked before it decodes the type without the clause
+-- (`Ph(Set(Int))`, whose argument no decoder has), and the clause
+-- would ask `a.decode` of that argument. The calls decode as they were
+-- checked. An impl without a `where` clause may follow its type.

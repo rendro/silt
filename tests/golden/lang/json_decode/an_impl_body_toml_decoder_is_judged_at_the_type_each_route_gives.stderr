@@ -1,0 +1,47 @@
+error[type]: `toml.parse` cannot decode `O(Option(Int))`: field `v` has type `Option(Option(Int))`, and an Option in an Option has no decoder
+ --> an_impl_body_toml_decoder_is_judged_at_the_type_each_route_gives.silt:49:27
+    |
+ 49 |   println(json.parse("1", W(Option(Int))))
+    |                           ^^^^^^^^^^^^^^ here
+  = note: `W.decode` passes it to `toml.parse`
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
+
+error[type]: `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> an_impl_body_toml_decoder_is_judged_at_the_type_each_route_gives.silt:50:29
+    |
+ 50 |   println(json.parse("[1]", List(W(Option(Int)))))
+    |                             ^^^^^^^^^^^^^^^^^^^^ `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `W.decode` passes it to `toml.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> an_impl_body_toml_decoder_is_judged_at_the_type_each_route_gives.silt:51:38
+    |
+ 51 |   println(json.parse("""{"f": 1}""", R))
+    |                                      ^ `toml.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `W.decode` passes it to `toml.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `toml.parse` cannot decode `O(Option(Int))`: field `v` has type `Option(Option(Int))`, and an Option in an Option has no decoder
+ --> an_impl_body_toml_decoder_is_judged_at_the_type_each_route_gives.silt:52:31
+    |
+ 52 |   println(toml.parse("f = 1", T))
+    |                               ^ here
+  = note: `W.decode` passes it to `toml.parse`
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
+
+error[type]: `toml.parse` cannot decode `O(Option(Int))`: field `v` has type `Option(Option(Int))`, and an Option in an Option has no decoder
+ --> an_impl_body_toml_decoder_is_judged_at_the_type_each_route_gives.silt:53:20
+    |
+ 53 |   println(get("1", W(Option(Int))))
+    |                    ^^^^^^^^^^^^^^ here
+  = note: `W.decode` passes it to `toml.parse`
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type
+
+error[type]: `toml.parse` cannot decode `O(Option(Int))`: field `v` has type `Option(Option(Int))`, and an Option in an Option has no decoder
+ --> an_impl_body_toml_decoder_is_judged_at_the_type_each_route_gives.silt:54:34
+    |
+ 54 |   println(Rd.rd(K { k: 1 }, "1", W(Option(Int))))
+    |                                  ^^^^^^^^^^^^^^ here
+  = note: `W.decode` passes it to `toml.parse`
+  = help: `Some(None)` is written as `None` is: put the inner Option in a field of a record type

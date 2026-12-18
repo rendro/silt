@@ -384,6 +384,23 @@ pub(crate) struct TypeChecker {
     /// The calls of trait methods on values of known types, waiting for
     /// the module's bodies (`settle_builtin_needs`).
     pub(super) via_waiting: Vec<builtin_needs::ViaUse>,
+    /// The instances a written `json.Decode` impl decodes that the one
+    /// walk of a decoded type met (`Walked::asked`): what the impl's
+    /// method asks of each is owed where the type is decoded
+    /// (`owe_decode_bodies`).
+    pub(super) met_by_impls: std::cell::RefCell<Vec<Type>>,
+    /// The instances whose impl's `decode` is owed at a place
+    /// (`owe_decode_body`), each once there.
+    pub(super) owed_decode_bodies: HashMap<Span, Vec<Type>>,
+    /// Whether the checks of what trait methods ask are being placed
+    /// (`place_vias`), or gathered without their errors: an impl a
+    /// check meets there owes nothing more, as what its method asks of
+    /// the impl's own parameters is the method's need already.
+    pub(super) placing_vias: bool,
+    /// Whether the module's bodies are checked (`settle_builtin_needs`
+    /// on): what a type of a body's annotation variables owes is known by
+    /// now, and a bound can no longer be asked of them.
+    pub(super) settling: bool,
     /// What each trait method asks at the types it is called with, and
     /// the calls being looked into (`leaves`).
     pub(super) leaf_memo: builtin_needs::LeafMemo,
@@ -2563,6 +2580,8 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
     checker.settle_in_full_refusals();
     checker.settle_decodes_through_calls();
     checker.refuse_undecided_decoder_types();
+    // (What the impls the checks above met ask of the types they are at.)
+    checker.place_vias();
     checker.record_def_owners(program, &env);
     checker.drop_errors_of_refused_calls();
     checker.drop_ambiguities_over_errors();

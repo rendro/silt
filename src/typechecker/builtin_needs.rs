@@ -796,7 +796,9 @@ impl TypeChecker {
         let errors = self.errors.len();
         let refused = self.refused.clone();
         let body = std::mem::replace(&mut self.body_owner, in_body);
+        let placing = std::mem::replace(&mut self.placing_vias, true);
         self.check_builtin_argument(check, ty, (passer, &[]), owners, origin);
+        self.placing_vias = placing;
         self.body_owner = body;
         self.errors.truncate(errors);
         self.refused = refused;
@@ -1795,6 +1797,7 @@ impl TypeChecker {
     /// value of such a variable's type asks, at each use, what the method
     /// of the type the use gives asks.
     pub(super) fn settle_builtin_needs(&mut self) {
+        self.settling = true;
         // What each body's annotation variables owe, through the
         // functions and trait methods they are given to, until it stops
         // growing; then each use's checks.
@@ -1915,78 +1918,7 @@ impl TypeChecker {
                 self.apply_via(&via, use_.in_body, Some(&placing), Rc::from([]));
             }
         }
-        // (The traits an impl's method of which asks something of what it
-        // is given, or calls a trait method that may: a call on a type of
-        // another trait's method has nothing to place. Asked of the traits
-        // called here only, each once: a look at every impl of the
-        // session for each module's check made a chain of n modules with
-        // an impl each take time n squared.)
-        let mut asking: HashMap<TraitKey, bool> = HashMap::new();
-        let asks = |checker: &Self, tr: TraitKey| {
-            (checker.tables.impl_methods.of_trait(tr).iter()).any(|key| {
-                (checker
-                    .tables
-                    .impl_methods
-                    .get_at(key.0, key.1, key.2, key.3))
-                .is_some_and(|entry| {
-                    (entry.preds.iter()).any(|pred| {
-                        matches!(
-                            pred,
-                            Pred::Builtin { .. } | Pred::Given { .. } | Pred::Via { .. }
-                        )
-                    })
-                })
-            })
-        };
-        for use_ in std::mem::take(&mut self.via_waiting) {
-            // (A call on a type whose method asks nothing of what it is
-            // given has nothing to place.)
-            let receiver = self.apply(&use_.need.receiver);
-            if !matches!(
-                receiver,
-                Type::Var(_) | Type::Rigid(_) | Type::Error | Type::Never
-            ) {
-                let need = &use_.need;
-                let asked = *asking.entry(need.tr).or_insert_with(|| asks(self, need.tr));
-                if !asked {
-                    continue;
-                }
-                let (tr, method) = (need.tr, need.method);
-                if self
-                    .leaves(tr, method, &receiver, &need.method_ty)
-                    .is_empty()
-                {
-                    // (Empty because the check gave up: the call is refused.)
-                    self.gave_up_at(use_.origin, use_.passer.unwrap_or(method));
-                    continue;
-                }
-            }
-            // (A type the calling function writes as the method's type
-            // argument itself, `x.one(List(Int))`, is none the call
-            // gives: no place names it.)
-            let mut written = Vec::new();
-            written_type_arguments(&use_.need.method_ty, &mut written);
-            let written: Vec<Type> = written.iter().map(|ty| self.apply(ty)).collect();
-            let places = (use_.places.into_iter())
-                .filter(|(given, ..)| !written.contains(&self.apply(given)))
-                .collect();
-            // (The call of a trait method itself names the method of the
-            // impl it reaches, as a call on the type does: `S.ex`.)
-            let passer = use_.passer.or_else(|| {
-                let receiver = self.apply(&use_.need.receiver);
-                let head = self.type_name_for_impl(&receiver)?;
-                (!use_.arguments.is_empty())
-                    .then(|| intern(&format!("{head}.{}", use_.need.method)))
-            });
-            let placing = Placing {
-                passer,
-                origin: use_.origin,
-                places,
-                arguments: use_.arguments,
-                at_call: true,
-            };
-            self.apply_via(&use_.need, use_.in_body, Some(&placing), Rc::from([]));
-        }
+        self.place_vias();
         // What another module, or a later REPL entry, reads of this
         // module's impls and traits: the needs, decided.
         for key in self.tables.impl_methods.own_keys() {
@@ -2078,6 +2010,269 @@ impl TypeChecker {
                     &owners,
                 );
                 self.check_builtin_argument(check, &subject, passer, &owners, use_.origin);
+            }
+        }
+    }
+
+    /// Place the checks of the calls of trait methods on values of known
+    /// types (`via_waiting`): what the method of each type's impl asks
+    /// of the types the call gives it, each where the call gives it. An
+    /// impl a check meets here owes nothing more (`placing_vias`).
+    pub(super) fn place_vias(&mut self) {
+        let placing = std::mem::replace(&mut self.placing_vias, true);
+        // (The traits an impl's method of which asks something of what it
+        // is given, or calls a trait method that may: a call on a type of
+        // another trait's method has nothing to place. Asked of the traits
+        // called here only, each once: a look at every impl of the
+        // session for each module's check made a chain of n modules with
+        // an impl each take time n squared.)
+        let mut asking: HashMap<TraitKey, bool> = HashMap::new();
+        let asks = |checker: &Self, tr: TraitKey| {
+            (checker.tables.impl_methods.of_trait(tr).iter()).any(|key| {
+                (checker
+                    .tables
+                    .impl_methods
+                    .get_at(key.0, key.1, key.2, key.3))
+                .is_some_and(|entry| {
+                    (entry.preds.iter()).any(|pred| {
+                        matches!(
+                            pred,
+                            Pred::Builtin { .. } | Pred::Given { .. } | Pred::Via { .. }
+                        )
+                    })
+                })
+            })
+        };
+        for use_ in std::mem::take(&mut self.via_waiting) {
+            // (A call on a type whose method asks nothing of what it is
+            // given has nothing to place.)
+            let receiver = self.apply(&use_.need.receiver);
+            if !matches!(
+                receiver,
+                Type::Var(_) | Type::Rigid(_) | Type::Error | Type::Never
+            ) {
+                let need = &use_.need;
+                let asked = *asking.entry(need.tr).or_insert_with(|| asks(self, need.tr));
+                if !asked {
+                    continue;
+                }
+                let (tr, method) = (need.tr, need.method);
+                if self
+                    .leaves(tr, method, &receiver, &need.method_ty)
+                    .is_empty()
+                {
+                    // (Empty because the check gave up: the call is refused.)
+                    self.gave_up_at(use_.origin, use_.passer.unwrap_or(method));
+                    continue;
+                }
+            }
+            // (A type the calling function writes as the method's type
+            // argument itself, `x.one(List(Int))`, is none the call
+            // gives: no place names it.)
+            let mut written = Vec::new();
+            written_type_arguments(&use_.need.method_ty, &mut written);
+            let written: Vec<Type> = written.iter().map(|ty| self.apply(ty)).collect();
+            let places = (use_.places.into_iter())
+                .filter(|(given, ..)| !written.contains(&self.apply(given)))
+                .collect();
+            // (The call of a trait method itself names the method of the
+            // impl it reaches, as a call on the type does: `S.ex`.)
+            let passer = use_.passer.or_else(|| {
+                let receiver = self.apply(&use_.need.receiver);
+                let head = self.type_name_for_impl(&receiver)?;
+                (!use_.arguments.is_empty())
+                    .then(|| intern(&format!("{head}.{}", use_.need.method)))
+            });
+            let placing = Placing {
+                passer,
+                origin: use_.origin,
+                places,
+                arguments: use_.arguments,
+                at_call: true,
+            };
+            self.apply_via(&use_.need, use_.in_body, Some(&placing), Rc::from([]));
+        }
+        self.placing_vias = placing;
+    }
+
+    /// Owe, at `origin`, what the method `decode` of the written
+    /// `json.Decode` impl that decodes `ty` asks of the types the impl
+    /// is at, as a call `T.decode(value)` there owes it (`via_owed`):
+    /// the checks of what its body gives decoders of its parameters
+    /// (`toml.parse(s, a)`, `json.decode(value, Option(a))`). Each
+    /// decoder that meets the type owes it, at every route, once there.
+    pub(super) fn owe_decode_body(&mut self, ty: &Type, origin: Origin, passer: Option<Symbol>) {
+        let owed = self.owed_decode_bodies.entry(origin.span).or_default();
+        if self.placing_vias || owed.contains(ty) {
+            return;
+        }
+        owed.push(ty.clone());
+        // (What a method asks is known once the bodies are checked.)
+        if self.settling && !self.decode_impl_asks_more(ty) {
+            return;
+        }
+        let tr = TraitKey::builtin("Decode");
+        let method = intern("decode");
+        let Some(info) = self.tables.traits.get(&tr) else {
+            return;
+        };
+        let Some((_, declared)) = info.methods.iter().find(|(name, _)| *name == method) else {
+            return;
+        };
+        let mapping = HashMap::from([(info.self_var, ty.clone())]);
+        let need = ViaNeed {
+            tr,
+            method,
+            receiver: ty.clone(),
+            method_ty: substitute_vars(declared, &mapping),
+        };
+        // (While the bodies are checked: what a call `T.decode(value)`
+        // here owes, the impl's method's own `Pred::Given`s at the types
+        // `T` gives its parameters, which a scope's end may make general,
+        // passed on to its uses.)
+        if !self.settling {
+            let Some(entry) = (self.reached_method(tr, ty, method, &need.method_ty))
+                .filter(|entry| !entry.structural)
+                .cloned()
+            else {
+                return;
+            };
+            let scheme = self.method_scheme(&entry);
+            let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+            match_type(&scheme.ty, &need.method_ty, &scheme.vars, &mut mapping);
+            for pred in &scheme.preds {
+                if let Pred::Given { .. } = pred {
+                    self.want(pred.substitute(&mapping), origin);
+                }
+            }
+            return;
+        }
+        // (Of a body's annotation variables: that body's, while it was
+        // checked.)
+        if !free_vars_in(ty).is_empty() || !super::inference::rigid_vars(ty).is_empty() {
+            return;
+        }
+        // (The note names the impl's method, `W.decode`, after the
+        // function that passes the type on, if one does.)
+        let link = (self.type_name_for_impl(ty)).map(|head| intern(&format!("{head}.{method}")));
+        let places = vec![(ty.clone(), origin, None)];
+        let passer = passer.or(link);
+        self.via_owed(need, passer, origin, (places, Vec::new()), self.body_owner);
+    }
+
+    /// Owe, at `origin`, of `ty`, a type of the body's annotation
+    /// variables a written `json.Decode` impl decodes (`Box(a)` in a
+    /// field), what the walk that met it does not judge of a type it does
+    /// not know in full: the traits other than `json.Decode` its
+    /// impl's `where` clause asks of its parts, and what its method asks
+    /// (`owe_decode_body`).
+    fn owe_decode_clause(&mut self, ty: &Type, origin: Origin, passer: Option<Symbol>) {
+        let tr = TraitKey::builtin("Decode");
+        let method = intern("decode");
+        let Some(info) = self.tables.traits.get(&tr) else {
+            return;
+        };
+        let Some((_, declared)) = info.methods.iter().find(|(name, _)| *name == method) else {
+            return;
+        };
+        let method_ty = substitute_vars(declared, &HashMap::from([(info.self_var, ty.clone())]));
+        let Some(entry) = (self.reached_method(tr, ty, method, &method_ty))
+            .filter(|entry| !entry.structural)
+            .cloned()
+        else {
+            return;
+        };
+        let scheme = self.method_scheme(&entry);
+        let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+        match_type(&scheme.ty, &method_ty, &scheme.vars, &mut mapping);
+        for pred in &scheme.preds {
+            if let Pred::Trait { tr: bound, .. } = pred
+                && !Self::is_decode(*bound)
+            {
+                self.want(pred.substitute(&mapping), origin);
+            }
+        }
+        self.owe_decode_body(ty, origin, passer);
+    }
+
+    /// Whether a written `json.Decode` impl has a `where` clause: only
+    /// the method of one asks anything of the types its impl is at.
+    pub(super) fn decode_impls_ask(&self) -> bool {
+        let tr = TraitKey::builtin("Decode");
+        (self.tables.impl_preds.iter()).any(|(key, preds)| key.0 == tr && !preds.is_empty())
+    }
+
+    /// Whether the written `json.Decode` impl that decodes `ty` asks of
+    /// the types it is at more than a decoder's walk judges there (the
+    /// walk judges a `where` clause's `json.Decode` at its part, the
+    /// other traits of one only at a type known in full): another trait
+    /// of its `where` clause, or, of its method, a decoder of another
+    /// family, an Option it wraps a variable in, a type it builds of one
+    /// (`G(a)`) or a method other than `decode` it calls on one. A
+    /// method that only decodes its variables as json, `a.decode(value)`
+    /// or `json.decode(value, List(a))`, asks what the clause does.
+    fn decode_impl_asks_more(&self, ty: &Type) -> bool {
+        let tr = TraitKey::builtin("Decode");
+        let method = intern("decode");
+        let Some(info) = self.tables.traits.get(&tr) else {
+            return false;
+        };
+        let Some((_, declared)) = info.methods.iter().find(|(name, _)| *name == method) else {
+            return false;
+        };
+        let method_ty = substitute_vars(declared, &HashMap::from([(info.self_var, ty.clone())]));
+        let Some(entry) =
+            (self.reached_method(tr, ty, method, &method_ty)).filter(|entry| !entry.structural)
+        else {
+            return false;
+        };
+        // (A json decoder's of a type as it is, which a `json.Decode`
+        // bound of the type asks too.)
+        let plain = |check: &BuiltinCheck| {
+            matches!(check, BuiltinCheck::Decodes { decoding, .. }
+                if decoding.family == crate::builtins::registry::decoding::Family::Json
+                    && !decoding.in_option)
+        };
+        (entry.preds.iter()).any(|pred| match pred {
+            Pred::Trait { tr: bound, .. } => !Self::is_decode(*bound),
+            Pred::Given { given, body, .. } => {
+                let key = (self.rigid_rep_var(*given), *body);
+                !self.builtin_needs_of(*given, *body).iter().all(plain)
+                    || self.tables.held_needs.contains_key(given)
+                    || (self.via_needs.get(&key).into_iter().flatten())
+                        .any(|need| !Self::is_decode(need.tr) || need.method != method)
+            }
+            _ => true,
+        })
+    }
+
+    /// Owe, at `origin`, what the written `json.Decode` impls of the
+    /// instances `met` (those a decoder's walk met, `met_by_impls`)
+    /// ask: of an instance of the body's annotation variables, while the
+    /// bodies are checked, the impl's `json.Decode` itself, which asks
+    /// its `where` clause of them and what its method asks
+    /// (`verify_trait_obligation`); of one known in full, what its
+    /// method asks (`owe_decode_body`). (Neither of an instance a type
+    /// variable is still open in, nor while checks are placed.)
+    pub(super) fn owe_decode_bodies(
+        &mut self,
+        met: Vec<Type>,
+        origin: Origin,
+        passer: Option<Symbol>,
+    ) {
+        if self.placing_vias {
+            return;
+        }
+        for ty in met {
+            let ty = self.apply(&ty);
+            if !free_vars_in(&ty).is_empty() || (self.settling && !self.decode_impl_asks_more(&ty))
+            {
+                continue;
+            }
+            match super::inference::rigid_vars(&ty).is_empty() {
+                true => self.owe_decode_body(&ty, origin, passer),
+                false if !self.settling => self.owe_decode_clause(&ty, origin, passer),
+                false => {}
             }
         }
     }

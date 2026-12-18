@@ -271,6 +271,7 @@ impl TypeChecker {
             self.owe_for_variables_inside(check, &ty, passer, owner, origin);
         }
         let span = origin.span;
+        self.met_by_impls.borrow_mut().clear();
         let refusal = match check {
             BuiltinCheck::Decodes {
                 builtin,
@@ -293,6 +294,11 @@ impl TypeChecker {
             BuiltinCheck::Encodes { .. } => self.opaque_encode_refusal(&ty, span, owner),
         };
         let Some(mut diagnostic) = refusal else {
+            // (What the impls the decoder meets in it ask, on the way the
+            // type took.)
+            let met = self.met_by_impls.take();
+            let passer_path = passer.map(|head| join_passer_path(head, through));
+            self.owe_decode_bodies(met, origin, passer_path);
             // A decoded list, option, map or tuple, or a generic type at
             // its arguments: what a type variable in it stands for is
             // decoded too, as a part of it is (`Box(a)` of toml's
@@ -654,6 +660,9 @@ impl TypeChecker {
                 // known in full: a parameter holding a type gave it,
                 // `boxed(Bool)` of `json.parse(s, Box(t))`.)
                 if !free_vars_in(ty).is_empty() || !super::inference::rigid_vars(ty).is_empty() {
+                    // (What its impl's method asks of it is owed:
+                    // `owe_decode_bodies`.)
+                    self.met_by_impls.borrow_mut().push(ty.clone());
                     return None;
                 }
                 // (As a decode of it through its trait says: the one impl

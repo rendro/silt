@@ -1,0 +1,52 @@
+-- cmd: check
+-- exit: 1
+-- A `toml.parse` or `csv.parse` in the body of a `json.Decode` impl is
+-- refused a type it cannot take at all (`Int`, `List(Int)`), given by the
+-- route to the impl, at the top as in a list.
+import csv
+import json
+import toml
+
+type Box(a) {
+  v: a,
+}
+
+trait json.Decode for Box(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match value {
+      json.String(s) -> match toml.parse(s, a) {
+        Ok(v) -> Ok(Box { v: v })
+        Err(e) -> Err(json.Other("{e}", 0, 0, 0))
+      }
+      _ -> Err(json.Other("not a string", 0, 0, 0))
+    }
+  }
+}
+
+type Rows(a) {
+  v: List(a),
+}
+
+trait json.Decode for Rows(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match value {
+      json.String(s) -> match csv.parse(s, a) {
+        Ok(v) -> Ok(Rows { v: v })
+        Err(e) -> Err(json.Other("{e}", 0, 0, 0))
+      }
+      _ -> Err(json.Other("not a string", 0, 0, 0))
+    }
+  }
+}
+
+type P {
+  x: Int,
+}
+
+fn main() {
+  println(json.parse("\"x = 1\"", Box(Int)))
+  println(json.parse("[\"x = 1\"]", List(Box(List(Int)))))
+  println(json.parse("\"x = 1\"", Box(P)))
+  println(json.parse("\"x\\n1\"", Rows(Int)))
+  println(json.parse("\"x\\n1\"", Rows(P)))
+}

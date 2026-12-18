@@ -1,0 +1,15 @@
+error[type]: `json.decode` cannot decode `(Int, Option(Option(Int)))`: an Option in an Option has no decoder
+ --> an_option_in_an_option_an_impl_body_makes_is_refused_in_a_tuple_and_a_field.silt:26:35
+    |
+ 26 |   println(json.parse("[1, null]", Box(Option(Int))))
+    |                                   ^^^^^^^^^^^^^^^^ `json.decode` cannot decode `(Int, Option(Option(Int)))`: an Option in an Option has no decoder
+  = note: `Box.decode` passes it to `json.decode`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.decode` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+ --> an_option_in_an_option_an_impl_body_makes_is_refused_in_a_tuple_and_a_field.silt:27:46
+    |
+ 27 |   println(json.parse("""{"o": [1, null]}""", Outer))
+    |                                              ^^^^^ `json.decode` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+  = note: `Box.decode` passes it to `json.decode`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
