@@ -1548,7 +1548,7 @@ impl TypeChecker {
                     let names: Vec<String> =
                         info.methods.iter().map(|(n, _)| resolve(*n)).collect();
                     super::suggest::suggest_similar(&resolve(field), &names)
-                        .map(|name| format!("did you mean '{name}'?"))
+                        .map(|name| format!("did you mean `{name}`?"))
                 }
             };
             self.error_help(Code::UnknownMethod, (message, help), span);
@@ -1906,10 +1906,12 @@ impl TypeChecker {
             {
                 Some(help)
             }
-            None => match self.method_help(ty, field, &written) {
-                Some(help) => Some(help),
-                None => format_record_field_suggestion(base.clone(), field, fields).1,
-            },
+            None => {
+                match self.method_help(ty, field, &written, self.hidden_items.contains(&span)) {
+                    Some(help) => Some(help),
+                    None => format_record_field_suggestion(base.clone(), field, fields).1,
+                }
+            }
         };
         self.error_help(Code::UnknownField, (base, help), span);
     }
@@ -2558,8 +2560,15 @@ impl TypeChecker {
     /// How to call the method or function `field` that a dot after a
     /// value of the type `ty`, written `written`, names, if a trait in
     /// sight or a builtin module of the type has one of that name: the
-    /// help of `no_field`.
-    pub(super) fn method_help(&self, ty: &Type, field: Symbol, written: &str) -> Option<String> {
+    /// help of `no_field`. `hidden`: a local hides there the function
+    /// an import binds by item, which is then written with its module.
+    pub(super) fn method_help(
+        &self,
+        ty: &Type,
+        field: Symbol,
+        written: &str,
+        hidden: bool,
+    ) -> Option<String> {
         let mut traits: Vec<TraitKey> = (self.tables.traits.iter())
             .filter(|(_, info)| info.methods.iter().any(|(n, _)| *n == field))
             .map(|(t, _)| *t)
@@ -2637,10 +2646,20 @@ impl TypeChecker {
         let rest = if row.params.len() > 1 { ", .." } else { "" };
         // (As this module writes the function: `l.length` after `import
         // list as l`, `length` after `import list.{ length }`.)
-        let callee = self.written_member(crate::defs::ModuleId::builtin(module)?, &resolve(field));
+        let id = crate::defs::ModuleId::builtin(module)?;
+        let (callee, import) = match hidden {
+            false => (self.written_member(id, &resolve(field)), String::new()),
+            true => match self.module_spelled.get(&id) {
+                Some(bound) => (format!("{bound}.{field}"), String::new()),
+                None => (
+                    format!("{module}.{field}"),
+                    format!(" after `import {module}`"),
+                ),
+            },
+        };
         Some(format!(
             "`{field}` is a function of module `{module}`: call it as \
-             `{callee}({written}{rest})`"
+             `{callee}({written}{rest})`{import}"
         ))
     }
 

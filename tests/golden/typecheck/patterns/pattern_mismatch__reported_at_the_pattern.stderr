@@ -93,7 +93,6 @@ error[type]: record 'P' has no field 'y'
     |
  63 |     P { y: _ } -> 2
     |         ^ record 'P' has no field 'y'
-  = help: did you mean `x`?
 
 error[type]: type mismatch: expected Int, got Result(_, _)
  --> pattern_mismatch__reported_at_the_pattern.silt:71:5

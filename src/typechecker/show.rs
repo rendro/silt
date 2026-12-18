@@ -1,19 +1,6 @@
 use super::*;
 use crate::builtins::registry::decoding::Shortens;
 
-/// The unknown type names a module gets a guess for (`type_guess`): a
-/// module of hundreds of unknown types is being written or was made by a
-/// program, and each guess reads every type.
-const TYPE_GUESSES: usize = 50;
-
-/// The guess made for each unknown type name, with the number of types
-/// declared when it was made, and the types offered (`types_offered`)
-/// with the number of types declared when they were read.
-pub(super) type TypeGuesses = (
-    HashMap<String, (usize, Option<(bool, String)>)>,
-    Option<(usize, HashMap<String, String>)>,
-);
-
 /// A type of the checker as a message past a decoder's limit writes it
 /// short: a type of another module by the name the file gives it
 /// (`g.T`).
@@ -846,35 +833,34 @@ impl TypeChecker {
             .chain(self.tables.type_aliases.iter().map(|t| resolve(t.name)))
     }
 
-    /// The "unknown type" error for `name` (resolved to `res`): with
-    /// the type it is closest to (`suggest_similar`), told why where
-    /// that is the name but for case and `_`; else what the name is where
-    /// the module sees it as something else (`what_the_name_is`). A
-    /// one-letter name not applied gets no guess: `a`, `e`, `t` are the
-    /// usual type variables.
+    /// The error and help for `name` (resolved to `res`), which names
+    /// no type where one is wanted, as `message` says (by default
+    /// "unknown type 'name'"): the help offers the type it is closest
+    /// to (`type_guess`), told why where that is the name but for case
+    /// and `_`; else the error says what the name is where the module
+    /// sees it as something else (`what_the_name_is`).
     pub(super) fn unknown_type_message(
         &self,
+        message: Option<String>,
         (module, name): (Option<Qualifier>, &str),
-        applied: bool,
         res: Option<crate::defs::Res>,
-    ) -> String {
-        let meant = (module.is_none())
-            .then(|| self.type_guess(name, applied))
-            .flatten();
+    ) -> (String, Option<String>) {
+        let meant = (module.is_none()).then(|| self.type_guess(name)).flatten();
         let written = Qualifier::written(module, intern(name));
+        let message = message.unwrap_or_else(|| format!("unknown type '{written}'"));
         match meant {
-            Some((true, type_name)) => format!(
-                "unknown type '{written}' — did you mean {type_name}? (type names are \
-                 case-sensitive and start with a capital letter; a lowercase name in a \
-                 type is a type variable)"
+            Some((true, type_name)) => (
+                message,
+                Some(format!(
+                    "did you mean {type_name}? (type names are case-sensitive and start with a \
+                     capital letter; a lowercase name in a type is a type variable)"
+                )),
             ),
             _ if let Some(is) = self.what_the_name_is(res, (module, intern(name)), false) => {
-                format!("unknown type '{written}': {is}")
+                (format!("{message}: {is}"), None)
             }
-            Some((false, type_name)) => {
-                format!("unknown type '{written}' — did you mean {type_name}?")
-            }
-            None => format!("unknown type '{written}'"),
+            Some((false, type_name)) => (message, Some(format!("did you mean {type_name}?"))),
+            None => (message, None),
         }
     }
 
@@ -918,36 +904,15 @@ impl TypeChecker {
         Some(format!("`{name}` is a variant of `{enum_name}`"))
     }
 
-    /// The type closest to the unknown type `name` (`suggest_similar`)
-    /// as this module can write it (`types_offered`), and whether it is
-    /// the name but for case and `_`. A one-letter name not applied gets
-    /// none: `a`, `e`, `t` are the usual type variables. Each guess reads
-    /// every type: a module gets guesses for at most `TYPE_GUESSES` names,
-    /// each name's guess and the types offered are kept while no type is
-    /// declared.
-    pub(super) fn type_guess(&self, name: &str, applied: bool) -> Option<(bool, String)> {
-        if !applied && name.chars().count() < 2 {
-            return None;
-        }
-        let mut guesses = self.type_guesses.borrow_mut();
-        let (made, offered) = &mut *guesses;
+    /// The type closest to the unknown type `name` as this module can
+    /// write it (`types_offered`), and whether it is the name but for
+    /// case and `_`: the module's guesser's (`suggest::Guesser`).
+    pub(super) fn type_guess(&self, name: &str) -> Option<(bool, String)> {
         let types =
             self.tables.records.len() + self.tables.enums.len() + self.tables.type_aliases.len();
-        match made.get(name) {
-            Some((known, guess)) if *known == types => return guess.clone(),
-            None if made.len() == TYPE_GUESSES => return None,
-            _ => {}
-        }
-        if offered.as_ref().is_none_or(|(known, _)| *known != types) {
-            *offered = Some((types, self.types_offered()));
-        }
-        let offered = &offered.as_ref()?.1;
-        let guess = super::suggest::suggest_similar(name, offered.keys()).and_then(|meant| {
-            let same = crate::text::folded(&meant) == crate::text::folded(name);
-            Some((same, offered.get(&meant)?.clone()))
-        });
-        made.insert(name.to_string(), (types, guess.clone()));
-        guess
+        (self.guesser.borrow_mut()).guess(super::suggest::Kind::Type, name, types, || {
+            self.types_offered()
+        })
     }
 
     /// The types a "did you mean" may offer, by name, each as this

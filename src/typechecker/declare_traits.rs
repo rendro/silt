@@ -500,11 +500,26 @@ impl TypeChecker {
     /// `Equal`, `Compare`, `Hash`, `Number` are derived), and a
     /// module's, written with its module (`json.Decode`).
     fn similar_trait_help(&self, name: Symbol, bound: bool) -> Option<String> {
-        let written = resolve(name);
+        // (The candidates are known before the module's traits are
+        // registered: its own by its definitions, the others' by their
+        // checks, which came first.)
+        let (_, shown) = (self.guesser.borrow_mut()).guess(
+            super::suggest::Kind::Trait { bound },
+            &resolve(name),
+            0,
+            || self.traits_offered(bound),
+        )?;
+        Some(format!("did you mean {shown}?"))
+    }
+
+    /// The traits a "did you mean" may offer where a trait is wanted, by
+    /// name, each as this module can write it: of a name, the first
+    /// spelling in text order. The module's own, whether registered yet
+    /// or not (top-level declarations are in no order); the prelude's
+    /// (for an impl, `bound` false, but the sealed ones); a module's, as
+    /// `similar_trait_help` says.
+    fn traits_offered(&self, bound: bool) -> HashMap<String, String> {
         // (Each candidate: the name compared, and how the help writes it.)
-        // (A trait of another module, as this one writes it: bare when
-        // imported by name, by its module's name or alias when the module
-        // is imported, else with the import it needs.)
         // (A trait of another module, as this one writes it
         // (`spelling_in_reach`), else with the import to add where one
         // written here can reach the module; else not offered.)
@@ -550,27 +565,25 @@ impl TypeChecker {
                 candidates.push((prelude.to_string(), format!("`{prelude}`")));
             }
         }
-        candidates.retain(|(candidate, _)| *candidate != written);
-        candidates.sort();
-        candidates.dedup();
-        let names: Vec<&String> = candidates.iter().map(|(n, _)| n).collect();
-        // (Two neighbouring letters swapped, `Shwo` for `Show`, is one
-        // slip, which the edit distance counts as two.)
-        let swapped = |candidate: &&&String| {
-            let (a, b): (Vec<char>, Vec<char>) =
-                (written.chars().collect(), candidate.chars().collect());
-            a.len() == b.len()
-                && (0..a.len().saturating_sub(1)).any(|i| {
-                    a[i] == b[i + 1]
-                        && a[i + 1] == b[i]
-                        && a[..i] == b[..i]
-                        && a[i + 2..] == b[i + 2..]
-                })
-        };
-        let found = super::suggest::suggest_similar(&written, names.iter().map(|n| n.as_str()))
-            .or_else(|| names.iter().filter(swapped).min().map(|n| n.to_string()))?;
-        let (_, shown) = candidates.iter().find(|(n, _)| *n == found)?;
-        Some(format!("did you mean {shown}?"))
+        if let Some(defs) = &self.defs {
+            for id in defs.of_module(self.module) {
+                let def = defs.get(*id);
+                if matches!(def.kind, crate::defs::DefKind::Trait(_)) {
+                    let shown = resolve(def.name);
+                    candidates.push((shown.clone(), format!("`{shown}`")));
+                }
+            }
+        }
+        let mut offered: HashMap<String, String> = HashMap::new();
+        for (name, shown) in candidates {
+            match offered.get(&name) {
+                Some(known) if *known <= shown => {}
+                _ => {
+                    offered.insert(name, shown);
+                }
+            }
+        }
+        offered
     }
 
     /// What `part`, which the `where` clause of the impl `key` asks the
@@ -2677,14 +2690,15 @@ impl TypeChecker {
             let name_str = resolve(ti.target_type);
             let message = format!("trait impl target '{name_str}' is not a declared type");
             // (A type variable is no misspelt type.)
-            let meant = (name_str.starts_with(char::is_uppercase))
-                .then(|| self.type_guess(&name_str, !ti.target_type_args.is_empty()))
-                .flatten();
-            let message = match meant {
-                Some((_, meant)) => format!("{message} — did you mean {meant}?"),
-                None => message,
+            let error = match name_str.starts_with(char::is_uppercase) {
+                true => self.unknown_type_message(
+                    Some(message),
+                    (ti.target_module, &name_str),
+                    ti.target_res,
+                ),
+                false => (message, None),
             };
-            self.error(Code::UnknownType, message, ti.span);
+            self.error_help(Code::UnknownType, error, ti.span);
             if name_str.starts_with(char::is_lowercase)
                 && let Some(tr) = self.impl_trait(ti)
             {

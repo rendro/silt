@@ -3,9 +3,12 @@
 -- an applied lowercase constructor (`list(Int)`).
 -- cmd: check
 -- exit: 1
--- stderr-contains: unknown type 'INT' — did you mean `Int`? (type names are case-sensitive
--- stderr-contains: unknown type 'q' — did you mean `Q`? (type names are case-sensitive
--- stderr-contains: unknown type 'list' — did you mean `List`? (type names are case-sensitive
+-- stderr-contains: unknown type 'INT'
+-- stderr-contains: help: did you mean `Int`? (type names are case-sensitive
+-- stderr-contains: unknown type 'q'
+-- stderr-contains: help: did you mean `Q`? (type names are case-sensitive
+-- stderr-contains: unknown type 'list'
+-- stderr-contains: help: did you mean `List`? (type names are case-sensitive
 type Q(a) { v: a }
 
 fn f(x: INT) -> Int { 0 }

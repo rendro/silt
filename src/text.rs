@@ -150,37 +150,72 @@ pub(crate) fn toml_reason(message: &str, rest: &str) -> String {
     }
 }
 
-/// The Levenshtein edit distance of `a` and `b`, by characters: the
-/// fewest insertions, removals and replacements that make one the
-/// other. O(n*m) time and O(m) extra space.
-pub(crate) fn levenshtein(a: &str, b: &str) -> usize {
+/// The edit distance of `a` and `b`, by characters: the fewest
+/// insertions, removals, replacements and swaps of two neighbouring
+/// characters that make one the other, no character edited twice (a
+/// swap, `Shpae` for `Shape`, is one slip). O(n*m) time and O(m)
+/// extra space.
+pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
-    let (n, m) = (a.len(), b.len());
-    if n == 0 {
-        return m;
-    }
-    if m == 0 {
-        return n;
-    }
-    let mut prev: Vec<usize> = (0..=m).collect();
-    let mut curr = vec![0usize; m + 1];
-    for i in 1..=n {
-        curr[0] = i;
-        for j in 1..=m {
-            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
-            curr[j] = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
+    (Distance::default().within(&a, &b, usize::MAX)).unwrap_or(usize::MAX)
+}
+
+/// The rows an [`edit_distance`] is counted in, kept for the next: a
+/// guess counts one to each of thousands of names.
+#[derive(Default)]
+pub(crate) struct Distance {
+    /// The rows of `i - 2`, `i - 1` and `i`.
+    rows: [Vec<usize>; 3],
+}
+
+impl Distance {
+    /// The [`edit_distance`] of `a` and `b` if it is at most `cap`;
+    /// else None, told as soon as a row is past it.
+    pub(crate) fn within(&mut self, a: &[char], b: &[char], cap: usize) -> Option<usize> {
+        let (n, m) = (a.len(), b.len());
+        if n.abs_diff(m) > cap {
+            return None;
         }
-        std::mem::swap(&mut prev, &mut curr);
+        if n == 0 || m == 0 {
+            return Some(n.max(m));
+        }
+        let [before, prev, curr] = &mut self.rows;
+        for row in [&mut *before, &mut *prev, &mut *curr] {
+            row.clear();
+            row.resize(m + 1, 0);
+        }
+        for (j, at) in prev.iter_mut().enumerate() {
+            *at = j;
+        }
+        for i in 1..=n {
+            curr[0] = i;
+            let mut least = i;
+            for j in 1..=m {
+                let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+                curr[j] = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
+                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                    curr[j] = curr[j].min(before[j - 2] + 1);
+                }
+                least = least.min(curr[j]);
+            }
+            // (No later row is less than this one's least: a swap reaches
+            // back a row, past a cell this row has at most one under.)
+            if least > cap {
+                return None;
+            }
+            std::mem::swap(before, prev);
+            std::mem::swap(prev, curr);
+        }
+        (prev[m] <= cap).then_some(prev[m])
     }
-    prev[m]
 }
 
 #[cfg(test)]
 mod tests {
+    use super::edit_distance;
     #[cfg(feature = "http")]
     use super::hide_url_userinfo;
-    use super::levenshtein;
 
     /// The user and password of a URL in a message are `***`.
     #[cfg(feature = "http")]
@@ -198,17 +233,23 @@ mod tests {
 
     #[test]
     fn the_distance_counts_the_edits() {
-        assert_eq!(levenshtein("", ""), 0);
-        assert_eq!(levenshtein("abc", ""), 3);
-        assert_eq!(levenshtein("", "abc"), 3);
-        assert_eq!(levenshtein("abc", "abc"), 0);
-        assert_eq!(levenshtein("pintln", "println"), 1);
-        assert_eq!(levenshtein("lenght", "length"), 2);
-        assert_eq!(levenshtein("kitten", "sitting"), 3);
+        assert_eq!(edit_distance("", ""), 0);
+        assert_eq!(edit_distance("abc", ""), 3);
+        assert_eq!(edit_distance("", "abc"), 3);
+        assert_eq!(edit_distance("abc", "abc"), 0);
+        assert_eq!(edit_distance("pintln", "println"), 1);
+        assert_eq!(edit_distance("kitten", "sitting"), 3);
+        // A swap of two neighbours is one edit; a character is edited
+        // once (`ca` to `abc` is three).
+        assert_eq!(edit_distance("lenght", "length"), 1);
+        assert_eq!(edit_distance("Shpae", "Shape"), 1);
+        assert_eq!(edit_distance("ab", "ba"), 1);
+        assert_eq!(edit_distance("ca", "abc"), 3);
         // By characters, not bytes.
-        assert_eq!(levenshtein("é", "e"), 1);
+        assert_eq!(edit_distance("é", "e"), 1);
+        assert_eq!(edit_distance("éa", "aé"), 1);
         // The command line's typos.
-        assert_eq!(levenshtein("chek", "check"), 1);
-        assert_eq!(levenshtein("--verison", "--version"), 2);
+        assert_eq!(edit_distance("chek", "check"), 1);
+        assert_eq!(edit_distance("--verison", "--version"), 1);
     }
 }

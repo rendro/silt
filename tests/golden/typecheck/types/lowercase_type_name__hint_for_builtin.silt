@@ -3,9 +3,11 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: error[type]
--- stderr-contains: unknown type 'int' — did you mean `Int`?
--- stderr-contains: unknown type 'string' — did you mean `String`?
--- stderr-contains: lowercase_type_name__hint_for_builtin.silt:9:9
+-- stderr-contains: unknown type 'int'
+-- stderr-contains: help: did you mean `Int`?
+-- stderr-contains: unknown type 'string'
+-- stderr-contains: help: did you mean `String`?
+-- stderr-contains: lowercase_type_name__hint_for_builtin.silt:11:9
 fn f(x: int) -> string {
   "{x}"
 }

@@ -39,7 +39,7 @@ use crate::intern::{Symbol, intern, resolve};
 use crate::parser::{NO_BREAK, NO_IF, NO_IF_HELP, NO_LOOP, NO_WHILE_FOR};
 use crate::source::Span;
 
-use super::suggest::suggest_similar;
+use super::suggest::{Guesser, Kind, suggest_similar};
 
 /// What a top-level name of a scope is bound to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +188,13 @@ pub(crate) struct Resolution {
     /// The accesses `m.x` whose `m` is a local that hides an imported
     /// module `m` with a member `x`.
     pub hidden_modules: Vec<HiddenModule>,
+    /// The module's guesses of unknown names so far: the checker's go on
+    /// from them, under the same cap.
+    pub(crate) guesser: Guesser,
+    /// The accesses `v.f` where a local `f` hides the item `f` an
+    /// import binds: a help that calls the function there does not
+    /// write it bare.
+    pub(crate) hidden_items: HashSet<Span>,
 }
 
 /// An access `m.x` whose head `m` is a local, where the module `m` that
@@ -517,6 +524,9 @@ pub(crate) fn resolve_module(
         header_vars: Vec::new(),
         type_receiver: false,
         used: RefCell::new(HashSet::new()),
+        guesser: RefCell::new(Guesser::default()),
+        hidden_items: HashSet::new(),
+        first_argument: None,
     };
     resolver.alias_heads(program);
     for decl in &mut program.decls {
@@ -563,6 +573,8 @@ pub(crate) fn resolve_module(
     let own_aliases = std::mem::take(&mut resolver.own_aliases);
     let diagnostics = resolver.diagnostics;
     let hidden_modules = resolver.hidden_modules;
+    let guesser = resolver.guesser.into_inner();
+    let hidden_items = resolver.hidden_items;
     for (alias, ty) in own_aliases {
         defs.set_alias_type(alias, ty);
     }
@@ -570,6 +582,8 @@ pub(crate) fn resolve_module(
         scope,
         diagnostics,
         hidden_modules,
+        guesser,
+        hidden_items,
     }
 }
 
@@ -1507,6 +1521,13 @@ struct Resolver<'a> {
     /// The top-level names looked up: an import whose name is not among
     /// them is unused.
     used: RefCell<HashSet<Symbol>>,
+    /// The module's guesses of what an unknown name meant.
+    guesser: RefCell<Guesser>,
+    /// See [`Resolution::hidden_items`].
+    hidden_items: HashSet<Span>,
+    /// The builtin module of the literal first argument of the call whose
+    /// callee is resolved (`list` of `length([1])`).
+    first_argument: Option<&'static str>,
 }
 
 /// A local binding in scope.
@@ -2640,8 +2661,6 @@ impl Resolver<'_> {
                         format!("{what} '{name}' is private to module '{}'", module.name),
                     )
                 } else {
-                    let candidates: Vec<String> =
-                        exports.types.keys().map(|t| resolve(*t)).collect();
                     // (What the name is in the module where it is a variant,
                     // as the checker says it of a bare name:
                     // `TypeChecker::what_the_name_is`.)
@@ -2670,8 +2689,8 @@ impl Resolver<'_> {
                     if let Some(help) = (!is_trait).then(|| prelude_type_help(&name_str)).flatten()
                     {
                         d = d.with_help(help);
-                    } else if let Some(c) = suggest_similar(&name_str, candidates.iter()) {
-                        d = d.with_help(format!("did you mean `{c}`?"));
+                    } else if let Some(help) = self.member_guess(target, "type or trait", name) {
+                        d = d.with_help(help);
                     }
                     d
                 };
@@ -2718,13 +2737,24 @@ impl Resolver<'_> {
                      builtin modules",
                     written(&segments)
                 ),
-                _ => format!(
+                // (An import is offered only of a module it would load.)
+                _ if (self.importable)(module.name) => format!(
                     "undefined {what} '{}' — no module '{module_str}' in scope; import it with \
                      `import {module_str}`",
                     written(&segments)
                 ),
+                _ => format!(
+                    "undefined {what} '{}' — no module '{module_str}' in scope",
+                    written(&segments)
+                ),
             };
             let mut d = Diagnostic::error(Code::UndefinedType, module.span, message);
+            if self.kind != ModuleKind::Host
+                && !(self.importable)(module.name)
+                && let Some(help) = self.module_guess(module.name)
+            {
+                d = d.with_help(help);
+            }
             if what == "trait" {
                 d.code = Code::UnknownTrait;
             }
@@ -2848,6 +2878,8 @@ impl Resolver<'_> {
                     );
                     if !elsewhere.is_empty() {
                         d = d.with_help(self.elsewhere_help(name, &elsewhere));
+                    } else if let Some(help) = self.variant_guess(name) {
+                        d = d.with_help(help);
                     }
                     self.error(d);
                     Some(Res::Error)
@@ -2885,6 +2917,8 @@ impl Resolver<'_> {
                             let elsewhere = self.elsewhere(q.name);
                             if !elsewhere.is_empty() {
                                 d = d.with_help(self.elsewhere_help(q.name, &elsewhere));
+                            } else if let Some(help) = self.qualifier_guess(q.name) {
+                                d = d.with_help(help);
                             }
                         }
                         self.error(d);
@@ -2914,6 +2948,10 @@ impl Resolver<'_> {
                         ),
                     );
                     if let Some(help) = self.items_only_help(m.name) {
+                        d = d.with_help(help);
+                    } else if self.lookup_global_value(m.name).is_none()
+                        && let Some(help) = self.module_guess(m.name)
+                    {
                         d = d.with_help(help);
                     }
                     self.error(d);
@@ -3012,11 +3050,15 @@ impl Resolver<'_> {
                             format!("type '{}' is private to module '{}'", e.name, q.name),
                         )
                     } else {
-                        Diagnostic::error(
+                        let d = Diagnostic::error(
                             Code::NotExported,
                             e.span,
                             format!("module '{}' has no type '{}'", q.name, e.name),
-                        )
+                        );
+                        match self.member_guess(id, "type", e.name) {
+                            Some(help) => d.with_help(help),
+                            None => d,
+                        }
                     };
                     self.error(d);
                     Some(Res::Error)
@@ -3050,25 +3092,13 @@ impl Resolver<'_> {
                         format!("variant '{name}' is private to module '{}'", q.name),
                     )
                 } else {
-                    let candidates: Vec<String> = exports
-                        .values
-                        .iter()
-                        .filter(|(_, b)| match b {
-                            Binding::Def(d) => {
-                                matches!(self.defs.get(*d).kind, DefKind::Variant { .. })
-                            }
-                            Binding::Ambiguous(_) => true,
-                            _ => false,
-                        })
-                        .map(|(n, _)| resolve(*n))
-                        .collect();
                     let mut d = Diagnostic::error(
                         Code::NoSuchVariant,
                         span,
                         format!("module '{}' has no variant '{name}'", q.name),
                     );
-                    if let Some(c) = suggest_similar(&resolve(name), candidates.iter()) {
-                        d = d.with_help(format!("did you mean `{c}`?"));
+                    if let Some(help) = self.member_guess(id, "variant", name) {
+                        d = d.with_help(help);
                     }
                     d
                 };
@@ -3157,7 +3187,20 @@ impl Resolver<'_> {
             }
             None => format!("enum '{written}' has no variant '{name}'"),
         };
-        self.error(Diagnostic::error(Code::NoSuchVariant, span, message));
+        let mut d = Diagnostic::error(Code::NoSuchVariant, span, message);
+        if owner.is_none() {
+            let defs = self.defs;
+            let help = self.guess_help(Kind::VariantOf(ty), name, || {
+                (defs.variants(ty).iter())
+                    .map(|v| resolve(defs.get(*v).name))
+                    .map(|v| (v.clone(), format!("`{v}`")))
+                    .collect()
+            });
+            if let Some(help) = help {
+                d = d.with_help(help);
+            }
+        }
+        self.error(d);
         Some(Res::Error)
     }
 
@@ -3226,15 +3269,36 @@ impl Resolver<'_> {
                                 format!("undefined type '{}.{name}'{where_}", q.name),
                             )
                             .with_help(help),
-                            None => Diagnostic::error(
-                                Code::UndefinedType,
-                                span,
-                                format!(
-                                    "undefined type '{m}.{name}'{where_} — no module '{m}' in \
-                                     scope; import it with `import {m}`",
-                                    m = q.name
-                                ),
-                            ),
+                            // (An import is offered only of a module it
+                            // would load.)
+                            None if (self.importable)(q.name)
+                                || crate::module::is_builtin_module(&resolve(q.name)) =>
+                            {
+                                Diagnostic::error(
+                                    Code::UndefinedType,
+                                    span,
+                                    format!(
+                                        "undefined type '{m}.{name}'{where_} — no module '{m}' \
+                                         in scope; import it with `import {m}`",
+                                        m = q.name
+                                    ),
+                                )
+                            }
+                            None => {
+                                let d = Diagnostic::error(
+                                    Code::UndefinedType,
+                                    span,
+                                    format!(
+                                        "undefined type '{m}.{name}'{where_} — no module '{m}' \
+                                         in scope",
+                                        m = q.name
+                                    ),
+                                );
+                                match self.module_guess(q.name) {
+                                    Some(help) => d.with_help(help),
+                                    None => d,
+                                }
+                            }
                         };
                         self.error(d);
                         return Some(Res::Error);
@@ -3268,24 +3332,13 @@ impl Resolver<'_> {
                                 format!("type '{name}' is private to module '{}'", q.name),
                             )
                         } else {
-                            let candidates: Vec<String> = exports
-                                .types
-                                .iter()
-                                .filter(|(_, b)| match b {
-                                    Binding::Def(d) => {
-                                        matches!(self.defs.get(*d).kind, DefKind::Type(_))
-                                    }
-                                    _ => false,
-                                })
-                                .map(|(n, _)| resolve(*n))
-                                .collect();
                             let mut d = Diagnostic::error(
                                 Code::UndefinedType,
                                 span,
                                 format!("module '{}' has no record type '{name}'", q.name),
                             );
-                            if let Some(c) = suggest_similar(&resolve(name), candidates.iter()) {
-                                d = d.with_help(format!("did you mean `{c}`?"));
+                            if let Some(help) = self.member_guess(target, "record type", name) {
+                                d = d.with_help(help);
                             }
                             d
                         };
@@ -3695,7 +3748,18 @@ impl Resolver<'_> {
     /// the help writes the closure that takes the value instead.
     fn call(&mut self, callee: &mut Expr, args: &mut [Expr], piped: bool) {
         let receiver = std::mem::take(&mut self.type_receiver);
+        // (The module of the first argument written as a literal: a
+        // builtin function the callee may name is offered of it first.)
+        let literal = match args.first().map(|a| &a.kind).filter(|_| !piped) {
+            Some(ExprKind::List(_)) => Some("list"),
+            Some(ExprKind::StringLit(_) | ExprKind::StringInterp(_)) => Some("string"),
+            Some(ExprKind::Map(_)) => Some("map"),
+            Some(ExprKind::SetLit(_)) => Some("set"),
+            _ => None,
+        };
+        let outer = std::mem::replace(&mut self.first_argument, literal);
         self.expr(callee);
+        self.first_argument = outer;
         // `Box(a).zero()`, `Box(Box(a)).zero()`: a type before a dot, whose
         // arguments are types; a type variable of the signature among
         // them is that type, as it is before a dot (`a.zero()`).
@@ -3799,6 +3863,17 @@ impl Resolver<'_> {
             self.error(Diagnostic::error(Code::UnresolvedName, span, NO_IF).with_help(NO_IF_HELP));
             return;
         }
+        // (A type with no value: a type value names it, as an annotation
+        // does.)
+        if name_str == "Never" && !with_field {
+            self.error(Diagnostic::error(
+                Code::InvalidTypeAnnotation,
+                span,
+                "`Never` has no value as a type: it is written only as the whole return type \
+                 of a function declared with `fn`: `fn fail(message: String) -> Never`",
+            ));
+            return;
+        }
         let mut message = format!("undefined variable '{name_str}'{place}");
         let foreign = match name_str.as_str() {
             "break" | "continue" => Some(NO_BREAK),
@@ -3852,24 +3927,14 @@ impl Resolver<'_> {
                     // value.)
                     None
                 } else {
-                    let candidates = self.visible_names();
-                    suggest_similar(&name_str, candidates.iter())
+                    self.value_guess(name)
                         .map(|hint| format!("did you mean `{hint}`?"))
                         .or_else(|| {
-                            let module =
-                                self.builtin_function_module(name).filter(|_| !with_field)?;
-                            // (No `import module` where the file binds
-                            // the name: it would bind it twice.)
-                            if self.scope.values.contains_key(&intern(module)) {
-                                return Some(format!(
-                                    "`{name}` is in module `{module}`: add `import \
-                                     {module}.{{ {name} }}`"
-                                ));
-                            }
-                            Some(format!(
-                                "`{name}` is in module `{module}`: write `{module}.{name}` \
-                                 after `import {module}`, or add `import {module}.{{ {name} }}`"
-                            ))
+                            // (A builtin function is offered by every
+                            // module that has one of the name.)
+                            let modules = self.builtin_function_modules(name);
+                            (!with_field && !modules.is_empty())
+                                .then(|| self.elsewhere_help(name, &modules))
                         })
                 }
             }
@@ -3978,13 +4043,160 @@ impl Resolver<'_> {
         ))
     }
 
-    /// The first builtin module (in the order of `builtin_modules`) with a
-    /// function `name`.
-    fn builtin_function_module(&self, name: Symbol) -> Option<&'static str> {
-        crate::module::builtin_modules().iter().copied().find(|m| {
-            ModuleId::builtin(m)
-                .and_then(|id| self.builtins.modules.get(&id))
-                .is_some_and(|exports| exports.values.contains_key(&name))
+    /// The builtin modules with a function `name`, as `elsewhere` gives
+    /// them (none bound here): that of a literal first argument of the
+    /// call first (`first_argument`), then in the order of
+    /// `builtin_modules`.
+    fn builtin_function_modules(&self, name: Symbol) -> Vec<(Symbol, Option<Symbol>)> {
+        let mut found: Vec<&str> = (crate::module::builtin_modules().iter().copied())
+            .filter(|m| {
+                ModuleId::builtin(m)
+                    .and_then(|id| self.builtins.modules.get(&id))
+                    .is_some_and(|exports| exports.values.contains_key(&name))
+            })
+            .collect();
+        found.sort_by_key(|m| Some(*m) != self.first_argument);
+        found.into_iter().map(|m| (intern(m), None)).collect()
+    }
+
+    /// "did you mean ...?" for the unknown name `name` of the kind
+    /// `kind`: the module's guesser's guess among the candidates
+    /// `offer` gives (each by name, as the help writes it).
+    fn guess_help(
+        &self,
+        kind: Kind,
+        name: Symbol,
+        offer: impl FnOnce() -> HashMap<String, String>,
+    ) -> Option<String> {
+        let (_, shown) = (self.guesser.borrow_mut()).guess(kind, &resolve(name), 0, offer)?;
+        Some(format!("did you mean {shown}?"))
+    }
+
+    /// The guess for `name`, which names no value here: among the
+    /// locals in scope, the module's top-level values and the prelude's,
+    /// and for a capitalised name the types that have a value as a type
+    /// (`json.parse(s, Strng)` meant `String`).
+    fn value_guess(&self, name: Symbol) -> Option<String> {
+        let name_str = resolve(name);
+        let types = name_str.starts_with(char::is_uppercase);
+        let (scope, builtins, defs) = (self.scope, self.builtins, self.defs);
+        let offer = || {
+            let values = (scope.values.iter())
+                // (Not a name whose meaning is unknown: one a declaration
+                // that did not parse would have bound, or an import that
+                // failed.)
+                .filter(|(_, binding)| !matches!(binding, Binding::Poisoned))
+                .map(|(name, _)| *name)
+                .chain(scope.implied.keys().copied())
+                .chain(builtins.prelude.values.keys().copied());
+            // (Not a trait, nor a type with no value as a type.)
+            let type_names = (scope.types.iter().chain(builtins.prelude.types.iter()))
+                .filter(|_| types)
+                .filter(|(name, binding)| {
+                    matches!(binding, Binding::Def(id) if defs.get(*id).is_type())
+                        && !matches!(resolve(**name).as_str(), "Never" | "Fn" | "Tuple")
+                })
+                .map(|(name, _)| *name);
+            (values.chain(type_names))
+                .map(resolve)
+                .filter(|n| n != "self")
+                .map(|n| (n.clone(), n))
+                .collect()
+        };
+        let locals = (self.locals.iter().flatten())
+            .map(|local| resolve(local.name))
+            .filter(|n| n != "self");
+        (self.guesser.borrow_mut()).guess_with(Kind::Value { types }, &name_str, 0, offer, locals)
+    }
+
+    /// The guess for `name`, a constructor of a pattern that names no
+    /// variant: among the variants the module and the prelude name bare.
+    fn variant_guess(&self, name: Symbol) -> Option<String> {
+        let (scope, builtins, defs) = (self.scope, self.builtins, self.defs);
+        self.guess_help(Kind::Variant, name, || {
+            (scope.values.iter().chain(builtins.prelude.values.iter()))
+                .filter(|(_, binding)| {
+                    matches!(binding, Binding::Def(id)
+                        if matches!(defs.get(*id).kind, DefKind::Variant { .. }))
+                })
+                .map(|(name, _)| resolve(*name))
+                .map(|n| (n.clone(), format!("`{n}`")))
+                .collect()
+        })
+    }
+
+    /// The guess for `name`, the qualifier of a pattern's constructor
+    /// that names neither a module nor a type: among the modules the
+    /// module binds and the types it and the prelude name.
+    fn qualifier_guess(&self, name: Symbol) -> Option<String> {
+        let (scope, builtins, defs) = (self.scope, self.builtins, self.defs);
+        self.guess_help(Kind::Qualifier, name, || {
+            let modules = (scope.values.iter())
+                .filter(|(_, binding)| matches!(binding, Binding::Module(_)))
+                .map(|(name, _)| *name);
+            let types = (scope.types.iter().chain(builtins.prelude.types.iter()))
+                .filter(
+                    |(_, binding)| matches!(binding, Binding::Def(id) if defs.get(*id).is_type()),
+                )
+                .map(|(name, _)| *name);
+            (modules.chain(types))
+                .map(resolve)
+                .map(|n| (n.clone(), format!("`{n}`")))
+                .collect()
+        })
+    }
+
+    /// The guess for `name`, a qualifier that names no module: among the
+    /// modules the module binds, and the builtin modules with the import
+    /// each needs.
+    fn module_guess(&self, name: Symbol) -> Option<String> {
+        let scope = self.scope;
+        self.guess_help(Kind::Module, name, || {
+            let mut offered: HashMap<String, String> = HashMap::new();
+            for module in crate::module::builtin_modules() {
+                if crate::module::missing_feature(module).is_none() {
+                    offered.insert(
+                        module.to_string(),
+                        format!("`{module}` (a module, after `import {module}`)"),
+                    );
+                }
+            }
+            for (name, binding) in &scope.values {
+                if matches!(binding, Binding::Module(_)) {
+                    let name = resolve(*name);
+                    offered.insert(name.clone(), format!("`{name}`"));
+                }
+            }
+            offered
+        })
+    }
+
+    /// The guess for `name`, which the module `id` has no `what` of
+    /// ("type", "variant", "record type", "type or trait"): among its
+    /// exports of that kind.
+    fn member_guess(&self, id: ModuleId, what: &'static str, name: Symbol) -> Option<String> {
+        let defs = self.defs;
+        let exports = self.module_exports(id)?;
+        self.guess_help(Kind::Member(id, what), name, || {
+            let kind_fits = |binding: &Binding| match (what, binding) {
+                ("variant", Binding::Def(d)) => {
+                    matches!(defs.get(*d).kind, DefKind::Variant { .. })
+                }
+                ("variant", Binding::Ambiguous(_)) => true,
+                ("record type", Binding::Def(d)) => matches!(defs.get(*d).kind, DefKind::Type(_)),
+                ("type", Binding::Def(d)) => defs.get(*d).is_type(),
+                ("type or trait", _) => true,
+                _ => false,
+            };
+            let members = match what {
+                "variant" => &exports.values,
+                _ => &exports.types,
+            };
+            (members.iter())
+                .filter(|(_, binding)| kind_fits(binding))
+                .map(|(name, _)| resolve(*name))
+                .map(|n| (n.clone(), format!("`{n}`")))
+                .collect()
         })
     }
 
@@ -4005,31 +4217,6 @@ impl Resolver<'_> {
         self.items_import_of(name).map(items_import_help)
     }
 
-    /// The names a value position can see, for a "did you mean".
-    fn visible_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .locals
-            .iter()
-            .flatten()
-            .map(|local| &local.name)
-            // (Not a name whose meaning is unknown: one a declaration
-            // that did not parse would have bound, or an import that
-            // failed.)
-            .chain(
-                (self.scope.values.iter())
-                    .filter(|(_, binding)| !matches!(binding, Binding::Poisoned))
-                    .map(|(name, _)| name),
-            )
-            .chain(self.scope.implied.keys())
-            .chain(self.builtins.prelude.values.keys())
-            .map(|n| resolve(*n))
-            .filter(|n| n != "self")
-            .collect();
-        names.sort();
-        names.dedup();
-        names
-    }
-
     /// A field access: `m.f`, `m.Circle`, `C.Red`, `m.C.Red` name a member
     /// (returned); anything else is a field or method of a value, whose
     /// head is resolved as an expression.
@@ -4039,6 +4226,12 @@ impl Resolver<'_> {
             return None;
         };
         let (field, field_span) = (*field, *field_span);
+        // (A local that hides the function an import binds by item.)
+        if self.is_local(field)
+            && matches!(self.imported_names.get(&field), Some(ImportedName::Item(_)))
+        {
+            self.hidden_items.insert(span);
+        }
         // `m.C.Red`: the inner access names a type of a module.
         if let ExprKind::FieldAccess(head, enum_name, enum_span) = &mut obj.kind
             && let ExprKind::Ident(m) = &head.kind

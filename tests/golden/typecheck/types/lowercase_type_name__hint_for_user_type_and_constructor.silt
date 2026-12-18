@@ -2,8 +2,10 @@
 -- constructor applied to arguments.
 -- cmd: check
 -- exit: 1
--- stderr-contains: unknown type 'point' — did you mean `Point`?
--- stderr-contains: unknown type 'list' — did you mean `List`?
+-- stderr-contains: unknown type 'point'
+-- stderr-contains: help: did you mean `Point`?
+-- stderr-contains: unknown type 'list'
+-- stderr-contains: help: did you mean `List`?
 type Point { x: Int, y: Int }
 
 fn norm(p: point) -> Int { p.x }
