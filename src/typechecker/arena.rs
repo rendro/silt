@@ -1222,6 +1222,10 @@ impl Types for Walked<'_> {
         }
     }
 
+    fn shown(&self, ty: Id) -> String {
+        shown_short(self.checker, &self.arena.to_type(ty))
+    }
+
     fn unfit(&mut self, at: Id, _field: Id) -> Lack {
         let impls = self
             .checker

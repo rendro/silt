@@ -20,7 +20,7 @@ error[type]: type 'mail.Email' cannot be decoded outside module 'mail': it is op
   = note: `go` passes it to `json.parse`
   = help: decode it inside module 'mail', or write `trait json.Decode for Email` there
 
-error[type]: `json.parse` cannot decode `Set(Int)`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `json.parse` cannot decode `Set(Int)`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> main.silt:22:35
     |
  22 |   println(json.parse("""[[1]]""", mail.Box(Set(Int))))

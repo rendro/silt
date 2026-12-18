@@ -248,6 +248,19 @@ fn invalid_time_message(s: &str, why: &Unread) -> std::string::String {
 /// with a fraction of a second up to nanoseconds (`13:14:15.25`), or
 /// `HH:MM`. Else why it is none: a second 60 is a leap second, which is
 /// refused.
+/// Why the TOML date or time literal `s` is no day or time of the
+/// calendar (`1979-13-01`), if a date, a time and a datetime alike
+/// refuse it: as the reading of its form says it.
+pub(crate) fn none_literal(s: &str) -> Option<std::string::String> {
+    let (date, time, datetime) = (parse_date(s), parse_time(s), parse_datetime(s));
+    Some(match (s.contains('-'), s.contains(':')) {
+        _ if date.is_ok() || time.is_ok() || datetime.is_ok() => return None,
+        (true, true) => datetime.err()?,
+        (true, false) => invalid_date_message(s, date.err()?),
+        (false, _) => invalid_time_message(s, &time.err()?),
+    })
+}
+
 pub(crate) fn parse_time(s: &str) -> Result<NaiveTime, Unread> {
     let t = NaiveTime::parse_from_str(s, TIME).or_else(|full| {
         NaiveTime::parse_from_str(s, TIME_MINUTES).map_err(|short| {
@@ -409,10 +422,18 @@ pub(crate) fn decodable_enum(ty: &TypeInfo) -> bool {
 
 /// `field_type` as silt writes it, a record or an enum type by its name.
 pub(crate) fn shown(rt: &Runtime, field_type: &FieldType) -> std::string::String {
-    field_type.shown(&|id| {
-        rt.type_info(id)
-            .map_or_else(Default::default, |info| info.name.clone())
-    })
+    field_type.shown(&|id| type_name(rt, id))
+}
+
+/// The name of the record or enum type `id` in a decoder's message: a
+/// builtin one with its module, `time.Instant`, as the checker writes it,
+/// so no type of the program is taken for it.
+fn type_name(rt: &Runtime, id: TypeId) -> std::string::String {
+    let builtin = crate::defs::builtin_types().get(id.0.0 as usize);
+    match (rt.type_info(id), builtin) {
+        (Some(info), Some((name, Some(module)))) if info.is_builtin() => format!("{module}.{name}"),
+        (info, _) => info.map_or_else(Default::default, |info| info.name.clone()),
+    }
 }
 
 /// A field type as a run-time error past a decoder's limit writes it
@@ -435,7 +456,7 @@ impl Shortens for Runtime {
         match kind {
             0 => "List".into(),
             1 => "Option".into(),
-            _ => (self.type_info(id)).map_or_else(Default::default, |info| info.name.clone()),
+            _ => type_name(self, id),
         }
     }
 
@@ -934,7 +955,18 @@ pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
 pub(crate) struct Reader<'a> {
     rt: &'a Runtime,
     /// The slot of the `decode` the program wrote for a type.
-    impls: Option<&'a Written<'a>>,
+    impls: Option<Impls<'a>>,
+}
+
+/// Where a reader finds the impls a program wrote.
+#[derive(Clone, Copy)]
+enum Impls<'a> {
+    /// The program's table, which names them too.
+    Table(&'a crate::bytecode::Globals),
+    /// What a function says of a type at its arguments (postgres's plan,
+    /// and the tests).
+    #[cfg(any(test, feature = "postgres", feature = "test-hooks"))]
+    Written(&'a Written<'a>),
 }
 
 /// What the program wrote to decode a type at its type arguments.
@@ -989,18 +1021,50 @@ impl<'a> Reader<'a> {
         Reader { rt, impls: None }
     }
 
-    /// A reader that honours the impls `written` says.
-    pub(crate) fn with_impls(rt: &'a Runtime, written: &'a Written<'a>) -> Reader<'a> {
+    /// A reader that honours the impls the program of `table` wrote.
+    pub(crate) fn with_impls(rt: &'a Runtime, table: &'a crate::bytecode::Globals) -> Reader<'a> {
         Reader {
             rt,
-            impls: Some(written),
+            impls: Some(Impls::Table(table)),
+        }
+    }
+
+    /// A reader that honours the impls `written` says.
+    #[cfg(any(test, feature = "postgres", feature = "test-hooks"))]
+    pub(crate) fn with_written(rt: &'a Runtime, written: &'a Written<'a>) -> Reader<'a> {
+        Reader {
+            rt,
+            impls: Some(Impls::Written(written)),
         }
     }
 
     /// What the written impls say of values of the type `id` at the type
     /// arguments `args`.
     pub(crate) fn written(&self, id: TypeId, args: &dyn Arguments) -> Impl {
-        self.impls.map_or(Impl::None, |f| f(id, args))
+        match self.impls {
+            None => Impl::None,
+            Some(Impls::Table(table)) => table.decoded(id, args),
+            #[cfg(any(test, feature = "postgres", feature = "test-hooks"))]
+            Some(Impls::Written(written)) => written(id, args),
+        }
+    }
+
+    /// Why no decoder has the type `id` at the type arguments `args`,
+    /// for which the program wrote impls of some instantiations only
+    /// (`Impl::Unfit`): as the checker says it (`Lack::NoImpl`).
+    fn unfit(&self, id: TypeId, args: Vec<FieldType>) -> Lack {
+        let table = match self.impls {
+            Some(Impls::Table(table)) => Some(table),
+            _ => None,
+        };
+        let patterns = (table.into_iter()).flat_map(|table| table.decoded_patterns(id));
+        let impls: Vec<std::string::String> = patterns
+            .map(|pattern| shown_short(self.rt, &FieldType::Applied(id, pattern.to_vec())))
+            .collect();
+        Lack::NoImpl(
+            shown_short(self.rt, &FieldType::Applied(id, args)),
+            crate::builtins::registry::decoding::impls_named(&impls),
+        )
     }
 }
 
@@ -1332,6 +1396,8 @@ struct Walked<'a> {
     /// The decoded type, if the walk starts at one (it may be none of
     /// the program's types the run time knows).
     top: Option<&'a TypeInfo>,
+    /// Whether the walk met an instance a written impl decodes.
+    written: bool,
 }
 
 impl Walked<'_> {
@@ -1435,13 +1501,22 @@ impl Types for Walked<'_> {
         let (ty, args) = self.instance(at);
         match self.seen.written(self.rt, ty, args) {
             Impl::None => ByImpl::None,
-            Impl::Slot(_) => ByImpl::Fits,
+            Impl::Slot(_) => {
+                self.written = true;
+                ByImpl::Fits
+            }
             Impl::Unfit => ByImpl::Unfit,
         }
     }
 
-    fn unfit(&mut self, _at: u32, field: u32) -> Lack {
-        Lack::Part(shown_short(&**self.rt, &self.seen.field(field)), false)
+    fn shown(&self, ty: u32) -> std::string::String {
+        shown_short(&**self.rt, &self.seen.field(ty))
+    }
+
+    fn unfit(&mut self, at: u32, _field: u32) -> Lack {
+        let (ty, args) = self.instance(at);
+        let args = args.iter().map(|arg| self.seen.field(*arg)).collect();
+        self.rt.unfit(ty, args)
     }
 
     fn grows(&mut self, at: u32) -> bool {
@@ -1487,17 +1562,27 @@ impl Types for Walked<'_> {
     fn unfilled(&mut self, at: u32, field: usize, ty: u32, why: Lack) -> Unfilled {
         let (id, args) = self.instance(at);
         let (rt, seen) = (self.rt, &*self.seen);
-        let field_type = shown_short(&**rt, &seen.field(ty));
-        let unfilled = |info: &TypeInfo| Unfilled {
-            record: match &why {
-                Lack::Grows => info.name.clone(),
-                _ => shown_at(rt, seen, info, args),
-            },
-            field: fields_of(info)[field].0.clone(),
-            in_variant: matches!(info.shape, Shape::Enum(_)),
-            field_type,
-            why,
-            nested: false,
+        // (Of a type that grows: the field as its type declares it, as the
+        // checker names it; but a field whose declared type is a parameter,
+        // `v: a`, holds the growing type, named as it holds it.)
+        let unfilled = |info: &TypeInfo| {
+            let (name, declared) = fields_of(info)[field];
+            let grows = matches!(why, Lack::Grows);
+            let field_type = match grows && !matches!(declared, FieldType::Param(_)) {
+                true => shown_short(&**rt, declared),
+                false => shown_short(&**rt, &seen.field(ty)),
+            };
+            Unfilled {
+                record: match grows {
+                    true => info.name.clone(),
+                    false => shown_at(rt, seen, info, args),
+                },
+                field: name.clone(),
+                in_variant: matches!(info.shape, Shape::Enum(_)),
+                field_type,
+                why,
+                nested: false,
+            }
         };
         (self.with_info(id, unfilled)).expect("a type with fields")
     }
@@ -1518,57 +1603,69 @@ fn fields_of(ty: &TypeInfo) -> Vec<(&std::string::String, &FieldType)> {
 /// The first field of a field of type `field_type` that `family` has no
 /// decoder for (`decoding::in_field`): the field itself (`Err`, why), or
 /// a field of a record or enum type it names.
+/// With whether the walk met a part a written impl decodes.
 fn lacking(
     rt: &Reader,
     family: Family,
     field_type: u32,
     seen: &mut Seen,
-) -> Option<Result<Unfilled, Lack>> {
+) -> (Option<Result<Unfilled, Lack>>, bool) {
     let types = &mut Walked {
         rt,
         seen,
         top: None,
+        written: false,
     };
     let walk = &mut Instances::default();
     let judged = (false, false);
-    crate::builtins::registry::decoding::in_field(
+    let found = crate::builtins::registry::decoding::in_field(
         types,
         (field_type, false),
         family,
         judged,
         walk,
         &mut Vec::new(),
-    )
+    );
+    (found, types.written)
 }
 
 /// The first field of the record or enum type `ty` at its type
 /// arguments `args`, or of a type a field names, that `family` has no
-/// decoder for (`decoding::unfilled`).
+/// decoder for (`decoding::unfilled`); or why no decoder has the type
+/// itself (`Err`: impls are written for other instantiations of it).
+/// With whether a written impl decodes it or a part the walk met.
 fn lacking_in(
     rt: &Reader,
     family: Family,
     ty: &TypeInfo,
     args: &[u32],
     seen: &mut Seen,
-) -> Option<Unfilled> {
-    if seen.written(rt, ty.id, args).slot().is_some() {
-        return None;
+) -> (Option<Result<Unfilled, Lack>>, bool) {
+    match seen.written(rt, ty.id, args) {
+        Impl::Slot(_) => return (None, true),
+        Impl::Unfit => {
+            let args = args.iter().map(|arg| seen.field(*arg)).collect();
+            return (Some(Err(rt.unfit(ty.id, args))), false);
+        }
+        Impl::None => {}
     }
     let at = seen.add(Node::Applied(ty.id, args.into()));
     let types = &mut Walked {
         rt,
         seen,
         top: Some(ty),
+        written: false,
     };
     let walk = &mut Instances::default();
-    crate::builtins::registry::decoding::unfilled(
+    let found = crate::builtins::registry::decoding::unfilled(
         types,
         at,
         family,
         (false, false),
         walk,
         &mut Vec::new(),
-    )
+    );
+    (found.map(Ok), types.written)
 }
 
 /// The record or enum type `ty` at its type arguments `args` (none for
@@ -1587,96 +1684,163 @@ fn shown_at(rt: &Reader, seen: &Seen, ty: &TypeInfo, args: &[u32]) -> std::strin
 /// enum type `ty` at its type arguments `args` (none for a type without
 /// parameters) to decode into, if a field no decoder fills is in it (or
 /// in a record or enum type it names): whatever the document holds.
+#[cfg(any(test, feature = "postgres"))]
 pub(crate) fn record_refusal(
     rt: &Reader,
     family: Family,
     ty: &TypeInfo,
     args: &[FieldType],
 ) -> Option<std::string::String> {
+    record_judged(rt, family, ty, args).refusal
+}
+
+/// What a decoder of a family finds of a type given to it before it
+/// reads a document ([`judged`]).
+#[derive(Clone, Default)]
+pub(crate) struct Judged {
+    /// The message of its refusal, if a field no decoder fills is in the
+    /// type, or no decoder has the type: whatever the document holds, an
+    /// empty one too.
+    pub(crate) refusal: Option<std::string::String>,
+    /// Whether a written impl decodes the type or a part of it: a first
+    /// reading of a document then only finds the parts.
+    pub(crate) written: bool,
+}
+
+/// What the walk of a decoded type found (`lacking`, `lacking_in`), as
+/// the refusal of the type written `whole` says it.
+fn refusal_of(
+    found: Option<Result<Unfilled, Lack>>,
+    whole: impl FnOnce() -> std::string::String,
+) -> Option<std::string::String> {
+    Some(match found? {
+        Ok(unfilled) => unfilled.refusal(&whole()),
+        Err(lack) => format!("cannot decode `{}`: {}", whole(), lack.reason()),
+    })
+}
+
+/// [`judged`] of the record or enum type `ty` at its type arguments
+/// `args` (none for a type without parameters).
+fn record_judged(rt: &Reader, family: Family, ty: &TypeInfo, args: &[FieldType]) -> Judged {
     let decide = || {
         let mut seen = Seen::default();
         let args: Vec<u32> = args.iter().map(|arg| seen.at(arg, &[])).collect();
-        let found = lacking_in(rt, family, ty, &args, &mut seen)?;
-        Some(found.refusal(&shown_at(rt, &seen, ty, &args)))
+        let (found, written) = lacking_in(rt, family, ty, &args, &mut seen);
+        let refusal = refusal_of(found, || shown_at(rt, &seen, ty, &args));
+        Judged { refusal, written }
     };
-    // (Walked once per type and family: see `Runtime::refusals`. With
-    // the impls a program wrote, a type with one is not looked into,
-    // which the cache does not say; nor does it say a generic type's
-    // arguments.)
+    // (Walked once per type and family: see `Runtime::refusals`; with
+    // the impls a program wrote, or at a generic type's arguments, once
+    // per type at them, family and impls: `Runtime::value_refusals`.)
     if rt.impls.is_some() || !args.is_empty() {
-        return decide();
+        let at = match (args.is_empty(), &ty.shape) {
+            (false, _) => FieldType::Applied(ty.id, args.to_vec()),
+            (true, Shape::Enum(_)) => FieldType::Enum(ty.id),
+            (true, _) => FieldType::Record(ty.id),
+        };
+        return known(rt, (at, family, rt.impls.is_some()), decide);
     }
     let (at, of) = (ty.id.0.0 as usize, family as usize);
-    if let Some(Some(found)) = rt.refusals.read().get(at).map(|known| &known[of]) {
-        return found.clone();
+    if let Some(Some(refusal)) = rt.refusals.read().get(at).map(|known| &known[of]) {
+        let refusal = refusal.clone();
+        return Judged {
+            refusal,
+            written: false,
+        };
     }
     let found = decide();
     let mut refusals = rt.refusals.write();
     if refusals.len() <= at {
         refusals.resize(at + 1, Default::default());
     }
-    refusals[at][of] = Some(found.clone());
+    refusals[at][of] = Some(found.refusal.clone());
     found
 }
 
-/// The message of the error of a decoder of `family` given `target`, if
-/// a field no decoder fills is in the type: whatever the document holds,
-/// an empty one too.
-pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<std::string::String> {
-    match target {
-        Target::Record(ty) => record_refusal(rt, family, ty, &[]),
-        Target::Value(FieldType::Enum(id)) => record_refusal(rt, family, &*rt.type_info(*id)?, &[]),
-        Target::Value(field_type) => {
-            // (Walked once per type and family, and with or without the
-            // impls the program wrote, which are its own until a program is
-            // taken in anew: a generic type's walk looks into every
-            // instance its fields hold, each at its arguments.)
-            let key = (field_type.clone(), family, rt.impls.is_some());
-            if let Some(found) = rt.value_refusals.read().get(&key) {
-                return found.clone();
-            }
-            let mut seen = Seen::default();
-            let id = seen.at(field_type, &[]);
-            // (A type argument that is no record or enum is one the
-            // family decodes: `target` took it.)
-            let shown = shown_short(&**rt, field_type);
-            let found = match seen.node(id).clone() {
-                // (A generic type at its arguments: its fields are the
-                // decoded type's own.)
-                Node::Applied(ty, args) => (rt.type_info(ty))
-                    .and_then(|info| lacking_in(rt, family, &info, &args, &mut seen))
-                    .map(|found| found.refusal(&shown)),
-                // (An Option in an Option in the type itself, of
-                // `List(Option(a))` an impl's method gives the decoder at
-                // `a` an Option: refused in the checker's words. Another
-                // part the family lacks there is the container a decoder
-                // makes itself, the list of a CSV text's rows.)
-                _ => match lacking(rt, family, id, &mut seen)? {
-                    Ok(found) => Some(found.refusal(&shown)),
-                    Err(why @ Lack::Part(..)) if matches!(&why, Lack::Part(part, _) if part == OPTION_IN_OPTION) => {
-                        Some(format!("cannot decode `{shown}`: {}", why.reason()))
-                    }
-                    Err(_) => None,
-                },
-            };
-            rt.value_refusals.write().insert(key, found.clone());
-            found
-        }
+/// What the decoders found of the type of `key` (`Runtime::value_refusals`),
+/// `decide`d the first time.
+fn known(rt: &Reader, key: (FieldType, Family, bool), decide: impl FnOnce() -> Judged) -> Judged {
+    if let Some(found) = rt.value_refusals.read().get(&key) {
+        return found.clone();
     }
+    let found = decide();
+    rt.value_refusals.write().insert(key, found.clone());
+    found
+}
+
+/// What a decoder of `family` given `target` finds of the type before it
+/// reads a document: one walk of it, once per type, family and impls.
+pub(crate) fn judged(rt: &Reader, family: Family, target: &Target) -> Judged {
+    let field_type = match target {
+        Target::Record(ty) => return record_judged(rt, family, ty, &[]),
+        Target::Value(field_type) => field_type,
+    };
+    // (A record or enum type, a generic one at its arguments: its fields
+    // are the decoded type's own.)
+    if let FieldType::Record(id) | FieldType::Enum(id) | FieldType::Applied(id, _) = field_type
+        && let Some(info) = rt.type_info(*id)
+    {
+        let args = match field_type {
+            FieldType::Applied(_, args) => &args[..],
+            _ => &[],
+        };
+        return record_judged(rt, family, &info, args);
+    }
+    // (Walked once per type and family, and with or without the impls
+    // the program wrote, which are its own until a program is taken in
+    // anew.)
+    known(rt, (field_type.clone(), family, rt.impls.is_some()), || {
+        let mut seen = Seen::default();
+        let id = seen.at(field_type, &[]);
+        match lacking(rt, family, id, &mut seen) {
+            // (A type argument that is no record or enum is one the family
+            // decodes: `target` took it. Its walk stopped there: a part
+            // of it may be an impl's. But an Option in an Option in the
+            // type itself, of `List(Option(a))` an impl's method gives the
+            // decoder at `a` an Option, is refused in the checker's words;
+            // another part the family lacks there is the container a
+            // decoder makes itself, the list of a CSV text's rows.)
+            (Some(Err(lack)), _)
+                if !matches!(&lack, Lack::Nested(_))
+                    && !matches!(&lack, Lack::Part(part, _) if part == OPTION_IN_OPTION) =>
+            {
+                Judged {
+                    refusal: None,
+                    written: rt.impls.is_some(),
+                }
+            }
+            (found, written) => Judged {
+                refusal: refusal_of(found, || shown_short(&**rt, field_type)),
+                written,
+            },
+        }
+    })
+}
+
+/// The message of the error of a decoder of `family` given `target`, if
+/// a field no decoder fills is in the type ([`judged`]).
+#[cfg(test)]
+pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<std::string::String> {
+    judged(rt, family, target).refusal
 }
 
 /// What the decoders decided of the types given to them that are no
-/// record or enum type without parameters (`Runtime::value_refusals`):
-/// of each type, with its family and whether the decoder had the impls
-/// the program wrote, the message of the refusal, or `None`.
-pub(crate) type KnownRefusals =
-    std::collections::HashMap<(FieldType, Family, bool), Option<std::string::String>>;
+/// record or enum type without parameters, or with the impls a program
+/// wrote (`Runtime::value_refusals`): of each type, with its family and
+/// whether the decoder had the impls, what it found.
+pub(crate) type KnownRefusals = std::collections::HashMap<(FieldType, Family, bool), Judged>;
 
 /// The error a decoder of the format of `rules` gives for `target`, if
 /// a field no decoder fills is in the type ([`refusal`]).
+#[cfg(test)]
 pub(crate) fn refused(rt: &Reader, rules: &Rules, target: &Target) -> Option<Value> {
-    let message = refusal(rt, rules.family, target)?;
-    Some(result(rules, Err(Error::Other(message, Where::default()))))
+    Some(refused_by(rules, refusal(rt, rules.family, target)?))
+}
+
+/// The error a decoder of the format of `rules` gives for a type it
+/// refuses with `message`.
+pub(crate) fn refused_by(rules: &Rules, message: std::string::String) -> Value {
+    result(rules, Err(Error::Other(message, Where::default())))
 }
 
 /// Whether a decoder of `family` decodes a value of `field_type`, in the
@@ -1685,7 +1849,7 @@ pub(crate) fn refused(rt: &Reader, rules: &Rules, target: &Target) -> Option<Val
 pub(crate) fn decodes(rt: &Reader, family: Family, field_type: &FieldType) -> bool {
     let mut seen = Seen::default();
     let id = seen.at(field_type, &[]);
-    lacking(rt, family, id, &mut seen).is_none()
+    lacking(rt, family, id, &mut seen).0.is_none()
 }
 /// The record type `id` a record field names, from the program's types.
 fn field_record_type(rt: &Runtime, caller: &str, id: TypeId) -> Result<Arc<TypeInfo>, VmError> {
@@ -2065,6 +2229,15 @@ pub(crate) fn target<'a>(decoder: &Decoder, ty: Type<'a>) -> Result<Target<'a>, 
         Type::Named(ty) if ty.id == ty::JSON_VALUE && decoding.json_value() => {
             Ok(Target::Value(FieldType::JsonValue))
         }
+        // (A date, a time, a URL: as in a field, where a decoder takes a
+        // field's type.)
+        Type::Named(ty)
+            if decoding.primitives
+                && let Some(leaf) = super::registry::decoding::named_leaf(ty.id)
+                && decoding.family.lacks(&leaf).is_none() =>
+        {
+            Ok(Target::Value(leaf))
+        }
         Type::Named(ty) if decoding.family.decodes_enums() && decodable_enum(ty) => {
             Ok(Target::Value(FieldType::Enum(ty.id)))
         }
@@ -2295,7 +2468,7 @@ mod tests {
         }
         let doubled = |depth| (0..depth).fold(F::Int, |t, _| F::Tuple(vec![t.clone(), t]));
         let none = |_, _: &dyn Arguments| Impl::None;
-        let with_impls = &Reader::with_impls(&vm.runtime, &none);
+        let with_impls = &Reader::with_written(&vm.runtime, &none);
         let cost = |rt: &Reader, depth| {
             let target = Target::Value(F::Applied(top, vec![doubled(depth)]));
             (0..3)

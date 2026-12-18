@@ -1,0 +1,30 @@
+-- A TOML date or time literal that is none (`1979-13-01`, `24:00:00`)
+-- is refused with its reason whatever it is decoded into: a String, a
+-- json.Value at the top or in a field, a value of parse_map, as a date
+-- field is. A literal that is a date is a json.Value's string.
+import json
+import time
+import toml
+
+type R {
+  d: json.Value,
+}
+
+type S {
+  d: String,
+}
+
+type D {
+  d: time.Date,
+}
+
+fn main() {
+  println(toml.parse("d = 1979-13-01", json.Value))
+  println(toml.parse("d = 1979-13-01", R))
+  println(toml.parse("d = 1979-13-01", S))
+  println(toml.parse("d = 1979-13-01", D))
+  println(toml.parse_map("d = 1979-13-01", json.Value))
+  println(toml.parse_map("d = 24:00:00", String))
+  println(toml.parse("d = 1979-02-29T07:00:00", json.Value))
+  println(toml.parse("d = 1979-05-27", json.Value))
+}

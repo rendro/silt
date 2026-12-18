@@ -1,0 +1,44 @@
+-- cmd: check
+-- exit: 1
+-- A type with a json.Decode impl for another instantiation only
+-- (`Bx(String)` beside the impl for `Bx(Int)`) is refused with one text
+-- whether it is the whole type, a part or a field's type, written at the
+-- call or given to a function that passes it to the decoder (which the
+-- note names).
+import json
+
+type Bx(a) {
+  v: a,
+}
+
+trait json.Decode for Bx(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) { Ok(Bx { v: 1 }) }
+}
+
+type R {
+  f: Bx(String),
+}
+
+fn show(r) {
+  match r {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+}
+
+fn get(s, t) {
+  json.parse(s, t)
+}
+
+fn getb(s, t) {
+  json.parse(s, Bx(t))
+}
+
+fn main() {
+  show(json.parse("1", Bx(String)))
+  show(json.parse("[1]", List(Bx(String))))
+  show(json.parse("""{"f": 1}""", R))
+  show(get("1", Bx(String)))
+  show(getb("1", String))
+  show(get("""{"f": 1}""", R))
+}

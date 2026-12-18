@@ -1,11 +1,13 @@
-error[type]: type `Pair(Bool, Int)` does not implement trait `json.Decode`: the only impl is for `Pair(String, Int)`
+error[type]: `again` cannot decode `Pair(Bool, Int)`: `Pair(Bool, Int)` has no decoder: the only impl is for `Pair(String, Int)`
  --> instance_impl__a_whole_self_with_no_impl_names_the_one_impl.silt:31:21
     |
  31 |   println(Dec.again(Pair { l: true, r: 1 }, "1"))
-    |                     ^^^^^^^^^^^^^^^^^^^^^^ type `Pair(Bool, Int)` does not implement trait `json.Decode`: the only impl is for `Pair(String, Int)`
+    |                     ^^^^^^^^^^^^^^^^^^^^^^ `again` cannot decode `Pair(Bool, Int)`: `Pair(Bool, Int)` has no decoder: the only impl is for `Pair(String, Int)`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: type `Pair(Bool, Int)` does not implement trait `json.Decode`: the only impl is for `Pair(String, Int)`
+error[type]: `via` cannot decode `Pair(Bool, Int)`: `Pair(Bool, Int)` has no decoder: the only impl is for `Pair(String, Int)`
  --> instance_impl__a_whole_self_with_no_impl_names_the_one_impl.silt:32:15
     |
  32 |   println(via(Pair { l: true, r: 1 }, "1"))
-    |               ^^^^^^^^^^^^^^^^^^^^^^ type `Pair(Bool, Int)` does not implement trait `json.Decode`: the only impl is for `Pair(String, Int)`
+    |               ^^^^^^^^^^^^^^^^^^^^^^ `via` cannot decode `Pair(Bool, Int)`: `Pair(Bool, Int)` has no decoder: the only impl is for `Pair(String, Int)`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

@@ -1,62 +1,62 @@
 error[type]: trait impl 'Tr' for 'json.Value' is missing method 'f'
- --> impl_and_pattern_messages_write_another_modules_names.silt:12:1
+ --> impl_and_pattern_messages_write_another_modules_names.silt:13:1
     |
- 12 | trait Tr for json.Value { fn f2(self) -> Int { 2 } }
+ 13 | trait Tr for json.Value { fn f2(self) -> Int { 2 } }
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trait impl 'Tr' for 'json.Value' is missing method 'f'
 
 error[type]: method 'f2' is not declared in trait 'Tr'
- --> impl_and_pattern_messages_write_another_modules_names.silt:12:27
+ --> impl_and_pattern_messages_write_another_modules_names.silt:13:27
     |
- 12 | trait Tr for json.Value { fn f2(self) -> Int { 2 } }
+ 13 | trait Tr for json.Value { fn f2(self) -> Int { 2 } }
     |                           ^^^^^^^^^^^^^^^^^^^^^^^^ method 'f2' is not declared in trait 'Tr'
 
 error[type]: `Conv` takes 1 type argument here: write `Conv(a)`
- --> impl_and_pattern_messages_write_another_modules_names.silt:14:1
+ --> impl_and_pattern_messages_write_another_modules_names.silt:15:1
     |
- 14 | trait Conv for json.Value { fn conv(self) -> Int { 1 } }
+ 15 | trait Conv for json.Value { fn conv(self) -> Int { 1 } }
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Conv` takes 1 type argument here: write `Conv(a)`
 
 error[type]: trait impl 'Encode' for 'P' is missing method 'encode'
- --> impl_and_pattern_messages_write_another_modules_names.silt:16:1
+ --> impl_and_pattern_messages_write_another_modules_names.silt:17:1
     |
- 16 | trait Encode for P { fn nope(self) -> json.Value { json.Null } }
+ 17 | trait Encode for P { fn nope(self) -> json.Value { json.Null } }
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trait impl 'Encode' for 'P' is missing method 'encode'
 
 error[type]: method 'nope' is not declared in trait 'Encode'
- --> impl_and_pattern_messages_write_another_modules_names.silt:16:22
+ --> impl_and_pattern_messages_write_another_modules_names.silt:17:22
     |
- 16 | trait Encode for P { fn nope(self) -> json.Value { json.Null } }
+ 17 | trait Encode for P { fn nope(self) -> json.Value { json.Null } }
     |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ method 'nope' is not declared in trait 'Encode'
 
 error[type]: refutable pattern in `let`: constructor 'json.Int' is only one of 7 variants of enum 'json.Value'; use a `match` or `when let ... else` instead
- --> impl_and_pattern_messages_write_another_modules_names.silt:20:21
+ --> impl_and_pattern_messages_write_another_modules_names.silt:21:21
     |
- 20 |   let json.Int(x) = v
+ 21 |   let json.Int(x) = v
     |                     ^ here
 
 error[type]: constructor 'json.Int' expects 1 field, but pattern has 2
- --> impl_and_pattern_messages_write_another_modules_names.silt:22:5
+ --> impl_and_pattern_messages_write_another_modules_names.silt:23:5
     |
- 22 |     json.Int(a, b) -> 1
+ 23 |     json.Int(a, b) -> 1
     |     ^^^^^^^^^^^^^^ constructor 'json.Int' expects 1 field, but pattern has 2
 
 warning[type]: 'a' is never used
- --> impl_and_pattern_messages_write_another_modules_names.silt:22:14
+ --> impl_and_pattern_messages_write_another_modules_names.silt:23:14
     |
- 22 |     json.Int(a, b) -> 1
+ 23 |     json.Int(a, b) -> 1
     |              ^ 'a' is never used
   = help: remove it, or name it `_a`
 
 warning[type]: 'b' is never used
- --> impl_and_pattern_messages_write_another_modules_names.silt:22:17
+ --> impl_and_pattern_messages_write_another_modules_names.silt:23:17
     |
- 22 |     json.Int(a, b) -> 1
+ 23 |     json.Int(a, b) -> 1
     |                 ^ 'b' is never used
   = help: remove it, or name it `_b`
 
-error[type]: `json.parse` cannot decode `DateTime`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
- --> impl_and_pattern_messages_write_another_modules_names.silt:25:27
+error[type]: `toml.parse` cannot decode `DateTime`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
+ --> impl_and_pattern_messages_write_another_modules_names.silt:26:31
     |
- 25 |   let _ = json.parse("1", DateTime)
-    |                           ^^^^^^^^ here
+ 26 |   let _ = toml.parse("a = 1", DateTime)
+    |                               ^^^^^^^^ here
   = help: a decoder decodes a `DateTime` as the type of a record's field: `type R { at: DateTime }`

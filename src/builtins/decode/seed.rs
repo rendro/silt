@@ -177,45 +177,6 @@ impl Parts {
     }
 }
 
-/// Whether a written impl decodes a part of a value of `expected` (a
-/// record or enum type, at any depth, generic ones at their arguments),
-/// as `r` sees the impls and decoders of `rules` the types. (Past so
-/// many types it says so, to be safe.)
-pub(crate) fn reaches_written(r: &Reader, rules: &Rules, expected: &FieldType) -> bool {
-    fn reaches(r: &Reader, rules: &Rules, ty: &FieldType, seen: &mut Vec<FieldType>) -> bool {
-        let (id, args) = match ty {
-            FieldType::Option(inner) | FieldType::List(inner) | FieldType::Map(inner) => {
-                return reaches(r, rules, inner, seen);
-            }
-            FieldType::Tuple(elems) => {
-                return elems.iter().any(|elem| reaches(r, rules, elem, seen));
-            }
-            FieldType::Record(id) | FieldType::Enum(id) => (id, &[][..]),
-            FieldType::Applied(id, args) => (id, args.as_slice()),
-            _ => return false,
-        };
-        if r.written(*id, &args).slot().is_some() {
-            return true;
-        }
-        if seen.contains(ty) {
-            return false;
-        }
-        if seen.len() > 256 {
-            return true;
-        }
-        seen.push(ty.clone());
-        let Ok(info) = field_record_type(r, rules.caller, *id) else {
-            return false;
-        };
-        let fields: Vec<&FieldType> = match &info.shape {
-            Shape::Enum(_) => (info.variants().iter()).flat_map(|v| &v.fields).collect(),
-            _ => info.fields().iter().map(|(_, field)| field).collect(),
-        };
-        (fields.into_iter()).any(|field| reaches(r, rules, &field.instantiated(args), seen))
-    }
-    reaches(r, rules, expected, &mut Vec::new())
-}
-
 /// The Err of a field of `ty` (by its name, or its variant's) whose type,
 /// `declared`, has no decoder: a type refused before the document was
 /// read is not decoded, so this is the fallback.
@@ -938,6 +899,13 @@ impl<'s> Seed<'s> {
 
     /// The value of the part that is `scalar`.
     fn scalar<E: de::Error>(self, scalar: Scalar) -> Result<Outcome, E> {
+        if !matches!(
+            self.expected,
+            FieldType::Date | FieldType::Time | FieldType::DateTime
+        ) && let Some(none) = none_literal(scalar, self.at)
+        {
+            return Ok(Err(none));
+        }
         let written = self.written();
         if let Impl::Slot(slot) = written {
             return Ok(match self.met() {
@@ -998,10 +966,16 @@ impl<'s> Seed<'s> {
         if self.cx.rules.family == Family::Csv
             && let Scalar::String(text) = scalar
         {
-            let got = || match text {
-                "" => "an empty cell".to_string(),
-                _ => format!("'{text}'"),
-            };
+            // (An empty cell is no value of any of them but a `String`: a
+            // date, a time or a URL too.)
+            if text.is_empty() && *self.expected != FieldType::String {
+                return Err(Error::mismatch(
+                    scalar_name(self.expected),
+                    "an empty cell",
+                    at,
+                ));
+            }
+            let got = || format!("'{text}'");
             match self.expected {
                 FieldType::Int => {
                     return match text.trim().parse::<i64>() {
@@ -1041,12 +1015,16 @@ impl<'s> Seed<'s> {
             FieldType::Int => match scalar {
                 Scalar::Int(n) => Ok(Value::Int(n)),
                 Scalar::Float(f) if self.cx.rules.numbers == Numbers::Values => {
-                    // (A whole `json.Float` of a `json.Value`: a JSON text
-                    // holds a whole number in range as an `Int`.)
+                    // (A whole float: a `json.Float` of a `json.Value`, or a
+                    // JSON text's number whose fraction is too small for a
+                    // `Float` to keep, `1.0000000000000001`; a JSON text
+                    // holds a whole number in range as an `Int` by its
+                    // digits. One text for both, as the text and its
+                    // `json.Value` decode alike.)
                     let json =
                         self.cx.rules.family == crate::builtins::registry::decoding::Family::Json;
                     let what = match f.abs() < I64_MAX_PLUS_ONE {
-                        true if json && f.fract() == 0.0 => "a json.Float",
+                        true if json && f.fract() == 0.0 => "a Float",
                         true => "a number with a fraction",
                         false => "a number out of Int's range",
                     };
@@ -2282,9 +2260,22 @@ impl<'s> Seed<'s> {
     }
 }
 
+/// The error of `scalar` at `at`, a date or time literal that is no
+/// day or time of the calendar (`toml::read_text`): no value of any
+/// type, as a date's or a time's reading says.
+fn none_literal(scalar: Scalar, at: &At) -> Option<Error> {
+    match scalar {
+        Scalar::Datetime(literal) => Some(Error::other(super::none_literal(literal)?, at)),
+        _ => None,
+    }
+}
+
 impl JsonSeed<'_> {
     /// The `json.Value` of `scalar`.
     fn scalar(&self, scalar: Scalar) -> Outcome {
+        if let Some(none) = none_literal(scalar, self.at) {
+            return Err(none);
+        }
         match scalar {
             // (Placed where the number starts: of a key written twice, the
             // first value may be the one at fault.)

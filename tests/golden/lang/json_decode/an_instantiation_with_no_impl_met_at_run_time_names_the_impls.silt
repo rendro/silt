@@ -1,0 +1,8 @@
+-- cmd: repl
+-- stdin: import json\ntype Bx(a) { n: Int }\nfn get(s) { json.parse(s, Bx(String)) }\ntrait json.Decode for Bx(Int) { fn decode(value: json.Value) -> Result(Self, json.JsonError) { Ok(Bx { n: 9 }) } }\nget("1")\njson.parse("1", Bx(Int))\n:quit\n
+-- stdout-contains: Err(cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`)
+-- stdout-contains: Ok(Bx { n: 9 })
+-- A function checked before an impl of its decoded type was written
+-- (`Bx(String)`, then an impl for `Bx(Int)` in a later REPL entry)
+-- decodes the type at run time with the impls the program has then: its
+-- Err names them, as the checker does.

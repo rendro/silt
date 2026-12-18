@@ -1,0 +1,44 @@
+error[type]: `json.parse` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+ --> an_instantiation_with_no_impl_has_one_text_on_every_route.silt:38:24
+    |
+ 38 |   show(json.parse("1", Bx(String)))
+    |                        ^^^^^^^^^^ `json.parse` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `List(Bx(String))`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+ --> an_instantiation_with_no_impl_has_one_text_on_every_route.silt:39:26
+    |
+ 39 |   show(json.parse("[1]", List(Bx(String))))
+    |                          ^^^^^^^^^^^^^^^^ `json.parse` cannot decode `List(Bx(String))`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `R`: field `f` has type `Bx(String)`, and `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+ --> an_instantiation_with_no_impl_has_one_text_on_every_route.silt:40:35
+    |
+ 40 |   show(json.parse("""{"f": 1}""", R))
+    |                                   ^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+ --> an_instantiation_with_no_impl_has_one_text_on_every_route.silt:41:17
+    |
+ 41 |   show(get("1", Bx(String)))
+    |                 ^^^^^^^^^^ `json.parse` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+  = note: `get` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+ --> an_instantiation_with_no_impl_has_one_text_on_every_route.silt:42:18
+    |
+ 42 |   show(getb("1", String))
+    |                  ^^^^^^ `json.parse` cannot decode `Bx(String)`: `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+  = note: `getb` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
+
+error[type]: `json.parse` cannot decode `R`: field `f` has type `Bx(String)`, and `Bx(String)` has no decoder: the only impl is for `Bx(Int)`
+ --> an_instantiation_with_no_impl_has_one_text_on_every_route.silt:43:28
+    |
+ 43 |   show(get("""{"f": 1}""", R))
+    |                            ^ here
+  = note: `get` passes it to `json.parse`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

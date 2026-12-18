@@ -1,0 +1,39 @@
+-- json.parse, json.decode and toml's parse_list and parse_map decode a
+-- time.Date, time.Time, time.DateTime, url.Url, time.Instant and
+-- time.Duration given as the whole type, as they do in a field or in a
+-- list: also through a function's bound, and as the type of an impl of a
+-- trait with json.Decode as a supertrait. A text that is none is the
+-- decoder's Err, as in a field.
+import json
+import time
+import toml
+import url
+
+trait Dec: json.Decode {
+  fn read(s: String) -> Result(Self, json.JsonError) {
+    json.parse(s, Self)
+  }
+}
+
+trait Dec for time.Date {}
+
+fn get(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+
+fn main() {
+  println(json.parse("\"2024-01-02\"", time.Date))
+  println(json.parse("\"13:14:15\"", time.Time))
+  println(json.parse("\"2024-01-02T03:04:05\"", time.DateTime))
+  println(json.parse("\"https://a.b/c\"", url.Url))
+  println(json.parse("""{"epoch_ns": 5}""", time.Instant))
+  println(json.parse("""{"ns": 5}""", time.Duration))
+  println(json.decode(json.String("1979-05-27"), time.Date))
+  println(get("\"2024-01-02\"", time.Date))
+  println(get("\"https://a.b/\"", url.Url))
+  println(time.Date.read("\"2024-01-03\""))
+  println(json.parse("\"2024-13-02\"", time.Date))
+  println(json.parse("5", time.Date))
+  println(toml.parse_list("""items = [1979-05-27]""", time.Date))
+  println(toml.parse_map("""a = 1979-05-27""", time.Date))
+}

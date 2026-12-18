@@ -1,0 +1,21 @@
+-- What the help of a part nested too deeply says: a list of
+-- `N` 33 times around `Int` is refused; the list written as
+-- `json.Value` in a field, each value decoded on its own, decodes.
+import json
+import list
+
+type N(a) {
+  v: a,
+}
+
+type Doc {
+  items: List(json.Value),
+}
+
+fn main() {
+  let text = """{"items": [{"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": {"v": 7}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}]}"""
+  match json.parse(text, Doc) {
+    Ok(doc) -> println(list.map(doc.items, { item -> json.decode(item, N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int)))))))))))))))))))))))))))))))))) }))
+    Err(e) -> println(e)
+  }
+}

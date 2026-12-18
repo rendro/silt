@@ -1,0 +1,34 @@
+error[type]: `json.parse` cannot decode `List(N^33(Int))`: `N^33(Int)` is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_record_type_in_a_list_or_an_option_is_measured_as_a_field_is.silt:20:28
+    |
+ 20 |   println(json.parse("[]", List(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int))))))))))))))))))))))))))))))))))))
+    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.parse` cannot decode `Option(N^33(Int))`: `N^33(Int)` is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_record_type_in_a_list_or_an_option_is_measured_as_a_field_is.silt:21:30
+    |
+ 21 |   println(json.parse("null", Option(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int))))))))))))))))))))))))))))))))))))
+    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.parse` cannot decode `Map(String, N^33(Int))`: `N^33(Int)` is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_record_type_in_a_list_or_an_option_is_measured_as_a_field_is.silt:22:29
+    |
+ 22 |   println(json.parse("\{}", Map(String, N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int))))))))))))))))))))))))))))))))))))
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.parse` cannot decode `(Int, N^33(Int))`: `N^33(Int)` is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_record_type_in_a_list_or_an_option_is_measured_as_a_field_is.silt:23:32
+    |
+ 23 |   println(json.parse("[1, 1]", (Int, N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int))))))))))))))))))))))))))))))))))))
+    |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
+
+error[type]: `json.parse` cannot decode `F`: field `f` has type `N^33(Int)`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+ --> a_record_type_in_a_list_or_an_option_is_measured_as_a_field_is.silt:24:29
+    |
+ 24 |   println(json.parse("\{}", F))
+    |                             ^ here
+  = help: write a part of it as `json.Value` in a field, and decode that value on its own
