@@ -1215,6 +1215,26 @@ impl TypeChecker {
     /// defined its name again, and no definition still in reach refers
     /// to it.
     fn take_up_waiting(&mut self, program: &Program, earlier: &[(Symbol, crate::defs::DefId)]) {
+        // No earlier cell left a check waiting (a session's usual
+        // state): nothing to take up, and no walk over the declarations
+        // of every earlier cell, so that an entry's check does not cost
+        // more the more entries came before it.
+        if (self.tables.waiting.iter())
+            .all(|(module, w)| *module == self.module || w.wanted.is_empty())
+        {
+            self.taken_up = self.waiting_files();
+            return;
+        }
+        #[cfg(all(test, feature = "repl"))]
+        CELL_WALK_STEPS.with(|steps| {
+            let walked = self
+                .tables
+                .waiting
+                .values()
+                .map(|w| w.decls.len())
+                .sum::<usize>();
+            steps.set(steps.get() + walked);
+        });
         // What is in reach: the names this cell leaves as they were,
         // what the cell itself refers to, and what those refer to.
         let own = self.cell_decls(program);
@@ -2659,7 +2679,10 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
                 .into_iter()
                 .map(|(name, _, _)| name)
                 .collect(),
-            Decl::Import(ImportTarget::Items(_, items), _) => {
+            // (Not of a REPL cell, which imports every name of the cells
+            // before it: nothing reads a cell's, and an entry costs no
+            // more the more entries came before it.)
+            Decl::Import(ImportTarget::Items(_, items), _) if !checker.is_cell => {
                 items.iter().map(|(item, _)| *item).collect()
             }
             _ => Vec::new(),
@@ -2768,6 +2791,19 @@ pub(super) mod test_helpers;
 
 #[cfg(test)]
 mod size_locks;
+
+#[cfg(all(test, feature = "repl"))]
+thread_local! {
+    /// The declarations of earlier REPL cells that `take_up_waiting`
+    /// walked on this thread: what an entry's check costs, for a test.
+    static CELL_WALK_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// See `CELL_WALK_STEPS`.
+#[cfg(all(test, feature = "repl"))]
+pub(crate) fn cell_walk_steps() -> usize {
+    CELL_WALK_STEPS.with(|steps| steps.get())
+}
 
 /// Add to `live` what the declarations `decls` of a definition in it
 /// refer to, through any chain of them (see

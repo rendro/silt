@@ -1,0 +1,7 @@
+-- cmd: repl
+-- stdin: let a = 1 +\n:type 1\nlet xs = [1, 2].\n  :type 1\n  :type 1\n:doc a\n[1,\n:x\n]\nlet s = "one\n:type 1"\ns\n{- a comment\n:doc s -}\nfn g(n\n: Int) -> Int { n }\ng(3)\nfn h(n\n  : Int) -> Int { n }\nh(3)\n:quit\n
+-- A command (':' and a command's name, then the end of the line or a
+-- space, however far in the line stands) is one also while an entry is
+-- being read: the entry is dropped, and the REPL says so. Any other line
+-- is code, at the left edge or further in (': Int)', ':x'), and in a
+-- string or a block comment that is still open a line is text.

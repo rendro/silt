@@ -2,7 +2,7 @@
 //! text of the file that declares it: what REPL `:doc` and an editor's
 //! hover show.
 
-use crate::ast::{Decl, TraitDecl};
+use crate::ast::{Decl, FnDecl, TraitDecl};
 use crate::builtins::registry::docs::assemble;
 use crate::defs::DefId;
 
@@ -42,6 +42,25 @@ impl Session {
                 _ => None,
             })
     }
+
+    /// The method `method` of the trait `def`, from the text of its
+    /// file: its signature, its default body left out (`fn
+    /// describe(self) -> String`), as hover shows a method. `None` as
+    /// [`Session::declared_text`] says, or for no such method.
+    pub(crate) fn declared_method_text(&self, def: DefId, method: &str) -> Option<String> {
+        let def = self.defs().get(def);
+        if def.module.is_builtin() || !def.span.is_in_source() {
+            return None;
+        }
+        let module = self.graph().module(def.module);
+        let text = &self.sources().get(module.file?)?.text;
+        let t = (module.ast.as_ref()?.decls.iter()).find_map(|decl| match decl {
+            Decl::Trait(t) if t.name_span == def.span => Some(t),
+            _ => None,
+        })?;
+        let f = (t.methods.iter()).find(|f| crate::intern::resolve(f.name) == method)?;
+        Some(member(text, f, ""))
+    }
 }
 
 /// The signature of the trait `t`, each part written as it is in
@@ -68,31 +87,32 @@ fn trait_signature(t: &TraitDecl, text: &str) -> String {
         })
         .map_or(t.span.end as usize, |(at, _)| at);
     let header = slice(t.span.start, header_end as u32).trim_end();
-    let members = t.methods.iter().map(|f| {
-        let end = match f.is_signature_only {
-            true => f.span.end,
-            false => f.body.span.start,
-        };
-        indented(text, f.span.start, slice(f.span.start, end))
-    });
+    let members = t.methods.iter().map(|f| member(text, f, "  "));
     assemble(header, members)
 }
 
-/// `part`, which starts at byte `start` of `text`, as a member of the
-/// trait: indented by two spaces, a line of it that goes on below the
+/// The signature of the method `f` of a trait, written as it is in
+/// `text`, the text of the file that declares it (its default body
+/// left out): indented by `indent`, a line of it that goes on below the
 /// first as far further in as it is in the file.
-fn indented(text: &str, start: u32, part: &str) -> String {
-    let line_start = text[..start as usize].rfind('\n').map_or(0, |at| at + 1);
-    let column = text[line_start..start as usize].chars().count();
+fn member(text: &str, f: &FnDecl, indent: &str) -> String {
+    let end = match f.is_signature_only {
+        true => f.span.end,
+        false => f.body.span.start,
+    };
+    let start = f.span.start as usize;
+    let part = text.get(start..end as usize).unwrap_or_default();
+    let line_start = text[..start].rfind('\n').map_or(0, |at| at + 1);
+    let column = text[line_start..start].chars().count();
     let mut lines = part.trim_end().lines();
-    let mut out = format!("  {}", lines.next().unwrap_or_default());
+    let mut out = format!("{indent}{}", lines.next().unwrap_or_default());
     for line in lines {
         let kept = line.chars().take(column).all(char::is_whitespace);
         let line = match kept {
             true => line.chars().skip(column).collect::<String>(),
             false => line.trim_start().to_string(),
         };
-        out.push_str(&format!("\n  {line}"));
+        out.push_str(&format!("\n{indent}{line}"));
     }
     out
 }

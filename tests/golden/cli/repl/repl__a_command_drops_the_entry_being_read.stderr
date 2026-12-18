@@ -1,0 +1,8 @@
+the entry being read is dropped: the line is a REPL command
+the entry being read is dropped: the line is a REPL command
+no builtin and no declaration of this session is named 'a'
+error[parse]: expected expression, found :
+ --> <repl:4>:2:1
+   |
+ 2 | :x
+   | ^ expected expression, found :
