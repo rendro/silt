@@ -1,0 +1,6 @@
+error[type]: a `json.Decode` impl with a `where` clause cannot be entered after its type: `Ph` is declared in an earlier entry, where it is decoded without the clause
+ --> <repl:8>:1:1
+   |
+ 1 | trait json.Decode for Ph(a) where a: json.Decode { fn decode(value: json.Value) -> Result(Self, json.JsonError) { match a.decode(value) { Ok(_) -> Ok(Ph { n: 7 …
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = help: declare the type and its impl in a module of their own, and import it: an entry holds one declaration

@@ -1,0 +1,14 @@
+import json
+
+pub type Ph(a) {
+  n: Int,
+}
+
+trait json.Decode for Ph(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(_) -> Ok(Ph { n: 7 })
+      Err(e) -> Err(e)
+    }
+  }
+}

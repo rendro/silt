@@ -1,0 +1,38 @@
+-- cmd: check
+-- exit: 1
+-- What the body of a `json.Decode` impl gives a decoder (`Option(a)`) is
+-- judged where a caller gives the annotation variable of a function that
+-- decodes the impl's type in a field or a list (`R(a)`, `List(W(a))`):
+-- an Option there makes an Option in an Option.
+import json
+
+type W(a) {
+  n: Int,
+}
+
+trait json.Decode for W(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, Option(a)) {
+      Ok(_) -> Ok(W { n: 1 })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+type R(a) {
+  f: W(a),
+}
+
+fn in_field(s: String, type a) -> Result(R(a), json.JsonError) where a: json.Decode {
+  json.parse(s, R(a))
+}
+
+fn in_list(s: String, type a) -> Result(List(W(a)), json.JsonError) where a: json.Decode {
+  json.parse(s, List(W(a)))
+}
+
+fn main() {
+  println(in_field("""{"f": 1}""", Option(Int)))
+  println(in_list("[1]", Option(Int)))
+  println(in_field("""{"f": 1}""", Int))
+}

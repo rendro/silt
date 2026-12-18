@@ -1094,17 +1094,30 @@ impl TypeChecker {
             let named =
                 // (The decoder's key in the registry: not a text)
                 (decoder.or(passer).or(gap.origin.callee)).unwrap_or_else(|| intern("json.decode"));
+            // (A part the `where` clause of the impl that decodes the type
+            // a decoder's own call is given asks, `Gr(Int)` of
+            // `json.parse(s, W(Gr(Int)))`, is judged with that decoder's
+            // limits.)
+            let own_header = gap.origin.header.is_some()
+                && !self.header_routes.contains_key(&gap.origin.span)
+                && gap.asker.is_none_or(|asker| asker.passer.is_none())
+                && (gap.origin.callee).is_some_and(|callee| {
+                    (crate::builtins::registry::registry().named(&resolve(callee))).is_some()
+                });
             let written = self.decode_aliases.get(&gap.origin.span).copied();
             // (A type a decoder's own call is given is judged with the
-            // decoder's limits; one a bound, a function or a trait method
-            // hands on is not: the decoder keeps them at run time.)
-            let routed = !matches!(
-                gap.asker,
-                Some(Asker {
-                    by: Asked::Builtin(_),
-                    passer: None
-                })
-            );
+            // decoder's limits, so is a part the `where` clause of the
+            // impl that decodes it asks, `Gr(Int)` of `W(Gr(Int))`; one a
+            // bound, a function or a trait method hands on is not: the
+            // decoder keeps them at run time.)
+            let routed = !own_header
+                && !matches!(
+                    gap.asker,
+                    Some(Asker {
+                        by: Asked::Builtin(_),
+                        passer: None
+                    })
+                );
             if let Some(callee) = gap.origin.callee {
                 self.use_callees.insert(gap.origin.span, callee);
             }
@@ -1137,12 +1150,16 @@ impl TypeChecker {
                 }
                 continue;
             }
+            self.met_by_impls.borrow_mut().clear();
             let Some(mut diagnostic) = self.json_decode_refusal(
                 &resolve(named),
                 written,
                 &ty,
                 (&owners, gap.origin.span, routed),
             ) else {
+                // (What the impls the decoder meets in it ask.)
+                let met = self.met_by_impls.take();
+                self.owe_decode_bodies(met, gap.origin, passer);
                 continue;
             };
             // (Needed in full: named as a later use decided it, by the

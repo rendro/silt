@@ -1,0 +1,84 @@
+-- cmd: check
+-- exit: 1
+-- The `where` clause of a `json.Decode` impl is asked of an annotation
+-- variable the impl's type is given in a decoder's type, as of a type known
+-- in full: a function that decodes `Box(a)` in a field, in a list, by toml
+-- and through a trait's method declares what the clause asks (`Number`,
+-- `Compare`), or is refused.
+import json
+import toml
+
+type Box(a) {
+  v: a,
+}
+
+trait json.Decode for Box(a) where a: Number + json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(v) -> Ok(Box { v: v + v })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+type C(a) {
+  v: a,
+}
+
+trait json.Decode for C(a) where a: Compare + json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(v) -> Ok(C { v: v })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+type Holder(a) {
+  b: Box(a),
+}
+
+type HC(a) {
+  c: C(a),
+}
+
+fn field(t: String, type a) -> Result(Holder(a), json.JsonError) where a: json.Decode {
+  json.parse(t, Holder(a))
+}
+
+fn in_list(t: String, type a) -> Result(List(Box(a)), json.JsonError) where a: json.Decode {
+  json.parse(t, List(Box(a)))
+}
+
+fn by_toml(t: String, type a) -> Result(Holder(a), toml.TomlError) where a: json.Decode {
+  toml.parse(t, Holder(a))
+}
+
+fn compared(t: String, type a) -> Result(HC(a), json.JsonError) where a: json.Decode {
+  json.parse(t, HC(a))
+}
+
+trait L {
+  fn load(self, s: String, type a) -> String where a: json.Decode
+}
+
+type Z {
+  z: Int,
+}
+
+trait L for Z {
+  fn load(self, s: String, type a) -> String where a: json.Decode {
+    match toml.parse_list(s, Holder(a)) {
+      Ok(_) -> "ok"
+      Err(e) -> "err {e}"
+    }
+  }
+}
+
+fn main() {
+  println(field("""{"b": 1}""", Int))
+  println(in_list("[1]", Int))
+  println(by_toml("b = 1", Int))
+  println(compared("""{"c": 1}""", Int))
+  println(L.load(Z { z: 1 }, "[[xs]]\nb = 2", Int))
+}

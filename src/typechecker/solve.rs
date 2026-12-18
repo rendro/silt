@@ -1891,6 +1891,23 @@ impl TypeChecker {
                     };
                     self.want(pred, origin);
                 }
+                // (A type of the body's annotation variables a written
+                // impl decodes in it, `Box(a)` of a field: the impl's
+                // `where` clause and what its method asks are asked of
+                // it here, as of `Box(a)` given to the decoder itself.)
+                if free_vars_in(&resolved).is_empty()
+                    && !super::inference::rigid_vars(&resolved).is_empty()
+                    && !self.settling
+                    && self.decode_impls_ask()
+                {
+                    self.met_by_impls.borrow_mut().clear();
+                    // (The decoder's key in the registry: not a text)
+                    let named = resolve(origin.callee.unwrap_or_else(|| intern("json.decode")));
+                    let at = (owners.as_slice(), origin.span, false);
+                    let _ = self.json_decode_refusal(&named, None, &resolved, at);
+                    let met = self.met_by_impls.take();
+                    self.owe_decode_bodies(met, origin, None);
+                }
                 self.want_decode(&resolved, origin, asker, owners);
                 return;
             }
@@ -2811,6 +2828,12 @@ impl TypeChecker {
         }
         if guarded && linked {
             self.headers_asking.pop();
+        }
+        // (A written impl decodes it: what the impl's method asks of the
+        // types it is at is owed here, as a call of it here owes it.)
+        if Self::is_decode(trait_name) && key.is_some() && linked {
+            let at = self.apply(&resolved);
+            self.owe_decode_body(&at, origin, None);
         }
         let subs = (subs.into_iter())
             .map(|sub| sub.unwrap_or_else(|| self.ev_new(super::evidence::EvNode::Pending)))

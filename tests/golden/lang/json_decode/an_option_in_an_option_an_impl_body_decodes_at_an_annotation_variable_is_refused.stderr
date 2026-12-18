@@ -1,0 +1,7 @@
+error[type]: `json.decode` cannot decode `Option(Option(a))`: an Option in an Option has no decoder
+ --> an_option_in_an_option_an_impl_body_decodes_at_an_annotation_variable_is_refused.silt:22:29
+    |
+ 22 |     n == 0 -> match f(text, Option(a)) {
+    |                             ^^^^^^^^^ `json.decode` cannot decode `Option(Option(a))`: an Option in an Option has no decoder
+  = note: `f` passes it to `json.decode`
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
