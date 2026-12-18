@@ -1,0 +1,9 @@
+-- cmd: repl
+-- stdin: import json\nimport ph.{ Ph }\nprintln(json.parse("1", Ph(Int)))\nprintln(json.parse("1", Ph(Set(Int))))\n:quit\n
+-- A type and its `json.Decode` impl with a `where` clause, declared
+-- together in a module the REPL imports (as the refusal of the impl
+-- entered after its type says), decode with the clause from the first
+-- call.
+fn main() {
+  println("not run")
+}

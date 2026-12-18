@@ -1,0 +1,53 @@
+-- cmd: check
+-- exit: 1
+-- What the body of a `json.Decode` impl gives a decoder (`Option(a)` here)
+-- is judged at the type each route to the impl gives its variable, as the
+-- direct `W(Option(Int)).decode` route judges it: at the top, in a list, in
+-- a field (of json and of toml), through a generic function and through a
+-- trait bound. An Option in an Option is refused on each.
+import json
+import toml
+
+type W(a) {
+  n: Int,
+}
+
+trait json.Decode for W(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, Option(a)) {
+      Ok(_) -> Ok(W { n: 1 })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+type R { f: W(Option(Int)) }
+
+type T { f: W(Option(Int)) }
+
+fn get(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+
+trait Rd {
+  fn rd(self, s: String, type t) -> Result(t, json.JsonError) where t: json.Decode
+}
+
+type K {
+  k: Int,
+}
+
+trait Rd for K {
+  fn rd(self, s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+    json.parse(s, t)
+  }
+}
+
+fn main() {
+  println(json.parse("1", W(Option(Int))))
+  println(json.parse("[1]", List(W(Option(Int)))))
+  println(json.parse("""{"f": 1}""", R))
+  println(toml.parse("f = 1", T))
+  println(get("1", W(Option(Int))))
+  println(Rd.rd(K { k: 1 }, "1", W(Option(Int))))
+}

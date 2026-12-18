@@ -2371,6 +2371,38 @@ impl TypeChecker {
         here(defs.get(tr.id.0).module) || here(defs.get(target_type.id.0).module)
     }
 
+    /// Refuse `ti`, a REPL entry's `json.Decode` impl with a `where`
+    /// clause for `target_type`, a type an earlier entry declared:
+    /// what an earlier entry checked decodes the type without the
+    /// clause, and nothing checks that again (the impl would run where
+    /// the clause does not hold). A module that declares both, imported,
+    /// is checked whole. Whether it is refused.
+    fn decode_impl_after_its_type(
+        &mut self,
+        ti: &TraitImpl,
+        target_type: TypeRef,
+        trait_key: TraitKey,
+    ) -> bool {
+        let earlier = self.is_cell
+            && (self.defs.as_ref())
+                .is_some_and(|defs| defs.get(target_type.id.0).module != self.module);
+        if !earlier || !trait_key.is_builtin("Decode") || ti.where_clauses.is_empty() {
+            return false;
+        }
+        let ty = Qualifier::written(ti.target_module, ti.target_type);
+        let message = format!(
+            "a `{}` impl with a `where` clause cannot be entered after its type: `{ty}` is \
+             declared in an earlier entry, where it is decoded without the clause",
+            self.written_builtin("json.Decode")
+        );
+        let help = "declare the type and its impl in a module of their own, and import \
+                    it: an entry holds one declaration";
+        self.errors.push(
+            Diagnostic::error(Code::InvalidTraitImpl, ti.header_span, message).with_help(help),
+        );
+        true
+    }
+
     /// Register the impl `ti`: its methods for its type, with the types
     /// its trait declares, and what its bodies are checked against. (One
     /// level deep, as every declaration: its variables are a
@@ -2385,6 +2417,9 @@ impl TypeChecker {
         let Some((written, target_type, trait_key)) = self.impl_head(ti) else {
             return;
         };
+        if self.decode_impl_after_its_type(ti, target_type, trait_key) {
+            return;
+        }
         let args_key = self.impl_args_key_of(ti);
         let impl_key = (trait_key, target_type, args_key);
 

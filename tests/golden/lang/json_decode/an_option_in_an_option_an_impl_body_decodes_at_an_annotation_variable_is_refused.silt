@@ -1,8 +1,9 @@
--- A type with no decoder (an Option in an Option) that reaches a
--- decoder in the body of a generic `json.Decode` impl is the decoder's
--- `Err`, which writes the type short: a type made by doubling its
--- argument twelve times is written in a few hundred characters, not in
--- tens of thousands.
+-- cmd: check
+-- exit: 1
+-- A type with no decoder (an Option in an Option) that a generic
+-- `json.Decode` impl's body gives a decoder is refused where a function
+-- gives the impl's variable an Option, here at an annotation variable,
+-- however large the type the variable is given at run time.
 import json
 import string
 type Page(a) { k: Int, o: Option(a) }

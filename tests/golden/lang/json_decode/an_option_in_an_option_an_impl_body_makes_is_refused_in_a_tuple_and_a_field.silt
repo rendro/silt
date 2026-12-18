@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 1
+-- An Option in an Option the body of a `json.Decode` impl makes of its
+-- variable (`(Int, Option(a))` at `a` an Option) is refused where the impl
+-- is reached, at the top and in a field, as at its direct route.
+import json
+
+type Box(a) {
+  v: (Int, Option(a)),
+}
+
+trait json.Decode for Box(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, (Int, Option(a))) {
+      Ok(t) -> Ok(Box { v: t })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+type Outer {
+  o: Option(Box(Option(Int))),
+}
+
+fn main() {
+  println(json.parse("[1, null]", Box(Option(Int))))
+  println(json.parse("""{"o": [1, null]}""", Outer))
+}

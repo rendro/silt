@@ -1,0 +1,34 @@
+error[type]: type variable `a` is not known to implement trait 'Number', which 'json.parse' needs
+ --> a_where_clause_of_an_impl_is_asked_of_an_annotation_variable_on_each_route.silt:46:17
+    |
+ 46 |   json.parse(t, Holder(a))
+    |                 ^^^^^^^^^ type variable `a` is not known to implement trait 'Number', which 'json.parse' needs
+  = help: add `+ Number` to the bounds of `a`: `where a: json.Decode + Number`
+
+error[type]: type variable `a` is not known to implement trait 'Number', which 'json.parse' needs
+ --> a_where_clause_of_an_impl_is_asked_of_an_annotation_variable_on_each_route.silt:50:17
+    |
+ 50 |   json.parse(t, List(Box(a)))
+    |                 ^^^^^^^^^^^^ type variable `a` is not known to implement trait 'Number', which 'json.parse' needs
+  = help: add `+ Number` to the bounds of `a`: `where a: json.Decode + Number`
+
+error[type]: type variable `a` is not known to implement trait 'Number', which 'toml.parse' needs
+ --> a_where_clause_of_an_impl_is_asked_of_an_annotation_variable_on_each_route.silt:54:17
+    |
+ 54 |   toml.parse(t, Holder(a))
+    |                 ^^^^^^^^^ type variable `a` is not known to implement trait 'Number', which 'toml.parse' needs
+  = help: add `+ Number` to the bounds of `a`: `where a: json.Decode + Number`
+
+error[type]: type variable `a` is not known to implement trait 'Compare', which 'json.parse' needs
+ --> a_where_clause_of_an_impl_is_asked_of_an_annotation_variable_on_each_route.silt:58:17
+    |
+ 58 |   json.parse(t, HC(a))
+    |                 ^^^^^ type variable `a` is not known to implement trait 'Compare', which 'json.parse' needs
+  = help: add `+ Compare` to the bounds of `a`: `where a: json.Decode + Compare`
+
+error[type]: type variable `a` is not known to implement trait 'Number', which 'toml.parse_list' needs
+ --> a_where_clause_of_an_impl_is_asked_of_an_annotation_variable_on_each_route.silt:71:30
+    |
+ 71 |     match toml.parse_list(s, Holder(a)) {
+    |                              ^^^^^^^^^ type variable `a` is not known to implement trait 'Number', which 'toml.parse_list' needs
+  = help: add `+ Number` to the bounds of `a`: `where a: json.Decode + Number`; write the same on the method in trait 'L': the impl's method has the bounds the trait declares for it

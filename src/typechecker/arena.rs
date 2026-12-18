@@ -1248,6 +1248,12 @@ impl Types for Walked<'_> {
         let Some((key, asked)) = checker.asked_of(self.arena, at) else {
             return Ok(Vec::new());
         };
+        // (What its impl's method asks of it is owed where it is decoded:
+        // `owe_decode_bodies`. A method can ask nothing of the type's
+        // arguments its impl's `where` clause does not.)
+        if !asked.is_empty() {
+            (checker.met_by_impls.borrow_mut()).push(self.arena.to_type(at));
+        }
         let mut built = Vec::new();
         for (bound, bound_args, part) in asked {
             if TypeChecker::is_decode(bound) {

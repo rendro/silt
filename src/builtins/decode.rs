@@ -8,7 +8,9 @@ use std::sync::{Arc, OnceLock};
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 
-use super::registry::decoding::{Family, Lack, ROW_TYPE_HELP, Shortens, Unfilled, shown_short};
+use super::registry::decoding::{
+    Family, Lack, OPTION_IN_OPTION, ROW_TYPE_HELP, Shortens, Unfilled, shown_short,
+};
 use super::registry::registry;
 use super::time::{LEAP_SECOND, is_leap_second, leap_datetime_message, out_of_range};
 use super::typed::Type;
@@ -1637,14 +1639,26 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
             let id = seen.at(field_type, &[]);
             // (A type argument that is no record or enum is one the
             // family decodes: `target` took it.)
+            let shown = shown_short(&**rt, field_type);
             let found = match seen.node(id).clone() {
                 // (A generic type at its arguments: its fields are the
                 // decoded type's own.)
                 Node::Applied(ty, args) => (rt.type_info(ty))
-                    .and_then(|info| lacking_in(rt, family, &info, &args, &mut seen)),
-                _ => lacking(rt, family, id, &mut seen).and_then(Result::ok),
+                    .and_then(|info| lacking_in(rt, family, &info, &args, &mut seen))
+                    .map(|found| found.refusal(&shown)),
+                // (An Option in an Option in the type itself, of
+                // `List(Option(a))` an impl's method gives the decoder at
+                // `a` an Option: refused in the checker's words. Another
+                // part the family lacks there is the container a decoder
+                // makes itself, the list of a CSV text's rows.)
+                _ => match lacking(rt, family, id, &mut seen)? {
+                    Ok(found) => Some(found.refusal(&shown)),
+                    Err(why @ Lack::Part(..)) if matches!(&why, Lack::Part(part, _) if part == OPTION_IN_OPTION) => {
+                        Some(format!("cannot decode `{shown}`: {}", why.reason()))
+                    }
+                    Err(_) => None,
+                },
             };
-            let found = found.map(|found| found.refusal(&shown_short(&**rt, field_type)));
             rt.value_refusals.write().insert(key, found.clone());
             found
         }
@@ -2065,6 +2079,38 @@ pub(crate) fn target<'a>(decoder: &Decoder, ty: Type<'a>) -> Result<Target<'a>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A type the program never names, an Option in an Option an impl's
+    /// method gives a decoder at the top (the checker refuses what it
+    /// sees of it), is refused before the document is read, and the
+    /// type, a tuple doubled twelve times, is written short.
+    #[test]
+    fn an_option_in_an_option_at_the_top_is_refused_and_written_short() {
+        let vm = crate::vm::Vm::new(crate::vm::HostIo::process());
+        let reader = Reader::new(&vm.runtime);
+        let mut doubled = FieldType::Int;
+        for _ in 0..12 {
+            doubled = FieldType::Tuple(vec![doubled.clone(), doubled]);
+        }
+        let ty = FieldType::Option(Box::new(FieldType::Option(Box::new(doubled))));
+        let target = Target::Value(ty);
+        for family in [Family::Json, Family::Toml] {
+            let text = refusal(&reader, family, &target).expect("refused");
+            assert!(
+                text.starts_with("cannot decode `Option(Option(((((("),
+                "{text}"
+            );
+            assert!(
+                text.ends_with(": an Option in an Option has no decoder"),
+                "{text}"
+            );
+            assert!(text.len() < 600, "{} chars: {text}", text.len());
+        }
+        // (The list of rows a CSV decoder makes itself is no part it
+        // refuses.)
+        let rows = Target::Value(FieldType::List(Box::new(FieldType::Int)));
+        assert_eq!(refusal(&reader, Family::Csv, &rows), None);
+    }
 
     /// A time and a datetime are read with a fraction of a second up to
     /// nanoseconds, as silt shows them, and without one.
