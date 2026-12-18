@@ -280,6 +280,7 @@ impl State {
     }
 
     /// [`Channel::close_after`] under the lock.
+    #[cfg(feature = "postgres")]
     fn close_after(&mut self, last: Value, close: Close, wakes: &mut Wakes) -> bool {
         if self.closed.is_some() {
             return false;
@@ -642,7 +643,8 @@ impl Channel {
     /// the channel's capacity if need be (a stream cut short ends with
     /// what says so). `false` when the channel was closed already: the
     /// first close stands, and `last` is dropped.
-    pub fn close_after(&self, last: Value, close: Close, wake: &dyn Wake) -> bool {
+    #[cfg(feature = "postgres")]
+    pub(crate) fn close_after(&self, last: Value, close: Close, wake: &dyn Wake) -> bool {
         let mut wakes = Wakes::default();
         let closed = self.state.lock().close_after(last, close, &mut wakes);
         wakes.send(wake);

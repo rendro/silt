@@ -149,8 +149,14 @@ fn run_main(args: Vec<String>) {
             process::exit(0);
         }
         // `--watch` is a flag of the commands that run again on a change
-        // (each reads it among its own flags: `cli::watch_flag`).
+        // (each reads it among its own flags: `cli::watch_flag`). A file
+        // after it is run by `silt run`, and the command to write keeps
+        // the flag where it stands.
         "--watch" | "-w" => {
+            let next = args[2..].iter().find(|arg| !is_watch_flag(arg));
+            if let Some(file) = next.filter(|arg| arg.ends_with(".silt")) {
+                help::file_is_no_command(file, &args[1..]);
+            }
             eprintln!(
                 "error: silt: --watch requires a runnable subcommand (run, check, test, disasm)"
             );
