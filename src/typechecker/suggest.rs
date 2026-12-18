@@ -1,27 +1,31 @@
-//! "did you mean ...?" suggestion helper for type-checker diagnostics.
-//!
-//! When the type checker emits
-//! `undefined variable 'TYPO'` or `module 'MOD' has no member 'TYPO'`,
-//! it should append a `did you mean \`CANDIDATE\`?` hint when
-//! a close-enough identifier exists in scope. This module owns the
-//! threshold policy so call sites stay one-line; the distance is
-//! [`crate::text::levenshtein`], which the command line's hint uses too.
+//! The "did you mean ...?" of the resolver's and the checker's
+//! diagnostics: the one rule of which name is close enough to offer
+//! (`suggest_similar`), and the one guesser (`Guesser`) that asks it for
+//! an unknown name of any kind (type, trait, value, module, a member of a
+//! module or enum) with one cap and one memo. The distance is
+//! [`crate::text::edit_distance`], which the command line's hint uses too.
 
-use crate::text::{folded, levenshtein};
+use std::collections::HashMap;
+
+use crate::text::{Distance, folded};
 
 /// Return the closest candidate to `typo` from `candidates`, or `None`
 /// if no candidate is close enough.
 ///
 /// Threshold policy:
 /// - Exact matches to `typo` are filtered out (never suggest yourself).
+/// - A name of one character is offered only the name it is but for
+///   case (`Y` → `y`): one letter is as near to every other letter,
+///   and `a`, `e`, `t` are the usual type variables.
 /// - For a pair (typo, candidate), define `max = typo.len().max(cand.len())`.
 /// - Short pairs (`max <= 5`) accept Levenshtein distance `<= 1`.
 ///   (`<= 2` would give low-signal hits like `foo` → `Bool`,
 ///   d=2.) Genuine 1-edit typos
-///   on very short names still pass (`fo` → `for`, `namee` → `name`).
+///   on very short names still pass (`fo` → `for`, `namee` → `name`,
+///   `Shpae` → `Shape`: a swap of neighbours is one edit).
 ///   Two-edit typos on slightly longer names remain covered by the
 ///   scaled rule below: `pintln` → `println` (d=1, max=7, 1*3 <= 7),
-///   `lenght` → `length` (d=2, max=6, 2*3 <= 6).
+///   `lentgh` → `length` (d=2, max=6, 2*3 <= 6).
 /// - Longer pairs accept `d * 3 <= max`, i.e. up to ~33% of the longer
 ///   string may change. Scales with length so 20-character names don't
 ///   get stuck at the absolute-1 threshold.
@@ -37,8 +41,11 @@ where
     S: AsRef<str>,
 {
     let typo_folded = folded(typo);
+    let typo_chars: Vec<char> = typo.chars().collect();
+    let one_letter = typo_chars.len() < 2;
     let mut best: Option<(usize, String)> = None;
     let mut same: Option<String> = None;
+    let (mut distance, mut chars) = (Distance::default(), Vec::new());
     for c in candidates {
         let c = c.as_ref();
         if c == typo {
@@ -47,22 +54,37 @@ where
             // a different scope (e.g. a shadowed fn param).
             continue;
         }
-        if !typo_folded.is_empty() && folded(c) == typo_folded {
+        let folds_to_typo = || {
+            let mut folded_c = (c.chars())
+                .filter(|ch| *ch != '_')
+                .flat_map(char::to_lowercase);
+            let mut want = typo_folded.chars();
+            loop {
+                match (folded_c.next(), want.next()) {
+                    (None, None) => return true,
+                    (a, b) if a == b => {}
+                    _ => return false,
+                }
+            }
+        };
+        if !typo_folded.is_empty() && folds_to_typo() {
             if same.as_ref().is_none_or(|s| c < s.as_str()) {
                 same = Some(c.to_string());
             }
             continue;
         }
-        let d = levenshtein(typo, c);
-        let max = typo.chars().count().max(c.chars().count());
-        let accept = if max <= 5 {
-            d <= 1
-        } else {
-            d.saturating_mul(3) <= max
-        };
-        if !accept {
+        if one_letter {
             continue;
         }
+        chars.clear();
+        chars.extend(c.chars());
+        // (The most edits accepted, and no more than the best so far.)
+        let max = typo_chars.len().max(chars.len());
+        let cap = if max <= 5 { 1 } else { max / 3 };
+        let cap = best.as_ref().map_or(cap, |(bd, _)| cap.min(*bd));
+        let Some(d) = distance.within(&typo_chars, &chars, cap) else {
+            continue;
+        };
         match &best {
             Some((bd, bc)) if *bd < d => {}
             Some((bd, bc)) if *bd == d && bc.as_str() < c => {}
@@ -70,6 +92,111 @@ where
         }
     }
     same.or(best.map(|(_, c)| c))
+}
+
+/// The unknown names a module gets a guess for (`Guesser::guess`): a
+/// module of hundreds of unknown names is being written or was made by a
+/// program, and each guess reads every candidate.
+pub(crate) const GUESSES: usize = 50;
+
+/// What an unknown name is guessed among: the candidates of each kind are
+/// read once while their number is the same.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Kind {
+    /// The types an annotation can write.
+    Type,
+    /// The traits a bound can write (`bound`), or an impl, which
+    /// cannot be for a sealed one.
+    Trait { bound: bool },
+    /// The values of the module's top level and the prelude's (the
+    /// locals in scope are the caller's to add: `Guesser::guess_with`),
+    /// and for a capitalised name (`types`) the types, which a type
+    /// value names.
+    Value { types: bool },
+    /// The variants a pattern can name bare.
+    Variant,
+    /// The modules and types a pattern's qualifier can name.
+    Qualifier,
+    /// The modules a qualifier can name.
+    Module,
+    /// The members of a module of one kind (`what`: "type",
+    /// "variant", ...).
+    Member(crate::defs::ModuleId, &'static str),
+    /// The variants of an enum.
+    VariantOf(crate::defs::DefId),
+}
+
+/// The guesses of one module: of every kind, at most `GUESSES` names
+/// (the cap), each name's guess kept while its candidates are the same
+/// (the memo), with the candidates offered.
+#[derive(Clone, Default, Debug)]
+pub(crate) struct Guesser {
+    /// Each name guessed, with the number of candidates when guessed and
+    /// the guess.
+    made: HashMap<(Kind, String), (usize, Option<(bool, String)>)>,
+    /// The candidates of each kind, by name, each as the help writes it,
+    /// with their number when read.
+    offered: HashMap<Kind, (usize, HashMap<String, String>)>,
+}
+
+impl Guesser {
+    /// The candidate closest to the unknown name `name` of the kind
+    /// `kind` (`suggest_similar`), as `offer` writes it (each
+    /// candidate by name, with its spelling), and whether it is the name
+    /// but for case and `_`. `known` is the number of the candidates
+    /// now: `offer` is asked when it changes, not again. None past
+    /// `GUESSES` names.
+    pub(crate) fn guess(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        known: usize,
+        offer: impl FnOnce() -> HashMap<String, String>,
+    ) -> Option<(bool, String)> {
+        let key = (kind, name.to_string());
+        match self.made.get(&key) {
+            Some((at, guess)) if *at == known => return guess.clone(),
+            None if self.made.len() >= GUESSES => return None,
+            _ => {}
+        }
+        let offered = match self.offered.entry(kind) {
+            std::collections::hash_map::Entry::Occupied(mut at) => {
+                if at.get().0 != known {
+                    at.insert((known, offer()));
+                }
+                at.into_mut()
+            }
+            std::collections::hash_map::Entry::Vacant(at) => at.insert((known, offer())),
+        };
+        let guess = suggest_similar(name, offered.1.keys()).and_then(|meant| {
+            let same = folded(&meant) == folded(name);
+            Some((same, offered.1.get(&meant)?.clone()))
+        });
+        self.made.insert(key, (known, guess.clone()));
+        guess
+    }
+
+    /// The guess for `name` among the candidates of `kind` (`guess`)
+    /// and `more`, which change from place to place (the locals in
+    /// scope): the nearest of the two. Each candidate is written as it
+    /// is named.
+    pub(crate) fn guess_with<S: AsRef<str>>(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        known: usize,
+        offer: impl FnOnce() -> HashMap<String, String>,
+        more: impl IntoIterator<Item = S>,
+    ) -> Option<String> {
+        let found = self.guess(kind, name, known, offer);
+        let more: Vec<String> = more.into_iter().map(|m| m.as_ref().to_string()).collect();
+        // (The nearest of the union is the nearer of the two nearest.)
+        match (found, suggest_similar(name, more.iter())) {
+            (None, local) => local,
+            (Some((_, shown)), None) => Some(shown),
+            (Some((_, shown)), Some(local)) => suggest_similar(name, [shown, local]),
+        }
+    }
 }
 
 #[cfg(test)]

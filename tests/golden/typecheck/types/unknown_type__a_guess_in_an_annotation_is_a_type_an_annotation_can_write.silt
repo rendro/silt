@@ -1,6 +1,7 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: unknown type 'In' — did you mean `Int`?
+-- stderr-contains: unknown type 'In'
+-- stderr-contains: help: did you mean `Int`?
 -- stderr-contains: unknown type 'Fun'
 -- stderr-not-contains: `Fn`
 fn m(x: Fun) -> Int { 1 }

@@ -3,7 +3,7 @@ error[type]: trait 'Greet' has no method 'gret'
     |
  20 |   println(Greet.gret(5))
     |           ^^^^^^^^^^ trait 'Greet' has no method 'gret'
-  = help: did you mean 'greet'?
+  = help: did you mean `greet`?
 
 error[type]: trait 'Display' has no callable methods
  --> trait_call__refused.silt:21:11

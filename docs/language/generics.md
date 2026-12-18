@@ -105,7 +105,7 @@ becomes a fresh type variable at the binding point. Subsequent uses of
 the same name refer to the same variable.
 
 A type variable may not be spelled like a known type in lower case:
-`fn f(x: int)` is an error: "unknown type 'int' — did you mean `Int`?".
+`fn f(x: int)` is an error: "unknown type 'int'", with the help "did you mean `Int`?".
 (Type names always start with a capital letter, so such a name is a typo.
 One-letter names such as `a`, `e` or `t` are always type variables.)
 

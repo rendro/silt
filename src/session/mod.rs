@@ -824,7 +824,7 @@ impl Session {
                         .and_then(|own| own.src.as_deref())
                         .is_some_and(|src| file_of(src).is_file()))
         };
-        let resolution = names::resolve_module(
+        let mut resolution = names::resolve_module(
             &mut ast,
             id,
             kind,
@@ -920,6 +920,8 @@ impl Session {
                 tables: &mut self.tables,
                 for_editor: self.for_editor,
                 text: text.map(|file| file.text.clone()),
+                guesser: std::mem::take(&mut resolution.guesser),
+                hidden_items: std::mem::take(&mut resolution.hidden_items),
             },
         );
         say_hidden_modules(

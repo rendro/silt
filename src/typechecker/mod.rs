@@ -733,9 +733,11 @@ pub(crate) struct TypeChecker {
     /// The names the module binds the modules it imports to (`sh` for
     /// `import shapes as sh`).
     pub(super) module_spelled: HashMap<crate::defs::ModuleId, Symbol>,
-    /// The guess made for each unknown type name (`type_guess`), and the
-    /// types offered, each with the number of types declared when made.
-    pub(super) type_guesses: std::cell::RefCell<show::TypeGuesses>,
+    /// The module's guesses of what an unknown name meant (of the
+    /// resolver's too, which it starts with).
+    pub(super) guesser: std::cell::RefCell<suggest::Guesser>,
+    /// See `names::Resolution::hidden_items`.
+    pub(super) hidden_items: std::collections::HashSet<Span>,
     /// The traits the module names by its imports (`import m.{ T }`),
     /// and the modules it imports: their traits it sees too.
     pub(super) seen_traits: std::collections::HashSet<crate::defs::DefId>,
@@ -2386,6 +2388,10 @@ pub(crate) struct ModuleContext<'a> {
     /// The module's text, if it has one: a help may write code as the
     /// file wrote it.
     pub(crate) text: Option<std::sync::Arc<str>>,
+    /// The resolver's guesses (`names::Resolution::guesser`).
+    pub(crate) guesser: suggest::Guesser,
+    /// See `names::Resolution::hidden_items`.
+    pub(crate) hidden_items: std::collections::HashSet<Span>,
 }
 
 /// A key of the `[dependencies]` of a package that the package of the
@@ -2466,6 +2472,8 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
         tables,
         for_editor,
         text,
+        guesser,
+        hidden_items,
     } = context;
     tables.forget(module);
     tables.vars.begin(module);
@@ -2499,6 +2507,8 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
     checker.dependency_keys = dependencies.into_iter().map(|(key, m)| (m, key)).collect();
     checker.farther_keys = farther_dependencies;
     checker.source_text = text;
+    checker.guesser = std::cell::RefCell::new(guesser);
+    checker.hidden_items = hidden_items;
     checker.source_lines = std::cell::OnceCell::new();
     checker.refused_traits = scope.refused_traits.clone();
     checker.refused_written = program.refused_impls.clone();
