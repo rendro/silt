@@ -1,0 +1,8 @@
+Err(invalid date '1979-13-01': the month is out of range at d)
+Err(invalid date '1979-13-01': the month is out of range at d)
+Err(invalid date '1979-13-01': the month is out of range at d)
+Err(invalid date '1979-13-01': the month is out of range at d)
+Err(invalid date '1979-13-01': the month is out of range at d)
+Err(invalid time '24:00:00': the hour is out of range at d)
+Err(invalid datetime '1979-02-29T07:00:00': the day is out of range: February 1979 has 28 days at d)
+Ok(Object(#{ "d": String("1979-05-27") }))

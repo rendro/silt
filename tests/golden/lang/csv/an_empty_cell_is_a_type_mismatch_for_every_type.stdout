@@ -1,0 +1,8 @@
+Err(csv type mismatch: expected Int, got an empty cell at line 2, column n)
+Err(csv type mismatch: expected Bool, got an empty cell at line 2, column b)
+Err(csv type mismatch: expected time.Date, got an empty cell at line 2, column d)
+Err(csv type mismatch: expected time.Time, got an empty cell at line 2, column t)
+Err(csv type mismatch: expected time.DateTime, got an empty cell at line 2, column dt)
+Err(csv type mismatch: expected url.Url, got an empty cell at line 2, column u)
+Ok([S { s: "" }])
+TypeMismatch

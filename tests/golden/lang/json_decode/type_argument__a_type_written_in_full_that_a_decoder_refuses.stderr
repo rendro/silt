@@ -1,11 +1,11 @@
-error[type]: `json.parse` cannot decode `List`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `json.parse` cannot decode `List`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> type_argument__a_type_written_in_full_that_a_decoder_refuses.silt:22:29
     |
  22 |   let _ = json.parse("[1]", List)
     |                             ^^^^ here
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `Set(Int)`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `json.parse` cannot decode `Set(Int)`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> type_argument__a_type_written_in_full_that_a_decoder_refuses.silt:23:29
     |
  23 |   let _ = json.parse("[1]", Set(Int))

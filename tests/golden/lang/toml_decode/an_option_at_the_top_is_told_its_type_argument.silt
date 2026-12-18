@@ -1,0 +1,21 @@
+-- cmd: check
+-- exit: 1
+-- toml.parse given an Option of a record type (written at the call or
+-- passed through a function) says what its type argument must be, as for
+-- a list: an Option has a decoder, which toml.parse does not take at the
+-- top.
+import toml
+
+type P {
+  x: Int,
+}
+
+fn load(s, t) {
+  toml.parse(s, t)
+}
+
+fn main() {
+  println(toml.parse("x = 1", Option(P)))
+  println(load("x = 1", Option(P)))
+  println(toml.parse("x = 1", List(P)))
+}

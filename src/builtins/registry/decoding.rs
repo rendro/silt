@@ -254,9 +254,34 @@ pub(crate) enum Lack {
     /// The decoded type holds more than [`INSTANCE_LIMIT`] types at
     /// their arguments: this field's passed the count.
     Many,
+    /// A part of a list, an option, a map or a tuple decoded whole, this
+    /// type, is measured as a field's type is, and is nested past
+    /// [`ARGUMENT_DEPTH_LIMIT`] or [`ARGUMENT_SIZE_LIMIT`].
+    Nested(String),
     /// A part of the field's type lacks a trait that the `where` clause
     /// of the impl decoding it asks: the clause that says so.
     Unmet(String),
+}
+
+/// The clause that names the impls a type has, shown `impls` (one or
+/// more): "the only impl is for `Box(Int)`", "the impls are for
+/// `Box(Int)` and `Box(List(a))`" ([`Lack::NoImpl`]).
+pub(crate) fn impls_named(impls: &[String]) -> String {
+    let quoted: Vec<String> = impls.iter().map(|i| format!("`{i}`")).collect();
+    match quoted.as_slice() {
+        [init @ .., last] if !init.is_empty() => {
+            format!("the impls are for {} and {last}", init.join(", "))
+        }
+        _ => format!("the only impl is for {}", quoted.concat()),
+    }
+}
+
+/// What a decoder reads of a type's arguments ([`Lack::Deep`]).
+fn nested_limits() -> String {
+    format!(
+        "a decoder reads type arguments {ARGUMENT_DEPTH_LIMIT} levels deep and {} types in all",
+        crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
+    )
 }
 
 /// Why a map whose keys are no `String`s has no decoder: the keys of a
@@ -274,6 +299,9 @@ impl Lack {
             Lack::Part(part, false) => (part, String::new()),
             Lack::NoImpl(part, impls) => (part, format!(": {impls}")),
             Lack::Unmet(clause) => return clause.clone(),
+            Lack::Nested(part) => {
+                return format!("`{part}` is nested too deeply: {}", nested_limits());
+            }
             Lack::Grows | Lack::Deep | Lack::Many => unreachable!("a limit is a field's"),
         };
         match part.starts_with("a ") || part.starts_with("an ") {
@@ -316,11 +344,7 @@ impl Unfilled {
                 );
             }
             Lack::Grows => "which grows with every level".to_string(),
-            Lack::Deep => format!(
-                "which is nested too deeply: a decoder reads type arguments \
-                 {ARGUMENT_DEPTH_LIMIT} levels deep and {} types in all",
-                crate::typechecker::shape::thousands(ARGUMENT_SIZE_LIMIT)
-            ),
+            Lack::Deep => format!("which is nested too deeply: {}", nested_limits()),
             Lack::Part(part, map_key) if part == field_type => match map_key {
                 true => format!("which has no decoder, as {MAP_KEY}"),
                 false => "which has no decoder".to_string(),
@@ -375,6 +399,8 @@ pub(crate) trait Types {
     fn by_impl(&mut self, at: Self::Id) -> ByImpl;
     /// Why no decoder has the instance (`ByImpl::Unfit`), met in a field of type `field`.
     fn unfit(&mut self, at: Self::Id, field: Self::Id) -> Lack;
+    /// The type `ty` as a refusal writes it ([`shown_short`]).
+    fn shown(&self, ty: Self::Id) -> String;
     /// Whether the instance's type gives itself ever larger arguments ([`grows_from`]).
     fn grows(&mut self, at: Self::Id) -> bool;
     /// Whether the arguments a decoder reaches of the instance ([`read_params`])
@@ -418,6 +444,8 @@ impl<T: Types> Decoded for Typed<'_, T> {
 /// into, each for a family: a type may hold thousands ([`INSTANCE_LIMIT`]).
 pub(crate) struct Instances<I> {
     seen: std::collections::HashSet<(I, Family)>,
+    /// The type of the instance a field of which grows, once found.
+    grown: Option<crate::defs::TypeId>,
     /// Those a written impl decodes whose impl's `where` asks were judged.
     asked: std::collections::HashSet<(I, Family)>,
     /// Those a walk past the decoder's limits judged, not counted with these.
@@ -430,6 +458,7 @@ impl<I> Default for Instances<I> {
     fn default() -> Self {
         Instances {
             seen: Default::default(),
+            grown: None,
             asked: Default::default(),
             judged: None,
             judging: false,
@@ -483,19 +512,36 @@ pub(crate) fn unfilled<T: Types>(
         if !types.unknown(ty)
             && let Some(here) = in_field(types, (ty, constant), family, routed, walk, way)
         {
-            found = Some(here.unwrap_or_else(|why| types.unfilled(at, field, ty, why)));
+            found = Some(match here {
+                Ok(found) => found,
+                Err(why) => {
+                    if matches!(why, Lack::Grows) {
+                        walk.grown = Some(types.step(at).0);
+                    }
+                    types.unfilled(at, field, ty, why)
+                }
+            });
             break;
         }
     }
     way.pop();
+    // (A field that grows is its type's at every instance of it: said of
+    // the outermost, which is no type nested in itself.)
+    if let Some(found) = &mut found
+        && matches!(found.why, Lack::Grows)
+        && walk.grown == Some(types.step(at).0)
+    {
+        found.nested = false;
+    }
     found
 }
 
 /// The first field of a field of type `field` (with whether its declared
 /// type names no parameter) that `family` has no decoder for: the field
 /// itself (`Err`, why), or a field of an instance it holds ([`unfilled`]).
-/// Outside an instance (`way` empty), its instances are not held to the
-/// limits.
+/// Outside an instance (`way` empty: a list, an option, a map or a tuple
+/// decoded whole), its instances are measured as a field's type is, but
+/// none is grown from another.
 pub(crate) fn in_field<T: Types>(
     types: &mut T,
     (field, constant): (T::Id, bool),
@@ -522,6 +568,10 @@ pub(crate) fn in_field<T: Types>(
             grows = !constant && types.grows(at) && grows_at(way, id, size);
             (large, deep) = types.past(at);
             many = walk.past_count(at, family);
+        } else if !routed && types.past(at).1 {
+            // (A part of a list, an option, a map or a tuple decoded
+            // whole is measured as a field's type is.)
+            return Some(Err(Lack::Nested(types.shown(at))));
         }
         // (Growth below a part an impl's header asks is refused where the
         // type is judged, on a route too: the run-time decoder walks no
@@ -1123,8 +1173,8 @@ impl Decoding {
     }
 
     /// What the type argument may be, each type as `name` writes it:
-    /// `Int, Float, String, Bool, json.Value, a record type, an enum
-    /// type, a type with a `json.Decode` impl, or List(T), Option(T),
+    /// `Int, Float, String, Bool, json.Value, time.Date, ..., a record
+    /// type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T),
     /// Map(String, T) or a tuple of decodable types`, `a record type,
     /// json.Value, or a type with a `json.Decode` impl`. Every family
     /// decodes a type with a written impl by the impl; a decoder that
@@ -1140,9 +1190,22 @@ impl Decoding {
             .then(|| name(&written(Leaf::JsonValue.name())));
         let record = "a record type".to_string();
         // (`json.Value` with the primitive types where they are taken.)
+        // (A date, a time, a URL, an instant and a duration, as in a
+        // field, where the primitive types are taken.)
+        let records = match self.family {
+            Family::Csv => &[][..],
+            _ => &["time.Instant", "time.Duration"][..], // (not a text)
+        };
+        let leaves = (self.family.leaves().iter())
+            .filter(|leaf| !matches!(leaf, Leaf::Int | Leaf::Float | Leaf::String | Leaf::Bool))
+            .filter(|leaf| !matches!(leaf, Leaf::JsonValue | Leaf::Bytes))
+            .map(|leaf| leaf.name())
+            .chain(records.iter().copied())
+            .map(|leaf| name(&written(leaf)));
         let mut types: Vec<String> = match self.primitives {
             true => (BUILTIN_PRIMITIVE_NAMES.iter().map(|t| name(t)))
                 .chain(json_value)
+                .chain(leaves)
                 .chain([record])
                 .collect(),
             false => [record].into_iter().chain(json_value).collect(),
@@ -1264,6 +1327,10 @@ mod tests {
 
         fn unfit(&mut self, _: u32, _: u32) -> Lack {
             unreachable!("every impl fits")
+        }
+
+        fn shown(&self, at: u32) -> String {
+            at.to_string()
         }
 
         fn grows(&mut self, _: u32) -> bool {

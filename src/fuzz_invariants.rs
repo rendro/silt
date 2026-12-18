@@ -424,7 +424,7 @@ fn read_decoding(
 ) -> (Vec<String>, crate::value::Value) {
     use crate::builtins::decode::seed::Parts;
     use crate::builtins::decode::{self, Reader};
-    let reader = Reader::with_impls(rt, written);
+    let reader = Reader::with_written(rt, written);
     let finding = match only_finding {
         true => Parts::only_finding(),
         false => Parts::finding(),
@@ -498,7 +498,7 @@ pub fn check_json_decoding(text: &[u8]) -> Result<(), String> {
         let rt = &targets.vm.runtime;
         let none = |_, _: &dyn Arguments| decode::Impl::None;
         let impls = |id, _: &dyn Arguments| targets.written(id);
-        let plain = Reader::with_impls(rt, &none);
+        let plain = Reader::with_written(rt, &none);
         let finding = seed::Parts::finding();
         let value = match seed::json_text(
             &plain,

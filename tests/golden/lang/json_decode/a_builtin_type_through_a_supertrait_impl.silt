@@ -2,8 +2,9 @@
 -- exit: 1
 -- An impl of a trait that has `json.Decode` among its supertraits is
 -- refused for a type the json decoder does not decode, as
--- `json.parse(s, T)` judges it: a builtin enum, a date or a time. A
--- call through the trait on a value of the type would decode it.
+-- `json.parse(s, T)` judges it: a builtin enum. A date or a time, which
+-- the decoder decodes, has the impl, and a call through the trait
+-- decodes it.
 import json
 import time
 
@@ -21,4 +22,8 @@ trait Dec for time.DateTime {}
 
 fn main() {
   println(Dec.again(time.Monday, "\"Tuesday\""))
+  match time.date(2024, 1, 2) {
+    Ok(d) -> println(Dec.again(d, "\"2024-01-03\""))
+    Err(e) -> println(e)
+  }
 }

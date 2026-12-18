@@ -1,8 +1,8 @@
-error[type]: `json.parse` cannot decode `R(Int)`: field `g` of `R`, a record type nested in it, has type `Option(GI(R(L(a))))`, which grows with every level
+error[type]: `json.parse` cannot decode `R(Int)`: field `g` has type `Option(GI(R(L(a))))`, which grows with every level
  --> a_type_that_grows_through_the_part_an_impl_asks_is_refused_on_a_route.silt:26:40
     |
  26 |   match get("""{"v": 1, "g": null}""", R(Int)) {
-    |                                        ^^^^^^ here
+    |                                        ^^^^^^ `json.parse` cannot decode `R(Int)`: field `g` has type `Option(GI(R(L(a))))`, which grows with every level
   = note: `get` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
@@ -14,10 +14,10 @@ error[type]: `json.parse` cannot decode `Wf`: field `g` of `R`, a record type ne
   = note: `get` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `GI.decode` cannot decode `R(Int)`: field `g` of `R`, a record type nested in it, has type `Option(GI(R(L(a))))`, which grows with every level
+error[type]: `GI.decode` cannot decode `R(Int)`: field `g` has type `Option(GI(R(L(a))))`, which grows with every level
  --> a_type_that_grows_through_the_part_an_impl_asks_is_refused_on_a_route.silt:34:18
     |
  34 |   match get("1", GI(R(Int))) {
-    |                  ^^^^^^^^^^ here
+    |                  ^^^^^^^^^^ `GI.decode` cannot decode `R(Int)`: field `g` has type `Option(GI(R(L(a))))`, which grows with every level
   = note: `get` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

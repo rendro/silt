@@ -2,7 +2,7 @@
 -- by a decoder: its field's type grows with every level.
 -- cmd: check
 -- exit: 1
--- stderr-contains: `json.parse` cannot decode `T(Int)`: field `n` of `T`, a record type nested in it, has type `Option(T(List(a)))`, which grows with every level
+-- stderr-contains: `json.parse` cannot decode `T(Int)`: field `n` has type `Option(T(List(a)))`, which grows with every level
 import json
 
 type T(a) { v: a, n: Option(T(List(a))) }

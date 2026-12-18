@@ -1,18 +1,18 @@
-error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> full_type__a_generic_alias_written_alone_is_refused.silt:38:29
     |
  38 |   println(json.parse("[1]", L))
     |                             ^ here
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `O`: it is a builtin enum type, which has no decoder
+error[type]: `json.parse` cannot decode `O`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> full_type__a_generic_alias_written_alone_is_refused.silt:39:27
     |
  39 |   println(json.parse("1", O))
-    |                           ^ `json.parse` cannot decode `O`: it is a builtin enum type, which has no decoder
-  = help: decode into a record type
+    |                           ^ here
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `M`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `json.parse` cannot decode `M`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> full_type__a_generic_alias_written_alone_is_refused.silt:40:29
     |
  40 |   println(json.parse("\{}", M))
@@ -26,21 +26,21 @@ error[type]: `json.parse` cannot decode `B2`: it is a generic record type, and a
     |                           ^^ `json.parse` cannot decode `B2`: it is a generic record type, and a decoder builds a value of one type
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.decode` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `json.decode` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> full_type__a_generic_alias_written_alone_is_refused.silt:42:34
     |
  42 |   println(json.decode(json.Null, L))
     |                                  ^ here
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> full_type__a_generic_alias_written_alone_is_refused.silt:43:64
     |
  43 |   let r: Result(List(Int), json.JsonError) = json.parse("[1]", L)
     |                                                                ^ here
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> full_type__a_generic_alias_written_alone_is_refused.silt:45:23
     |
  45 |   println(load("[1]", L))
@@ -48,7 +48,7 @@ error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Floa
   = note: `load` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> full_type__a_generic_alias_written_alone_is_refused.silt:46:27
     |
  46 |   println(listed("[[1]]", L))
@@ -56,14 +56,14 @@ error[type]: `json.parse` cannot decode `L`: its type argument must be Int, Floa
   = note: `listed` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `toml.parse_list` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `toml.parse_list` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> full_type__a_generic_alias_written_alone_is_refused.silt:47:38
     |
  47 |   println(toml.parse_list("a = [1]", L))
     |                                      ^ here
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
-error[type]: `toml.parse_map` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
+error[type]: `toml.parse_map` cannot decode `L`: its type argument must be Int, Float, String, Bool, json.Value, time.Date, time.Time, time.DateTime, url.Url, time.Instant, time.Duration, a record type, an enum type, a type with a `json.Decode` impl, or List(T), Option(T), Map(String, T) or a tuple of decodable types
  --> full_type__a_generic_alias_written_alone_is_refused.silt:48:37
     |
  48 |   println(toml.parse_map("a = [1]", L))

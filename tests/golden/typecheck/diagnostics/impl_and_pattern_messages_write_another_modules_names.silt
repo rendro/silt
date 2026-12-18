@@ -5,6 +5,7 @@
 -- `json.Encode`, `json.Int`), and a type imported by its name is written
 -- with its module where a decoder refuses it.
 import json
+import toml
 import json.{ Encode }
 import time.{ DateTime }
 
@@ -22,6 +23,6 @@ fn main() {
     json.Int(a, b) -> 1
     _ -> 2
   }
-  let _ = json.parse("1", DateTime)
+  let _ = toml.parse("a = 1", DateTime)
   println("{x}{y}")
 }

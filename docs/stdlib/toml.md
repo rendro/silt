@@ -93,8 +93,8 @@ The type argument of `toml.parse`, `toml.parse_with`, `toml.parse_list` and
 | Function | Type argument |
 |----------|---------------|
 | `toml.parse` | a record type, `json.Value`, an enum type that has a variant with fields, or a type with a `json.Decode` impl |
-| `toml.parse_list` | `Int`, `Float`, `String`, `Bool`, `json.Value`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
-| `toml.parse_map` | `Int`, `Float`, `String`, `Bool`, `json.Value`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
+| `toml.parse_list` | `Int`, `Float`, `String`, `Bool`, `json.Value`, `time.Date`, `time.Time`, `time.DateTime`, `url.Url`, `time.Instant`, `time.Duration`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
+| `toml.parse_map` | `Int`, `Float`, `String`, `Bool`, `json.Value`, `time.Date`, `time.Time`, `time.DateTime`, `url.Url`, `time.Instant`, `time.Duration`, a record type, an enum type, a type with a `json.Decode` impl, or `List(T)`, `Option(T)`, `Map(String, T)` or a tuple of decodable types |
 | `toml.parse_with` | a record type, `json.Value`, an enum type that has a variant with fields, or a type with a `json.Decode` impl |
 
 A type argument is written in full (`toml.parse_list(text, List(Int))`,
@@ -329,6 +329,9 @@ out of its range is named as for [`json.parse`](json.md) (`invalid date
 A date or a time that is none has one message whether it is written in
 quotes or as a literal: `d = 07:32:00` for a `Date` field `d` is
 `invalid date '07:32:00' (expected YYYY-MM-DD): input contains invalid characters at d`.
+A literal that is no date or time is refused whatever the type of its
+field, a `String` and a `json.Value` too (TOML has no such literal):
+`d = 1979-13-01` is `invalid date '1979-13-01': the month is out of range at d`.
 
 ```silt
 import toml

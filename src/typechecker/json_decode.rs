@@ -114,15 +114,8 @@ impl TypeChecker {
             span,
         )?;
         // (The decoder's reason, after what it names: "field `b` has
-        // type `Box(Int)`, which has no decoder". A date or a time has no
-        // type argument to speak of: what the decoders take it as.)
-        use crate::typeinfo::ty;
-        let reason = match head.id {
-            ty::DATE | ty::TIME | ty::DATE_TIME => {
-                "it is decoded only as the type of a record's field"
-            }
-            _ => (refusal.message.split_once(": ")).map_or("", |(_, reason)| reason),
-        };
+        // type `Box(Int)`, which has no decoder".)
+        let reason = (refusal.message.split_once(": ")).map_or("", |(_, reason)| reason);
         // (A type with impls for other instantiations of it only: what a
         // decode of it says, the impl there is.)
         let only = match reason.is_empty() {
@@ -132,8 +125,11 @@ impl TypeChecker {
             }),
             false => None,
         };
-        let reason = only.as_deref().unwrap_or(reason);
         let shown = self.show_type(&ty);
+        // (Of the type itself, which the message names already.)
+        let whole = format!("`{shown}` has no decoder: ");
+        let reason = only.as_deref().unwrap_or(reason);
+        let reason = reason.strip_prefix(&whole).unwrap_or(reason);
         let message = format!(
             "trait `{}` cannot be implemented for `{shown}`: it has `{}` as a \
              supertrait, and `{shown}` cannot be decoded: {reason}",

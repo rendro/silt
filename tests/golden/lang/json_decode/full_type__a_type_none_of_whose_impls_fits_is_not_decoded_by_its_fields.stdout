@@ -1,4 +1,4 @@
 Silt REPL (type :quit to exit, :help for commands)
 Ok(K { x: 1 })
-Err(a value of type K(String) cannot be decoded)
+Err(cannot decode `K(String)`: `K(String)` has no decoder: the only impl is for `K(Int)`)
 Err(the impl for K(Int))
