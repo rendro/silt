@@ -159,11 +159,7 @@ fn test_remove_of_an_undeclared_name_changes_nothing() {
 #[test]
 fn test_remove_takes_exactly_one_name() {
     let (ws, app) = workspace_with_two_deps("usage");
-    for args in [
-        &["remove"][..],
-        &["remove", "calc", "util"],
-        &["remove", "--path"],
-    ] {
+    for args in [&["remove"][..], &["remove", "calc", "util"]] {
         let out = silt(&app, args);
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert_eq!(
@@ -172,6 +168,33 @@ fn test_remove_takes_exactly_one_name() {
              Run 'silt remove --help' for usage.\n",
             "{args:?}"
         );
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// `silt remove` takes no flag but `--help`: any other is refused as
+/// unknown, `--watch` with the commands that take it, wherever it
+/// stands. FAIL on the base of #608 for `--path` and `--bogus` (and on
+/// its first commit for `-w`): "expected the name of one dependency".
+#[test]
+fn test_remove_refuses_every_flag() {
+    let (ws, app) = workspace_with_two_deps("flags");
+    let unknown = |flag: &str| {
+        format!("error: silt remove: unknown flag '{flag}'\nRun 'silt remove --help' for usage.\n")
+    };
+    let watch = "error: silt remove: does not support --watch (only run, check, test, disasm do)\n\
+                 Run 'silt remove --help' for usage.\n";
+    for (args, expected) in [
+        (&["remove", "--path"][..], unknown("--path")),
+        (&["remove", "calc", "--bogus"], unknown("--bogus")),
+        (&["remove", "-w"], watch.to_string()),
+        (&["remove", "--watch"], watch.to_string()),
+        (&["remove", "calc", "-w"], watch.to_string()),
+        (&["remove", "-w", "calc"], watch.to_string()),
+    ] {
+        let out = silt(&app, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert_eq!(stderr(&out), expected, "{args:?}");
     }
     let _ = fs::remove_dir_all(&ws);
 }

@@ -149,19 +149,8 @@ fn run_main(args: Vec<String>) {
             process::exit(0);
         }
         // `--watch` is a flag of the commands that run again on a change
-        // (each reads it among its own flags: `cli::watch_flag`). A file
-        // after it is run by `silt run`, and the command to write keeps
-        // the flag where it stands.
-        "--watch" | "-w" => {
-            let next = args[2..].iter().find(|arg| !is_watch_flag(arg));
-            if let Some(file) = next.filter(|arg| arg.ends_with(".silt")) {
-                help::file_is_no_command(file, &args[1..]);
-            }
-            eprintln!(
-                "error: silt: --watch requires a runnable subcommand (run, check, test, disasm)"
-            );
-            process::exit(1);
-        }
+        // (each reads it among its own flags: `cli::watch_flag`).
+        "--watch" | "-w" => watch_before_the_command(&args),
         // `silt help` with no extra args mirrors `silt --help`. With a
         // trailing token (`silt help fmt`) it drills into the
         // per-subcommand help by re-dispatching as `silt <cmd> --help`.
@@ -231,6 +220,46 @@ pub(crate) const COMMANDS: &[(&str, fn(&[String]))] = &[
     // A dependency out of `silt.toml`, and `silt.lock` regenerated.
     ("remove", remove::dispatch),
 ];
+
+/// `silt --watch ...`: the flag before any command. A file after it is
+/// run by `silt run`, and a command that runs again on a change takes
+/// the flag after its name: either way the command to write keeps the
+/// other arguments in their places. Another command, or a flag of
+/// `silt` itself, does not take it.
+fn watch_before_the_command(args: &[String]) -> ! {
+    const RUNNABLE: [&str; 4] = ["run", "check", "test", "disasm"];
+    let Some((at, next)) = (args.iter().enumerate().skip(2)).find(|(_, arg)| !is_watch_flag(arg))
+    else {
+        eprintln!("error: silt: --watch requires a runnable subcommand (run, check, test, disasm)");
+        process::exit(1);
+    };
+    if next.ends_with(".silt") {
+        help::file_is_no_command(next, &args[1..]);
+    }
+    if RUNNABLE.contains(&next.as_str()) {
+        // The command's name first, then the rest as they were given, the
+        // flag once.
+        let rest = (args.iter().enumerate().skip(1))
+            .filter(|&(i, arg)| i != at && (i == 1 || !is_watch_flag(arg)));
+        let written: Vec<&str> = std::iter::once(next.as_str())
+            .chain(rest.map(|(_, arg)| arg.as_str()))
+            .collect();
+        eprintln!("error: silt: --watch is a flag of 'silt {next}': write it after the command");
+        if (written.iter()).all(|arg| crate::source::pasteable(arg.trim_start_matches('-'))) {
+            eprintln!("  Did you mean 'silt {}'?", written.join(" "));
+        }
+        process::exit(1);
+    }
+    let named = COMMANDS.iter().any(|(command, _)| command == next);
+    if named || GLOBAL_FLAGS.contains(&next.as_str()) {
+        eprintln!(
+            "error: silt {next}: does not support --watch (only run, check, test, disasm do)"
+        );
+        process::exit(1);
+    }
+    eprintln!("error: silt: --watch requires a runnable subcommand (run, check, test, disasm)");
+    process::exit(1);
+}
 
 /// Find the closest valid token to `typo` within edit distance 2.
 /// Returns `None` if no candidate is within that distance — in which

@@ -241,3 +241,69 @@ fn watch_refuses_what_the_subcommand_refuses() {
         );
     }
 }
+
+/// `--watch` before a command that takes it is refused with the command
+/// to write: the command's name, then the other arguments in their
+/// places, the flag once; written, it watches. Before another command, or
+/// a flag of `silt` itself, the flag is one it does not support. FAIL on
+/// the first commit of #608: "--watch requires a runnable subcommand".
+#[cfg(feature = "watch")]
+#[test]
+fn watch_before_its_command_names_the_command_to_write() {
+    let dir = std::env::temp_dir().join(format!("silt_watch_before_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("x.silt");
+    std::fs::write(&file, "fn main() {\n  println(\"ran x\")\n}\n").unwrap();
+    let file = file.to_string_lossy().into_owned();
+    for (args, command) in [
+        (vec!["-w", "run", file.as_str()], format!("run -w {file}")),
+        (
+            vec!["--watch", "run", file.as_str()],
+            format!("run --watch {file}"),
+        ),
+        (
+            vec!["-w", "-w", "check", file.as_str()],
+            format!("check -w {file}"),
+        ),
+    ] {
+        let (code, _, stderr, _) = run_with_timeout(&args, Duration::from_secs(5));
+        assert_eq!(code, Some(1), "{args:?}: {stderr}");
+        let said = format!("Did you mean 'silt {command}'?");
+        assert!(
+            stderr.contains(&said),
+            "{args:?}: expected {said:?} in {stderr}"
+        );
+        // The command it names watches: it runs until it is stopped.
+        let written: Vec<&str> = command.split(' ').collect();
+        let (_, stdout, stderr, timed_out) = run_with_timeout(&written, Duration::from_secs(4));
+        assert!(
+            timed_out,
+            "silt {command} did not watch:\n{stdout}\n{stderr}"
+        );
+        let all = format!("{stdout}{stderr}");
+        assert!(all.contains("[watch]"), "silt {command}:\n{all}");
+        if written[0] == "run" {
+            assert!(stdout.contains("ran x"), "silt {command}:\n{all}");
+        }
+    }
+    for (args, expected) in [
+        (
+            &["-w", "help"][..],
+            "error: silt help: does not support --watch",
+        ),
+        (
+            &["-w", "--version"],
+            "error: silt --version: does not support --watch",
+        ),
+        (
+            &["--watch", "fmt"],
+            "error: silt fmt: does not support --watch",
+        ),
+    ] {
+        let (code, _, stderr, _) = run_with_timeout(args, Duration::from_secs(5));
+        assert_eq!(code, Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
