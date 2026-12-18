@@ -33,10 +33,20 @@ fn silt_cmd() -> Command {
 /// hasn't exited (which would indicate the watch loop entered), and
 /// return (exit-code-or-None, stdout, stderr, timed_out).
 fn run_with_timeout(args: &[&str], timeout: Duration) -> (Option<i32>, String, String, bool) {
+    run_in(std::path::Path::new("."), args, timeout)
+}
+
+/// [`run_with_timeout`] in the directory `dir`.
+fn run_in(
+    dir: &std::path::Path,
+    args: &[&str],
+    timeout: Duration,
+) -> (Option<i32>, String, String, bool) {
     use std::io::Read;
     use std::process::Stdio;
     let mut child = silt_cmd()
         .args(args)
+        .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -253,21 +263,15 @@ fn watch_before_its_command_names_the_command_to_write() {
     let dir = std::env::temp_dir().join(format!("silt_watch_before_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("x.silt");
-    std::fs::write(&file, "fn main() {\n  println(\"ran x\")\n}\n").unwrap();
-    let file = file.to_string_lossy().into_owned();
+    // (A relative path: the temporary directory's own path may hold a
+    // character no pasted command holds as it stands, `~` on Windows.)
+    std::fs::write(dir.join("x.silt"), "fn main() {\n  println(\"ran x\")\n}\n").unwrap();
     for (args, command) in [
-        (vec!["-w", "run", file.as_str()], format!("run -w {file}")),
-        (
-            vec!["--watch", "run", file.as_str()],
-            format!("run --watch {file}"),
-        ),
-        (
-            vec!["-w", "-w", "check", file.as_str()],
-            format!("check -w {file}"),
-        ),
+        (&["-w", "run", "x.silt"][..], "run -w x.silt"),
+        (&["--watch", "run", "x.silt"], "run --watch x.silt"),
+        (&["-w", "-w", "check", "x.silt"], "check -w x.silt"),
     ] {
-        let (code, _, stderr, _) = run_with_timeout(&args, Duration::from_secs(5));
+        let (code, _, stderr, _) = run_in(&dir, args, Duration::from_secs(5));
         assert_eq!(code, Some(1), "{args:?}: {stderr}");
         let said = format!("Did you mean 'silt {command}'?");
         assert!(
@@ -276,7 +280,7 @@ fn watch_before_its_command_names_the_command_to_write() {
         );
         // The command it names watches: it runs until it is stopped.
         let written: Vec<&str> = command.split(' ').collect();
-        let (_, stdout, stderr, timed_out) = run_with_timeout(&written, Duration::from_secs(4));
+        let (_, stdout, stderr, timed_out) = run_in(&dir, &written, Duration::from_secs(4));
         assert!(
             timed_out,
             "silt {command} did not watch:\n{stdout}\n{stderr}"
