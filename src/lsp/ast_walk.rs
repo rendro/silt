@@ -20,7 +20,16 @@ pub(super) fn has_unresolved_vars(ty: &Type) -> bool {
 /// `ty` with each type variable nothing decided written as a letter, in
 /// the order they first appear (`Fn(a) -> a`).
 pub(super) fn written_with_letters(ty: &Type) -> Type {
-    let letters: std::collections::HashMap<TyVar, Type> = (free_vars_in(ty).into_iter())
+    written_with_letters_after(ty, &[])
+}
+
+/// `written_with_letters`, the variables of `first` named first, in their
+/// order: a local's type in the letters of the signature around it (`y`
+/// of `fn pair(x: a, y: b)` is `b`).
+pub(super) fn written_with_letters_after(ty: &Type, first: &[TyVar]) -> Type {
+    let mut order = first.to_vec();
+    order.extend(free_vars_in(ty).into_iter().filter(|v| !first.contains(v)));
+    let letters: std::collections::HashMap<TyVar, Type> = (order.into_iter())
         .zip(b'a'..=b'z')
         .map(|(var, letter)| {
             let name = intern(&char::from(letter).to_string());

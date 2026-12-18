@@ -1,0 +1,17 @@
+-- cmd: lsp
+-- lsp: hover 10:4
+-- lsp: hover 10:12
+-- lsp: hover 11:7
+-- lsp: hover 12:7
+-- A name inside a generic function writes a type variable with the
+-- letter the function's signature gives it: `y` of `pair(x, y)` is `b`,
+-- as the hover on `pair` says, and so is `q`, bound from `y`.
+
+fn pair(x, y) {
+  let q = y
+  (x, q)
+}
+
+fn main() {
+  println(pair(1, "a"))
+}

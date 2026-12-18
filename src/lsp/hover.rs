@@ -14,6 +14,29 @@ use super::workspace::Named;
 impl Server {
     // ── Hover ──────────────────────────────────────────────────────
 
+    /// The type variables of the signature of the function around byte
+    /// `cursor`, in the order its hover names them `a`, `b`, ...: a
+    /// local's variables are named with the same letters.
+    fn letters_around(
+        &self,
+        doc: &super::state::Document,
+        program: &crate::ast::Program,
+        cursor: usize,
+    ) -> Vec<crate::types::TyVar> {
+        let around = |f: &&crate::ast::FnDecl| {
+            (f.span.start as usize..=f.body.span.end as usize).contains(&cursor)
+        };
+        let top_level = self.checked_module(doc).map(|m| &m.top_level);
+        (program.decls.iter())
+            .find_map(|decl| match decl {
+                crate::ast::Decl::Fn(f) => Some(f).filter(around),
+                _ => None,
+            })
+            .and_then(|f| top_level?.get(&f.name))
+            .map(crate::types::free_vars_in)
+            .unwrap_or_default()
+    }
+
     pub(super) fn hover(&self, params: lsp_types::HoverParams) -> Option<Hover> {
         let uri = &params.text_document_position_params.text_document.uri;
         let pos = params.text_document_position_params.position;
@@ -85,7 +108,10 @@ impl Server {
             // a generic value, `let f = id`, is general in what nothing
             // decides: written with letters, `Fn(a) -> a`, as a generic
             // function's hover is.)
-            let ty = super::ast_walk::written_with_letters(&self.written_here(doc, ty));
+            let ty = super::ast_walk::written_with_letters_after(
+                &self.written_here(doc, ty),
+                &self.letters_around(doc, program, cursor),
+            );
             let mut value = super::conversions::code_block(&ty.to_string());
             push_verdict(&mut value, program, cursor);
             return Some(Hover {
@@ -275,7 +301,8 @@ impl Server {
             }
             let t = match t {
                 crate::types::Type::Var(_) if doc_text.is_none() => {
-                    super::ast_walk::written_with_letters(&t)
+                    let around = self.letters_around(doc, program, cursor);
+                    super::ast_walk::written_with_letters_after(&t, &around)
                 }
                 t => t,
             };
