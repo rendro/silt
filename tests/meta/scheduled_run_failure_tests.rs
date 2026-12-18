@@ -1,6 +1,6 @@
 //! A failed scheduled run reaches someone.
 //!
-//! The scheduled workflows (the nightly fuzz and oracle jobs, the weekly
+//! The scheduled workflows (the nightly fuzz and oracle jobs, the daily
 //! dependency audit) once failed for weeks with nobody told, and a fuzz
 //! crash could not fail its job. Now: each scheduled workflow ends with a
 //! `report` job that opens or updates one issue per failed job, a fuzz
@@ -98,14 +98,42 @@ fn holds_a_report_job(name: &str, label: &str) {
 }
 
 #[test]
-fn a_failed_nightly_or_weekly_job_opens_an_issue() {
+fn a_failed_nightly_or_daily_job_opens_an_issue() {
     holds_a_report_job("fuzz-nightly.yml", "nightly");
-    holds_a_report_job("audit.yml", "weekly");
+    holds_a_report_job("audit.yml", "daily");
     let script =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".github/scripts/report-failed-jobs.sh");
     let script = std::fs::read_to_string(script).expect("the report script");
     assert!(script.contains("title=\"$label: $job failed\""));
     assert!(script.contains("gh issue comment") && script.contains("gh issue create"));
+}
+
+/// The audit runs every day, and on every push to main and pull
+/// request that changes a manifest or a lock file: an advisory is seen
+/// within a day, a lock that brings one in is red before it is merged,
+/// and a merged fix gives the release its green run at once.
+#[test]
+fn the_audit_runs_daily_and_on_every_change_of_a_lock() {
+    let text = workflow("audit.yml");
+    let on = &text[text.find("\non:\n").expect("an on:")..text.find("\njobs:\n").expect("jobs")];
+    let paths = "paths: ['Cargo.toml', 'Cargo.lock', 'playground/Cargo.*', 'fuzz/Cargo.*']";
+    for line in [
+        "- cron: '0 7 * * *'",
+        "push:",
+        "branches: [main]",
+        "pull_request:",
+        "workflow_dispatch:",
+    ] {
+        assert!(
+            on.lines().any(|l| l.trim() == line),
+            "audit.yml: no `{line}` in {on}"
+        );
+    }
+    assert_eq!(
+        on.matches(paths).count(),
+        2,
+        "audit.yml: push and pull_request watch the locks: {on}"
+    );
 }
 
 #[test]

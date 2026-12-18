@@ -74,7 +74,12 @@ mod tls {
     use rustls::pki_types::pem::{self, PemObject};
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
     use rustls::server::WebPkiClientVerifier;
-    use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
+    use rustls::{
+        ClientConfig, ClientConnection, ConfigBuilder, RootCertStore, ServerConfig,
+        ServerConnection, WantsVerifier,
+    };
+
+    use crate::builtins::tls_provider;
 
     use crate::typeinfo::bv;
 
@@ -120,7 +125,7 @@ mod tls {
         ) -> Result<Step, VmError> {
             let (cert_pem, key_pem) = (cert_pem.clone(), key_pem.clone());
             handshake(vm, conn, move || {
-                ServerConfig::builder()
+                server_config()?
                     .with_no_client_auth()
                     .with_single_cert(parse_cert_chain(&cert_pem)?, parse_private_key(&key_pem)?)
                     .map_err(|e| format!("server config: {e}"))
@@ -154,15 +159,23 @@ mod tls {
                 // `build()` requires a client certificate
                 // (`allow_unauthenticated()` would let anonymous clients
                 // in).
-                let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+                let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), tls_provider())
                     .build()
                     .map_err(|e| format!("client verifier: {e}"))?;
-                ServerConfig::builder()
+                server_config()?
                     .with_client_cert_verifier(verifier)
                     .with_single_cert(certs, key)
                     .map_err(|e| format!("server config: {e}"))
             })
         }
+    }
+
+    /// The start of a server's config: on [`tls_provider`], with rustls's
+    /// default protocol versions.
+    fn server_config() -> Result<ConfigBuilder<ServerConfig, WantsVerifier>, String> {
+        ServerConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| format!("server config: {e}"))
     }
 
     /// `Err(Tls(why))`.
@@ -253,7 +266,9 @@ mod tls {
     ) -> Result<Arc<TcpStreamHandle>, NoTls> {
         let mut roots = RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let config = ClientConfig::builder()
+        let config = ClientConfig::builder_with_provider(tls_provider())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| format!("client config: {e}"))?
             .with_root_certificates(roots)
             .with_no_client_auth();
         let server_name = ServerName::try_from(hostname.to_string())
