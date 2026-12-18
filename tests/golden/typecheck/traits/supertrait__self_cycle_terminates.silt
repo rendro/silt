@@ -1,7 +1,8 @@
 -- cmd: check
--- exit: 0
+-- exit: 1
+-- stderr-contains: error[type]: trait 'SelfCyc' is its own supertrait: SelfCyc -> SelfCyc
 -- stderr-not-contains: panicked
--- A trait listing itself as supertrait does not hang or crash the checker.
+-- A trait listing itself as supertrait does not hang or crash the checker: it is refused.
 trait SelfCyc: SelfCyc {
   fn s(self) -> Int
 }

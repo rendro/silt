@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: duplicate type variable 'a' in impl target; each binder must be distinct
+-- stderr-contains: note: 'Pair(a)' is an alias of `(a, a)`
+-- An impl for an alias that writes its variable twice is refused, as
+-- `trait Show2 for Tuple(a, a)` is: its uses were judged by a rule of
+-- their own (both parts one type), which a header written out never has.
+type Pair(a) = (a, a)
+trait Show2 { fn show2(self) -> String }
+trait Show2 for Pair(a) where a: Display {
+  fn show2(self) -> String {
+    let (x, y) = self
+    "{x} and {y}"
+  }
+}
+fn describe(x: p) -> String where p: Show2 { Show2.show2(x) }
+fn main() { println(describe((1, 2))) }

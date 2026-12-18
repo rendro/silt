@@ -1,0 +1,24 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: type variable 'a' in the where clause of the impl of 'P' for 'Int' is not in its header
+-- stderr-contains: error[type]: type variable 'a' in the where clause of the impl of 'P' for 'Box(Int)' is not in its header
+-- stderr-contains: help: remove the bound `a: Display`
+-- stderr-not-contains: Int(a
+-- stderr-not-contains: Box(a, ...)
+-- An impl's where clause on a variable its header does not write is
+-- refused in the words of a function's, with the help to remove the bound.
+-- (The help wrote `trait P for Int(a, ...)`, a header for a type that
+-- takes no argument.)
+type Box(a) { v: a }
+trait P {
+  fn p(self) -> Int
+}
+trait P for Int where a: Display {
+  fn p(self) -> Int { 1 }
+}
+trait P for Box(Int) where a: Display {
+  fn p(self) -> Int { 1 }
+}
+fn main() {
+  println(P.p(1))
+}

@@ -535,7 +535,7 @@ impl Compiler<'_> {
             }
         }
         for key in keys {
-            self.enter_template(key, &impls, globals, 0)?;
+            self.enter_template(key, &impls, globals, &mut Vec::new())?;
         }
         enter_builtin_templates(globals);
         Ok(())
@@ -619,13 +619,14 @@ impl Compiler<'_> {
     }
 
     /// `enter_templates` for the impl `key` (and, first, for the impls
-    /// its recipes name).
+    /// its recipes name). `building`: the impls whose templates are
+    /// being made, each asking the next.
     fn enter_template(
         &self,
         key: ImplKey,
         impls: &HashMap<ImplKey, &TraitImpl>,
         globals: &mut Globals,
-        depth: usize,
+        building: &mut Vec<ImplKey>,
     ) -> Result<Option<Arc<Template>>, Diagnostic> {
         if let Some(template) = globals.template(key.0, key.1, key.2) {
             return Ok(Some(template.clone()));
@@ -637,12 +638,13 @@ impl Compiler<'_> {
                 (key.2 == ImplArgs::none()).then(|| builtin_template(globals, key.0, key.1));
             return Ok(builtin.flatten());
         };
-        if depth > 32 {
+        if building.contains(&key) {
             return Err(no_dictionary(
                 ti.span,
                 "impls whose dictionaries make each other",
             ));
         }
+        building.push(key);
         let (tr, ty, args) = key;
         let methods = (globals.trait_methods(tr).unwrap_or_default().to_vec())
             .into_iter()
@@ -655,12 +657,13 @@ impl Compiler<'_> {
         let own = full.then(|| u16::try_from(self.header_dicts(ti)).unwrap_or(u16::MAX));
         let mut supers = Vec::new();
         for (_, ev) in &ti.evidence.supers {
-            supers.push(self.recipe(ev, own, impls, globals, depth)?);
+            supers.push(self.recipe(ev, own, impls, globals, building)?);
         }
         let mut wheres = Vec::new();
         for ev in &ti.evidence.wheres {
-            wheres.push(self.recipe(ev, None, impls, globals, depth)?);
+            wheres.push(self.recipe(ev, None, impls, globals, building)?);
         }
+        building.pop();
         let shown_args = &ti.shown_args;
         let template = Arc::new(Template {
             index: globals.next_template_index(),
@@ -700,16 +703,16 @@ impl Compiler<'_> {
         own: Option<u16>,
         impls: &HashMap<ImplKey, &TraitImpl>,
         globals: &mut Globals,
-        depth: usize,
+        building: &mut Vec<ImplKey>,
     ) -> Result<Recipe, Diagnostic> {
         Ok(match ev {
             Evidence::Impl {
                 tr, ty, args, subs, ..
-            } => match self.enter_template((*tr, *ty, *args), impls, globals, depth + 1)? {
+            } => match self.enter_template((*tr, *ty, *args), impls, globals, building)? {
                 Some(template) => {
                     let mut parts = Vec::new();
                     for sub in subs {
-                        parts.push(self.recipe(sub, None, impls, globals, depth + 1)?);
+                        parts.push(self.recipe(sub, None, impls, globals, building)?);
                     }
                     if template.full {
                         parts.push(own.map_or(Recipe::ByValue, Recipe::Header));
@@ -723,7 +726,7 @@ impl Compiler<'_> {
             },
             Evidence::Param { owner, k } if *owner == IMPL_HEADER => Recipe::Header(*k),
             Evidence::Super { of, index, .. } => Recipe::Super(
-                Box::new(self.recipe(of, own, impls, globals, depth)?),
+                Box::new(self.recipe(of, own, impls, globals, building)?),
                 *index,
             ),
             _ => Recipe::ByValue,

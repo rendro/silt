@@ -493,6 +493,9 @@ pub struct RefusedImpl {
     /// The header as written before and after the trait's name, where
     /// it stands on one line (`trait ` and ` for Box(a)`).
     pub(crate) header: Option<(String, String)>,
+    /// Whether the trait the help names is one the module reaches and may
+    /// write an impl of (not sealed); filled in by the resolver.
+    pub(crate) implementable: bool,
 }
 
 impl RefusedImpl {

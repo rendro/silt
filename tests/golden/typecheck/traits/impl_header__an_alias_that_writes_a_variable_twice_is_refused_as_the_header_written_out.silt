@@ -1,0 +1,20 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: duplicate type variable 'a' in impl target; each binder must be distinct
+-- stderr-contains: note: 'Same(a)' is an alias of `Box((a, a))`
+-- stderr-contains: .silt:15:13
+-- An impl's header that writes a type variable twice is refused, written
+-- out (`trait T for Box((a, a))`) and through an alias of that type alike:
+-- one rule for both spellings. (Through the alias it was accepted, and
+-- then judged one way for a concrete use and another for a generic one.)
+type Box(a) { v: a }
+type Same(a) = Box((a, a))
+trait T {
+  fn t(self) -> String
+}
+trait T for Same(a) {
+  fn t(self) -> String { "same" }
+}
+fn main() {
+  println(T.t(Box { v: (1, 1) }))
+}

@@ -1,0 +1,16 @@
+-- cmd: run
+-- exit: 1
+-- stderr-contains: error[type]: trait 'A' is its own supertrait: A -> A
+-- stderr-not-contains: compiler bug
+-- `trait A: A` is refused at the declaration, also with an impl and a
+-- use through a bound.
+trait A: A {
+  fn a(self) -> Int
+}
+trait A for Int {
+  fn a(self) -> Int { 1 }
+}
+fn g(x: t) -> Int where t: A { A.a(x) }
+fn main() {
+  println(g(1))
+}

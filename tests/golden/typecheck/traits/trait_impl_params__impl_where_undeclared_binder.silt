@@ -1,7 +1,7 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: 'b'
--- stderr-contains: written neither in the target type's arguments nor in the trait's
+-- stderr-contains: is not in its header
 type Box(a) { Box(a) }
 trait Show { fn show(self) -> String }
 trait Show for Box(a) where b: Show {

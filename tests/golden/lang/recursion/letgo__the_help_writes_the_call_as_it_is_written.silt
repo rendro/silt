@@ -1,0 +1,22 @@
+-- cmd: check
+-- exit: 0
+-- stderr-contains: help: to keep `_keep` until the call returns, bind its value and end with it: `let result = g("a  b")`, then `result`
+-- stderr-contains: help: to keep `_held` until the call returns, bind its value with `let result = ` before the call, then end with `result`
+-- stderr-not-contains: ...`
+-- The help of W0302 writes the call as the program writes it: its spaces
+-- kept, so that applying the help changes nothing in it. A call longer
+-- than a line of 50 characters is pointed at, not written cut short.
+fn g(s: String) -> Int { 1 }
+fn h(s: String, t: String) -> Int { 1 }
+fn f() -> Int {
+  let _keep = [1, 2]
+  g("a  b")
+}
+fn k() -> Int {
+  let _held = [1, 2]
+  h("a long string literal that goes on", "and on and on")
+}
+fn main() {
+  println(f())
+  println(k())
+}

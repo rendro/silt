@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: duplicate type variable 'a' in impl target; each binder must be distinct
+-- stderr-contains: note: 'Square(a)' is an alias of `Map(a, a)`
+-- The same of an alias of a map whose keys and values are one variable.
+type Square(a) = Map(a, a)
+trait Tag { fn tag(self) -> String }
+trait Tag for Square(a) { fn tag(self) -> String { "square" } }
+fn tag_it(x: t) -> String where t: Tag { Tag.tag(x) }
+fn main() { println(tag_it(#{ 1: 2 })) }

@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: type 'W(S(List(_)))' cannot be shown to implement trait 'Display': it is nested too deeply, or its definition recurs at ever larger types
+-- stderr-contains: note: the impl of 'Display' for 'W(a)' asks `a: Display`
+-- A type that recurs at ever larger arguments through a type with a
+-- written Display impl whose header asks Display of its parameter is
+-- refused, also when its own argument is not decided (`S(_)`): the
+-- header's asks are counted as they are of `S(Int)`. (It ran out of
+-- memory.)
+type W(a) { v: a }
+trait Display for W(a) where a: Display {
+  fn display(self) -> String { "W({self.v})" }
+}
+type S(b) { SL, SN(W(S(List(b)))) }
+fn main() {
+  println(SN(W { v: SL }))
+}

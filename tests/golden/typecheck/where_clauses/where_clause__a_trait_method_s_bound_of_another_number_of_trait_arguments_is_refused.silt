@@ -2,7 +2,7 @@
 -- exit: 1
 -- stderr-contains: where_clause__a_trait_method_s_bound_of_another_number_of_trait_arguments_is_refused.silt:21:3
 -- stderr-contains: where_clause__a_trait_method_s_bound_of_another_number_of_trait_arguments_is_refused.silt:22:3
--- stderr-contains: `Conv` takes 1 type argument here: write `Conv(t)`
+-- stderr-contains: `Conv` takes 1 type argument here: write a type for it, as in `Conv(Int)`
 -- A bound of a trait method is judged where the trait is declared,
 -- with a body or without: of another number of trait arguments than the
 -- trait has parameters it is refused, as a function's is, and not read

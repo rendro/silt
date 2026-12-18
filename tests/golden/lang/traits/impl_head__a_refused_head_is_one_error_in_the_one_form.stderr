@@ -28,8 +28,8 @@ error[type]: `Sup` takes no type arguments: write `Sup`
  58 | trait Sub: Sup(Int) {
     |            ^^^ `Sup` takes no type arguments: write `Sup`
 
-error[type]: `Holds` takes 1 type argument here: write `Holds(x)`
+error[type]: `Holds` takes 1 type argument here: write a type for it, as in `Holds(Int)`
  --> impl_head__a_refused_head_is_one_error_in_the_one_form.silt:62:13
     |
  62 | trait Sub2: Holds {
-    |             ^^^^^ `Holds` takes 1 type argument here: write `Holds(x)`
+    |             ^^^^^ `Holds` takes 1 type argument here: write a type for it, as in `Holds(Int)`

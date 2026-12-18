@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: `Convert` takes 2 type arguments here: write `Convert(from, to)`
+-- stderr-contains: `Convert` takes 2 type arguments here: write a type for each, as in `Convert(Int, Int)`
 trait Convert(from, to) {
   fn convert(self) -> to
 }

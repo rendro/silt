@@ -1,0 +1,16 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: trait impl target must be a named type (e.g. `Box` or `Box(a)`)
+-- stderr-contains: note: 'F1' is an alias of `Fn(Int) -> Int`
+-- stderr-not-contains: for every instantiation
+-- stderr-not-contains: Fn(a)
+-- An impl of Display for a function type through an alias is refused as
+-- an impl for a function type, with no help: the help wrote `trait Display
+-- for Fn(a)`, which does not parse.
+type F1 = Fn(Int) -> Int
+trait Display for F1 {
+  fn display(self) -> String { "int fn" }
+}
+fn main() {
+  println(1)
+}

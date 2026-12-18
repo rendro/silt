@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: type 'W(S(List(_)))' cannot be shown to implement trait 'json.Encode': it is nested too deeply, or its definition recurs at ever larger types
+-- The same of `json.Encode`: a written impl whose header asks it of its
+-- parameter, at a type that grows, its argument undecided. (It never
+-- ended.)
+import json
+type W(a) { v: a }
+trait json.Encode for W(a) where a: json.Encode {
+  fn encode(self) -> json.Value { json.Int(1) }
+}
+type S(b) { SL, SN(W(S(List(b)))) }
+fn main() {
+  println(json.stringify(SN(W { v: SL })))
+}

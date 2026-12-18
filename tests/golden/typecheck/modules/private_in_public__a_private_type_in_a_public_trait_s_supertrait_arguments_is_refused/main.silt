@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: private type 'Hidden' in public trait 'P'
+-- stderr-contains: m.silt:5:19
+-- A private type in a public trait's supertrait arguments is refused, as
+-- one in a pub fn's signature: an importer could not name it.
+import m
+fn main() {
+  println(1)
+}

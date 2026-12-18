@@ -1,0 +1,18 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: write `trait Q(t) for Box(a)`
+-- stderr-not-contains: Q(_) for Box(a)
+-- The help of an impl of a trait of types written for a constructor
+-- names each `_` it writes: a trait argument by the trait's parameter, a
+-- type argument by a new name. (It kept `Q(_)`, which applied is
+-- "unknown type '_'".)
+type Box(a) { v: a }
+trait Q(t) {
+  fn q(self) -> Int
+}
+trait Q(_) for Box(_) {
+  fn q(self) -> Int { 1 }
+}
+fn main() {
+  println(1)
+}

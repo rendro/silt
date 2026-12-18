@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: `Cast` takes 1 type argument here: write `Cast(to)`
+-- stderr-contains: `Cast` takes 1 type argument here: write a type for it, as in `Cast(Int)`
 -- An impl-level bare bound on a parameterized trait is an arity error.
 trait Cast(to) { fn cast(self) -> to }
 trait Use { fn use_it(self) -> Int }

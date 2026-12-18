@@ -1,8 +1,0 @@
--- exit: 1
--- stderr-contains: error[type]
--- stderr-contains: does not implement trait `Tag`
-type Square(a) = Map(a, a)
-trait Tag { fn tag(self) -> String }
-trait Tag for Square(a) { fn tag(self) -> String { "square" } }
-fn tag_it(x: t) -> String where t: Tag { Tag.tag(x) }
-fn main() { println(tag_it(#{ "k": 1 })) }
