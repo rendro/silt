@@ -6,7 +6,7 @@
 # hand once the cause is fixed.
 #
 # Usage: report-failed-jobs.sh <label>
-#   <label>  what the run is, at the start of the title: nightly, weekly
+#   <label>  what the run is, at the start of the title: nightly, daily
 #
 # Run as the last job of the workflow (it reads the other jobs of the
 # run, its own not finished yet). It needs `gh`, `jq`, GH_TOKEN with

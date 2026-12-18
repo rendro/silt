@@ -61,19 +61,15 @@ builtins! {
 
     // ── Parse / validate / nil ─────────────────────────────────────────
 
-    /// Validates and canonicalizes a UUID string. Accepts any form the
-    /// underlying parser understands (hyphenated, simple/32-char,
-    /// braced, urn-prefixed) and returns the lowercase hyphenated
-    /// canonical form on success, `Err(Invalid(why))` on malformed input.
+    /// Validates and canonicalizes a UUID string ([`read`]) and returns
+    /// the lowercase hyphenated canonical form on success,
+    /// `Err(Invalid(why))` on malformed input.
     fn parse(s: &str) -> Value {
-        match ::uuid::Uuid::parse_str(s) {
-            Ok(u) => ok(Value::string(u.hyphenated().to_string())),
-            Err(e) => Value::variant(
+        match read(s) {
+            Some(u) => ok(Value::string(u.hyphenated().to_string())),
+            None => Value::variant(
                 bv::ERR,
-                [Value::variant(
-                    bv::UUID_INVALID,
-                    [Value::string(e.to_string())],
-                )],
+                [Value::variant(bv::UUID_INVALID, [Value::string(reason(s))])],
             ),
         }
     }
@@ -87,6 +83,50 @@ builtins! {
 
     /// Predicate form of `parse`.
     fn is_valid(s: &str) -> bool {
-        ::uuid::Uuid::parse_str(s).is_ok()
+        read(s).is_some()
+    }
+}
+
+/// The prefix of a URN of a UUID, read in this case only.
+const URN: &str = "urn:uuid:";
+
+/// The UUID `s` is: hyphenated, simple (32 hex digits), braced
+/// hyphenated or `urn:uuid:` and hyphenated; hex digits of either case.
+/// The prefix in another case is refused, as it was before the uuid
+/// crate began to read it (1.29): what silt reads does not move with
+/// the crate.
+fn read(s: &str) -> Option<::uuid::Uuid> {
+    let other_case_urn = s
+        .get(..URN.len())
+        .is_some_and(|prefix| prefix != URN && prefix.eq_ignore_ascii_case(URN));
+    match other_case_urn {
+        true => None,
+        false => ::uuid::Uuid::parse_str(s).ok(),
+    }
+}
+
+/// Why `s`, which [`read`] refused, is no UUID, in silt's words (the
+/// crate's own text moved with its versions): the first character that
+/// is in no UUID, at its position counted in characters from 0 as
+/// `string.slice` counts; else the shape. Inside a `urn:uuid:` prefix or
+/// a pair of braces, which are read, only the UUID is looked at; the
+/// prefix in another case is a wrong shape.
+fn reason(s: &str) -> String {
+    const SHAPE: &str = "not 32 hex digits, alone or in groups of 8-4-4-4-12 joined by `-`";
+    let (skipped, inner) = match s.get(..URN.len()) {
+        Some(URN) => (URN.len(), &s[URN.len()..]),
+        Some(prefix) if prefix.eq_ignore_ascii_case(URN) => return SHAPE.to_string(),
+        _ => match s.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')) {
+            Some(inner) => (1, inner),
+            None => (0, s),
+        },
+    };
+    let bad = inner
+        .chars()
+        .enumerate()
+        .find(|(_, c)| !c.is_ascii_hexdigit() && *c != '-');
+    match bad {
+        Some((at, c)) => format!("invalid character at position {}: {c:?}", skipped + at),
+        None => SHAPE.to_string(),
     }
 }

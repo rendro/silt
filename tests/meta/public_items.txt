@@ -158,6 +158,7 @@ src/builtins/http.rs: pub fn redact_http_url_userinfo
 src/builtins/mod.rs: pub mod http
 src/builtins/mod.rs: pub mod postgres
 src/builtins/mod.rs: pub mod registry
+src/builtins/mod.rs: pub fn tls_provider
 src/builtins/postgres.rs: pub enum EffectiveSslMode
 src/builtins/postgres.rs: pub fn connect_limit_for_tests
 src/builtins/postgres.rs: pub fn pg_timeout_err_for_tests
