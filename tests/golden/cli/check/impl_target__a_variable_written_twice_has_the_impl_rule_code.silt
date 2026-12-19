@@ -1,0 +1,18 @@
+-- cmd: check --format json
+-- exit: 1
+-- stdout-contains: "code":"E0331"
+-- stdout-contains: "message":"duplicate type variable 'a' in impl target; each binder must be distinct"
+-- stdout-not-contains: E0113
+-- The refusal of an impl's target that writes a type variable twice has
+-- one code, written (`trait T for Box(a, a)`) or through an alias: E0331,
+-- an impl that breaks a trait rule. (Written, it had E0113.)
+type Box(a, b) { x: a, y: b }
+trait T {
+  fn t(self) -> Int
+}
+trait T for Box(a, a) {
+  fn t(self) -> Int { 1 }
+}
+fn main() {
+  println(1)
+}

@@ -1322,40 +1322,22 @@ impl TypeChecker {
         }
         rings.sort_unstable();
         for ring in rings {
-            // The shortest way from the ring's first trait back to it.
+            // The shortest way from the ring's first trait back to it, at
+            // the place its first supertrait is written.
             let start = ring[0];
-            let mut from: HashMap<usize, (usize, Span)> = HashMap::new();
-            let mut queue = std::collections::VecDeque::from([start]);
-            let mut closing = None;
-            'search: while let Some(node) = queue.pop_front() {
-                for &(to, at) in &edges[node] {
-                    if !ring.contains(&to) {
-                        continue;
-                    }
-                    if to == start {
-                        closing = Some((node, at));
-                        break 'search;
-                    }
-                    if let std::collections::hash_map::Entry::Vacant(e) = from.entry(to) {
-                        e.insert((node, at));
-                        queue.push_back(to);
-                    }
-                }
-            }
-            let Some((last, _)) = closing else { continue };
-            let mut path = vec![start];
-            let mut node = last;
-            while node != start {
-                path.push(node);
-                node = from[&node].0;
-            }
-            path[1..].reverse();
-            path.push(start);
-            let at = match path.get(1) {
-                Some(&second) if second != start => from[&second].1,
-                _ => closing.map_or(traits[start].span, |(_, at)| at),
+            let next = |node: usize| {
+                edges[node]
+                    .iter()
+                    .filter(|(to, _)| ring.contains(to))
+                    .copied()
             };
-            let shown: Vec<String> = path.iter().map(|&i| traits[i].name.to_string()).collect();
+            let way = super::order::way_to(next, start, start);
+            let Some(&(_, at)) = way.first() else {
+                continue;
+            };
+            let shown: Vec<String> = (std::iter::once(start).chain(way.iter().map(|s| s.0)))
+                .map(|i| traits[i].name.to_string())
+                .collect();
             self.error(
                 Code::InvalidTraitDeclaration,
                 format!(
@@ -2151,7 +2133,7 @@ impl TypeChecker {
             ..ti.header_span
         };
         if matches!(expanded, Type::Fun(..)) {
-            let message = "trait impl target must be a named type (e.g. `Box` or `Box(a)`)";
+            let message = crate::ast::IMPL_TARGET_NOT_NAMED;
             return Some(Diagnostic::error(Code::InvalidTraitImpl, span, message).with_note(note));
         }
         let mut count: HashMap<TyVar, usize> = HashMap::new();
@@ -2161,9 +2143,7 @@ impl TypeChecker {
             }
         });
         let (_, twice) = (named.iter()).find(|(var, _)| count.get(var).is_some_and(|n| *n > 1))?;
-        let message = format!(
-            "duplicate type variable '{twice}' in impl target; each binder must be distinct"
-        );
+        let message = crate::ast::binder_written_twice(*twice);
         Some(Diagnostic::error(Code::InvalidTraitImpl, span, message).with_note(note))
     }
 
@@ -2200,12 +2180,8 @@ impl TypeChecker {
         // one of the same name, and n modules with an impl each took time
         // n squared.)
         let head = resolve(ti.target_type);
-        let arity = self.type_arity(written).or_else(|| {
-            builtin_type_name(written)
-                .and_then(crate::types::builtins::lookup)
-                .and_then(|b| b.arity)
-                .map(|a| a as usize)
-        });
+        let arity = (self.type_arity(written))
+            .or_else(|| builtin_type_name(written).and_then(builtin_arity));
         // (A type of no type arguments is no constructor, whatever the
         // trait: `trait Greet for Int(_)` as `trait Functor for Int(_)`.)
         let constructor = self.is_constructor_trait(tr);
@@ -2506,6 +2482,13 @@ impl TypeChecker {
             impl_param_map.insert(param_name, self.fresh_var());
         }
         let self_type = self.impl_self_type(ti, written, target_type, &mut impl_param_map);
+        // A variable the header writes that the type an alias in it stands
+        // for drops (`a` of `Ph(a)`, `type Ph(a) = List(Int)`, in its type
+        // or in a trait argument) is no variable of the impl's, as of
+        // `trait Sz for List(Int)`: a `where` clause on it is not in its
+        // header (`impl_where_clause`).
+        let dropped = self.dropped_by_aliases(ti, &self_type, &impl_param_map);
+        impl_param_map.retain(|name, _| !dropped.contains(name));
         // A decoder numbers the header's type variables (each one a name
         // the header writes) with a `u16`: an impl of more is refused,
         // and not entered.
@@ -2587,7 +2570,7 @@ impl TypeChecker {
                 wc,
                 impl_trait,
                 target_type,
-                &mut impl_param_map,
+                (&mut impl_param_map, &dropped),
                 &mut impl_level_constraints,
             );
         }
@@ -3032,6 +3015,42 @@ impl TypeChecker {
         self.error_help(Code::InvalidTraitImpl, (message, Some(help)), ti.span);
     }
 
+    /// `declare_trait_impl`: the variables the header `ti` writes that the
+    /// types it names hold none of, aliases expanded: its type `self_type`
+    /// and its trait arguments, read as `check_impl_trait_args` reads
+    /// them (which says their errors).
+    fn dropped_by_aliases(
+        &mut self,
+        ti: &TraitImpl,
+        self_type: &Type,
+        impl_param_map: &HashMap<Symbol, Type>,
+    ) -> Vec<Symbol> {
+        let mut names = impl_param_map.clone();
+        let reported = self.errors.len();
+        let mut parts = vec![self.apply(self_type)];
+        for te in &ti.trait_args {
+            let ty = self.resolve_type_expr(te, &mut names);
+            parts.push(self.apply(&ty));
+        }
+        self.errors.truncate(reported);
+        let mut held: Vec<TyVar> = Vec::new();
+        let mut error = false;
+        for part in &parts {
+            part.each(&mut |t| match t {
+                Type::Var(v) => held.push(*v),
+                Type::Error => error = true,
+                _ => {}
+            });
+        }
+        if error {
+            return Vec::new();
+        }
+        (names.into_iter())
+            .filter(|(_, ty)| !matches!(self.apply(ty), Type::Var(v) if held.contains(&v)))
+            .map(|(name, _)| name)
+            .collect()
+    }
+
     /// One `where` clause of the impl `ti` in `declare_trait_impl`: the
     /// bound it puts on the impl's type variables, or the error it is.
     fn impl_where_clause(
@@ -3040,7 +3059,7 @@ impl TypeChecker {
         wc: &WhereClause,
         impl_trait: TraitKey,
         target_type: TypeRef,
-        impl_param_map: &mut HashMap<Symbol, Type>,
+        (impl_param_map, dropped): (&mut HashMap<Symbol, Type>, &[Symbol]),
         impl_level_constraints: &mut Vec<Pred>,
     ) {
         let unknown = wc.trait_res == Some(crate::defs::Res::Error)
@@ -3113,10 +3132,11 @@ impl TypeChecker {
             .iter()
             .map(|te| self.resolve_type_expr(te, impl_param_map))
             .collect();
+        // (Not a variable an alias there drops.)
         let names_it = |te: &TypeExpr| {
             let mut vars = Vec::new();
             super::names::type_vars_of(te, &mut vars);
-            vars.contains(type_param)
+            vars.contains(type_param) && !dropped.contains(type_param)
         };
         // (A variable only a trait argument writes is that, also once a
         // bound the trait declares has given it a variable: what follows
@@ -3183,6 +3203,25 @@ impl TypeChecker {
                 );
                 let help = format!("remove the bound `{type_param}: {}`", wc.trait_name);
                 self.where_not_written(*type_param, (&shown, "its header"), help, ti.span);
+                // (Written in the header, and dropped by an alias it names.)
+                if dropped.contains(type_param)
+                    && let Some(error) = self.errors.last_mut()
+                {
+                    let written = match ti.target_param_names.contains(type_param) {
+                        true => impl_target_written(ti),
+                        false => (ti.trait_args.iter())
+                            .find(|te| {
+                                let mut vars = Vec::new();
+                                super::names::type_vars_of(te, &mut vars);
+                                vars.contains(type_param)
+                            })
+                            .map(type_expr_text)
+                            .unwrap_or_default(),
+                    };
+                    error.notes.push(format!(
+                        "'{written}' names an alias that drops '{type_param}'"
+                    ));
+                }
             }
         }
     }
@@ -4211,8 +4250,8 @@ impl TypeChecker {
             let name_str = resolve(written.name);
             let known = match builtin_type_name(written) {
                 Some(builtin) => {
-                    crate::types::builtins::is_primitive(builtin)
-                        || crate::types::builtins::is_container(builtin)
+                    crate::types::builtins::lookup(builtin).is_some()
+                        || crate::defs::opaque_type_arity(builtin).is_some()
                         || self.tables.enums.contains_key(&written)
                         || self.tables.records.contains_key(&written)
                 }
@@ -4312,10 +4351,7 @@ impl TypeChecker {
             // the table (`regex.Regex`, `Bytes`) from the registry, as
             // a type expression does. `Tuple` and `Fn` carry `arity: None`
             // and do not take part in this trait-impl arity check.
-            let builtin_arity: Option<usize> = builtin_type_name(written).and_then(|name| {
-                let entry = crate::types::builtins::lookup(name)?;
-                (entry.arity.map(|a| a as usize)).or_else(|| crate::defs::opaque_type_arity(name))
-            });
+            let builtin_arity: Option<usize> = builtin_type_name(written).and_then(builtin_arity);
             // User-declared type aliases are in the arity table too:
             // `trait Show for Pair(a)` where `type Pair(a) = (a, a)` is
             // checked for its arity, and does not fall through to the
@@ -4846,6 +4882,15 @@ impl TypeChecker {
         self.error(Code::ArityMismatch, msg, span);
         false
     }
+}
+
+/// The number of type arguments of the builtin type `name` where it is
+/// fixed: one of the table's (`List`, `Int`) or an opaque type of a
+/// builtin module (`postgres.PgCursor`). `None` of `Tuple` and `Fn`.
+fn builtin_arity(name: &str) -> Option<usize> {
+    (crate::types::builtins::lookup(name).and_then(|b| b.arity))
+        .map(|a| a as usize)
+        .or_else(|| crate::defs::opaque_type_arity(name))
 }
 
 /// Whether the impl header argument `arg` is `_`, the argument an impl
