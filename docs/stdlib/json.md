@@ -564,10 +564,18 @@ stays structural (`null` is `None`). The `Err` it returns is the decoder's
 error, with the path of its part appended as to the decoder's own errors:
 `Other("bad tags", ..)` at `posts[1].tags` is `Other("bad tags at
 posts[1].tags", ..)`, a `MissingField("name", ..)` there is
-`MissingField("posts[1].tags.name", ..)`. A text that ends with a path, as
-an error the impl got from `json.decode` of a part of its value does, has
-that path joined to its part's: `TypeMismatch("Int", "string at k", ..)`
-there is `TypeMismatch("Int", "string at posts[1].tags.k", ..)`. Leave the
+`MissingField("posts[1].tags.name", ..)`. An error the impl got from
+`json.decode` and returns as it is ends with the path `json.decode` gave it,
+from the value the impl handed it, and that path is joined to the part's:
+`TypeMismatch("Int", "string at k", ..)` from `json.decode` there is
+`TypeMismatch("Int", "string at posts[1].tags.k", ..)`. That is the path in
+the document when the impl handed `json.decode` the whole value it was given
+(see [below](#an-impl-that-decodes-the-parts-of-a-type-argument)); a part the
+impl took out of its value itself (`map.get`, `list.get`) is missing the key
+it took. A text the impl wrote itself is never read for a path, whatever it
+ends with: `Other("must be paid at checkout", ..)` there is `Other("must be
+paid at checkout at posts[1].tags", ..)`, and its `MissingField("a.b", ..)`
+names the key `posts[1].tags["a.b"]`. Leave the
 `actual` of a `TypeMismatch` empty, `TypeMismatch("a date", "", 0, 0, 0)`:
 the decoder fills in the kind of the part it gave the impl, in its own words
 (`number`, `string`, `boolean`, `null`, `array`, `object`; under
@@ -632,8 +640,11 @@ value of the type: `x.decode(..)` on a value is no call of it.
 An impl of a generic type that decodes the parts of a type argument one by
 one, `list.traverse(items) { v -> a.decode(v) }`, calls their impls itself:
 an element's error comes back with no path of its own, and is placed at
-the impl's whole part, with that part's kind. Decode such parts through a
-type of their structure instead, and each keeps its path and its kind:
+the impl's whole part, with that part's kind. A part the impl takes out of
+its value itself (`map.get(fields, "data")`) and hands to `json.decode` gets
+a path from that part, without the key it took. Decode the whole value
+through a type of its structure instead, and each part keeps its path and
+its kind:
 
 ```silt
 import json

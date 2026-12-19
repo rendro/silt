@@ -1070,10 +1070,13 @@ impl<'a> Reader<'a> {
 
 /// The `JsonError` `error`, which a written impl gave for a part `at` a
 /// path, as the decoder's error of a value there: a message ends with
-/// the path, a missing field's path starts with it. Where the impl's
-/// text already ends with a path (` at data[2]`, of an error it got from
-/// a decoder of a part of its value), the two are one path
-/// (` at page.data[2]`). At the top it is as the impl wrote it.
+/// the path, a missing field's path starts with it. Where the text is
+/// one a decoder made, which ends with the path of a value in what that
+/// decoder read (an error the impl got from `json.decode` and gave back
+/// as it was, [`made`]), the two paths are one: `at data[2]` at `page`
+/// is `at page.data[2]`. A text the impl wrote itself is never read for
+/// a path: the part's path is appended to it. At the top the error is as
+/// the impl gave it.
 pub(crate) fn at_part(error: &Value, at: &str) -> Value {
     let Value::Variant(variant) = error else {
         return error.clone();
@@ -1082,19 +1085,27 @@ pub(crate) fn at_part(error: &Value, at: &str) -> Value {
         return error.clone();
     }
     let ended = |text: &Value| match text {
-        Value::String(s, _) => Value::string(match ends_with_path(s) {
-            Some((head, path)) => format!("{head} at {}", joined(at, path)),
-            None => format!("{s} at {at}"),
-        }),
+        Value::String(s, _) => {
+            let head = match path_start(s) {
+                Some(start) if start >= AT.len() => &s[..start - AT.len()],
+                _ => s,
+            };
+            let path = match path_start(s) {
+                Some(start) if start >= AT.len() => joined(at, &s[start..]),
+                _ => at.to_string(),
+            };
+            made(format!("{head}{AT}{path}"), head.len() + AT.len())
+        }
         other => other.clone(),
     };
     let mut fields = variant.fields().to_vec();
     if variant.is(bv::JSON_MISSING_FIELD) {
         if let Some(Value::String(field, _)) = fields.first() {
-            fields[0] = Value::string(match is_path(field) {
-                true => joined(at, field),
-                false => key_path(at, field),
-            });
+            let path = match path_start(field) {
+                Some(0) => joined(at, field),
+                _ => key_path(at, field),
+            };
+            fields[0] = made(path, 0);
         }
     } else if variant.is(bv::JSON_TYPE_MISMATCH) {
         if let Some(actual) = fields.get_mut(1) {
@@ -1105,6 +1116,110 @@ pub(crate) fn at_part(error: &Value, at: &str) -> Value {
         *message = ended(message);
     }
     Value::variant(variant.tag(), fields)
+}
+
+/// What a message says before the path it ends with.
+const AT: &str = " at ";
+
+/// The texts of errors a decoder made that end with a path (or, of a
+/// `MissingField`, are one), by the address of the text: the text, and
+/// the byte its path starts at. A text is known by its allocation, which
+/// a value passed on as it is keeps, not by what it says: a text an impl
+/// writes is a new one, whatever it says. An entry whose text is gone is
+/// dropped when the table grows.
+static MADE: std::sync::Mutex<Made> = std::sync::Mutex::new(Made {
+    texts: None,
+    prune_at: 64,
+});
+
+struct Made {
+    /// By the address of the text.
+    texts: Option<std::collections::HashMap<usize, (std::sync::Weak<str>, usize)>>,
+    /// The number of entries at which the texts that are gone are
+    /// dropped.
+    prune_at: usize,
+}
+
+/// The string `text`, a decoder's, whose path starts at the byte
+/// `start`.
+fn made(text: std::string::String, start: usize) -> Value {
+    let text: Arc<str> = text.into();
+    let mut table = MADE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prune_at = table.prune_at;
+    let texts = table.texts.get_or_insert_with(Default::default);
+    if texts.len() >= prune_at {
+        texts.retain(|_, (text, _)| text.strong_count() > 0);
+        let left = texts.len();
+        table.prune_at = (left * 2).max(64);
+    }
+    let texts = table.texts.get_or_insert_with(Default::default);
+    // (A text at the address of one that is gone takes its entry.)
+    texts.insert(address(&text), (Arc::downgrade(&text), start));
+    Value::string(text)
+}
+
+/// The byte the path of `text` starts at, where `text` is a decoder's
+/// ([`made`]).
+fn path_start(text: &Arc<str>) -> Option<usize> {
+    let table = MADE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (made, start) = table.texts.as_ref()?.get(&address(text))?;
+    // (A text that is gone left its entry to one an impl wrote since at
+    // its address, which is no decoder's.)
+    let alive = made.upgrade()?;
+    Arc::ptr_eq(&alive, text).then_some(*start)
+}
+
+/// The address of the text `text`, which no other text has while it
+/// lives.
+fn address(text: &Arc<str>) -> usize {
+    Arc::as_ptr(text).cast::<u8>() as usize
+}
+
+/// The text `text` of a decoder's error of a value at `at`: where it
+/// ends with the value's path, as a decoder's text that does ([`made`]).
+fn ending_with(text: std::string::String, at: &Where) -> Value {
+    if at.path.is_empty() {
+        return Value::string(text);
+    }
+    let suffix = format!("{AT}{}", path_text(&at.path));
+    match text.strip_suffix(suffix.as_str()) {
+        Some(head) => {
+            let start = head.len() + AT.len();
+            made(text, start)
+        }
+        None => Value::string(text),
+    }
+}
+
+/// The path `path` as a decoder writes it ([`At`]).
+fn path_text(path: &[Seg]) -> std::string::String {
+    let mut text = std::string::String::new();
+    for seg in path {
+        match seg {
+            Seg::Key(key) => {
+                let bare = !key.is_empty()
+                    && key
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+                match (bare, text.is_empty()) {
+                    (true, true) => text.push_str(key),
+                    (true, false) => {
+                        text.push('.');
+                        text.push_str(key);
+                    }
+                    (false, _) => {
+                        text.push_str(&format!("[{}]", serde_json::Value::from(key.as_str())))
+                    }
+                }
+            }
+            Seg::Index(index) => text.push_str(&format!("[{index}]")),
+        }
+    }
+    text
 }
 
 /// The `JsonError` `error` that a written impl gave for a part that is
@@ -1123,72 +1238,6 @@ pub(crate) fn of_kind(error: Value, kind: &str) -> Value {
         _ => return error,
     }
     Value::variant(variant.tag(), fields)
-}
-
-/// The text `s` as the message before its path and the path, where it
-/// ends with ` at <path>` as a decoder writes a path ([`is_path`]).
-fn ends_with_path(s: &str) -> Option<(&str, &str)> {
-    s.match_indices(" at ")
-        .map(|(i, sep)| (&s[..i], &s[i + sep.len()..]))
-        .find(|(_, path)| is_path(path))
-}
-
-/// Whether `s` is a path as a decoder writes it ([`At`]): a bare key or
-/// a bracket, then `.` and a bare key or a bracket, each bracket an index
-/// or a JSON string (`inner.a`, `xs[1]`, `[2]`, `m["a b"].c`).
-fn is_path(s: &str) -> bool {
-    let bare = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    let mut first = true;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'[' => {
-                let rest = &s[i + 1..];
-                let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-                let inner = match (digits, rest.as_bytes().first()) {
-                    (1.., _) => digits,
-                    (0, Some(b'"')) => match json_string_len(rest) {
-                        Some(len) => len,
-                        None => return false,
-                    },
-                    _ => return false,
-                };
-                if rest.as_bytes().get(inner) != Some(&b']') {
-                    return false;
-                }
-                i += 1 + inner + 1;
-            }
-            b'.' if !first => {
-                let len = bytes[i + 1..].iter().take_while(|b| bare(**b)).count();
-                if len == 0 {
-                    return false;
-                }
-                i += 1 + len;
-            }
-            b if first && bare(b) => {
-                i += bytes.iter().take_while(|b| bare(**b)).count();
-            }
-            _ => return false,
-        }
-        first = false;
-    }
-    !first
-}
-
-/// The length of the JSON string that `s` starts with, its quotes
-/// included.
-fn json_string_len(s: &str) -> Option<usize> {
-    let mut escaped = false;
-    for (i, b) in s.bytes().enumerate().skip(1) {
-        match (escaped, b) {
-            (true, _) => escaped = false,
-            (false, b'\\') => escaped = true,
-            (false, b'"') => return Some(i + 1),
-            _ => {}
-        }
-    }
-    None
 }
 
 /// The path `path` of a part of the value at the path `at`, as one
@@ -2113,14 +2162,17 @@ impl Error {
             fields
         };
         match self {
-            Error::TypeMismatch(expected, actual, at) => Value::variant(
-                mismatch,
-                fields(vec![Value::string(expected), string(actual)], &at),
-            ),
-            Error::MissingField(path, at) => {
-                Value::variant(missing, fields(vec![string(path)], &at))
+            Error::TypeMismatch(expected, actual, at) => {
+                let actual = ending_with(actual, &at);
+                Value::variant(mismatch, fields(vec![Value::string(expected), actual], &at))
             }
-            Error::Other(message, at) => Value::variant(other, fields(vec![string(message)], &at)),
+            Error::MissingField(path, at) => {
+                Value::variant(missing, fields(vec![made(path, 0)], &at))
+            }
+            Error::Other(message, at) => {
+                let message = ending_with(message, &at);
+                Value::variant(other, fields(vec![message], &at))
+            }
             Error::UnknownField(path, expected, at) => match rules.unknown {
                 Some(unknown) => {
                     let expected = Value::list(expected.into_iter().map(string).collect());
@@ -2885,19 +2937,58 @@ mod tests {
         assert_eq!(line_column(b"", 0), (1, 1));
     }
 
-    /// An impl's text that ends with a path a decoder writes has it
-    /// joined to its part's path; any other text gets the part's path
-    /// appended. A missing field's path is joined the same way, a key that
-    /// is no path is quoted.
+    /// A decoder's text that ends with a path (or, of a missing field, is
+    /// one) has it joined to the part's path, again at each level a value
+    /// it is passed on to; a text an impl wrote gets the part's path
+    /// appended, whatever it says, and a missing field it names is a key.
     #[test]
-    fn an_impl_s_path_is_joined_to_its_part_s() {
+    fn a_decoder_s_path_is_joined_to_its_part_s_and_an_impl_s_text_is_not_read() {
         let place = || NO_PLACE.to_vec();
-        let shown = |error: Value| {
-            let Value::Variant(v) = &error else {
+        let shown = |error: &Value| {
+            let Value::Variant(v) = error else {
                 panic!("no variant: {error}")
             };
             error_text("json", v.name(), v.fields()).expect("a JsonError")
         };
+        let rules = &crate::builtins::json::RULES;
+        // What json.decode gives an impl: errors a decoder made.
+        let (top, quoted) = (At::Top, At::Top.key("m"));
+        let (k, m) = (top.key("k"), quoted.key("a at b"));
+        let index = top.index(2);
+        let made = [
+            (
+                Error::mismatch("Int", "string", &k).variant(rules),
+                "got string at p[1].k",
+            ),
+            (
+                Error::mismatch("Int", "string", &index.key("k")).variant(rules),
+                "got string at p[1][2].k",
+            ),
+            (
+                Error::mismatch("Int", "string", &m.key("c")).variant(rules),
+                r#"got string at p[1].m["a at b"].c"#,
+            ),
+            (Error::other("bad", &k).variant(rules), "bad at p[1].k"),
+            (
+                Error::MissingField("a.b".into(), Where::default()).variant(rules),
+                "missing field: p[1].a.b",
+            ),
+        ];
+        for (error, ends) in made {
+            let once = at_part(&error, "p[1]");
+            assert!(
+                shown(&once).ends_with(ends),
+                "{} does not end with {ends}",
+                shown(&once)
+            );
+            // (Passed on by an impl around it, it is joined again.)
+            let twice = shown(&at_part(&once, "q"));
+            assert!(
+                twice.contains(" q.p[1]") || twice.contains(": q.p[1]"),
+                "{twice}"
+            );
+        }
+        // What an impl writes, the same texts.
         let mismatch = |actual: &str| {
             let fields = [vec![Value::string("Int"), Value::string(actual)], place()];
             Value::variant(bv::JSON_TYPE_MISMATCH, fields.concat())
@@ -2910,33 +3001,23 @@ mod tests {
                 [vec![Value::string(m)], place()].concat(),
             )
         };
-        let cases = [
-            (mismatch("string at k"), "p[1]", "got string at p[1].k"),
-            (mismatch("string at [2].k"), "p", "got string at p[2].k"),
+        let written = [
+            (mismatch("string at k"), "got string at k at p"),
+            (mismatch("too hot at 3.5"), "got too hot at 3.5 at p"),
             (
-                mismatch(r#"string at m["a at b"].c"#),
-                "p",
-                r#"got string at p.m["a at b"].c"#,
+                other("must be paid at checkout"),
+                "must be paid at checkout at p",
             ),
-            (mismatch("string"), "p", "got string at p"),
-            (
-                other("too late at the end"),
-                "p",
-                "too late at the end at p",
-            ),
-            (other("late at noon at x[1]"), "p", "late at noon at p.x[1]"),
-            (other("ends at"), "p", "ends at at p"),
-            (missing("a.b"), "p", "missing field: p.a.b"),
-            (missing("a b"), "p", r#"missing field: p["a b"]"#),
-            (missing("[0].a"), "p", "missing field: p[0].a"),
+            (missing("a.b"), r#"missing field: p["a.b"]"#),
+            (missing("a"), "missing field: p.a"),
         ];
-        for (error, at, ends) in cases {
-            let text = shown(at_part(&error, at));
+        for (error, ends) in written {
+            let text = shown(&at_part(&error, "p"));
             assert!(text.ends_with(ends), "{text} does not end with {ends}");
         }
         // (At the top the text is the impl's.)
         assert_eq!(
-            shown(at_part(&mismatch("string at k"), "")),
+            shown(&at_part(&mismatch("string at k"), "")),
             "json type mismatch: expected Int, got string at k"
         );
     }

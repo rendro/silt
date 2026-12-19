@@ -4,3 +4,5 @@ Err(toml type mismatch at line 1, column 13: expected amount string, got array a
 Err(toml type mismatch at line 1, column 1: expected amount string, got table at min_order)
 Err(toml error at line 1, column 13: free is no amount at min_order)
 Err(toml type mismatch at line 1, column 1: expected amount string, got number at page.data[1])
+Err(toml error at line 1, column 13: must be paid at checkout at min_order)
+Err(toml type mismatch at line 1, column 13: expected amount string, got too hot at 3.5 at min_order)

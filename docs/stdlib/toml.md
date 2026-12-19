@@ -207,9 +207,12 @@ has (a `Set`). An `Option` around it stays structural (a key left out is
 variant, with the path of its part appended as to the decoder's own
 errors: `Other("bad tags", ..)` at `posts[1].tags` is `Other("bad tags at
 posts[1].tags", ..)`, `MissingField("name", ..)` there is
-`MissingField("posts[1].tags.name", ..)`; a text that ends with a path (of
-an error the impl got from `json.decode`) has it joined to the part's
-(`TypeMismatch("Int", "string at posts[1].tags.k", ..)`). A
+`MissingField("posts[1].tags.name", ..)`; the path of an error the impl got
+from `json.decode` and returns as it is, which is a path from the value the
+impl handed to `json.decode`, is joined to the part's
+(`TypeMismatch("Int", "string at posts[1].tags.k", ..)`), while a text the
+impl wrote itself gets the path appended, whatever it ends with (see
+[json.Decode](json.md#jsondecode)). A
 `TypeMismatch` whose `actual` the impl left `""` says the kind of the
 part in TOML's words: `integer`, `float`, `string`, `boolean`,
 `datetime`, `array`, `table` (`toml type mismatch at line 1, column 13:

@@ -3,8 +3,8 @@
 -- joined to the part's path, page.data[2], not appended after it; a
 -- TypeMismatch whose actual the impl left "" says the kind of the part the
 -- decoder gave the impl; an Other placed in a text shows its line and column
--- as every other variant does. A text that ends in no path gets the path
--- appended.
+-- as every other variant does. A text the impl wrote itself gets the path
+-- appended, whatever it ends with ("at the end", "at checkout", "at 3.5").
 import json
 
 type Cents {
@@ -17,6 +17,8 @@ trait json.Decode for Cents {
       json.Int(n) -> Ok(Cents { n })
       json.Float(_) -> Err(json.Other("cents are whole at the end", 0, 0, 0))
       json.Null -> Err(json.Other("no cents", 0, 0, 0))
+      json.String("later") -> Err(json.Other("must be paid at checkout", 0, 0, 0))
+      json.Bool(false) -> Err(json.TypeMismatch("cents", "too hot at 3.5", 0, 0, 0))
       _ -> Err(json.TypeMismatch("cents", "", 0, 0, 0))
     }
   }
@@ -58,4 +60,7 @@ fn main() {
   println(json.parse("""{"price": null}""", Priced))
   println(json.parse("""{"price": 1.5}""", Priced))
   println(json.decode(json.Null, Cents))
+  println(json.parse("""{"price": "later"}""", Priced))
+  println(json.parse("""{"price": false}""", Priced))
+  println(json.parse("""{"page": {"data": [1, false]}}""", Doc))
 }
