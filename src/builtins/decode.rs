@@ -1319,7 +1319,7 @@ struct Seen {
 // wherever it comes from; the checker keeps them of a type written at a
 // decoder's call.)
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Instances, Kind, Typed, Types, grows_from,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Instances, Kind, Typed, Types,
 };
 
 impl Seen {
@@ -1480,62 +1480,14 @@ pub(crate) fn counted(field_type: &FieldType) -> (usize, usize, bool) {
 }
 
 /// Whether the definition of the type `id` gives it ever larger type
-/// arguments (`decoding::grows_from`), as the checker judges it
+/// arguments (`decoding::grows`), as the checker judges it
 /// (`TypeChecker::type_grows`). Asked once per walk.
 fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
     if let Some(&known) = seen.growing.get(&id) {
         return known;
     }
-    // (Of the type `at`'s parameter `i`, each place `(type, j)` a field
-    // puts it in, and whether inside another type there.)
-    let edges = |at: TypeId| -> Vec<(usize, (TypeId, usize), bool)> {
-        fn params_in(ty: &FieldType, out: &mut Vec<u16>) {
-            match ty {
-                FieldType::Param(i) => out.push(*i),
-                FieldType::KeyedMap(i, t) => {
-                    out.push(*i);
-                    params_in(t, out)
-                }
-                FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => params_in(t, out),
-                FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
-                    ts.iter().for_each(|t| params_in(t, out))
-                }
-                _ => {}
-            }
-        }
-        fn walk(ty: &FieldType, out: &mut Vec<(usize, (TypeId, usize), bool)>) {
-            match ty {
-                FieldType::Applied(u, args) => {
-                    for (j, arg) in args.iter().enumerate() {
-                        let mut found = Vec::new();
-                        params_in(arg, &mut found);
-                        for i in found {
-                            out.push((usize::from(i), (*u, j), *arg != FieldType::Param(i)));
-                        }
-                        walk(arg, out);
-                    }
-                }
-                FieldType::List(t)
-                | FieldType::Option(t)
-                | FieldType::Map(t)
-                | FieldType::KeyedMap(_, t) => walk(t, out),
-                FieldType::Tuple(ts) => ts.iter().for_each(|t| walk(t, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        if let Some(info) = rt.type_info(at) {
-            match &info.shape {
-                Shape::Record(fields) => fields.iter().for_each(|(_, field)| walk(field, &mut out)),
-                Shape::Enum(variants) => (variants.iter())
-                    .flat_map(|v| v.fields.iter())
-                    .for_each(|field| walk(field, &mut out)),
-                Shape::Opaque | Shape::Applied(_) => {}
-            }
-        }
-        out
-    };
-    let grows = grows_from(id, |at| at, edges);
+    let fields = |at| field_types(rt, at).unwrap_or_default();
+    let grows = crate::builtins::registry::decoding::grows(id, &fields);
     seen.growing.insert(id, grows);
     grows
 }
@@ -1683,17 +1635,9 @@ impl Types for Walked<'_> {
         let read = match seen.read.get(&id) {
             Some(read) => read.clone(),
             None => {
-                let fields = |at: TypeId| {
-                    if seen.written(rt, at, &[]) != Impl::None {
-                        return None;
-                    }
-                    let info = rt.type_info(at)?;
-                    Some(
-                        fields_of(&info)
-                            .into_iter()
-                            .map(|(_, f)| f.clone())
-                            .collect(),
-                    )
+                let fields = |at: TypeId| match seen.written(rt, at, &[]) {
+                    Impl::None => field_types(rt, at),
+                    _ => None,
                 };
                 let read: std::rc::Rc<[bool]> =
                     crate::builtins::registry::decoding::read_params(id, args.len(), &fields)
@@ -1738,6 +1682,17 @@ impl Types for Walked<'_> {
         };
         (self.with_info(id, unfilled)).expect("a type with fields")
     }
+}
+
+/// The types of the fields of the record or enum type `at` ([`fields_of`]).
+fn field_types(rt: &Runtime, at: TypeId) -> Option<Vec<FieldType>> {
+    let info = rt.type_info(at)?;
+    Some(
+        fields_of(&info)
+            .into_iter()
+            .map(|(_, f)| f.clone())
+            .collect(),
+    )
 }
 
 /// The fields of the record or enum type `ty`, each by its name or by its
