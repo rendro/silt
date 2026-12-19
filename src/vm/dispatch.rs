@@ -70,7 +70,7 @@ pub(super) fn invoke_host_fn(host: &HostFn, args: &[Value]) -> Result<Value, VmE
             ..e
         }),
         Err(payload) => {
-            let msg = decode_panic_payload(&payload);
+            let msg = super::panic_message(&payload);
             Err(VmError::ending(format!(
                 "host function '{}' panicked: {msg}",
                 host.name
@@ -83,19 +83,6 @@ pub(super) fn invoke_host_fn(host: &HostFn, args: &[Value]) -> Result<Value, VmE
 const ORDINALS: [&str; 10] = [
     "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
 ];
-
-/// Decode a panic payload into a human-readable string, preserving the
-/// common `&'static str` and `String` cases and falling back to a
-/// placeholder for other payload types.
-fn decode_panic_payload(payload: &Box<dyn std::any::Any + Send>) -> String {
-    if let Some(s) = payload.downcast_ref::<&'static str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "<non-string panic payload>".to_string()
-    }
-}
 
 /// Run a builtin of `module` under `catch_unwind`, converting any
 /// panic that escapes the builtin into a clean `VmError`. This mirrors
@@ -116,7 +103,7 @@ where
     match crate::scheduler::catch_as_error(f) {
         Ok(result) => result,
         Err(payload) => {
-            let msg = decode_panic_payload(&payload);
+            let msg = super::panic_message(&payload);
             Err(Box::new(VmError::ending(format!(
                 "builtin module '{module}' panicked: {msg}"
             ))))
@@ -159,7 +146,7 @@ pub(super) fn native_panicked(
     native: &dyn Native,
     payload: &Box<dyn std::any::Any + Send>,
 ) -> VmError {
-    let msg = decode_panic_payload(payload);
+    let msg = super::panic_message(payload);
     let module = native.name().split('.').next().unwrap_or_default();
     VmError::ending(format!("builtin module '{module}' panicked: {msg}"))
 }
