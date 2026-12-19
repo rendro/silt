@@ -1,0 +1,26 @@
+-- cmd: check
+-- exit: 1
+-- A type written as a value has at most 100,000 parts as a whole, as an
+-- annotation does: one of two aliases each within the limit (`T15` is
+-- 65,535 parts), given to a decode or to a generic function's `type`
+-- parameter, is refused where it is written, not at the call. The same
+-- written within the limit checks.
+import json
+
+type D(a) = (a, a)
+
+type T14 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))
+
+type T15 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))
+
+type P(a, b) { x: a, y: b }
+
+fn id(type t) -> Int {
+  1
+}
+
+fn main() {
+  let _ = json.parse("1", P(T15, T15))
+  let _ = json.parse("1", P(T14, T14))
+  println(id(P(T15, T15)) + id(P(T14, T14)))
+}

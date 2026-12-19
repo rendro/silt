@@ -1,0 +1,11 @@
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_alias__a_type_written_as_a_value_is_held_to_the_limit_as_a_whole.silt:23:27
+    |
+ 23 |   let _ = json.parse("1", P(T15, T15))
+    |                           ^^^^^^^^^^^ the type here has more than 100,000 parts, the most a type may have
+
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_alias__a_type_written_as_a_value_is_held_to_the_limit_as_a_whole.silt:25:14
+    |
+ 25 |   println(id(P(T15, T15)) + id(P(T14, T14)))
+    |              ^^^^^^^^^^^ the type here has more than 100,000 parts, the most a type may have

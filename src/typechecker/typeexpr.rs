@@ -644,19 +644,25 @@ impl TypeChecker {
             return ty;
         }
         self.written_told = None;
-        // (A written type of several aliases, each within the limit,
-        // may have more parts than a type may have.)
+        self.written_whole(ty, te.span)
+    }
+
+    /// `ty`, a type written whole at `span` (an annotation, or a type
+    /// given as a value), held to the limit of a type as a whole: a
+    /// written type of several aliases, each within the limit, may have
+    /// more parts than a type may have.
+    pub(super) fn written_whole(&mut self, ty: Type, span: Span) -> Type {
         use crate::types::canonical::{EXPANSION_LIMIT, size_within};
-        if size_within(&ty, &HashMap::new()) > EXPANSION_LIMIT {
-            (self.errors).push(Diagnostic::error(
-                Code::InvalidTypeAnnotation,
-                te.span,
-                too_large_text(),
-            ));
-            self.size_refusals += 1;
-            return Type::Error;
+        if size_within(&ty, &HashMap::new()) <= EXPANSION_LIMIT {
+            return ty;
         }
-        ty
+        (self.errors).push(Diagnostic::error(
+            Code::InvalidTypeAnnotation,
+            span,
+            too_large_text(),
+        ));
+        self.size_refusals += 1;
+        Type::Error
     }
 
     /// `ty`, written at `span`, with its aliases expanded; `Type::Error`

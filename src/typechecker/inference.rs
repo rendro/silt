@@ -3494,7 +3494,8 @@ impl TypeChecker {
         if !written {
             return None;
         }
-        let ty = self.spell(arg, env)?;
+        let spelled = self.spell(arg, env)?;
+        let ty = self.written_whole(spelled, arg.span);
         arg.ty = Some(Type::type_of(ty.clone()));
         let mut names = Vec::new();
         written_vars(arg, &mut names);
