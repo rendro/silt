@@ -1,3 +1,3 @@
-7:4 error expected a name after `u.`
+7:4 error expected a name after `u.`\nhelp: the `.` ends its line: write the name behind the `.`, or remove the `.`
 > completion 7:5
 (nothing)
