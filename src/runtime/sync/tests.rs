@@ -1543,6 +1543,179 @@ fn a_drained_channel_lets_its_feeder_fill_the_buffer_and_no_more() {
     assert!(asked(resumed(&d, 1)));
 }
 
+/// A drained channel of four whose feeder filled it and waits for room.
+fn full_of_four(d: &Double) -> Arc<Channel> {
+    let ch = Channel::fed(0, 4, 0);
+    ch.drain(d);
+    for value in 1..=4 {
+        assert!(matches!(ch.try_send(Value::Int(value), d), TrySend::Sent));
+    }
+    assert!(d.block(1, demand(&ch)).is_none());
+    ch
+}
+
+#[test]
+fn a_feeder_that_waits_for_room_is_woken_when_half_the_buffer_is_free() {
+    let d = Double::new();
+    let ch = full_of_four(&d);
+    let slice = channel::Holding::begin();
+    // One value taken in a slice: the feeder is held back.
+    assert_eq!(try_value(&ch, &d), Some(1));
+    assert!(d.woken().is_empty());
+    // Half the buffer free: it is woken, to fill the half in one go.
+    assert_eq!(try_value(&ch, &d), Some(2));
+    assert_eq!(d.woken(), [1]);
+    assert!(asked(resumed(&d, 1)));
+    slice.end(&d);
+    assert!(d.woken().is_empty());
+}
+
+#[test]
+fn the_end_of_the_slice_wakes_the_feeder_it_held_back() {
+    let d = Double::new();
+    let ch = full_of_four(&d);
+    let slice = channel::Holding::begin();
+    assert_eq!(try_value(&ch, &d), Some(1));
+    assert!(d.woken().is_empty());
+    // The slice ends (its task waits for something else, or ends): the
+    // feeder goes on with the room there is.
+    slice.end(&d);
+    assert_eq!(d.woken(), [1]);
+    assert!(asked(resumed(&d, 1)));
+}
+
+#[test]
+fn a_thread_that_is_about_to_wait_wakes_the_feeder_it_held_back() {
+    let d = Double::new();
+    let ch = full_of_four(&d);
+    let slice = channel::Holding::begin();
+    assert_eq!(try_value(&ch, &d), Some(1));
+    channel::let_go_held(&d);
+    assert_eq!(d.woken(), [1]);
+    assert!(asked(resumed(&d, 1)));
+    // The slice goes on, holding back afresh.
+    assert!(matches!(ch.try_send(Value::Int(5), &d), TrySend::Sent));
+    assert!(d.block(1, demand(&ch)).is_none());
+    assert_eq!(try_value(&ch, &d), Some(2));
+    assert!(d.woken().is_empty());
+    slice.end(&d);
+    assert_eq!(d.woken(), [1]);
+}
+
+#[test]
+fn a_receive_arm_that_takes_a_value_holds_the_feeder_back_until_the_slice_ends() {
+    let d = Double::new();
+    let ch = full_of_four(&d);
+    let slice = channel::Holding::begin();
+    // A receive or a select that finds a value takes it at once.
+    let fired = d.block(2, recv(&ch)).expect("a value");
+    assert_eq!(received(fired), (0, 1));
+    let (other, input) = (Channel::new(1, 0), ch.clone());
+    let select = Wait::new(vec![Arm::Recv(other), Arm::Recv(input)]);
+    assert_eq!(received(d.block(2, select).expect("a value")), (1, 2));
+    assert_eq!(d.woken(), [1]);
+    assert!(asked(resumed(&d, 1)));
+    for value in 5..=6 {
+        assert!(matches!(ch.try_send(Value::Int(value), &d), TrySend::Sent));
+    }
+    assert!(d.block(1, demand(&ch)).is_none());
+    assert_eq!(received(d.block(2, recv(&ch)).expect("a value")), (0, 3));
+    assert!(d.woken().is_empty());
+    slice.end(&d);
+    assert_eq!(d.woken(), [1]);
+}
+
+#[test]
+fn a_task_slice_holds_back_until_it_returns_and_its_park_holds_nothing() {
+    let d = Double::new();
+    let ch = full_of_four(&d);
+    // The slice takes one value: held back until the slice returns.
+    let (taken, outside) = channel::task_slice(&d, || {
+        let taken = try_value(&ch, &d);
+        assert!(d.woken().is_empty());
+        taken
+    });
+    assert_eq!(taken, Some(1));
+    assert_eq!(d.woken(), [1]);
+    assert!(asked(resumed(&d, 1)));
+    // The task's park takes a value at once: the feeder is woken then.
+    assert!(matches!(ch.try_send(Value::Int(5), &d), TrySend::Sent));
+    assert!(d.block(1, demand(&ch)).is_none());
+    assert_eq!(received(d.block(2, recv(&ch)).expect("a value")), (0, 2));
+    assert_eq!(d.woken(), [1]);
+    drop(outside);
+}
+
+#[test]
+fn a_task_run_by_a_waiting_thread_holds_nothing_on_that_thread_s_list() {
+    let d = Double::new();
+    let ch = full_of_four(&d);
+    // The program's thread runs code (its own list is open), then waits
+    // and, with no worker, runs a task itself.
+    let thread = channel::Holding::begin();
+    channel::let_go_held(&d);
+    let ((), outside) = channel::task_slice(&d, || {});
+    // The task's park takes a value from the full buffer: nobody would let
+    // go of the waiting thread's list, so the feeder is woken now.
+    assert_eq!(received(d.block(2, recv(&ch)).expect("a value")), (0, 1));
+    assert_eq!(d.woken(), [1]);
+    assert!(asked(resumed(&d, 1)));
+    drop(outside);
+    thread.end(&d);
+    assert!(d.woken().is_empty());
+}
+
+/// A drained channel `id` of eight whose feeder, task `task`, filled it
+/// and waits for room.
+fn full_of_eight(d: &Double, id: usize, task: u64) -> Arc<Channel> {
+    let ch = Channel::fed(id, 8, 0);
+    ch.drain(d);
+    for value in 1..=8 {
+        assert!(matches!(ch.try_send(Value::Int(value), d), TrySend::Sent));
+    }
+    assert!(d.block(task, demand(&ch)).is_none());
+    ch
+}
+
+#[test]
+fn a_slice_that_takes_from_two_streams_in_turn_lists_each_once() {
+    let d = Double::new();
+    let (a, b) = (full_of_eight(&d, 0, 1), full_of_eight(&d, 1, 2));
+    let slice = channel::Holding::begin();
+    for value in 1..=3 {
+        assert_eq!(try_value(&a, &d), Some(value));
+        assert_eq!(try_value(&b, &d), Some(value));
+    }
+    assert!(d.woken().is_empty());
+    assert_eq!(channel::held_count(), 2);
+    slice.end(&d);
+    let mut woken = d.woken();
+    woken.sort();
+    assert_eq!(woken, [1, 2]);
+}
+
+#[test]
+fn a_take_where_no_slice_runs_wakes_the_feeder_at_once() {
+    let d = Double::new();
+    let ch = full_of_four(&d);
+    assert_eq!(try_value(&ch, &d), Some(1));
+    assert_eq!(d.woken(), [1]);
+    assert!(asked(resumed(&d, 1)));
+}
+
+#[test]
+fn a_feeder_held_back_learns_of_a_close_at_once() {
+    let d = Double::new();
+    let ch = full_of_four(&d);
+    let slice = channel::Holding::begin();
+    assert_eq!(try_value(&ch, &d), Some(1));
+    assert!(ch.close(Close::default(), &d));
+    assert_eq!(d.woken(), [1]);
+    assert!(matches!(resumed(&d, 1), Fired::Arm(0, Outcome::Closed(_))));
+    slice.end(&d);
+    assert!(d.woken().is_empty());
+}
+
 #[test]
 fn room_in_a_channel_that_is_not_drained_wakes_no_feeder() {
     let d = Double::new();
