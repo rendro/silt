@@ -2,7 +2,6 @@ Silt REPL (type :quit to exit, :help for commands)
 Int
 Int
 Int
-one
-:type 1
+"one\n:type 1"
 3
 3

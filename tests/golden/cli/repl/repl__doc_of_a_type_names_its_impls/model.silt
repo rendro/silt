@@ -1,0 +1,13 @@
+pub type Todo { line: Int, text: String }
+
+pub type Plain { n: Int }
+
+pub trait Shown { fn shown(self) -> String }
+
+trait Display for Todo {
+  fn display(self) -> String { "todo {self.line}" }
+}
+
+trait Shown for Todo {
+  fn shown(self) -> String { self.text }
+}

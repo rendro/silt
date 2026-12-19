@@ -147,7 +147,7 @@ type Pt { a: Int, b: Int }
 main.silt:68:6-68:8
 > hover 119:18
 ```silt
-a: Int
+Pt.a: Int
 ```
 > hover 119:21
 ```silt
@@ -161,7 +161,7 @@ type Pt { a: Int, b: Int }
 main.silt:68:6-68:8
 > hover 121:15
 ```silt
-a: Int
+Pt.a: Int
 ```
 > hover 128:13
 ```silt

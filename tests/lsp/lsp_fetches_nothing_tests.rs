@@ -282,7 +282,7 @@ fn a_respelled_url_finds_its_checkout_in_the_cache() {
 /// A rename of a function of a fetched git dependency is refused, also
 /// from a use in the project: its files are kept as they were fetched,
 /// and an edit there fails every later command (the lock's checksum).
-/// prepareRename says there is nothing to rename. FAILS on the base:
+/// prepareRename answers the same refusal. FAILS on the base:
 /// the edit plan held an edit of the cached checkout. A field of a type
 /// of it is refused with the same advice. FAILS on the base: "rename it
 /// in a file of that package", where no rename is made.
@@ -346,11 +346,10 @@ fn a_rename_edits_no_fetched_git_dependency() {
     );
     // `two` in `dep.two()`.
     let at = json!({ "line": 3, "character": 15 });
-    let resp = client.request(
+    let prepared = client.request(
         "textDocument/prepareRename",
         json!({ "textDocument": { "uri": main_uri }, "position": at }),
     );
-    assert_eq!(resp.get("result"), Some(&Value::Null), "got {resp}");
     let resp = client.request(
         "textDocument/rename",
         json!({ "textDocument": { "uri": main_uri }, "position": at, "newName": "three" }),
@@ -364,17 +363,19 @@ fn a_rename_edits_no_fetched_git_dependency() {
         "`two` cannot be renamed: it is named in the files of `dep`, a git dependency that \
          silt fetched and keeps as it was fetched; rename it in its repository"
     );
+    // (prepareRename says it first, so the editor shows it: round 14 F2.)
+    assert_eq!(prepared["error"], resp["error"], "got {prepared}");
     // `v` in `dep.Box { v: 2 }`.
     let at = json!({ "line": 4, "character": 20 });
-    let resp = client.request(
+    let prepared = client.request(
         "textDocument/prepareRename",
         json!({ "textDocument": { "uri": main_uri }, "position": at }),
     );
-    assert_eq!(resp.get("result"), Some(&Value::Null), "got {resp}");
     let resp = client.request(
         "textDocument/rename",
         json!({ "textDocument": { "uri": main_uri }, "position": at, "newName": "w" }),
     );
+    assert_eq!(prepared["error"], resp["error"], "got {prepared}");
     let message = resp
         .pointer("/error/message")
         .and_then(|m| m.as_str())

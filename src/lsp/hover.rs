@@ -63,7 +63,7 @@ impl Server {
         // A field's name in a field access (`response` of
         // `data.response`): the field, at the type the checker gave the
         // access.
-        if let Some((access, _, field, span)) =
+        if let Some((access, receiver, field, span)) =
             super::ast_walk::find_field_access_at(program, cursor)
             && cursor < span.end as usize
             && let Some(ty) = access
@@ -72,7 +72,8 @@ impl Server {
                 .filter(|ty| !matches!(ty, crate::types::Type::Var(_) | crate::types::Type::Error))
         {
             return Some(markdown(super::conversions::code_block(&format!(
-                "{}: {}",
+                "{}{}: {}",
+                record_of(receiver),
                 resolve(field),
                 self.written_here(doc, ty)
             ))));
@@ -82,13 +83,29 @@ impl Server {
         // pattern (`val` of `Rec { val: 1 }`): the field, at the type of
         // the record there, as in a field access.
         if let Some((field, span)) = self.field_label_at(uri, cursor)
-            && let Some(ty) = self.field_label_type(doc, program, field, span)
+            && let Some((record, ty)) = self.field_label_type(doc, program, field, span)
         {
             return Some(markdown(super::conversions::code_block(&format!(
-                "{}: {}",
+                "{}{}: {}",
+                record.as_ref().map_or(String::new(), record_of),
                 resolve(field),
                 self.written_here(doc, &ty)
             ))));
+        }
+
+        // A variant's name where its type declares it: as an expression
+        // that names it has it, `Fn(ConfigError) -> AppError`.
+        if let Some(value) = self.declared_variant_hover(doc, program, cursor) {
+            return Some(markdown(value));
+        }
+
+        // The name of a `type a` parameter where its function declares
+        // it: a type a call gives as an argument.
+        if let Some(name) = type_parameter_at(program, cursor) {
+            return Some(markdown(
+                super::conversions::code_block(&format!("type {}", resolve(name)))
+                    + "\n\nA type parameter: a call gives a type as this argument.",
+            ));
         }
 
         // A keyword (`let`, `match`) is no name and has no type; one that
@@ -125,7 +142,7 @@ impl Server {
         // member's type.
         if let Some(module) = module_qualifier_at(doc, cursor) {
             if let Some(view) = self.imported_module(doc, module) {
-                return Some(markdown(Self::module_hover(&view)));
+                return Some(markdown(self.module_hover(doc, &view)));
             }
             if let Some(value) = self.imported_builtin_module_hover(doc, module) {
                 return Some(markdown(value));
@@ -149,6 +166,13 @@ impl Server {
                 .declared_text(ty.0, project.session.defs().get(ty.0).module != module.id)
         {
             let mut value = super::conversions::code_block(&text);
+            let files = ProjectFiles {
+                sources: project.session.sources(),
+                dir: &module.project,
+            };
+            if let Some(impls) = project.session.impls_line(ty.0, &files) {
+                value.push_str(&format!("\n\n{impls}"));
+            }
             if let Named::Definition(info) = self.named_at(uri, cursor)
                 && let Some(doc) = info.doc
             {
@@ -272,8 +296,20 @@ impl Server {
         let signature = (def_entry.or(declared))
             .and_then(|def| (def.signature.as_ref()).map(|s| self.written_signature(doc, s)))
             .filter(|_| ty.as_ref().is_none_or(has_unresolved_vars));
+        // A function, named or where it is declared: as signature help
+        // writes it, `fn m.f(a: Int) -> Int` with its bounds.
+        let fn_label = (def_entry.or(declared))
+            .filter(|def| is_function(def))
+            .and_then(|def| {
+                let name = match qualified {
+                    Some((module, member)) => format!("{}.{}", resolve(module), resolve(member)),
+                    None => name_at(doc.tokens(), cursor)?,
+                };
+                let def = self.written_def(doc, def);
+                Some(super::signature_help::build_signature_from_def(&name, &def).0)
+            });
         // If neither a type nor a doc is available, no hover.
-        if ty.is_none() && doc_text.is_none() && signature.is_none() {
+        if ty.is_none() && doc_text.is_none() && signature.is_none() && fn_label.is_none() {
             let mut value = String::new();
             push_verdict(&mut value, program, cursor);
             return (!value.is_empty()).then(|| markdown(value));
@@ -290,7 +326,9 @@ impl Server {
         // signature already shows the correct `Fn(String) -> Int`, so
         // dropping the broken top block is strictly an improvement.
         let mut value = String::new();
-        if let Some(signature) = signature {
+        if let Some(label) = fn_label {
+            value.push_str(&super::conversions::code_block(&label));
+        } else if let Some(signature) = signature {
             value.push_str(&super::conversions::code_block(&signature));
         } else if let Some(t) = ty {
             // A name the checker could not type at all, and that has no
@@ -341,14 +379,19 @@ impl Server {
         program: &crate::ast::Program,
         field: crate::intern::Symbol,
         span: crate::source::Span,
-    ) -> Option<crate::types::Type> {
+    ) -> Option<(Option<crate::types::Type>, crate::types::Type)> {
         use crate::ast::ExprKind;
         use crate::types::Type;
         let known = |ty: &Type| !matches!(ty, Type::Var(_) | Type::Error);
         // (A pattern's field name has its field's type, as the walk of
-        // the bindings found it.)
+        // the bindings found it; the record is the type of the value the
+        // pattern around it matches.)
         if let Some(name) = doc.pattern_name_at(span.start as usize) {
-            return name.ty.clone().filter(known);
+            let record = (doc.pattern_names.iter())
+                .filter(|outer| outer.span.start < span.start)
+                .filter_map(|outer| outer.matched.clone())
+                .rfind(|ty| matches!(ty, Type::Generic(..)));
+            return name.ty.clone().filter(known).map(|ty| (record, ty));
         }
         let at = span.start as usize;
         let record = (super::ast_walk::exprs_at(program, at).into_iter().rev()).find(|expr| {
@@ -361,7 +404,38 @@ impl Server {
         };
         let fields = self.checked_tables(doc)?.record_fields_at(*ty, args)?;
         let (_, found) = fields.into_iter().find(|(name, _)| *name == field)?;
-        Some(found).filter(known)
+        Some(found)
+            .filter(known)
+            .map(|found| (record.ty.clone(), found))
+    }
+
+    /// The hover of the variant whose name a type of `program` declares
+    /// at byte `cursor`: its type, as an expression that names it has.
+    fn declared_variant_hover(
+        &self,
+        doc: &super::state::Document,
+        program: &crate::ast::Program,
+        cursor: usize,
+    ) -> Option<String> {
+        use crate::ast::{Decl, TypeBody};
+        let span = program.decls.iter().find_map(|decl| match decl {
+            Decl::Type(td) => match &td.body {
+                TypeBody::Enum(variants) => (variants.iter())
+                    .map(|v| v.name_span)
+                    .find(|s| (s.start as usize..=s.end as usize).contains(&cursor)),
+                _ => None,
+            },
+            _ => None,
+        })?;
+        let module = doc.module.as_ref()?;
+        let session = &self.projects.get(&module.project)?.session;
+        let defs = session.defs();
+        let id =
+            (defs.of_module(module.id).iter().copied()).find(|id| defs.get(*id).span == span)?;
+        let ty = session.tables().scheme_of(id)?.lettered();
+        Some(super::conversions::code_block(
+            &self.written_here(doc, &ty).to_string(),
+        ))
     }
 }
 
@@ -420,10 +494,103 @@ fn push_verdict(value: &mut String, program: &crate::ast::Program, cursor: usize
     value.push_str(&format!("{name}: {}", verdict.text()));
 }
 
+/// `Name.` of the record type `ty`, which a field belongs to; nothing
+/// for a type that is no named record (not known yet).
+fn record_of(ty: &crate::types::Type) -> String {
+    match ty {
+        crate::types::Type::Generic(record, _) => format!("{}.", resolve(record.name)),
+        _ => String::new(),
+    }
+}
+
+/// Whether `def` is a function: its type is a function's with one
+/// parameter name for each of its parameters (a `let` has none).
+fn is_function(def: &super::state::DefInfo) -> bool {
+    let ty = def.signature.as_ref().map(|s| &s.ty).or(def.ty.as_ref());
+    def.fields.is_none()
+        && matches!(ty, Some(crate::types::Type::Fun(params, _)) if params.len() == def.params.len())
+}
+
+/// The name whose token holds byte `cursor`.
+fn name_at(tokens: &[crate::lexer::Tok], cursor: usize) -> Option<String> {
+    tokens.iter().find_map(|tok| match tok.kind {
+        crate::lexer::Token::Ident(name)
+            if (tok.span.start as usize..=tok.span.end as usize).contains(&cursor) =>
+        {
+            Some(resolve(name))
+        }
+        _ => None,
+    })
+}
+
+/// The name of the `type a` parameter of a function of `program` that
+/// holds byte `cursor`.
+fn type_parameter_at(
+    program: &crate::ast::Program,
+    cursor: usize,
+) -> Option<crate::intern::Symbol> {
+    use crate::ast::{Decl, FnDecl, ParamKind, PatternKind};
+    let in_fn = |f: &FnDecl| {
+        f.params
+            .iter()
+            .find_map(|p| match (&p.kind, &p.pattern.kind) {
+                (ParamKind::Type, PatternKind::Ident(name))
+                    if (p.pattern.span.start as usize..=p.pattern.span.end as usize)
+                        .contains(&cursor) =>
+                {
+                    Some(*name)
+                }
+                _ => None,
+            })
+    };
+    program.decls.iter().find_map(|decl| match decl {
+        Decl::Fn(f) => in_fn(f),
+        Decl::Trait(t) => t.methods.iter().find_map(in_fn),
+        Decl::TraitImpl(ti) => ti.methods.iter().find_map(in_fn),
+        _ => None,
+    })
+}
+
 /// A hover of the markdown `value`.
 fn markdown(value: String) -> Hover {
     Hover {
         contents: HoverContents::Markup(super::conversions::markdown(value)),
         range: None,
+    }
+}
+
+/// The files of a project as a hover names them: by their path from the
+/// project's directory (`src/model.silt`), a file outside it by its
+/// whole path.
+struct ProjectFiles<'a> {
+    sources: &'a crate::source::SourceMap,
+    dir: &'a std::path::Path,
+}
+
+impl crate::diagnostic::SourceView for ProjectFiles<'_> {
+    fn locate(&self, span: crate::source::Span) -> Option<crate::diagnostic::Located> {
+        use crate::source::SourceName;
+        let name = &self.sources.get(span.file)?.path;
+        let file = match name {
+            // (From the project's directory with `/` on every system, as
+            // the file is named in the code.)
+            SourceName::Path(p) | SourceName::Overlay(p) | SourceName::Manifest(p) => {
+                match p.strip_prefix(self.dir) {
+                    Ok(relative) => {
+                        let parts: Vec<String> = (relative.components())
+                            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                            .collect();
+                        crate::source::shown_path(parts.join("/"))
+                    }
+                    Err(_) => crate::source::shown_path(p),
+                }
+            }
+            other => crate::diagnostic::source_name_for_display(other)?,
+        };
+        Some(crate::diagnostic::Located {
+            file,
+            position: self.sources.position(span),
+            shown: None,
+        })
     }
 }

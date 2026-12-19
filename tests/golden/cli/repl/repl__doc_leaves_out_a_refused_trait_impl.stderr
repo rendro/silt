@@ -1,0 +1,11 @@
+error[type]: type mismatch: expected String, got Int
+ --> <repl:3>:1:44
+   |
+ 1 | trait Tag for T { fn tag(self) -> String { 5 } }
+   |                                            ^ type mismatch: expected String, got Int
+error[type]: type 'T' has no field 'tag'
+ --> <repl:4>:1:1
+   |
+ 1 | T { n: 1 }.tag()
+   | ^^^^^^^^^^^^^^ type 'T' has no field 'tag'
+  = help: `tag` is a method of trait `Tag`: call it as `Tag.tag(x)`

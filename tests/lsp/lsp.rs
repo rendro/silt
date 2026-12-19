@@ -336,16 +336,21 @@ fn test_completion_returns_keywords() {
         "expected at least one completion item, got empty list"
     );
 
-    // The server always emits keyword completions from the KEYWORDS table
-    // (see src/lsp/completion.rs). `fn` and `let` are core keywords
-    // that should always be offered.
+    // The server emits keyword completions from the KEYWORDS table
+    // (see src/lsp/completion.rs): in a body those of a statement,
+    // `let` and `match`; not those of a declaration, `fn` (round 14
+    // F19).
     let labels: Vec<&str> = items
         .iter()
         .filter_map(|it| it.get("label").and_then(|v| v.as_str()))
         .collect();
     assert!(
-        labels.contains(&"fn"),
-        "expected `fn` keyword in completion list, got: {labels:?}"
+        labels.contains(&"match"),
+        "expected `match` keyword in completion list, got: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&"fn"),
+        "no `fn` keyword in a body, got: {labels:?}"
     );
     assert!(
         labels.contains(&"let"),

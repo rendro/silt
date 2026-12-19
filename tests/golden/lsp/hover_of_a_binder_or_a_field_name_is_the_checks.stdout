@@ -24,21 +24,21 @@ a
 ```
 > hover 33:17
 ```silt
-val: Int
+Rec.val: Int
 ```
 > hover 40:17
 ```silt
-item: List(Rec)
+Box.item: List(Rec)
 ```
 > hover 46:16
 ```silt
-val: Int
+Rec.val: Int
 ```
 > hover 42:11
 ```silt
-item: List(Rec)
+Box.item: List(Rec)
 ```
 > hover 42:24
 ```silt
-val: Int
+Rec.val: Int
 ```

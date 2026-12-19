@@ -12,5 +12,5 @@ Result(Int, j.JsonError)
 ```
 > hover 15:16
 ```silt
-Fn() -> errs.AppError
+fn errs.app() -> errs.AppError
 ```

@@ -19,7 +19,7 @@ main.silt:29:9-29:15 => Disc
 > prepare-rename 20:13
 20:13-20:19
 > prepare-rename 27:3
-(nothing)
+error: `println` is a builtin and cannot be renamed
 > rename 27:3 show
 error: `println` is a builtin and cannot be renamed
 > symbols Circle

@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import string\n:type string\n:quit\n
+-- `:type` of an imported module's name says it is a module and how
+-- to see what it declares, not "undefined variable" (round 14, F18).

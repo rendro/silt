@@ -6,5 +6,5 @@ fn measured(x: a, c: d.Color) -> Sq where a: d.Area
 argument 1: x: a
 > hover 14:13
 ```silt
-fn measured(x: a, c: d.Color) -> Sq where a: d.Area
+fn d.measured(x: a, c: d.Color) -> Sq where a: d.Area
 ```
