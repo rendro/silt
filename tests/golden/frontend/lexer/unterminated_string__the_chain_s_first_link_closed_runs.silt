@@ -1,0 +1,10 @@
+-- The quote the label of
+-- unterminated_string__a_chain_of_strings_over_lines_names_its_first_link
+-- asks for, written: the program runs.
+fn main() {
+  println("one")
+  println("two")
+  println("three")
+  println("four")
+  println("five")
+}

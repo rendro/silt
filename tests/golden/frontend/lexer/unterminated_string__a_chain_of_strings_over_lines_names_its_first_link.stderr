@@ -1,0 +1,9 @@
+error[lex]: unterminated string
+ --> unterminated_string__a_chain_of_strings_over_lines_names_its_first_link.silt:11:16
+    |
+ 11 |   println("five")
+    |                ^ unterminated string
+ ::: unterminated_string__a_chain_of_strings_over_lines_names_its_first_link.silt:8:11
+   |
+ 8 |   println("two)
+   |           - this string runs over the end of its line: if it is not meant to, its closing quote is missing
