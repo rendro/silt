@@ -62,6 +62,7 @@ mod state;
 mod trait_hover;
 mod transport;
 mod type_definition;
+mod whole_packages;
 mod workspace;
 mod workspace_symbol;
 
@@ -126,6 +127,9 @@ struct Server {
     /// (the project's directory, the trait, where the impl is), kept
     /// until the next analysis.
     impls: Option<Vec<(PathBuf, crate::defs::DefId, lsp_types::Location)>>,
+    /// The packages outside the workspace folder whose files were indexed
+    /// whole for a query since the last analysis (see `whole_packages.rs`).
+    whole_packages: BTreeSet<PathBuf>,
     /// The walk of the workspace while it goes on: what it finds is
     /// indexed between the editor's requests.
     preload: Option<preload::Preload>,
@@ -164,6 +168,7 @@ impl Server {
             published: BTreeMap::new(),
             def_uses: None,
             impls: None,
+            whole_packages: BTreeSet::new(),
             preload: None,
             held: VecDeque::new(),
             shut_down: false,
@@ -483,9 +488,13 @@ impl Server {
                 },
                 Err(resp) => resp,
             },
-            PrepareRenameRequest::METHOD => {
-                answer::<PrepareRenameRequest, _>(req, |p| self.prepare_rename(p))
-            }
+            PrepareRenameRequest::METHOD => match extract_request::<PrepareRenameRequest>(req) {
+                Ok((id, params)) => match self.prepare_rename(params, id.clone()) {
+                    Ok(result) => Response::new_ok(id, result),
+                    Err(err_resp) => err_resp,
+                },
+                Err(resp) => resp,
+            },
             WorkspaceSymbolRequest::METHOD => {
                 answer::<WorkspaceSymbolRequest, _>(req, |p| self.workspace_symbol(p))
             }
