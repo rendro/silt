@@ -4469,20 +4469,12 @@ impl<'src> Parser<'src> {
         let span = self.span();
         let doc = self.doc_for_span(span);
         let (pattern, ty, value) = self.parse_let()?;
-        // The binding's name, for LSP rename / references / definition
-        // (else the `let` keyword's span would be the edit range); a
-        // destructuring pattern has none, and rename through it bails.
-        let name_span = match &pattern.kind {
-            PatternKind::Ident(_) => Some(pattern.span),
-            _ => None,
-        };
         Ok(Decl::Let {
             pattern,
             ty,
             value,
             is_pub: false,
             span: self.close(span),
-            name_span,
             doc,
         })
     }
