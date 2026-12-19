@@ -14,7 +14,9 @@ use crate::file_discovery::{files_under, is_silt_file};
 use crate::session::{Config, LockPolicy, ProjectSetup, Session};
 use crate::source::FileId;
 
-use crate::cli::package::{PackageFailure, die_on_manifest_error};
+use crate::cli::package::{
+    EntryPointKind, PackageFailure, die_on_manifest_error, resolve_package_entry_point_in,
+};
 
 /// What a path given to `silt run`, `check`, `test`, `fmt` or `disasm`
 /// names. One rule for the five: a `.silt` file, or a directory; a
@@ -61,6 +63,35 @@ pub(crate) fn refuse_path(command: &str, arg: &str, takes: &str) -> ! {
 
 /// What `silt run` and `silt disasm` take: they need one program.
 pub(crate) const FILE_OR_PACKAGE: &str = "a .silt file or a package directory";
+
+/// The program `silt <command>` (`run` or `disasm`) takes, of the path
+/// given (`path`, as [`path_arg`] reads it) or, with none, of the
+/// working directory: a file, or a package's `src/main.silt` (a
+/// package's directory without one is read as the directory it is). A
+/// directory that is no package's, or no path outside a package, is a
+/// usage error; a file that is no `.silt` file is told by `not_silt`.
+/// Each ends the process with 1.
+pub(crate) fn program_of(command: &str, path: Option<&str>, not_silt: impl FnOnce(&str)) -> String {
+    let dir = match path.map(path_arg) {
+        Some(PathArg::File(file)) => return file,
+        Some(PathArg::Dir(dir)) => refuse_path(command, &dir, FILE_OR_PACKAGE),
+        Some(PathArg::NotSilt(file)) => {
+            not_silt(&file);
+            std::process::exit(1);
+        }
+        Some(PathArg::Package(dir)) => Some(dir),
+        None => None,
+    };
+    let start = match &dir {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::env::current_dir().unwrap_or_else(|_| ".".into()),
+    };
+    match resolve_package_entry_point_in(&start, EntryPointKind::RequireMain) {
+        Ok(Some(entry)) => entry.to_string_lossy().into_owned(),
+        Ok(None) => dir.unwrap_or_else(|| crate::cli::no_file(command, "")),
+        Err(()) => std::process::exit(1),
+    }
+}
 
 /// What `silt check`, `test` and `fmt` take: a directory that is no
 /// package stands for the files under it.
@@ -295,17 +326,27 @@ pub(crate) fn open_entry_or_exit(path: &str, lock: LockPolicy) -> (Session, File
     match open_entry(path, lock) {
         Ok(opened) => opened,
         Err(e) => {
-            // Windows refuses to open a directory as "access denied":
-            // say what it is, as other systems do.
-            let why = if std::path::Path::new(path).is_dir() {
-                "it is a directory".to_string()
-            } else {
-                crate::diagnostic::io_error_text(&e)
-            };
-            eprintln!("error reading {}: {why}", crate::source::shown_path(path));
+            eprintln!("{}", cannot_read(path, &e));
             std::process::exit(1);
         }
     }
+}
+
+/// What silt says of the file at `path` that it could not read (`e`),
+/// by the display rule. Windows refuses to open a directory as "access
+/// denied": a directory is said to be one, as other systems do.
+pub(crate) fn cannot_read(path: impl AsRef<Path>, e: &std::io::Error) -> String {
+    let why = match path.as_ref().is_dir() {
+        true => "it is a directory".to_string(),
+        false => crate::diagnostic::io_error_text(e),
+    };
+    format!("error reading {}: {why}", crate::source::shown_path(path))
+}
+
+/// What silt says of the file at `path` that it could not write (`e`).
+pub(crate) fn cannot_write(path: impl AsRef<Path>, e: &std::io::Error) -> String {
+    let why = crate::diagnostic::io_error_text(e);
+    format!("error writing {}: {why}", crate::source::shown_path(path))
 }
 
 /// `paths` with each file once: two paths of one file (two spellings,
@@ -336,6 +377,22 @@ impl crate::diagnostic::SourceView for CanonicalFiles<'_> {
             shown: None,
         })
     }
+}
+
+/// What tells two programs' diagnostics apart (`silt check` and `silt
+/// test` of several): the file, by its canonical path, the place, the
+/// code and the message. The labels are not part of it: a module's parse
+/// error found as an import of one program carries "module 'm' is
+/// imported here", and is the same problem when found through another.
+/// The first found is shown.
+pub(crate) type ProblemKey = (Option<String>, u32, u32, crate::diagnostic::Code, String);
+
+pub(crate) fn problem_key(
+    files: &CanonicalFiles<'_>,
+    d: &crate::diagnostic::Diagnostic,
+) -> ProblemKey {
+    let file = crate::diagnostic::SourceView::locate(files, d.span).map(|located| located.file);
+    (file, d.span.start, d.span.end, d.code, d.message.clone())
 }
 
 /// How the files of a program are named in its diagnostics, static and

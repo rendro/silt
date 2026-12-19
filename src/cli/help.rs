@@ -127,13 +127,8 @@ pub(crate) fn file_is_no_command(file: &str, args: &[String]) -> ! {
         "error: silt: unknown command '{}'",
         crate::git::escape_for_display(file)
     );
-    // (The command to paste only with words it can hold as they stand: a
-    // flag the user typed keeps its `-`; see `pasteable`.)
-    let pasteable = |arg: &String| {
-        crate::source::pasteable(arg)
-            || (arg.starts_with('-') && crate::source::pasteable(arg.trim_start_matches('-')))
-    };
-    match args.iter().all(pasteable) {
+    // (The command to paste only with words it can hold as they stand.)
+    match args.iter().all(|arg| crate::cli::pasteable_arg(arg)) {
         true => eprintln!("  Did you mean 'silt run {}'?", args.join(" ")),
         false => eprintln!("  To run the file, give it to 'silt run'."),
     }

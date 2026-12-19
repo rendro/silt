@@ -459,7 +459,7 @@ pub(crate) fn watch_flag(
         return false;
     }
     if !cfg!(feature = "watch") {
-        eprintln!("The 'watch' feature is not enabled. Rebuild with: cargo build --features watch");
+        eprintln!("{}", feature_missing("watch"));
         std::process::exit(1);
     }
     if slot.is_some() {
@@ -470,12 +470,65 @@ pub(crate) fn watch_flag(
     true
 }
 
-/// The first line of the usage error of `silt <command>` given no file
-/// outside a package, where there is no `src/main.silt` to take.
-pub(crate) fn no_file(command: &str) {
+/// The usage error of `silt <command>` given no file outside a package,
+/// where there is no `src/main.silt` to take: `tail` ends its first line
+/// (`silt check`'s names the packages below), and the usage follows.
+/// Exit 1.
+pub(crate) fn no_file(command: &str, tail: &str) -> ! {
     eprintln!(
-        "error: silt {command}: no file given, and no silt.toml found in this directory or any parent"
+        "error: silt {command}: no file given, and no silt.toml found in this directory or any \
+         parent{tail}"
     );
+    eprintln!("Usage: {}", help::usage(command));
+    process::exit(1);
+}
+
+/// What `silt <command>`, a command that the feature of its name builds
+/// (`lsp`, `repl`), answers of its arguments `args` (after the command)
+/// before it runs: its `usage` (exit 0) for `--help` or `-h`, also where
+/// the feature is not `built`; there, that it is not (exit 1); else
+/// nothing. (The tests read it: they run in one build.)
+pub fn feature_gate(
+    args: &[String],
+    command: &str,
+    built: bool,
+    usage: &str,
+) -> Option<(i32, String)> {
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Some((0, usage.to_string()));
+    }
+    (!built).then(|| (1, feature_missing(command)))
+}
+
+/// What silt says of a feature that the build does not hold.
+fn feature_missing(feature: &str) -> String {
+    format!(
+        "The '{feature}' feature is not enabled. Rebuild with: cargo build --features {feature}"
+    )
+}
+
+/// `silt <command>` of a command that the feature of its name builds:
+/// [`feature_gate`]'s answer; then, as it takes no flag and no argument,
+/// a usage error of one. What runs the command follows this.
+pub(crate) fn feature_command(args: &[String], command: &str, built: bool, usage: &str) {
+    match feature_gate(&args[2..], command, built, usage) {
+        Some((0, usage)) => {
+            print!("{usage}");
+            process::exit(0);
+        }
+        Some((code, text)) => {
+            eprintln!("{text}");
+            process::exit(code);
+        }
+        None => {}
+    }
+    if let Some(flag) = args[2..].iter().find(|arg| arg.starts_with('-')) {
+        usage_error(command, &unknown_flag(flag, &[]));
+    }
+    if let Some(arg) = args.get(2) {
+        let shown = crate::git::escape_for_display(arg);
+        usage_error(command, &format!("unexpected argument '{shown}'"));
+    }
 }
 
 /// `silt <command>` refuses to start where the environment sets the

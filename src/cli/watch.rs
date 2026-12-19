@@ -50,9 +50,7 @@ pub(crate) fn watch(sub: &str, args: &[String], at: usize, all: Vec<String>) {
                 .collect();
             crate::cli::check::refuse_no_path(&line.join(" "));
         }
-        crate::cli::no_file(sub);
-        eprintln!("Usage: {}", crate::cli::help::usage(sub));
-        process::exit(1);
+        crate::cli::no_file(sub, "");
     }
 
     // `check` and `test` find their files in each directory given (a

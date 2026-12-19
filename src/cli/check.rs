@@ -12,9 +12,9 @@ use crate::session::{Entry, LockPolicy, Session};
 use crate::cli::help::usage;
 use crate::cli::package::{EntryPointKind, resolve_package_entry_point_in};
 use crate::cli::paths::{
-    Below, CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProgramFiles, STDIN_NAME, but_for_packages,
-    find_silt_files, open_entry, open_stdin, package_test_files, packages_with_silt_files,
-    path_arg, refuse_empty_walk, refuse_path, unicode_path,
+    Below, CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProblemKey, ProgramFiles, STDIN_NAME,
+    but_for_packages, find_silt_files, open_entry, open_stdin, package_test_files,
+    packages_with_silt_files, path_arg, problem_key, refuse_empty_walk, refuse_path, unicode_path,
 };
 
 /// Output format for `silt check` — human-readable by default, or
@@ -136,13 +136,7 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool, Op
 /// follows. Exit 1.
 pub(crate) fn refuse_no_path(line: &str) -> ! {
     let packages = packages_with_silt_files(Path::new("."));
-    eprintln!(
-        "error: silt check: no file given, and no silt.toml found in this directory or any \
-         parent{}",
-        but_for_packages(&packages, line, Below::Packages)
-    );
-    eprintln!("Usage: {}", usage("check"));
-    process::exit(1);
+    crate::cli::no_file("check", &but_for_packages(&packages, line, Below::Packages))
 }
 
 /// `line` is the command as given, without its paths.
@@ -544,20 +538,6 @@ fn check_files(programs: &[PackageFiles], format: OutputFormat, deny_warnings: b
     }
 }
 
-/// What tells two programs' diagnostics apart in `check_files`: the
-/// file, by its canonical path, the place, the code and the message.
-/// The labels are not part of it: a module's parse error found as an
-/// import of one program carries "module 'm' is imported here", and is
-/// the same problem as the one found when the module is checked as a
-/// program of its own (`silt check .` in a directory of both). The
-/// first found is shown.
-type ProblemKey = (Option<String>, u32, u32, crate::diagnostic::Code, String);
-
-fn problem_key(files: &CanonicalFiles<'_>, d: &Diagnostic) -> ProblemKey {
-    let file = files.locate(d.span).map(|located| located.file);
-    (file, d.span.start, d.span.end, d.code, d.message.clone())
-}
-
 /// A diagnostic of `check_files` as it is shown.
 enum Shown {
     Human(String),
@@ -568,11 +548,7 @@ enum Shown {
 /// <file>: <why>` lines.
 fn report_unreadable(unreadable: &[(String, std::io::Error)]) {
     for (path, e) in unreadable {
-        eprintln!(
-            "error reading {}: {}",
-            crate::source::shown_path(path),
-            crate::diagnostic::io_error_text(e)
-        );
+        eprintln!("{}", crate::cli::paths::cannot_read(path, e));
     }
 }
 

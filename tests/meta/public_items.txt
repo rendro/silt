@@ -373,6 +373,7 @@ src/bytecode/verify.rs: pub fn verify
 src/bytecode/verify.rs: pub fn verify_globals
 src/bytecode/verify.rs: pub struct VerifyError
 src/bytecode/verify.rs: pub what
+src/cli/mod.rs: pub fn feature_gate
 src/cli/mod.rs: pub fn main
 src/compiler/mod.rs: pub defs
 src/compiler/mod.rs: pub earlier
@@ -479,7 +480,6 @@ src/evidence.rs: pub struct Late
 src/evidence.rs: pub struct Shape
 src/evidence.rs: pub supers
 src/evidence.rs: pub wheres
-src/feature_stub.rs: pub fn disabled_feature_response
 src/format/cursor.rs: pub behind
 src/format/cursor.rs: pub ends_line
 src/format/cursor.rs: pub error
@@ -571,10 +571,10 @@ src/lib.rs: pub mod ast
 src/lib.rs: pub mod builtins
 src/lib.rs: pub mod bytecode
 src/lib.rs: pub mod cli
+src/lib.rs: pub mod cli
 src/lib.rs: pub mod defs
 src/lib.rs: pub mod diagnostic
 src/lib.rs: pub mod disassemble
-src/lib.rs: pub mod feature_stub
 src/lib.rs: pub mod format
 src/lib.rs: pub mod fuzz_invariants
 src/lib.rs: pub mod git
@@ -603,10 +603,10 @@ src/lib.rs: pub mod vm
 src/lib.rs: pub use crate::ast::*
 src/lib.rs: pub use crate::builtins::*
 src/lib.rs: pub use crate::bytecode::*
+src/lib.rs: pub use crate::cli::feature_gate
 src/lib.rs: pub use crate::defs::*
 src/lib.rs: pub use crate::diagnostic::*
 src/lib.rs: pub use crate::disassemble::*
-src/lib.rs: pub use crate::feature_stub::*
 src/lib.rs: pub use crate::format::*
 src/lib.rs: pub use crate::fuzz_invariants::*
 src/lib.rs: pub use crate::git::*

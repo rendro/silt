@@ -403,11 +403,11 @@ fn in_a_folder_of_packages_each_command_ends_in_the_command_to_paste() {
     let out = silt(&root, &["check", "--deny-warnings"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
-        stderr(&out).starts_with(&format!(
+        stderr(&out).starts_with(
             "error: silt check: no file given, and no silt.toml found in this directory or any \
              parent; the packages below this directory are in app and lib: run `silt check \
              --deny-warnings app lib`\nUsage: silt check "
-        )),
+        ),
         "{out:?}"
     );
     for (args, line) in [

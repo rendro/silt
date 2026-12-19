@@ -51,12 +51,16 @@ pub(crate) fn edit_manifest<E: From<String>>(
     })?;
     change(&mut doc)?;
     let edited = keep_line_endings(&text, &doc.to_string());
-    std::fs::write(&path, edited).map_err(|e| format!("failed to write {shown}: {e}"))?;
+    let cannot = |what: &str, e: std::io::Error| {
+        let why = crate::diagnostic::io_error_text(&e);
+        format!("failed to {what} {shown}: {why}")
+    };
+    std::fs::write(&path, edited).map_err(|e| cannot("write", e))?;
     let mut sources = SourceMap::new();
     let Err(failure) = resolve_packages(root, LockPolicy::Update, &mut sources) else {
         return Ok(());
     };
-    std::fs::write(&path, &text).map_err(|e| format!("failed to restore {shown}: {e}"))?;
+    std::fs::write(&path, &text).map_err(|e| cannot("restore", e))?;
     // (The graph failed with the change; without it, it fails too, or
     // the first report is all there is.)
     let mut restored = SourceMap::new();
@@ -119,6 +123,24 @@ fn keep_line_endings(text: &str, edited: &str) -> String {
         }
     }
     out
+}
+
+/// The package `silt <command>` (`add`, `remove`, `update`) edits: the
+/// one of the working directory, with its manifest. Outside a package, or
+/// where its manifest does not load, the error ends the process (exit 1).
+pub(crate) fn this_package(command: &str) -> (PathBuf, Manifest) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match find_project_root(&cwd) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => {
+            eprintln!(
+                "error: silt {command}: must be run inside a silt package (no silt.toml found in \
+                 this directory or any parent)"
+            );
+            process::exit(1);
+        }
+        Err(failure) => die_on_manifest_error(failure),
+    }
 }
 
 /// Walk up from `start` looking for the nearest `silt.toml`. Returns the
@@ -198,18 +220,10 @@ pub(crate) enum EntryPointKind {
     AllowLib,
 }
 
-/// Resolve the package entry point (`<root>/src/main.silt`) for the current
-/// directory, requiring a runnable `main.silt`. Thin wrapper over
-/// [`resolve_package_entry_point_for`] kept so run/disasm call sites read
-/// as they did before lib-only packages.
-pub(crate) fn resolve_package_entry_point() -> Result<Option<PathBuf>, ()> {
-    resolve_package_entry_point_for(EntryPointKind::RequireMain)
-}
-
-/// Resolve the package entry point for the current directory.
+/// Resolve the package entry point of the package of the directory `dir`.
 ///
 /// Returns:
-/// - `Ok(Some(path))` — we are inside a package and a suitable entry
+/// - `Ok(Some(path))` — `dir` is in a package and a suitable entry
 ///   point exists (`src/main.silt`, or `src/lib.silt` under
 ///   [`EntryPointKind::AllowLib`]).
 /// - `Ok(None)` — there is no enclosing package (no `silt.toml` in any parent).
@@ -220,13 +234,6 @@ pub(crate) fn resolve_package_entry_point() -> Result<Option<PathBuf>, ()> {
 /// diagnostic names both ways out (`silt check` works on library-only
 /// packages; add a `main.silt` to run). Lock:
 /// tests/lang/lib_package_check_tests.rs.
-pub(crate) fn resolve_package_entry_point_for(kind: EntryPointKind) -> Result<Option<PathBuf>, ()> {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    resolve_package_entry_point_in(&cwd, kind)
-}
-
-/// [`resolve_package_entry_point_for`] for the package of the directory
-/// `dir`, not of the current one.
 pub(crate) fn resolve_package_entry_point_in(
     dir: &Path,
     kind: EntryPointKind,

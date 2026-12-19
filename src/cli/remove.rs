@@ -6,9 +6,7 @@ use std::process;
 use crate::git::escape_for_display;
 use crate::intern;
 
-use crate::cli::package::{
-    PackageFailure, die_on_manifest_error, edit_manifest, find_project_root,
-};
+use crate::cli::package::{PackageFailure, die_on_manifest_error, edit_manifest};
 
 /// Why `silt remove` failed.
 enum RemoveError {
@@ -21,12 +19,6 @@ enum RemoveError {
 impl From<String> for RemoveError {
     fn from(message: String) -> Self {
         RemoveError::Message(message)
-    }
-}
-
-impl From<PackageFailure> for RemoveError {
-    fn from(failure: PackageFailure) -> Self {
-        RemoveError::Package(failure)
     }
 }
 
@@ -78,13 +70,7 @@ fn remove(args: &[String]) -> Result<(), RemoveError> {
         ),
     };
 
-    let cwd = std::env::current_dir().map_err(|e| format!("failed to determine cwd: {e}"))?;
-    let (root, manifest) = match find_project_root(&cwd)? {
-        Some(pair) => pair,
-        None => {
-            return Err("must be run inside a silt package".to_string().into());
-        }
-    };
+    let (root, manifest) = crate::cli::package::this_package("remove");
     if !manifest
         .dependencies
         .keys()

@@ -12,9 +12,7 @@ use crate::intern;
 use crate::lockfile::normalize_path;
 use crate::source::SourceMap;
 
-use crate::cli::package::{
-    PackageFailure, die_on_manifest_error, edit_manifest, find_project_root,
-};
+use crate::cli::package::{PackageFailure, edit_manifest};
 
 /// Why `silt add` failed.
 ///
@@ -30,8 +28,6 @@ enum AddError {
     Usage(String),
     /// A message of one line, then a line of help.
     Helped { message: String, help: String },
-    /// Diagnostics in the manifests or the lockfile.
-    Package(PackageFailure),
     /// Diagnostics of resolving the package with the new entry: in its
     /// `silt.toml` they point into the text `silt add` would write,
     /// which the file no longer holds.
@@ -56,7 +52,7 @@ impl fmt::Display for AddError {
                 write!(f, "  = help: {help}")
             }
             // Rendered as diagnostics by `dispatch`, never through here.
-            AddError::Package(failure) | AddError::Resolve(failure) => {
+            AddError::Resolve(failure) => {
                 write!(f, "{} package diagnostics", failure.diagnostics.len())
             }
         }
@@ -72,12 +68,6 @@ impl From<String> for AddError {
 impl From<&str> for AddError {
     fn from(message: &str) -> Self {
         AddError::Message(message.to_string())
-    }
-}
-
-impl From<PackageFailure> for AddError {
-    fn from(failure: PackageFailure) -> Self {
-        AddError::Package(failure)
     }
 }
 
@@ -122,7 +112,6 @@ pub(crate) fn dispatch(args: &[String]) {
     }
     match run_add_command(&args[2..]) {
         Ok(()) => {}
-        Err(AddError::Package(failure)) => die_on_manifest_error(failure),
         Err(AddError::Resolve(failure)) => {
             let view = WouldWrite {
                 sources: &failure.sources,
@@ -283,11 +272,8 @@ fn run_add_command(args: &[String]) -> Result<(), AddError> {
     };
 
     // ── Manifest discovery ─────────────────────────────────────────────
-    let cwd = std::env::current_dir().map_err(|e| format!("failed to determine cwd: {e}"))?;
-    let (root, manifest) = match find_project_root(&cwd)? {
-        Some(pair) => pair,
-        None => return Err("must be run inside a silt package".into()),
-    };
+    let (root, manifest) = crate::cli::package::this_package("add");
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
     // ── Name validation ────────────────────────────────────────────────
     //

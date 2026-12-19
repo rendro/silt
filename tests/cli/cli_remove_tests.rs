@@ -262,7 +262,8 @@ fn test_remove_outside_a_package_is_refused() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         stderr(&out),
-        "error: silt remove: must be run inside a silt package\n"
+        "error: silt remove: must be run inside a silt package (no silt.toml found in this \
+         directory or any parent)\n"
     );
     let _ = fs::remove_dir_all(&ws);
 }
