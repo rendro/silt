@@ -302,7 +302,12 @@ fn own_names_have_the_kind_of_what_they_name() {
         assert_eq!(item(label)["kind"], kind, "{label}: {resp}");
     }
     assert_eq!(item("main")["detail"], "Fn() -> ()", "{resp}");
-    let sort = |label: &str| item(label)["sortText"].as_str().unwrap_or_default().to_string();
+    let sort = |label: &str| {
+        item(label)["sortText"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
     for own in ["Shape", "Square", "main"] {
         assert!(sort(own) < sort("println"), "{own}: {resp}");
     }
