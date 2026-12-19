@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- The string before runs over its line on purpose: the label says what
+-- holds if it is not meant to, and blames nothing.
+-- stderr-contains: error[lex]: unterminated string
+-- stderr-contains: this string runs over the end of its line: if it is not meant to, its closing quote is missing
+-- stderr-not-contains: is its closing quote missing?
+fn main() {
+  let a = ["first
+second", "third]
+  println(a)
+}

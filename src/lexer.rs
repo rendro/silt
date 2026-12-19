@@ -141,6 +141,20 @@ impl Token {
         })
     }
 
+    /// Whether the token opens a bracket of code: `(`, `[`, `{`, `#{` or
+    /// `#[`.
+    pub(crate) fn opens_bracket(&self) -> bool {
+        matches!(
+            self,
+            Token::LParen | Token::LBracket | Token::LBrace | Token::HashBrace | Token::HashBracket
+        )
+    }
+
+    /// Whether the token closes a bracket of code: `)`, `]` or `}`.
+    pub(crate) fn closes_bracket(&self) -> bool {
+        matches!(self, Token::RParen | Token::RBracket | Token::RBrace)
+    }
+
     /// The keyword the token is, as it is written (one of `KEYWORDS`);
     /// `None` for any other token.
     pub fn keyword(&self) -> Option<&'static str> {
@@ -313,13 +327,9 @@ impl Lexed {
         let mut open = Vec::new();
         for tok in &self.tokens {
             match tok.kind {
-                Token::LParen
-                | Token::LBracket
-                | Token::LBrace
-                | Token::HashBrace
-                | Token::HashBracket => open.push(Open::Code),
+                ref kind if kind.opens_bracket() => open.push(Open::Code),
                 Token::StringStart(_) => open.push(Open::Interpolation),
-                Token::RParen | Token::RBracket | Token::RBrace => {
+                ref kind if kind.closes_bracket() => {
                     if open.last() == Some(&Open::Code) {
                         open.pop();
                     }
@@ -619,9 +629,13 @@ impl Lexer {
     /// the error raised there is far from the mistake. An error at that
     /// `{` itself has no label.
     ///
-    /// An error on a later line than that `{` is told at the `{`, with
-    /// the line the interpolation runs on to: the error there is of code
-    /// that most likely is no code (a comment, text).
+    /// An error on a later line than that `{`, behind a string of the
+    /// interpolation's code that runs over the end of its line, is told
+    /// at the `{`, with the line the interpolation runs on to: the quotes
+    /// behind that `{` are read inside out, so the error there is of code
+    /// that most likely is no code (a comment, text). It is the error of
+    /// an interpolation not closed then, with its code. An interpolation
+    /// written over lines on purpose keeps its errors at their places.
     fn in_interpolation(&self, mut error: Diagnostic) -> Diagnostic {
         let Some(&(_, _, brace)) = self.interp_stack.last() else {
             return error;
@@ -629,11 +643,18 @@ impl Lexer {
         if error.span == brace {
             return error;
         }
-        let brace_line = self.line_col(brace.start as usize).0;
-        let error_line = self.line_col(error.span.start as usize).0;
-        if error_line <= brace_line {
+        let line = |at: u32| self.line_col(at as usize).0;
+        let brace_line = line(brace.start);
+        let error_line = line(error.span.start);
+        let inside_out = || {
+            self.closed_strings.iter().any(|&(open, close)| {
+                open > brace.start && close <= error.span.start && line(open) < line(close)
+            })
+        };
+        if error_line <= brace_line || !inside_out() {
             return error.with_label(brace, LITERAL_BRACE_LABEL);
         }
+        error.code = Code::UnterminatedString;
         let message = std::mem::replace(
             &mut error.message,
             format!(
@@ -860,21 +881,29 @@ impl Lexer {
                         });
                     // The string closed just before, when it runs over
                     // the end of its line and closes on the line where
-                    // this one opens, most likely lacks its closing
-                    // quote: this one's opening quote is that one's.
-                    let before =
-                        (self.closed_strings).partition_point(|&(_, close)| close < opened.start);
-                    let missing = (before.checked_sub(1))
-                        .map(|at| self.closed_strings[at])
-                        .filter(|&(open, close)| {
-                            let close_line = self.line_col(close as usize).0;
-                            self.line_col(open as usize).0 < close_line && close_line == quote_line
-                        })
-                        .map(|(open, _)| Span {
+                    // this one opens, may lack its closing quote: this
+                    // one's opening quote is that one's. Each string
+                    // before it that does the same, closing on the line
+                    // where the next opens, is a link of one chain of
+                    // quotes read inside out: the first link is named.
+                    let line = |at: u32| self.line_col(at as usize).0;
+                    let (mut at, mut opens_on, mut missing) = (
+                        (self.closed_strings).partition_point(|&(_, close)| close < opened.start),
+                        quote_line,
+                        None,
+                    );
+                    while let Some(link) = at.checked_sub(1) {
+                        let (open, close) = self.closed_strings[link];
+                        if line(open) >= line(close) || line(close) != opens_on {
+                            break;
+                        }
+                        (at, opens_on) = (link, line(open));
+                        missing = Some(Span {
                             start: open,
                             end: open + 1,
                             ..opened
                         });
+                    }
                     self.error(|| {
                         let d = Diagnostic::error(
                             Code::UnterminatedString,
@@ -884,8 +913,8 @@ impl Lexer {
                         let d = match missing {
                             Some(quote) => d.with_label(
                                 quote,
-                                "this string runs over the end of its line: is its closing \
-                                 quote missing?",
+                                "this string runs over the end of its line: if it is not meant \
+                                 to, its closing quote is missing",
                             ),
                             None => d,
                         };

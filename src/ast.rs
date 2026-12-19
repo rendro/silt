@@ -944,15 +944,6 @@ pub enum Decl {
         value: Expr,
         is_pub: bool,
         span: Span,
-        /// Span of the binding's name identifier when `pattern` is a bare
-        /// `Ident` (e.g. the `counter` in `let counter = 42` or `pub let
-        /// counter = 42`). `None` when the binding is a destructuring
-        /// pattern (`let (a, b) = ...`, `let User { name } = ...`, etc.)
-        /// — those have no single name to point at, so LSP rename through
-        /// the let bails. Mirrors `FnDecl::name_span` / `TypeDecl::name_span`;
-        /// without it, `span` (the `let` keyword) gets used
-        /// for rename / references and corrupts the keyword.
-        name_span: Option<Span>,
         /// Doc comment immediately preceding the decl token. See `FnDecl::doc`.
         doc: Option<String>,
     },
@@ -968,6 +959,29 @@ impl Decl {
             Decl::TraitImpl(i) => i.span,
             Decl::Import(_, span) | Decl::Let { span, .. } => *span,
         }
+    }
+
+    /// The declaration made public by the `pub` at `start`, whose line's
+    /// doc comment, if it has one, is the declaration's.
+    pub(crate) fn published(mut self, start: Span, doc: Option<String>) -> Decl {
+        let (is_pub, span, own_doc) = match &mut self {
+            Decl::Fn(f) => (&mut f.is_pub, &mut f.span, &mut f.doc),
+            Decl::Type(t) => (&mut t.is_pub, &mut t.span, &mut t.doc),
+            Decl::Trait(t) => (&mut t.is_pub, &mut t.span, &mut t.doc),
+            Decl::Let {
+                is_pub,
+                span,
+                doc: own,
+                ..
+            } => (is_pub, span, own),
+            Decl::TraitImpl(_) | Decl::Import(..) => return self,
+        };
+        *is_pub = true;
+        *span = start.to(*span);
+        if doc.is_some() {
+            *own_doc = doc;
+        }
+        self
     }
 }
 

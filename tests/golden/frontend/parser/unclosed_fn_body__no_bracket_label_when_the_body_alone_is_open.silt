@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: expected '}' to close function body, found fn
+-- stderr-contains: expected '}' to close the function body, found fn
 -- stderr-not-contains: is closed by
 -- stderr-not-contains: is still open
 fn label(x: Int) -> String {

@@ -1,0 +1,18 @@
+-- cmd: check --format json
+-- exit: 1
+-- An error told at the `{` of an interpolation (the quotes behind it are
+-- read inside out) is the error of an interpolation not closed, with
+-- its code, not the code of the error lines below.
+import string
+
+fn kind(t: String) -> String {
+  match string.starts_with(t, "{") {
+    true -> "json"
+    false -> "text"
+  }
+}
+
+-- "2026-12-01T00:00:00Z WARN [db] query took 12ms"
+fn main() {
+  println(kind("x"))
+}
