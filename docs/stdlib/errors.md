@@ -60,7 +60,7 @@ modules.
 | `Syntax(String, Int, Int, Int)` | message, byte offset, line, column | syntactically invalid JSON |
 | `TypeMismatch(String, String, Int, Int, Int)` | expected, actual (ending with the value's path), byte offset, line, column | wrong JSON type for target |
 | `MissingField(String, Int, Int, Int)` | the field's path, byte offset, line and column of its object | required field absent |
-| `Other(String, Int, Int, Int)` | message, byte offset, line, column | unclassified parse failure |
+| `Other(String, Int, Int, Int)` | message, byte offset, line, column (0 for one of no place in a text, which shows its message alone) | unclassified parse failure |
 
 ### `TomlError` (requires `import toml`)
 
@@ -69,7 +69,7 @@ modules.
 | `Syntax(String, Int, Int, Int)` | message, byte offset, line, column | syntactically invalid TOML |
 | `TypeMismatch(String, String, Int, Int, Int)` | expected, actual (ending with the value's path), byte offset, line, column | wrong TOML type for target |
 | `MissingField(String, Int, Int, Int)` | the field's path, byte offset, line and column of its table | required field absent |
-| `Other(String, Int, Int, Int)` | message, byte offset, line, column | unclassified parse failure |
+| `Other(String, Int, Int, Int)` | message, byte offset, line, column (0 for one of no place in a text, which shows its message alone) | unclassified parse failure |
 | `UnknownField(String, List(String), Int, Int, Int)` | the key's path, the keys the table takes, byte offset, line and column of the key | a key that no field of the record names |
 
 ### `IntError` (requires `import int`)

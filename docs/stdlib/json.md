@@ -50,15 +50,15 @@ fields: the 0-based byte `offset`, and its `line` and `column`, both
 counted from 1, the column in characters (as silt's own errors count
 them). `Syntax` is where reading stopped, the others where the value
 starts (for `MissingField`, the object the field is missing from; the
-start of the document for the document). A `Syntax`, a `TypeMismatch` and
-a `MissingField` show the line and the column (`json type mismatch at line
-3, column 11: expected List, got number at tags`), an `Other` shows its
-message alone; the byte is for a program that cuts the text. `json.decode`
-reads no text: its errors' offset, line and column are 0, and they show
-no place (`json type mismatch: expected Int, got string at x`). A
-`json.Decode` impl's error is placed at the part the impl was given,
-whatever place the impl wrote (write `0, 0, 0`). A byte order mark before
-the document is counted in the byte, and is no column.
+start of the document for the document). Every error shows its line and
+column: `json type mismatch at line 3, column 11: expected List, got number
+at tags`, and an `Other` `json error at line 2, column 8: <its message>`;
+the byte is for a program that cuts the text. `json.decode` reads no text:
+its errors' offset, line and column are 0, and they show no place (`json
+type mismatch: expected Int, got string at x`, an `Other` its message
+alone). A `json.Decode` impl's error is placed at the part the impl was
+given, whatever place the impl wrote (write `0, 0, 0`). A byte order mark
+before the document is counted in the byte, and is no column.
 
 See [stdlib errors](errors.md) for how every error enum is shown.
 
@@ -336,6 +336,45 @@ any field that is no `Option`, it must be in the document (a JSON `null`
 is `json.Null`); a field of type `Option(json.Value)` may be left out, and
 there a `null` reads as `None`.
 
+### A `json.Value` of unknown shape
+
+A part deep in a document of unknown shape, `a.b[1].c`, is reached by
+two helpers, one for a key of an object and one for an element of an
+array, each a `match` that gives an `Option`, chained with `?`:
+
+```silt
+import json
+import list
+import map
+
+fn key(value: json.Value, name: String) -> Option(json.Value) {
+  match value {
+    json.Object(fields) -> map.get(fields, name)
+    _ -> None
+  }
+}
+
+fn at(value: json.Value, index: Int) -> Option(json.Value) {
+  match value {
+    json.Array(items) -> list.get(items, index)
+    _ -> None
+  }
+}
+
+fn c_of(doc: json.Value) -> Option(json.Value) {
+  let b = key(key(doc, "a")?, "b")?
+  key(at(b, 1)?, "c")
+}
+
+fn main() {
+  let text = """{"a": {"b": [{"c": 1}, {"c": [true]}]}}"""
+  match json.parse(text, json.Value) {
+    Ok(doc) -> println(c_of(doc)) -- Some(Array([Bool(true)]))
+    Err(e) -> println(e)
+  }
+}
+```
+
 
 ## `json.Encode`
 
@@ -407,6 +446,40 @@ type Order {
 fn main() {
   println(json.stringify(Order { id: 7, total: Money { cents: 1250 } }))
   -- {"id":7,"total":1250}, not {"id":7,"total":{"cents":1250}}
+}
+```
+
+### An object an impl writes
+
+An impl that writes an object gives a `json.Object`, which holds a `Map`:
+its keys come out sorted, as every object's do (`"1"`, `"128"`, `"16"`, not
+the order the impl put them in). JSON gives the keys of an object no order;
+for an order a reader should see, write a `json.Array`. A field that is
+written only when it is `Some` is a key the impl adds to the map:
+
+```silt
+import json
+import map
+
+type User {
+  name: String,
+  email: Option(String),
+}
+
+trait json.Encode for User {
+  fn encode(self) -> json.Value {
+    let name = #{ "name": json.String(self.name) }
+    let fields = match self.email {
+      Some(email) -> map.set(name, "email", json.String(email))
+      None -> name
+    }
+    json.Object(fields)
+  }
+}
+
+fn main() {
+  println(json.stringify(User { name: "Ada", email: None })) -- {"name":"Ada"}
+  println(json.stringify(User { name: "Ada", email: Some("ada@example.com") })) -- {"email":"ada@example.com","name":"Ada"}
 }
 ```
 
@@ -491,12 +564,18 @@ stays structural (`null` is `None`). The `Err` it returns is the decoder's
 error, with the path of its part appended as to the decoder's own errors:
 `Other("bad tags", ..)` at `posts[1].tags` is `Other("bad tags at
 posts[1].tags", ..)`, a `MissingField("name", ..)` there is
-`MissingField("posts[1].tags.name", ..)`. A message is the impl's text, and the
-path is appended to it as it is: an error the impl got from `json.decode` of
-a part of its value, `TypeMismatch("Int", "string at k", ..)`, ends with `at k at
-posts[1].tags`. The first error counts, the impl's or the decoder's: a
-record's errors in the order its type declares the fields, a map's in the
-sorted order of its keys; a syntax error anywhere in the text wins. The toml
+`MissingField("posts[1].tags.name", ..)`. A text that ends with a path, as
+an error the impl got from `json.decode` of a part of its value does, has
+that path joined to its part's: `TypeMismatch("Int", "string at k", ..)`
+there is `TypeMismatch("Int", "string at posts[1].tags.k", ..)`. Leave the
+`actual` of a `TypeMismatch` empty, `TypeMismatch("a date", "", 0, 0, 0)`:
+the decoder fills in the kind of the part it gave the impl, in its own words
+(`number`, `string`, `boolean`, `null`, `array`, `object`; under
+`toml.parse`, TOML's), and the error reads `expected a date, got number at
+posts[1].day`. The place is the part's, whatever the impl wrote. The first
+error counts, the impl's or the decoder's: a record's errors in the order
+its type declares the fields, a map's in the sorted order of its keys; a
+syntax error anywhere in the text wins. The toml
 decoders and a postgres row honour the impl too (see
 [toml](toml.md#types-with-a-jsondecode-impl) and
 [postgres](postgres.md#types-with-a-jsondecode-impl)).
@@ -535,9 +614,9 @@ type Post {
 
 fn main() {
   println(json.parse("""{"title": "a", "tags": "x"}""", Post))
-  -- Ok(Post { title: a, tags: Tags { names: #[x] } })
+  -- Ok(Post { title: "a", tags: Tags { names: #["x"] } })
   println(json.parse("""{"title": "a", "tags": 3}""", Post))
-  -- Err(tags are a string or a list of strings at tags)
+  -- Err(json error at line 1, column 24: tags are a string or a list of strings at tags)
 }
 ```
 
@@ -547,6 +626,59 @@ bound, `a.decode(value)`; in a default method of a trait that has
 `json.Decode` among its supertraits, `Self.decode(value)`. A generic type
 is written with its arguments, `Box(Int).decode(value)`. It takes no
 value of the type: `x.decode(..)` on a value is no call of it.
+
+### An impl that decodes the parts of a type argument
+
+An impl of a generic type that decodes the parts of a type argument one by
+one, `list.traverse(items) { v -> a.decode(v) }`, calls their impls itself:
+an element's error comes back with no path of its own, and is placed at
+the impl's whole part, with that part's kind. Decode such parts through a
+type of their structure instead, and each keeps its path and its kind:
+
+```silt
+import json
+import list
+
+type Cents {
+  n: Int,
+}
+
+trait json.Decode for Cents {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match value {
+      json.Int(n) -> Ok(Cents { n })
+      _ -> Err(json.TypeMismatch("cents", "", 0, 0, 0))
+    }
+  }
+}
+
+type Page(a) {
+  items: List(a),
+  count: Int,
+}
+
+-- A page as the document writes it, decoded by its structure.
+type Wire(a) {
+  data: List(a),
+}
+
+trait json.Decode for Page(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    let wire = json.decode(value, Wire(a))?
+    Ok(Page { items: wire.data, count: list.length(wire.data) })
+  }
+}
+
+type Report {
+  page: Page(Cents),
+}
+
+fn main() {
+  let text = """{"page": {"data": [1, 2, "x"]}}"""
+  println(json.parse(text, Report))
+  -- Err(json type mismatch at line 1, column 10: expected cents, got string at page.data[2])
+}
+```
 
 
 ## `json.decode`

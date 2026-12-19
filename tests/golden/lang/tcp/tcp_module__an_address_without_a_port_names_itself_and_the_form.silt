@@ -1,0 +1,19 @@
+-- requires-feature: tcp
+-- An address the system cannot read as host:port is refused with the
+-- address as given and the form it takes, by tcp.listen and tcp.connect.
+import tcp
+
+fn main() {
+  match tcp.listen("127.0.0.1") {
+    Ok(_) -> println("wrong: listened")
+    Err(e) -> println(e)
+  }
+  match tcp.listen("127.0.0.1:99999") {
+    Ok(_) -> println("wrong: listened")
+    Err(e) -> println(e)
+  }
+  match tcp.connect("localhost") {
+    Ok(_) -> println("wrong: connected")
+    Err(e) -> println(e)
+  }
+}

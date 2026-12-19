@@ -166,6 +166,30 @@ fn read_head(path) {
 }
 ```
 
+Where the error types differ, wrap each error in a variant of your own error
+type first. A variant is a function of its fields, so `result.map_err` takes
+it by name:
+
+```silt
+import io
+import json
+import result
+
+type Config {
+  port: Int,
+}
+
+type LoadError {
+  Unreadable(io.IoError),
+  Malformed(json.JsonError),
+}
+
+fn load(path: String) -> Result(Config, LoadError) {
+  let text = io.read_file(path) |> result.map_err(Unreadable)?
+  json.parse(text, Config) |> result.map_err(Malformed)
+}
+```
+
 `main` may return a `Result` too, and use `?`. An `Err` that reaches the end
 of `main` is the program's message to its user: `silt run` writes it as one
 line, `error: <e>`, and the program exits with status 1.

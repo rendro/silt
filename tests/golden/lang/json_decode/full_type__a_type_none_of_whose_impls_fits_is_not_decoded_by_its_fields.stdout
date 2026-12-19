@@ -1,4 +1,4 @@
 Silt REPL (type :quit to exit, :help for commands)
 Ok(K { x: 1 })
 Err(cannot decode `K(String)`: `K(String)` has no decoder: the only impl is for `K(Int)`)
-Err(the impl for K(Int))
+Err(json error at line 1, column 1: the impl for K(Int))

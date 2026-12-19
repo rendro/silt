@@ -1,5 +1,5 @@
-List -> Err impl D(List(Map))
-Option -> Err impl D(Option(Map))
-list of Option -> Err impl D(Option(Map)) at [0]
-Int -> Err impl D((Int, Map))
-String -> Err impl D((String, Map))
+List -> Err json error at line 1, column 1: impl D(List(Map))
+Option -> Err json error at line 1, column 1: impl D(Option(Map))
+list of Option -> Err json error at line 1, column 2: impl D(Option(Map)) at [0]
+Int -> Err json error at line 1, column 1: impl D((Int, Map))
+String -> Err json error at line 1, column 1: impl D((String, Map))

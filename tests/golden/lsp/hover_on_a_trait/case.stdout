@@ -325,12 +325,18 @@ stays structural (`null` is `None`). The `Err` it returns is the decoder's
 error, with the path of its part appended as to the decoder's own errors:
 `Other("bad tags", ..)` at `posts[1].tags` is `Other("bad tags at
 posts[1].tags", ..)`, a `MissingField("name", ..)` there is
-`MissingField("posts[1].tags.name", ..)`. A message is the impl's text, and the
-path is appended to it as it is: an error the impl got from `json.decode` of
-a part of its value, `TypeMismatch("Int", "string at k", ..)`, ends with `at k at
-posts[1].tags`. The first error counts, the impl's or the decoder's: a
-record's errors in the order its type declares the fields, a map's in the
-sorted order of its keys; a syntax error anywhere in the text wins. The toml
+`MissingField("posts[1].tags.name", ..)`. A text that ends with a path, as
+an error the impl got from `json.decode` of a part of its value does, has
+that path joined to its part's: `TypeMismatch("Int", "string at k", ..)`
+there is `TypeMismatch("Int", "string at posts[1].tags.k", ..)`. Leave the
+`actual` of a `TypeMismatch` empty, `TypeMismatch("a date", "", 0, 0, 0)`:
+the decoder fills in the kind of the part it gave the impl, in its own words
+(`number`, `string`, `boolean`, `null`, `array`, `object`; under
+`toml.parse`, TOML's), and the error reads `expected a date, got number at
+posts[1].day`. The place is the part's, whatever the impl wrote. The first
+error counts, the impl's or the decoder's: a record's errors in the order
+its type declares the fields, a map's in the sorted order of its keys; a
+syntax error anywhere in the text wins. The toml
 decoders and a postgres row honour the impl too (see
 [toml](toml.md#types-with-a-jsondecode-impl) and
 [postgres](postgres.md#types-with-a-jsondecode-impl)).
@@ -369,9 +375,9 @@ type Post {
 
 fn main() {
   println(json.parse("""{"title": "a", "tags": "x"}""", Post))
-  -- Ok(Post { title: a, tags: Tags { names: #[x] } })
+  -- Ok(Post { title: "a", tags: Tags { names: #["x"] } })
   println(json.parse("""{"title": "a", "tags": 3}""", Post))
-  -- Err(tags are a string or a list of strings at tags)
+  -- Err(json error at line 1, column 24: tags are a string or a list of strings at tags)
 }
 ```
 

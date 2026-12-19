@@ -1,7 +1,7 @@
 every row:
   5000 rows in order, then (end)
 an impl's Err at row 600:
-  599 rows in order, then Err(postgres type mismatch on column `code`: expected Option(Code), got jsonb: no code: 7)
+  599 rows in order, then Err(postgres type mismatch on column `code`: expected Option(Code), got jsonb: json error at line 1, column 1: no code: 7)
   then None
 the decoder's error at row 600:
   599 rows in order, then Err(postgres type mismatch on column `n`: expected Int, got NULL)
