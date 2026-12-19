@@ -21,14 +21,14 @@ pub(crate) use decode::Source;
 pub use error::VmError;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use io::SystemClock;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use io::write_report_on_stdout;
 pub use io::{Buffer, Clock, HostIo, Output};
 pub(crate) use io::{NO_PANIC_TEXT, panic_message, write_stderr};
 pub(crate) use io::{
     PIECE, Printed, Stream, StreamEnd, drain_process_output, unraised_process_stdout_failure,
 };
-pub(crate) use io::{
-    output_ends_a_line, stderr_ends_a_line, stdout_and_stderr_are_one, write_report_on_stdout,
-};
+pub(crate) use io::{output_ends_a_line, stderr_ends_a_line, stdout_and_stderr_are_one};
 pub use io_op::IoFailure;
 pub(crate) use io_op::{ErrFactory, IoOp, Leave, Limit, Wanted};
 pub(crate) use iter::{Flow, after_args, call_then, item_arg, iterate, next, stop};
