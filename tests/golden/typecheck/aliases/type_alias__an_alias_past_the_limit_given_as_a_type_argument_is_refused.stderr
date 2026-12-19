@@ -1,0 +1,20 @@
+error[type]: type alias 'Big' expands here to more than 100,000 parts, the most an alias may expand to
+ --> type_alias__an_alias_past_the_limit_given_as_a_type_argument_is_refused.silt:22:27
+    |
+ 22 |   let _ = json.parse("1", Big)
+    |                           ^^^ type alias 'Big' expands here to more than 100,000 parts, the most an alias may expand to
+  = help: declare 'Big' as a record or enum type, `type Big { ... }`: a record or enum type is not expanded where it is written
+
+error[type]: type alias 'Maybe' expands here to more than 100,000 parts, the most an alias may expand to
+ --> type_alias__an_alias_past_the_limit_given_as_a_type_argument_is_refused.silt:23:27
+    |
+ 23 |   let _ = json.parse("1", Maybe)
+    |                           ^^^^^ type alias 'Maybe' expands here to more than 100,000 parts, the most an alias may expand to
+  = help: declare 'Maybe' as a record or enum type, `type Maybe { ... }`: a record or enum type is not expanded where it is written
+
+error[type]: type alias 'Big' expands here to more than 100,000 parts, the most an alias may expand to
+ --> type_alias__an_alias_past_the_limit_given_as_a_type_argument_is_refused.silt:24:14
+    |
+ 24 |   println(id(Big))
+    |              ^^^ type alias 'Big' expands here to more than 100,000 parts, the most an alias may expand to
+  = help: declare 'Big' as a record or enum type, `type Big { ... }`: a record or enum type is not expanded where it is written
