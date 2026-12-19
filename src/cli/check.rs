@@ -12,9 +12,9 @@ use crate::session::{Entry, LockPolicy, Session};
 use crate::cli::help::usage;
 use crate::cli::package::{EntryPointKind, resolve_package_entry_point_in};
 use crate::cli::paths::{
-    CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProgramFiles, STDIN_NAME, find_silt_files,
-    open_entry, open_stdin, package_test_files, path_arg, refuse_empty_walk, refuse_path,
-    unicode_path,
+    CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProgramFiles, STDIN_NAME, but_for_packages,
+    find_silt_files, open_entry, open_stdin, package_test_files, packages_with_silt_files,
+    path_arg, refuse_empty_walk, refuse_path, unicode_path,
 };
 
 /// Output format for `silt check` — human-readable by default, or
@@ -34,15 +34,19 @@ pub(crate) fn dispatch(args: &[String]) {
     if format == OutputFormat::Json {
         crate::cli::package::print_manifest_errors_as_json();
     }
+    // The command as given, without its paths.
+    let mut line = "silt check".to_string();
+    if format == OutputFormat::Json {
+        line += " --format json";
+    }
+    if deny_warnings {
+        line += " --deny-warnings";
+    }
     let programs: Vec<PackageFiles> = match files.is_empty() {
-        false => programs_of(&files),
+        false => programs_of(&files, &line),
         true => match package_files() {
             Ok(Some(files)) => vec![files],
-            Ok(None) => {
-                crate::cli::no_file("check");
-                eprintln!("Usage: {}", usage("check"));
-                process::exit(1);
-            }
+            Ok(None) => refuse_no_path(&line),
             Err(()) => process::exit(1),
         },
     };
@@ -125,7 +129,24 @@ pub(crate) fn arguments(args: &[String]) -> (Vec<String>, OutputFormat, bool, Op
 /// under another directory (as `silt fmt` finds them) as a program of
 /// its own. A path that names one of them again is left out; a path that
 /// is none of them is a usage error (exit 1).
-fn programs_of(paths: &[String]) -> Vec<PackageFiles> {
+/// The usage error of `silt check` given no path outside a package
+/// (`line`: the command as given, which has no path): where packages
+/// below the working directory hold `.silt` files, it ends in the
+/// command that checks them (`paths::but_for_packages`). The usage
+/// follows. Exit 1.
+pub(crate) fn refuse_no_path(line: &str) -> ! {
+    let packages = packages_with_silt_files(Path::new("."));
+    eprintln!(
+        "error: silt check: no file given, and no silt.toml found in this directory or any \
+         parent{}",
+        but_for_packages(&packages, line)
+    );
+    eprintln!("Usage: {}", usage("check"));
+    process::exit(1);
+}
+
+/// `line` is the command as given, without its paths.
+fn programs_of(paths: &[String], line: &str) -> Vec<PackageFiles> {
     let file = |entry: String| PackageFiles {
         entry,
         modules: Vec::new(),
@@ -147,7 +168,7 @@ fn programs_of(paths: &[String]) -> Vec<PackageFiles> {
             PathArg::Dir(dir) => {
                 let found = find_silt_files(Path::new(&dir));
                 if found.is_empty() {
-                    refuse_empty_walk("check", Path::new(&dir), &dir);
+                    refuse_empty_walk("check", line, Path::new(&dir), &dir);
                 }
                 // Each file named as an import of another names it,
                 // relative to where the command was given, without a

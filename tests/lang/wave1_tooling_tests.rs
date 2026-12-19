@@ -749,14 +749,15 @@ fn filter_selects_files_by_their_parsed_tests() {
     );
     let out = project.silt(&["test", "--filter", "spaced"]);
     assert_eq!(out.code, Some(1), "{out:#?}");
-    assert!(out.stderr.contains("a_test.silt::test_spaced"), "{out:#?}");
-    assert!(!out.stderr.contains("test_other"), "{out:#?}");
+    // (The run's report is on stdout, the diagnostics on stderr.)
+    assert!(out.stdout.contains("a_test.silt::test_spaced"), "{out:#?}");
+    assert!(!out.stdout.contains("test_other"), "{out:#?}");
     assert!(
         out.stderr.contains("error[parse]") && out.stderr.contains("c_test.silt:1:"),
         "{out:#?}"
     );
     assert!(
-        out.stderr
+        out.stdout
             .contains("1 test: 1 passed, 0 failed, 0 skipped (1 file failed to compile)"),
         "{out:#?}"
     );
@@ -812,11 +813,11 @@ fn test_and_check_report_the_same_diagnostics() {
             "{file}: `silt test` must report what `silt check` reports\n{test:#?}"
         );
         assert!(
-            !test.stderr.contains("PASS") && !test.stderr.contains("FAIL"),
+            !test.stdout.contains("PASS") && !test.stdout.contains("FAIL"),
             "{file}: no test of a file with errors may run\n{test:#?}"
         );
         assert!(
-            test.stderr.contains("1 file failed to compile"),
+            test.stdout.contains("1 file failed to compile"),
             "{file}\n{test:#?}"
         );
     }

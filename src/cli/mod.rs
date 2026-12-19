@@ -245,7 +245,7 @@ fn watch_before_the_command(args: &[String]) -> ! {
             .chain(rest.map(|(_, arg)| arg.as_str()))
             .collect();
         eprintln!("error: silt: --watch is a flag of 'silt {next}': write it after the command");
-        if (written.iter()).all(|arg| crate::source::pasteable(arg.trim_start_matches('-'))) {
+        if written.iter().copied().all(pasteable_arg) {
             eprintln!("  Did you mean 'silt {}'?", written.join(" "));
         }
         process::exit(1);
@@ -319,11 +319,19 @@ pub(crate) fn unknown_flag(flag: &str, near: &[(&[&str], &str)]) -> String {
         return "does not support --watch (only run, check, test, disasm do)".to_string();
     }
     let shown = crate::git::escape_for_display(flag);
-    let help: (&[&str], &str) = (&["--h", "-help"], "--help");
-    match (near.iter().chain([&help])).find(|(misspelled, _)| misspelled.contains(&flag)) {
-        Some((_, meant)) => format!("unknown flag '{shown}' (did you mean {meant}?)"),
+    match meant_flag(flag, near) {
+        Some(meant) => format!("unknown flag '{shown}' (did you mean {meant}?)"),
         None => format!("unknown flag '{shown}'"),
     }
+}
+
+/// The flag that `flag`, one the command does not take, most likely
+/// stands for ([`unknown_flag`]), if any.
+pub(crate) fn meant_flag<'a>(flag: &str, near: &[(&[&str], &'a str)]) -> Option<&'a str> {
+    let help: (&[&str], &str) = (&["--h", "-help"], "--help");
+    (near.iter().chain([&help]))
+        .find(|(misspelled, _)| misspelled.contains(&flag))
+        .map(|(_, meant)| *meant)
 }
 
 /// Whether `args[*at]` is the value flag `flag` of `silt <command>`,
@@ -357,6 +365,13 @@ pub(crate) fn value_flag(
     }
     *at += taken;
     true
+}
+
+/// Whether `arg`, an argument of a command line silt suggests, can be
+/// pasted as it stands: a word `source::pasteable` takes, a flag of
+/// one (`--jobs`), or `--`.
+pub(crate) fn pasteable_arg(arg: &str) -> bool {
+    arg == "--" || crate::source::pasteable(arg.trim_start_matches('-'))
 }
 
 /// `--watch` or its short form `-w`.

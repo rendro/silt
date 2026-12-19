@@ -1,8 +1,8 @@
 -- cmd: test
 -- exit: 1
--- stderr-contains: FAIL
--- stderr-contains: test_fails_in_helper
--- stderr-contains: call stack
+-- stdout-contains: FAIL
+-- stdout-contains: test_fails_in_helper
+-- stdout-contains: call stack
 import test
 fn helper(x) {
   let r = inner(x)

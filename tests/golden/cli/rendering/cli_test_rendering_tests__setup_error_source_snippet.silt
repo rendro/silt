@@ -1,10 +1,11 @@
 -- cmd: test
 -- exit: 1
--- stderr-contains: the file's top-level code failed:
--- stderr-contains: error[runtime]
--- stderr-contains: -->
--- stderr-contains: 1 / 0
+-- stdout-contains: the file's top-level code failed:
+-- stdout-contains: error[runtime]
+-- stdout-contains: -->
+-- stdout-contains: 1 / 0
 -- stderr-not-contains: VM error:
+-- stdout-not-contains: VM error:
 import test
 let big = 1 / 0
 fn test_never_runs() {

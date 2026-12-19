@@ -1,7 +1,7 @@
 -- cmd: test
--- stderr-contains: 2 passed
--- stderr-contains: 0 failed
--- stderr-contains: 1 skipped
+-- stdout-contains: 2 passed
+-- stdout-contains: 0 failed
+-- stdout-contains: 1 skipped
 import test
 
 fn test_add() {

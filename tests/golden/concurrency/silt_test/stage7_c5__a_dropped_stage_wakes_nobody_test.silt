@@ -1,11 +1,12 @@
 -- cmd: test
 -- repeat: 200
--- stderr-contains: PASS stage7_c5__a_dropped_stage_wakes_nobody_test.silt::test_a_leaves_a_pipeline_that_waits
--- stderr-contains: PASS stage7_c5__a_dropped_stage_wakes_nobody_test.silt::test_b_works_for_a_while
--- stderr-contains: PASS stage7_c5__a_dropped_stage_wakes_nobody_test.silt::test_c_runs
--- stderr-contains: 3 tests: 3 passed, 0 failed
+-- stdout-contains: PASS stage7_c5__a_dropped_stage_wakes_nobody_test.silt::test_a_leaves_a_pipeline_that_waits
+-- stdout-contains: PASS stage7_c5__a_dropped_stage_wakes_nobody_test.silt::test_b_works_for_a_while
+-- stdout-contains: PASS stage7_c5__a_dropped_stage_wakes_nobody_test.silt::test_c_runs
+-- stdout-contains: 3 tests: 3 passed, 0 failed
 -- stderr-not-contains: the pipeline gave
--- stderr-not-contains: top-level code failed
+-- stdout-not-contains: the pipeline gave
+-- stdout-not-contains: top-level code failed
 -- The first test leaves a stage that waits on a gate nobody feeds and
 -- a helper that collects from it. Both are stopped when the body of
 -- the `task.background` has returned. The collecting helper is not

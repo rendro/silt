@@ -1,16 +1,16 @@
 -- cmd: test
 -- exit: 1
--- stderr-contains: PASS returns__a_recursion_at_the_limit_of_frames.silt::test_an_int_one_call_under_the_limit
--- stderr-contains: FAIL returns__a_recursion_at_the_limit_of_frames.silt::test_an_int_at_the_limit
--- stderr-contains: PASS returns__a_recursion_at_the_limit_of_frames.silt::test_a_string_one_call_under_the_limit
--- stderr-contains: FAIL returns__a_recursion_at_the_limit_of_frames.silt::test_a_string_at_the_limit
+-- stdout-contains: PASS returns__a_recursion_at_the_limit_of_frames.silt::test_an_int_one_call_under_the_limit
+-- stdout-contains: FAIL returns__a_recursion_at_the_limit_of_frames.silt::test_an_int_at_the_limit
+-- stdout-contains: PASS returns__a_recursion_at_the_limit_of_frames.silt::test_a_string_one_call_under_the_limit
+-- stdout-contains: FAIL returns__a_recursion_at_the_limit_of_frames.silt::test_a_string_at_the_limit
 -- frame-budget: 1
--- stderr-contains: error[runtime]: stack overflow: call frames take more than 1 MiB
--- stderr-contains:  --> returns__a_recursion_at_the_limit_of_frames.silt:22:14
--- stderr-contains:  --> returns__a_recursion_at_the_limit_of_frames.silt:30:15
--- stderr-contains: ... (11590 more frames)
--- stderr-contains: ... (15458 more frames)
--- stderr-contains: 4 tests: 2 passed, 2 failed, 0 skipped
+-- stdout-contains: error[runtime]: stack overflow: call frames take more than 1 MiB
+-- stdout-contains:  --> returns__a_recursion_at_the_limit_of_frames.silt:22:14
+-- stdout-contains:  --> returns__a_recursion_at_the_limit_of_frames.silt:30:15
+-- stdout-contains: ... (11590 more frames)
+-- stdout-contains: ... (15458 more frames)
+-- stdout-contains: 4 tests: 2 passed, 2 failed, 0 skipped
 -- A recursion may be as deep as the frame budget allows: with 1 MiB,
 -- 11,603 levels of `down` and 15,471 of `downs` beside the frames of the
 -- test. One call under that limit every frame returns its result, an Int

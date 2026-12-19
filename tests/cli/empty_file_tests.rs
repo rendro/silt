@@ -56,7 +56,7 @@ fn empty_file_run_check_test_disasm() {
     let cases = [
         ("run", 1, "no main()", false),
         ("check", 0, "checked 1 module: no errors", false),
-        ("test", 1, "0 tests", false),
+        ("test", 1, "0 tests", true),
         ("disasm", 0, "<script>", true),
     ];
     for (sub, exit, needle, in_stdout) in cases {

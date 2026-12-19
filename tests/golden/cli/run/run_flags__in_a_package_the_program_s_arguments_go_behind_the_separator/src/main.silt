@@ -1,0 +1,9 @@
+-- cmd: run small.log --jobs 2
+-- exit: 1
+-- In a package, `silt run` with no file runs the package's program:
+-- the command the error ends in puts every argument behind `--`, with
+-- no file. (Round 14 F17: the example named `<file>.silt`.)
+
+fn main() {
+  println("not run")
+}

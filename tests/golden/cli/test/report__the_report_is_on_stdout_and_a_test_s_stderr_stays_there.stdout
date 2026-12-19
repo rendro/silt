@@ -1,0 +1,11 @@
+printed by the test
+  PASS report__the_report_is_on_stdout_and_a_test_s_stderr_stays_there.silt::test_passes
+  FAIL report__the_report_is_on_stdout_and_a_test_s_stderr_stays_there.silt::test_fails
+    error[runtime]: assertion failed: 2 != 3
+     --> report__the_report_is_on_stdout_and_a_test_s_stderr_stays_there.silt:17:3
+        |
+     17 |   test.assert_eq(1 + 1, 3)
+        |   ^^^^^^^^^^^^^^^^^^^^^^^^ assertion failed: 2 != 3
+  SKIP report__the_report_is_on_stdout_and_a_test_s_stderr_stays_there.silt::skip_test_later
+
+3 tests: 1 passed, 1 failed, 1 skipped

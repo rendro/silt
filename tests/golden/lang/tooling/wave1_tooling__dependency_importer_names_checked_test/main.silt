@@ -1,7 +1,7 @@
 -- cmd: test
 -- exit: 1
 -- stderr-contains: error[type]: undefined variable 'zzz_totally_undefined'
--- stderr-not-contains: PASS
+-- stdout-not-contains: PASS
 import mathutil
 import test
 

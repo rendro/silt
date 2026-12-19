@@ -1,0 +1,12 @@
+  FAIL task_guard__process_exit_in_a_test_passes_through.silt::test_exit_in_a_guard
+    error[runtime]: process.exit(2) was called in a test: a test ends by returning, or by failing an assertion
+     --> task_guard__process_exit_in_a_test_passes_through.silt:11:32
+        |
+     11 |   let caught = task.guard { -> process.exit(2) }
+        |                                ^^^^^^^^^^^^^^^ process.exit(2) was called in a test: a test ends by returning, or by failing an assertion
+
+    call stack:
+      -> closure in test_exit_in_a_guard  at task_guard__process_exit_in_a_test_passes_through.silt:11:32
+      -> test_exit_in_a_guard  at task_guard__process_exit_in_a_test_passes_through.silt:11:16
+
+1 test: 0 passed, 1 failed, 0 skipped

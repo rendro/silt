@@ -1,0 +1,3 @@
+error: silt run: unknown flag '--jobs'
+If '--jobs' is meant for the program, write it after '--': 'silt run run_flags__a_flag_of_the_program_is_written_after_the_separator.silt -- --jobs 2'
+Run 'silt run --help' for usage.

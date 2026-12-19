@@ -140,15 +140,15 @@ fn test_a_slow_test_shows_its_time() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let lines: Vec<&str> = stderr.lines().collect();
-    assert_eq!(lines[0], "  PASS slow_test.silt::test_quick", "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], "  PASS slow_test.silt::test_quick", "{stdout}");
     let slow = lines[1]
         .strip_prefix("  PASS slow_test.silt::test_slow (")
         .and_then(|rest| rest.strip_suffix(" s)"))
-        .unwrap_or_else(|| panic!("no time on the slow test's line: {stderr}"));
-    let seconds: f64 = slow.parse().unwrap_or_else(|_| panic!("{stderr}"));
-    assert!(seconds >= 1.1, "{stderr}");
-    assert_eq!(slow.split('.').nth(1).map(str::len), Some(1), "{stderr}");
+        .unwrap_or_else(|| panic!("no time on the slow test's line: {stdout}"));
+    let seconds: f64 = slow.parse().unwrap_or_else(|_| panic!("{stdout}"));
+    assert!(seconds >= 1.1, "{stdout}");
+    assert_eq!(slow.split('.').nth(1).map(str::len), Some(1), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,8 +1,8 @@
 -- cmd: test
 -- exit: 1
--- stderr-contains: FAIL
--- stderr-contains: pub fn divide
--- stderr-contains: calc.silt
+-- stdout-contains: FAIL
+-- stdout-contains: pub fn divide
+-- stdout-contains: calc.silt
 import calc
 
 fn test_divide_by_zero() {

@@ -1,8 +1,8 @@
 -- cmd: test
 -- exit: 1
--- stderr-contains: assertion failed: 1.0 != 2.0
--- stderr-contains: assertion failed: [1.0, 2.5] != [1.0, 3.0]
--- stderr-contains: assertion failed: 4.0 == 4.0
+-- stdout-contains: assertion failed: 1.0 != 2.0
+-- stdout-contains: assertion failed: [1.0, 2.5] != [1.0, 3.0]
+-- stdout-contains: assertion failed: 4.0 == 4.0
 -- A failed `test.assert_eq` writes both values as a program writes them.
 import test
 

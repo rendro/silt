@@ -177,8 +177,7 @@ fn check_package_first(dir: &Path) {
 /// What `silt test` says when it found no test file in the directories
 /// it walked (`walked`): where packages below them that the walk left to
 /// themselves have test files, it names them and the command that tests
-/// them; where a name cannot be pasted in a command line
-/// (`source::pasteable`), it says what to do in words.
+/// them (`paths::but_for_packages`).
 fn no_test_files(walked: &[String]) -> String {
     let mut packages: Vec<String> = Vec::new();
     for dir in walked {
@@ -191,31 +190,8 @@ fn no_test_files(walked: &[String]) -> String {
             }
         }
     }
-    // (Each is named as `source::shown_path` shows it.)
-    let pasteable = packages
-        .iter()
-        .all(|package| crate::source::pasteable(package));
-    match (packages.as_slice(), pasteable) {
-        ([], _) => "no test files found".to_string(),
-        ([one], true) => format!(
-            "no test files found, but for those of the package in {one}: run `silt test {one}`"
-        ),
-        ([one], false) => format!(
-            "no test files found, but for those of the package in {one}: name its directory to \
-             test it"
-        ),
-        ([init @ .., last], true) => format!(
-            "no test files found, but for those of the packages in {} and {last}: run \
-             `silt test {}`",
-            init.join(", "),
-            packages.join(" ")
-        ),
-        ([init @ .., last], false) => format!(
-            "no test files found, but for those of the packages in {} and {last}: name their \
-             directories to test them",
-            init.join(", ")
-        ),
-    }
+    let but = crate::cli::paths::but_for_packages(&packages, "silt test");
+    format!("no test files found{but}")
 }
 
 fn run_tests(given: &[String], filter: Option<String>) {
@@ -301,12 +277,12 @@ fn run_tests(given: &[String], filter: Option<String>) {
         // is nothing to select from.
         if let Some(filter) = &filter {
             let filter = crate::git::escape_for_display(filter);
-            say(&format!("no test matches --filter '{filter}'\n"));
+            say_on_stderr(&format!("no test matches --filter '{filter}'\n"));
             crate::scheduler::exit_with_status(1);
         }
         // So does finding no test file: a run that ran no test tested
         // nothing.
-        say(&format!("{}\n", no_test_files(&walked)));
+        say_on_stderr(&format!("{}\n", no_test_files(&walked)));
         crate::scheduler::exit_with_status(1);
     }
 
@@ -541,7 +517,7 @@ fn run_tests(given: &[String], filter: Option<String>) {
     // (a typo in it would otherwise pass as a green run).
     if files_considered == 0 {
         let filter = crate::git::escape_for_display(filter.as_deref().unwrap_or_default());
-        say(&format!("no test matches --filter '{filter}'\n"));
+        say_on_stderr(&format!("no test matches --filter '{filter}'\n"));
         crate::scheduler::exit_with_status(1);
     }
 
@@ -681,11 +657,10 @@ fn stopped(interrupt: bool) {
         let tallies = (progress.passed, progress.failed, progress.skipped, stopped);
         said += &summary(progress.total, tallies, &progress.file_errors, stopped_file);
     }
-    // On a line of its own where the tests' output left one open. (One
-    // bound for both waits: a stdout nobody reads holds the report up
-    // no longer than LAST_WORDS.)
+    // (One bound for both waits: a stdout nobody reads holds the report
+    // up no longer than LAST_WORDS.)
     let left = crate::scheduler::LAST_WORDS.saturating_sub(waited.elapsed());
-    crate::scheduler::report_on_stderr_within(&said, left);
+    say_within(&said, left);
     crate::scheduler::exit_by_signal(interrupt);
 }
 
@@ -916,10 +891,52 @@ fn indented(text: &str) -> String {
     lines
 }
 
-/// Write `text`, which ends its own lines, on stderr as one report of
-/// the command's: whole before the lines of a panic of silt's own
-/// code, or not at all (`crate::scheduler::report`).
+/// Write `text`, which ends its own lines, on stdout as one part of the
+/// run's report (a result line with what stands under it, the summary),
+/// as `cargo test` writes its report: so `silt test | tail -1` is the
+/// summary. What the tests printed is written out first, as long as its
+/// reader takes some of it. The report is whole before the lines of a panic of
+/// silt's own code, or not written at all (`crate::scheduler::report`).
+/// A stdout whose reader has gone ends the process as a print to it
+/// does. (The diagnostics of the files, what the tests write to stderr,
+/// and the errors of the command, which end it before a report, are on
+/// stderr.)
 fn say(text: &str) {
+    crate::vm::drain_process_output(crate::scheduler::LAST_WORDS);
+    crate::scheduler::report(|| {
+        use std::io::Write;
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+    });
+}
+
+/// [`say`] of the report of a run that a stop signal ends: on a thread
+/// of its own, waited for no longer than `wait`, so that a stdout that
+/// nobody reads (or a write of a test's that holds it) cannot keep the
+/// run from ending.
+fn say_within(text: &str, wait: std::time::Duration) {
+    let text = text.to_string();
+    crate::scheduler::report(|| {
+        let (done, written) = std::sync::mpsc::channel();
+        let writes = move || {
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+            let _ = done.send(());
+        };
+        let spawned = std::thread::Builder::new()
+            .name("silt-test-report".into())
+            .spawn(writes);
+        if spawned.is_ok() {
+            let _ = written.recv_timeout(wait);
+        }
+    });
+}
+
+/// Write `text`, which ends its own lines, on stderr: an error of the
+/// command that ends it with no report (no test file, no test the
+/// filter selects), as [`say`] writes.
+fn say_on_stderr(text: &str) {
     crate::scheduler::report(|| eprint!("{text}"));
 }
 

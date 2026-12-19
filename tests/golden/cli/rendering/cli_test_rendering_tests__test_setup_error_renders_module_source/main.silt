@@ -1,8 +1,9 @@
 -- cmd: test
 -- exit: 1
--- stderr-contains: bad_init.silt
--- stderr-contains: 1 / 0
+-- stdout-contains: bad_init.silt
+-- stdout-contains: 1 / 0
 -- stderr-not-contains: --> main.silt
+-- stdout-not-contains: --> main.silt
 import bad_init
 import test
 fn test_add() {

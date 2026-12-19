@@ -1,0 +1,4 @@
+  PASS ./src/a_test.silt::test_a
+  PASS ./src/b_test.silt::test_b
+
+2 tests: 2 passed, 0 failed, 0 skipped
