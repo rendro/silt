@@ -167,27 +167,50 @@ impl Guesser {
             None if self.made.len() >= GUESSES => return None,
             _ => {}
         }
-        let offered = match self.offered.entry(kind) {
-            std::collections::hash_map::Entry::Occupied(mut at) => {
-                if at.get().0 != known {
-                    at.insert((known, offer()));
-                }
-                at.into_mut()
-            }
-            std::collections::hash_map::Entry::Vacant(at) => at.insert((known, offer())),
-        };
-        let guess = suggest_similar(name, offered.1.keys()).and_then(|meant| {
+        let offered = self.offered(kind, known, offer);
+        let guess = suggest_similar(name, offered.keys()).and_then(|meant| {
             let same = folded(&meant) == folded(name);
-            Some((same, offered.1.get(&meant)?.clone()))
+            Some((same, offered.get(&meant)?.clone()))
         });
         self.made.insert(key, (known, guess.clone()));
         guess
     }
 
+    /// Whether a candidate of `kind` (`guess`) is `name` but for case
+    /// and `_`: a rule of what a name means asks it, so not under the cap.
+    pub(crate) fn has_folded(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        known: usize,
+        offer: impl FnOnce() -> HashMap<String, String>,
+    ) -> bool {
+        let want = folded(name);
+        (self.offered(kind, known, offer).keys()).any(|c| c != name && folded(c) == want)
+    }
+
+    /// The candidates of `kind`, read again where their number `known`
+    /// changed.
+    fn offered(
+        &mut self,
+        kind: Kind,
+        known: usize,
+        offer: impl FnOnce() -> HashMap<String, String>,
+    ) -> &HashMap<String, String> {
+        let at = self
+            .offered
+            .entry(kind)
+            .or_insert_with(|| (usize::MAX, HashMap::new()));
+        if at.0 != known {
+            *at = (known, offer());
+        }
+        &at.1
+    }
+
     /// The guess for `name` among the candidates of `kind` (`guess`)
-    /// and `more`, which change from place to place (the locals in
-    /// scope): the nearest of the two. Each candidate is written as it
-    /// is named.
+    /// but `except`, and `more`, which change from place to place (the
+    /// locals in scope): the nearest of the two. Each candidate is
+    /// written as it is named. None past `GUESSES` names, as `guess`.
     pub(crate) fn guess_with<S: AsRef<str>>(
         &mut self,
         kind: Kind,

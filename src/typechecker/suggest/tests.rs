@@ -570,3 +570,18 @@ fn a_help_that_writes_more_than_26_type_variables_names_each_its_own() {
     );
 }
 
+#[test]
+fn a_lower_case_annotation_that_is_a_type_but_for_case_and_underscores_is_that_type() {
+    let source = "type MyBox { v: Int }
+fn f(x: my_box) -> Int { x.v }
+fn main() { let _ = f(MyBox { v: 1 }) }
+";
+    applies(
+        source,
+        "my_box",
+        "did you mean `MyBox`? (type names are case-sensitive and start with a capital letter; \
+         a lowercase name in a type is a type variable)",
+        "MyBox",
+        "",
+    );
+}

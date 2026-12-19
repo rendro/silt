@@ -810,30 +810,21 @@ impl TypeChecker {
         self.errors.push(d);
     }
 
-    /// The known type that `name`, a name in a type annotation, spells
-    /// in the wrong case: `int` → `Int`, `INT` → `Int`, `option` →
-    /// `Option`. Type names are case-sensitive and declarations must be
-    /// capitalised, so such a name can only be a typo for that type.
-    /// Unless `name` is applied to arguments (`q(Int)`), one-letter
-    /// names are left alone: `a`, `e`, `t` are the usual type variables,
-    /// whatever types a program declares.
-    pub(super) fn case_mismatched_type_name(&self, name: &str, applied: bool) -> Option<String> {
-        if !applied && name.chars().count() < 2 {
-            return None;
-        }
-        (self.type_names())
-            .filter(|candidate| candidate != name && candidate.eq_ignore_ascii_case(name))
-            .min()
-    }
-
-    /// The names of the types the session knows: the builtin ones, the
-    /// records, enums and aliases.
-    fn type_names(&self) -> impl Iterator<Item = String> + '_ {
-        (crate::types::builtins::BUILTIN_TYPES.iter())
-            .map(|t| t.name.to_string())
-            .chain(self.tables.records.keys().map(|t| resolve(t.name)))
-            .chain(self.tables.enums.keys().map(|t| resolve(t.name)))
-            .chain(self.tables.type_aliases.iter().map(|t| resolve(t.name)))
+    /// Whether `name`, a name in a type annotation, is a type the
+    /// module can write (`types_offered`) but for case and `_`: `int`,
+    /// `INT`, `my_box` for `MyBox`. Type names are case-sensitive and
+    /// declarations must be capitalised, so such a name can only be a
+    /// typo for that type. Unless `name` is applied to arguments
+    /// (`q(Int)`), one-letter names are left alone: `a`, `e`, `t` are
+    /// the usual type variables, whatever types a program declares.
+    pub(super) fn case_mismatched_type_name(&self, name: &str, applied: bool) -> bool {
+        (applied || name.chars().count() >= 2)
+            && (self.guesser.borrow_mut()).has_folded(
+                super::suggest::Kind::Type,
+                name,
+                self.known_types(),
+                || self.types_offered(),
+            )
     }
 
     /// The error and help for `name` (resolved to `res`), which names
@@ -911,11 +902,17 @@ impl TypeChecker {
     /// write it (`types_offered`), and whether it is the name but for
     /// case and `_`: the module's guesser's (`suggest::Guesser`).
     pub(super) fn type_guess(&self, name: &str) -> Option<(bool, String)> {
-        let types =
-            self.tables.records.len() + self.tables.enums.len() + self.tables.type_aliases.len();
-        (self.guesser.borrow_mut()).guess(super::suggest::Kind::Type, name, types, || {
-            self.types_offered()
-        })
+        (self.guesser.borrow_mut()).guess(
+            super::suggest::Kind::Type,
+            name,
+            self.known_types(),
+            || self.types_offered(),
+        )
+    }
+
+    /// The number of the session's types, which `types_offered` reads.
+    fn known_types(&self) -> usize {
+        self.tables.records.len() + self.tables.enums.len() + self.tables.type_aliases.len()
     }
 
     /// The types a "did you mean" may offer, by name, each as this
