@@ -10,7 +10,7 @@ use lsp_types::{
 use crate::ast::*;
 use crate::defs::DefKind;
 use crate::intern::{Symbol, intern, resolve};
-use crate::lexer::{KEYWORD_LITERALS, KEYWORDS, Tok, Token, is_word};
+use crate::lexer::{KEYWORD_LITERALS, Tok, Token, is_word};
 use crate::module;
 use crate::typechecker::names::Binding;
 use crate::types::Type;
@@ -117,60 +117,30 @@ impl Server {
             return Some(CompletionResponse::Array(items));
         }
 
-        // Whether the cursor is in a body, where statements are written,
-        // and the name of the `let` being written there, which its value
-        // cannot name.
-        let (body, bound) = match doc {
+        // The keywords the place at the cursor can hold, and the name a
+        // top-level `let` being written binds, which its value cannot
+        // name (a local's scope leaves out its own value).
+        let (keywords, literals, bound) = match doc {
             Some(doc) => {
                 let (before, start) = before_word(doc, position_to_offset(&doc.source, &pos));
-                (in_body(before), name_being_bound(doc, before, start))
+                let (keywords, literals) = keywords_at(doc, before, start);
+                let bound = (!in_body(before))
+                    .then(|| name_being_bound(doc, before, start))
+                    .flatten();
+                (keywords, literals, bound)
             }
-            None => (false, None),
+            None => (Vec::new(), false, None),
         };
-
-        let mut items: Vec<CompletionItem> = Vec::new();
-
-        // Keywords: in a body those a statement or an expression has;
-        // elsewhere every keyword, a declaration's too.
-        let in_statements: Vec<&str> = [
-            Token::As,
-            Token::Else,
-            Token::Let,
-            Token::Match,
-            Token::Return,
-            Token::When,
-        ]
-        .iter()
-        .filter_map(Token::keyword)
-        .collect();
-        for kw in KEYWORDS
-            .iter()
-            .filter(|kw| !body || in_statements.contains(kw))
-        {
-            items.push(CompletionItem {
+        let literals = KEYWORD_LITERALS.iter().filter(|_| literals);
+        let mut items: Vec<CompletionItem> = (keywords.into_iter())
+            .map(|kw| (kw, CompletionItemKind::KEYWORD))
+            .chain(literals.map(|kw| (*kw, CompletionItemKind::CONSTANT)))
+            .map(|(kw, kind)| CompletionItem {
                 label: kw.to_string(),
-                kind: Some(CompletionItemKind::KEYWORD),
+                kind: Some(kind),
                 ..CompletionItem::default()
-            });
-        }
-
-        // `deep` is a word of its own only right before `fn`, so it is
-        // offered with it, where a declaration starts.
-        if !body {
-            items.push(CompletionItem {
-                label: "deep fn".to_string(),
-                kind: Some(CompletionItemKind::KEYWORD),
-                ..CompletionItem::default()
-            });
-        }
-
-        for kw in KEYWORD_LITERALS {
-            items.push(CompletionItem {
-                label: kw.to_string(),
-                kind: Some(CompletionItemKind::CONSTANT),
-                ..CompletionItem::default()
-            });
-        }
+            })
+            .collect();
         let keywords_end = items.len();
 
         // The names in scope at the top level: the prelude, and the
@@ -1037,6 +1007,130 @@ fn written_fields(inside: &[Tok]) -> HashSet<String> {
     written
 }
 
+/// The keywords a word being written at byte `word_start` of `doc` can
+/// be, by the tokens `before` it, and whether a literal (`true`) can
+/// stand there: none in a type's place (behind a `:` or a signature's
+/// `->`); `match` in an operand's (behind an operator, `=`, a
+/// bracket); behind an operand on its line `as`, and `else` in a body
+/// or `where` outside one; at the start of a statement `let`, `match`,
+/// `return` and `when` (and `as` or `else` first on a line, which go
+/// on with the line above); at an arm's start `else`; at a
+/// declaration's start what declares, `deep fn` with `fn`.
+fn keywords_at(doc: &Document, before: &[Tok], word_start: usize) -> (Vec<&'static str>, bool) {
+    use Token::*;
+    const DECLARATION: &[Token] = &[Fn, Import, Let, Opaque, Pub, Trait, Type, Where];
+    let body = in_body(before);
+    let open = innermost_open(before);
+    let opens = |kind: Token| open.is_some_and(|i| before[i].kind == kind);
+    // A match's braces, a record's or a map's, a function's parameters.
+    let in_match = open.is_some_and(|i| match_braces(before, i));
+    let in_value = opens(HashBrace)
+        || open.is_some_and(|i| {
+            before[i].kind == LBrace
+                && in_body(&before[..i])
+                && matches!(before[i - 1].kind, Ident(name) if resolve(name).starts_with(|c: char| c.is_ascii_uppercase()))
+        });
+    let in_params = opens(LParen)
+        && open.is_some_and(|i| {
+            i >= 2 && matches!(before[i - 1].kind, Ident(_)) && before[i - 2].kind == Fn
+        });
+    let prev = before.last().map(|tok| &tok.kind);
+    let line_start = before.last().is_none_or(|tok| {
+        (doc.source.text.get(tok.span.end as usize..word_start))
+            .is_some_and(|gap| gap.contains('\n'))
+    });
+    let behind_operand = prev.is_some_and(|tok| {
+        matches!(
+            tok,
+            Ident(_)
+                | Int(_)
+                | Float(_)
+                | Bool(_)
+                | StringLit(_)
+                | StringEnd(_)
+                | RParen
+                | RBracket
+                | RBrace
+                | Question
+        )
+    });
+    let (keywords, literals): (&[Token], bool) = match prev {
+        Some(Colon) if !in_value => (&[], false),
+        Some(Arrow) if !body => (&[], false),
+        Some(Arrow) if in_match => (&[Match, Return], true),
+        Some(Arrow) => (&[Let, Match, Return, When], true),
+        Some(When) => (&[Let, Match], true),
+        Some(Let | Fn | Type | Trait | As | Opaque) => (&[], false),
+        Some(Pub) => (&[Fn, Let, Opaque, Trait, Type], false),
+        _ if in_match && (prev == Some(&LBrace) || line_start && behind_operand) => (&[Else], true),
+        _ if body && line_start && behind_operand => (&[As, Else, Let, Match, Return, When], true),
+        Some(LBrace) if body => (&[Let, Match, Return, When], true),
+        None | Some(LBrace) => (DECLARATION, false),
+        _ if !body && line_start && behind_operand => (DECLARATION, false),
+        _ if behind_operand && body => (&[As, Else], false),
+        _ if behind_operand => (&[As, Where], false),
+        Some(LParen | Comma) if in_params => (&[Type], false),
+        _ => (&[Match], true),
+    };
+    let mut words: Vec<&str> = keywords.iter().filter_map(Token::keyword).collect();
+    // (`deep` is a word of its own only right before `fn`.)
+    if keywords.contains(&Fn) {
+        words.push("deep fn");
+    }
+    (words, literals)
+}
+
+/// The index of the bracket of `before` that is open at its end.
+fn innermost_open(before: &[Tok]) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, tok) in before.iter().enumerate().rev() {
+        match tok.kind {
+            Token::RParen | Token::RBracket | Token::RBrace => depth += 1,
+            Token::LParen
+            | Token::LBracket
+            | Token::LBrace
+            | Token::HashBrace
+            | Token::HashBracket => match depth.checked_sub(1) {
+                Some(d) => depth = d,
+                None => return Some(i),
+            },
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether the `{` at index `open` of `before` opens a match's arms:
+/// `match` and a scrutinee on its line before it.
+fn match_braces(before: &[Tok], open: usize) -> bool {
+    if before[open].kind != Token::LBrace {
+        return false;
+    }
+    let mut depth = 0usize;
+    for tok in before[..open].iter().rev() {
+        match tok.kind {
+            Token::Match if depth == 0 => return true,
+            Token::RParen | Token::RBracket | Token::RBrace => depth += 1,
+            Token::LParen
+            | Token::LBracket
+            | Token::LBrace
+            | Token::HashBrace
+            | Token::HashBracket => match depth.checked_sub(1) {
+                Some(d) => depth = d,
+                None => return false,
+            },
+            Token::Let | Token::Eq | Token::Arrow | Token::Comma | Token::Colon if depth == 0 => {
+                return false;
+            }
+            _ => {}
+        }
+        if depth == 0 && tok.newlines_before > 0 {
+            return false;
+        }
+    }
+    false
+}
+
 /// Whether the tokens `before` the cursor leave it in the body of a
 /// function, a method or a block, where a statement or an expression is
 /// written: in braces that are no type's declaration and no trait's or
@@ -1066,8 +1160,8 @@ fn in_body(before: &[Tok]) -> bool {
 }
 
 /// The name the `let` being written binds, when the word at byte
-/// `word_start` is in its value (`let x = no|`): what the value cannot
-/// name, so completion leaves it out. Not inside braces of the value
+/// `word_start` is in its value (`let x = no|`): what the value of a
+/// top-level `let` cannot name, so completion leaves it out. Not inside braces of the value
 /// (a function there can call itself by the name), not past the end of
 /// that statement.
 fn name_being_bound(doc: &Document, before: &[Tok], word_start: usize) -> Option<Symbol> {
@@ -1126,9 +1220,3 @@ fn name_being_bound(doc: &Document, before: &[Tok], word_start: usize) -> Option
     }
     None
 }
-
-// ── Completion data ────────────────────────────────────────────────
-
-// `KEYWORDS` is sourced from `crate::lexer::KEYWORDS` — the authoritative
-// list maintained alongside the lexer's keyword match arms. Re-introducing
-// a hand-rolled list here is guarded by `tests/meta/lexer_keyword_parity_tests.rs`.
