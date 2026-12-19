@@ -762,16 +762,7 @@ impl Compiler<'_> {
         self.compile_expr(value)?;
         self.in_tail_position = false;
         self.emit_body_return(span)?;
-        let (func, captures) = self.end_function(span)?;
-        let closure = Arc::new(crate::bytecode::VmClosure::new(Arc::new(func), vec![]));
-        let f = self.add_constant(Value::VmClosure(closure), span)?;
-        self.emit(
-            Asm::MakeClosure {
-                f,
-                captures: &captures,
-            },
-            span,
-        )
+        self.end_closure(span)
     }
 
     /// Compile the name `name` (at `at` in `pattern`) of the `let` of
@@ -820,16 +811,7 @@ impl Compiler<'_> {
             .ok_or_else(|| no_dictionary(at, "a name its pattern does not bind"))?;
         self.emit(Asm::GetLocal { slot }, span)?;
         self.emit(Asm::Return, span)?;
-        let (func, captures) = self.end_function(span)?;
-        let closure = Arc::new(crate::bytecode::VmClosure::new(Arc::new(func), vec![]));
-        let f = self.add_constant(Value::VmClosure(closure), span)?;
-        self.emit(
-            Asm::MakeClosure {
-                f,
-                captures: &captures,
-            },
-            span,
-        )?;
+        self.end_closure(span)?;
         Ok(places.len())
     }
 

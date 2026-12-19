@@ -158,26 +158,57 @@ impl Compiler<'_> {
         self.in_tail_position = false;
         self.emit_body_return(span)?;
 
-        let (func, upvalue_descs) = self.end_function(span)?;
+        self.end_closure(span)
+    }
 
-        let vm_closure = Arc::new(VmClosure::new(Arc::new(func), vec![]));
-        let closure_val = Value::VmClosure(vm_closure);
-        let fi = self.add_constant(closure_val, span)?;
-
-        // A closure is made each time the lambda is evaluated,
-        // one that captures nothing too: then it is the
-        // evaluating task's own, and the tasks that evaluate
-        // one lambda (and call what they made, once for each
-        // element of a list) do not all count references to
-        // one constant.
+    /// End the function being compiled and emit the closure of it, with
+    /// its captures. A closure is made each time this code runs, one
+    /// that captures nothing too: then it is the running task's own, and
+    /// the tasks that run it (and call what they made, once for each
+    /// element of a list) do not all count references to one constant.
+    pub(super) fn end_closure(&mut self, span: Span) -> Result<(), Diagnostic> {
+        let (func, captures) = self.end_function(span)?;
+        let closure = Arc::new(VmClosure::new(Arc::new(func), vec![]));
+        let f = self.add_constant(Value::VmClosure(closure), span)?;
         self.emit(
             Asm::MakeClosure {
-                f: fi,
-                captures: &upvalue_descs,
+                f,
+                captures: &captures,
             },
             span,
-        )?;
-        Ok(())
+        )
+    }
+
+    /// Compile `expr`, a method used as a value, as the function that
+    /// calls it with its `arity` arguments, `{ a0, .., an -> expr(a0, ..,
+    /// an) }`. The program wrote no closure there: the function is
+    /// named `name`, as the method.
+    fn compile_as_closure(
+        &mut self,
+        expr: &Expr,
+        arity: usize,
+        name: String,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        let names: Vec<Symbol> = (0..arity).map(|k| intern(&format!("__arg{k}__"))).collect();
+        let ident = |name: &Symbol| Expr::new(ExprKind::Ident(*name), span);
+        let call = ExprKind::Call(Box::new(expr.clone()), names.iter().map(ident).collect());
+        let param = |name: &Symbol| crate::ast::Param {
+            kind: crate::ast::ParamKind::Data,
+            pattern: crate::ast::Pattern::new(crate::ast::PatternKind::Ident(*name), span),
+            ty: None,
+        };
+        let lambda = ExprKind::Lambda {
+            params: names.iter().map(param).collect(),
+            body: Box::new(Expr::new(call, span)),
+        };
+        let around = (self.contexts.last_mut())
+            .map(|context| std::mem::replace(&mut context.closures, name));
+        let compiled = self.compile_expr(&Expr::new(lambda, span));
+        if let (Some(context), Some(around)) = (self.contexts.last_mut(), around) {
+            context.closures = around;
+        }
+        compiled
     }
 
     /// `compile_expr_kind` for a list literal.
@@ -291,43 +322,8 @@ impl Compiler<'_> {
                         Some(Type::Fun(params, _)) => params.len(),
                         _ => return Err(checker_missed(span, "a trait method of no type")),
                     };
-                    let names: Vec<Symbol> =
-                        (0..arity).map(|k| intern(&format!("__arg{k}__"))).collect();
-                    let ident = |name: Symbol| Expr::new(ExprKind::Ident(name), span);
-                    let call = Expr::new(
-                        ExprKind::Call(
-                            Box::new(expr.clone()),
-                            names.iter().map(|n| ident(*n)).collect(),
-                        ),
-                        span,
-                    );
-                    let lambda = Expr::new(
-                        ExprKind::Lambda {
-                            params: names
-                                .iter()
-                                .map(|n| crate::ast::Param {
-                                    kind: crate::ast::ParamKind::Data,
-                                    pattern: crate::ast::Pattern::new(
-                                        crate::ast::PatternKind::Ident(*n),
-                                        span,
-                                    ),
-                                    ty: None,
-                                })
-                                .collect(),
-                            body: Box::new(call),
-                        },
-                        span,
-                    );
-                    let method_name = format!("{}.{method}", self.units.defs.get(tr.0).name);
-                    let around = self
-                        .contexts
-                        .last_mut()
-                        .map(|context| std::mem::replace(&mut context.closures, method_name));
-                    let compiled = self.compile_expr(&lambda);
-                    if let (Some(context), Some(around)) = (self.contexts.last_mut(), around) {
-                        context.closures = around;
-                    }
-                    compiled?;
+                    let name = format!("{}.{method}", self.units.defs.get(tr.0).name);
+                    self.compile_as_closure(expr, arity, name, span)?;
                 }
             }
 
@@ -342,39 +338,7 @@ impl Compiler<'_> {
                     ExprKind::Ident(ty) | ExprKind::FieldAccess(_, ty, _) => *ty,
                     _ => return Err(checker_missed(span, "a method of no named type")),
                 };
-                let method_name = format!("{ty}.{method}");
-                let names: &[&str] = &["__value__"];
-                let ident = |name: &str| Expr::new(ExprKind::Ident(intern(name)), span);
-                let call = Expr::new(
-                    ExprKind::Call(Box::new(expr.clone()), vec![ident(names[0])]),
-                    span,
-                );
-                let lambda = Expr::new(
-                    ExprKind::Lambda {
-                        params: names
-                            .iter()
-                            .map(|n| crate::ast::Param {
-                                kind: crate::ast::ParamKind::Data,
-                                pattern: crate::ast::Pattern::new(
-                                    crate::ast::PatternKind::Ident(intern(n)),
-                                    span,
-                                ),
-                                ty: None,
-                            })
-                            .collect(),
-                        body: Box::new(call),
-                    },
-                    span,
-                );
-                let around = self
-                    .contexts
-                    .last_mut()
-                    .map(|context| std::mem::replace(&mut context.closures, method_name));
-                let compiled = self.compile_expr(&lambda);
-                if let (Some(context), Some(around)) = (self.contexts.last_mut(), around) {
-                    context.closures = around;
-                }
-                compiled?;
+                self.compile_as_closure(expr, 1, format!("{ty}.{method}"), span)?;
             }
 
             // `Int.empty` of a program's trait, as a value, or `t.empty` of
@@ -396,42 +360,8 @@ impl Compiler<'_> {
                     Some(Type::Fun(params, _)) => params.len(),
                     _ => return Err(checker_missed(span, "a method of no type")),
                 };
-                let names: Vec<Symbol> =
-                    (0..arity).map(|k| intern(&format!("__arg{k}__"))).collect();
-                let ident = |name: Symbol| Expr::new(ExprKind::Ident(name), span);
-                let call = Expr::new(
-                    ExprKind::Call(
-                        Box::new(expr.clone()),
-                        names.iter().map(|n| ident(*n)).collect(),
-                    ),
-                    span,
-                );
-                let lambda = Expr::new(
-                    ExprKind::Lambda {
-                        params: names
-                            .iter()
-                            .map(|n| crate::ast::Param {
-                                kind: crate::ast::ParamKind::Data,
-                                pattern: crate::ast::Pattern::new(
-                                    crate::ast::PatternKind::Ident(*n),
-                                    span,
-                                ),
-                                ty: None,
-                            })
-                            .collect(),
-                        body: Box::new(call),
-                    },
-                    span,
-                );
                 let shown = written_type_of(of).map_or_else(String::new, shown);
-                let around = (self.contexts.last_mut()).map(|context| {
-                    std::mem::replace(&mut context.closures, format!("{shown}.{method}"))
-                });
-                let compiled = self.compile_expr(&lambda);
-                if let (Some(context), Some(around)) = (self.contexts.last_mut(), around) {
-                    context.closures = around;
-                }
-                compiled?;
+                self.compile_as_closure(expr, arity, format!("{shown}.{method}"), span)?;
             }
 
             ExprKind::FieldAccess(..)
