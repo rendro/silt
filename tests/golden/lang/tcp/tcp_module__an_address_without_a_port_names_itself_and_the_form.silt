@@ -1,6 +1,7 @@
 -- requires-feature: tcp
 -- An address the system cannot read as host:port is refused with the
--- address as given and the form it takes, by tcp.listen and tcp.connect.
+-- address as given and the form it takes, by tcp.listen and tcp.connect;
+-- one whose port is no port, with what a port is.
 import tcp
 
 fn main() {

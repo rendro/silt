@@ -615,10 +615,17 @@ pub(crate) fn bind(addr: &str) -> std::io::Result<TcpListener> {
 fn addresses(addr: &str) -> std::io::Result<std::vec::IntoIter<std::net::SocketAddr>> {
     use std::net::ToSocketAddrs;
     addr.to_socket_addrs().map_err(|e| match e.kind() {
-        std::io::ErrorKind::InvalidInput => std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("{e} `{addr}` (expected host:port, such as 127.0.0.1:8080)"),
-        ),
+        std::io::ErrorKind::InvalidInput => {
+            // (std's text of a port that is there but no port.)
+            let hint = match e.to_string() == "invalid port value" {
+                true => "a port is a whole number from 0 to 65535",
+                false => "expected host:port, such as 127.0.0.1:8080",
+            };
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{e} `{addr}` ({hint})"),
+            )
+        }
         _ => e,
     })
 }
