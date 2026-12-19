@@ -75,16 +75,14 @@ import task
 
 fn main() {
   let ch = channel.new(10)
-  task.join(
-    [
-      { ->
-        channel.send(ch, 1)
-        channel.send(ch, 2)
-        channel.close(ch)
-      },
-      { -> channel.each(ch) { msg -> println(msg) } },
-    ],
-  )
+  task.join([
+    { ->
+      channel.send(ch, 1)
+      channel.send(ch, 2)
+      channel.close(ch)
+    },
+    { -> channel.each(ch) { msg -> println(msg) } },
+  ])
   -- prints 1, then 2
 }
 ```
@@ -141,18 +139,16 @@ fn main() {
   let inbox = channel.new(10)
   let reply = channel.new(1)
   let total = channel.new(1)
-  task.join(
-    [
-      { -> channel.send(total, counter(inbox)) },
-      { ->
-        channel.send(inbox, Add(2))
-        channel.send(inbox, Add(3))
-        channel.send(inbox, Get(reply))
-        println(channel.receive(reply)) -- Some(5)
-        channel.send(inbox, Stop)
-      },
-    ],
-  )
+  task.join([
+    { -> channel.send(total, counter(inbox)) },
+    { ->
+      channel.send(inbox, Add(2))
+      channel.send(inbox, Add(3))
+      channel.send(inbox, Get(reply))
+      println(channel.receive(reply)) -- Some(5)
+      channel.send(inbox, Stop)
+    },
+  ])
   println(channel.receive(total)) -- Some(5)
 }
 ```

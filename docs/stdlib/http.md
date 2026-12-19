@@ -782,19 +782,17 @@ fn main() {
   when let Ok(home) = url.parse("http://127.0.0.1:{port}/") else {
     panic("no URL")
   }
-  task.join(
-    [
-      { -> http.serve(listener, hello) },
-      { ->
-        match http.get(home) {
-          Ok(r) -> println(r.status) -- 200
-          Err(e) -> println("{e}")
-        }
-        -- the server answers what is in flight, and http.serve returns
-        tcp.close_listener(listener)
-      },
-    ],
-  )
+  task.join([
+    { -> http.serve(listener, hello) },
+    { ->
+      match http.get(home) {
+        Ok(r) -> println(r.status) -- 200
+        Err(e) -> println("{e}")
+      }
+      -- the server answers what is in flight, and http.serve returns
+      tcp.close_listener(listener)
+    },
+  ])
   match http.get(home) {
     Ok(_) -> println("still served")
     Err(_) -> println("refused") -- refused
