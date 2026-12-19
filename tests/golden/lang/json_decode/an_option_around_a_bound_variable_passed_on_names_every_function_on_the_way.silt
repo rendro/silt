@@ -1,0 +1,23 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: `json.parse` cannot decode `Option(Option(Int))`: an Option in an Option has no decoder
+-- stderr-contains: note: `f1` passes it to `f0`, which passes it to `json.parse`
+-- A function that wraps its bound variable in an Option and hands it to
+-- another function whose bound gives it to a decoder: the note names
+-- every function on the way, as where it hands the variable on whole.
+import json
+
+fn f0(s, type t) where t: json.Decode {
+  json.parse(s, t)
+}
+
+fn f1(s, type u) where u: json.Decode {
+  f0(s, Option(u))
+}
+
+fn main() {
+  match f1("1", Option(Int)) {
+    Ok(_) -> println("Ok")
+    Err(e) -> println("Err {e}")
+  }
+}
