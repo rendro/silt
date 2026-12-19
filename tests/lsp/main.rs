@@ -29,6 +29,7 @@ mod lsp_folding_comment_string_skip_tests;
 mod lsp_folding_no_dups_tests;
 mod lsp_hover_callee_signature_tests;
 mod lsp_hover_fn_decl_tests;
+mod lsp_hover_names_tests;
 mod lsp_hover_stdlib_method_tests;
 mod lsp_inlay_trait_default_tests;
 mod lsp_invalid_lock_note_tests;

@@ -1,7 +1,7 @@
 20:11 error unterminated string
 > hover 15:4
 ```silt
-Fn(Int, Int) -> Int
+fn add(a: Int, b: Int) -> Int
 ```
 > definition 15:4
 hover_beside_an_unterminated_string.silt:10:4-10:7

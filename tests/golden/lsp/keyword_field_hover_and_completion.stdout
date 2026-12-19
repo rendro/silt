@@ -5,21 +5,21 @@ when
 type
 > hover 16:14
 ```silt
-type: String
+Event.type: String
 ```
 > hover 17:14
 ```silt
-when: Int
+Event.when: Int
 ```
 > hover 12:14
 (nothing)
 > hover 15:35
 ```silt
-when: Int
+Event.when: Int
 ```
 > hover 15:20
 ```silt
-type: String
+Event.type: String
 ```
 > definition 16:14
 keyword_field_hover_and_completion.silt:12:14-12:18

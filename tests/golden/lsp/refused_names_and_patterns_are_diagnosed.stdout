@@ -6,5 +6,5 @@
 (nothing)
 > hover 22:17
 ```silt
-Fn(Map(String, Int)) -> Int
+fn f(m: Map(String, Int)) -> Int
 ```
