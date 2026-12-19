@@ -166,6 +166,13 @@ impl Server {
                 .declared_text(ty.0, project.session.defs().get(ty.0).module != module.id)
         {
             let mut value = super::conversions::code_block(&text);
+            let files = ProjectFiles {
+                sources: project.session.sources(),
+                dir: &module.project,
+            };
+            if let Some(impls) = project.session.impls_line(ty.0, &files) {
+                value.push_str(&format!("\n\n{impls}"));
+            }
             if let Named::Definition(info) = self.named_at(uri, cursor)
                 && let Some(doc) = info.doc
             {
@@ -549,5 +556,31 @@ fn markdown(value: String) -> Hover {
     Hover {
         contents: HoverContents::Markup(super::conversions::markdown(value)),
         range: None,
+    }
+}
+
+/// The files of a project as a hover names them: by their path from the
+/// project's directory (`src/model.silt`), a file outside it by its
+/// whole path.
+struct ProjectFiles<'a> {
+    sources: &'a crate::source::SourceMap,
+    dir: &'a std::path::Path,
+}
+
+impl crate::diagnostic::SourceView for ProjectFiles<'_> {
+    fn locate(&self, span: crate::source::Span) -> Option<crate::diagnostic::Located> {
+        use crate::source::SourceName;
+        let name = &self.sources.get(span.file)?.path;
+        let file = match name {
+            SourceName::Path(p) | SourceName::Overlay(p) | SourceName::Manifest(p) => {
+                (p.strip_prefix(self.dir).unwrap_or(p).display()).to_string()
+            }
+            other => crate::diagnostic::source_name_for_display(other)?,
+        };
+        Some(crate::diagnostic::Located {
+            file,
+            position: self.sources.position(span),
+            shown: None,
+        })
     }
 }

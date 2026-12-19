@@ -1,0 +1,5 @@
+Silt REPL (type :quit to exit, :help for commands)
+1
+pub type Todo { line: Int, text: String }
+impls: Tag, Display, Shown (<repl:3>:1, model.silt:7, :11)
+pub type Plain { n: Int }

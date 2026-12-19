@@ -1,0 +1,8 @@
+-- cmd: repl
+-- stdin: import model\ntrait Tag { fn tag(self) -> String }\ntrait Tag for model.Todo { fn tag(self) -> String { "t" } }\n1\n:doc model.Todo\n:doc model.Plain\n:quit\n
+-- `:doc` of a type says which impls are written for it and where:
+-- those of its module and one an earlier entry wrote, which a later
+-- entry no longer holds (round 14, M10). A type with none has no line.
+fn main() {
+  println("not run")
+}

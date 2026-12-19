@@ -107,3 +107,33 @@ fn hover_names_functions_fields_variants_and_dependencies() {
     client.shutdown();
     let _ = fs::remove_dir_all(&base);
 }
+
+const IMPLS: &str = "type Todo { line: Int }\n\ntrait Shown { fn shown(self) -> String }\n\ntrait Display for Todo {\n  fn display(self) -> String { \"todo\" }\n}\n\ntrait Shown for Todo {\n  fn shown(self) -> String { \"t\" }\n}\n\nfn f(t: Todo) -> Int {\n  t.line\n}\n\nfn main() {\n  println(f(Todo { line: 1 }))\n}\n";
+
+/// FAILS on the base: the hover of a type has no line of its impls
+/// (round 14, M10).
+#[test]
+fn hover_of_a_type_names_its_impls() {
+    let n = crate::support::next_id();
+    let base =
+        std::env::temp_dir().join(format!("silt_lsp_hover_impls_{}_{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(base.join("src")).expect("mkdir");
+    fs::write(
+        base.join("silt.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write");
+    let base = silt::testing::source::canonical_path(&base);
+    let main = base.join("src/main.silt");
+    fs::write(&main, IMPLS).expect("write");
+    let main_uri = uri(&main);
+    let mut client = LspClient::spawn_with_root(Some(&uri(&base)));
+    client.did_open_and_wait(&main_uri, IMPLS);
+    assert_eq!(
+        hover_text(&mut client, &main_uri, 12, 9),
+        "```silt\ntype Todo { line: Int }\n```\n\nimpls: Display, Shown (src/main.silt:5, :9)"
+    );
+    client.shutdown();
+    let _ = fs::remove_dir_all(&base);
+}

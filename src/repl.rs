@@ -1094,7 +1094,17 @@ impl Repl {
                 // (An opaque type of a module the session imported by its
                 // header; one of an earlier input as it was written.)
                 let outside = session.cell_file(ty.module).is_none();
-                let text = session.declared_text(ty_def, outside)?;
+                let mut text = session.declared_text(ty_def, outside)?;
+                // (Of the type itself, the impls written for it.)
+                let view = ReplFiles {
+                    sources: session.sources(),
+                    cwd: self.cwd.as_deref(),
+                };
+                if def == ty_def
+                    && let Some(impls) = session.impls_line(def, &view)
+                {
+                    text.push_str(&format!("\n{impls}"));
+                }
                 Some(with_doc(text, doc_text(decl.doc.as_ref(), decl.name_span)))
             }
             DefKind::Trait(_) => {
