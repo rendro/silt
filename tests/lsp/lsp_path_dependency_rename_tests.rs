@@ -217,3 +217,107 @@ fn a_dependent_with_an_open_file_is_renamed_whole() {
     client.shutdown();
     let _ = fs::remove_dir_all(&base);
 }
+
+/// From `app` (the open folder), which depends by path on `geo` and on
+/// `mid`, itself a dependent of `geo`: a rename of `geo.twice` edits
+/// `mid` too, which the server reads whole as a path dependency of the
+/// package it analyses. FAILS on the base: refused, `mid` "would keep
+/// the old name" unless a document of it was open (audit R16, RP-3).
+#[test]
+fn a_dependent_the_open_package_depends_on_is_renamed_whole() {
+    let n = crate::support::next_id();
+    let base =
+        std::env::temp_dir().join(format!("silt_lsp_path_dep_mid_{}_{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let write = |path: &str, text: &str| {
+        let path = base.join(path);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        fs::write(path, text).expect("write");
+    };
+    let manifest = |name: &str, deps: &[&str]| {
+        let mut text = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+        if !deps.is_empty() {
+            text.push_str("\n[dependencies]\n");
+            for dep in deps {
+                text.push_str(&format!("{dep} = {{ path = \"../{dep}\" }}\n"));
+            }
+        }
+        text
+    };
+    write("geo/silt.toml", &manifest("geo", &[]));
+    write(
+        "geo/src/lib.silt",
+        "pub fn twice(n: Int) -> Int {\n  n * 2\n}\n",
+    );
+    write("mid/silt.toml", &manifest("mid", &["geo"]));
+    write(
+        "mid/src/lib.silt",
+        "import geo\n\npub fn four() -> Int {\n  geo.twice(2)\n}\n",
+    );
+    write("app/silt.toml", &manifest("app", &["geo", "mid"]));
+    let main = "import geo\nimport mid\n\nfn main() {\n  println(geo.twice(mid.four()))\n}\n";
+    write("app/src/main.silt", main);
+    let base = silt::testing::source::canonical_path(&base);
+    let main_uri = uri(&base.join("app/src/main.silt"));
+    let mut client = LspClient::spawn_with_root(Some(&uri(&base.join("app"))));
+    client.did_open_and_wait(&main_uri, main);
+    // `twice` in `geo.twice(mid.four())`.
+    let edit = client.request_result(
+        "textDocument/rename",
+        json!({ "textDocument": { "uri": main_uri }, "position": { "line": 4, "character": 14 }, "newName": "double" }),
+    );
+    assert_eq!(
+        files_of(&base, &edit),
+        set(&["app/src/main.silt", "geo/src/lib.silt", "mid/src/lib.silt"]),
+        "{edit}"
+    );
+    client.shutdown();
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// The refusal of a rename that a package outside the folder would miss,
+/// `twice` from `mdlib` (the open folder) at `base`: the error message.
+fn rename_refusal(client: &mut LspClient, lib_uri: &str) -> Option<String> {
+    let resp = client.request(
+        "textDocument/rename",
+        json!({ "textDocument": { "uri": lib_uri }, "position": { "line": 8, "character": 8 }, "newName": "double" }),
+    );
+    (resp.pointer("/error/message").and_then(Value::as_str)).map(String::from)
+}
+
+/// A package beside `mdlib` and outside the folder that is made, or
+/// whose manifest comes to depend on `mdlib`, after a rename was
+/// answered is seen by the next one: that rename is refused, not made
+/// half. FAILS on 2094051f2: the packages beside `mdlib` were looked
+/// for once, and the later renames edited `mdlib` alone (audit R16,
+/// review of RP-8).
+#[test]
+fn a_dependent_made_after_a_rename_is_seen_by_the_next() {
+    let base = workspace("late_dependent", APP_ALONE);
+    let lib_uri = uri(&base.join("mdlib/src/lib.silt"));
+    let mut client = LspClient::spawn_with_root(Some(&uri(&base.join("mdlib"))));
+    client.did_open_and_wait(&lib_uri, LIB);
+    assert_eq!(rename_refusal(&mut client, &lib_uri), None);
+    // A new package that depends on `mdlib`.
+    fs::create_dir_all(base.join("late/src")).expect("mkdir");
+    fs::write(
+        base.join("late/silt.toml"),
+        "[package]\nname = \"late\"\nversion = \"0.1.0\"\n\n[dependencies]\nmdlib = { path = \"../mdlib\" }\n",
+    )
+    .expect("write");
+    fs::write(
+        base.join("late/src/main.silt"),
+        "import mdlib\n\nfn main() {\n  println(mdlib.twice())\n}\n",
+    )
+    .expect("write");
+    let refused = rename_refusal(&mut client, &lib_uri).expect("a refusal naming late");
+    assert!(refused.contains("`late`"), "{refused}");
+    fs::remove_dir_all(base.join("late")).expect("rm late");
+    assert_eq!(rename_refusal(&mut client, &lib_uri), None);
+    // The manifest of `app` comes to depend on `mdlib`.
+    fs::write(base.join("app/silt.toml"), APP_DEPENDS).expect("write");
+    let refused = rename_refusal(&mut client, &lib_uri).expect("a refusal naming app");
+    assert!(refused.contains("`app`"), "{refused}");
+    client.shutdown();
+    let _ = fs::remove_dir_all(&base);
+}

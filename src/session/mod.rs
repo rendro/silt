@@ -24,6 +24,8 @@ mod graph;
 mod host;
 #[cfg(any(feature = "lsp", feature = "repl"))]
 mod impls_of;
+#[cfg(any(feature = "lsp", feature = "repl"))]
+pub(crate) use impls_of::impls_line;
 mod packages;
 #[cfg(any(test, feature = "test-hooks"))]
 pub(crate) mod testing;

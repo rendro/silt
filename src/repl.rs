@@ -428,7 +428,7 @@ fn show_type(rl: &mut Editor<SiltHelper, DefaultHistory>, repl: &mut Repl, input
 /// `name` of the session, else what [`doc_text`] says of the builtin
 /// `name`.
 fn show_doc(repl: &Repl, name: &str) {
-    let text = repl.session_doc(name).or_else(|| doc_text(name));
+    let text = repl.session_doc(name).or_else(|| repl.builtin_doc(name));
     crate::scheduler::report(|| match (name, text) {
         ("", _) => eprintln!(":doc needs a name, as in :doc list.map"),
         (_, Some(text)) => println!("{text}"),
@@ -929,6 +929,39 @@ impl Repl {
         self.input_docs.insert(name_span, doc);
     }
 
+    /// What `:doc` says of the builtin `name`; of a type, with the line
+    /// of the impls the session's entries write for it under its
+    /// declaration, as of a declared type.
+    fn builtin_doc(&self, name: &str) -> Option<String> {
+        let text = doc_text(name)?;
+        // (A type of a builtin module by its module, `json.Value`.)
+        let def = match name.rsplit_once('.') {
+            Some((module, ty)) => (crate::defs::builtin_types().iter())
+                .position(|(known, of)| *known == ty && *of == Some(module))
+                .map(|k| crate::defs::DefId(k as u32)),
+            None => crate::defs::builtin_type_id(name).map(|ty| ty.0),
+        };
+        let impls = def.and_then(|def| self.impls_line(def));
+        let Some(impls) = impls else {
+            return Some(text);
+        };
+        let declaration = (crate::builtins::registry::docs::type_line(name))
+            .filter(|line| text.starts_with(line.as_str()))
+            .unwrap_or_else(|| text.lines().next().unwrap_or_default().to_string());
+        let (declaration, rest) = text.split_at(declaration.len());
+        Some(format!("{declaration}\n{impls}{rest}"))
+    }
+
+    /// The line of the impls the session's entries write for the type
+    /// `def` (see [`Session::impls_for`]).
+    fn impls_line(&self, def: crate::defs::DefId) -> Option<String> {
+        let view = ReplFiles {
+            sources: self.session.sources(),
+            cwd: self.cwd.as_deref(),
+        };
+        crate::session::impls_line(&self.session.impls_for(def, &view))
+    }
+
     /// What `:doc name` shows of a name the next input sees that an
     /// earlier input declared or imported, `None` when it is no such
     /// name:
@@ -1048,7 +1081,10 @@ impl Repl {
         // `:doc` says of it by its module.
         if let Some(module) = entry.module.builtin_name() {
             let method = method.map(|m| format!(".{m}")).unwrap_or_default();
-            return Some((doc_text(&format!("{module}.{}{method}", entry.name))?, None));
+            return Some((
+                self.builtin_doc(&format!("{module}.{}{method}", entry.name))?,
+                None,
+            ));
         }
         // (The declaration as parsed: the session gives up the check of a
         // cell that a later cell imports no longer.)
@@ -1096,12 +1132,8 @@ impl Repl {
                 let outside = session.cell_file(ty.module).is_none();
                 let mut text = session.declared_text(ty_def, outside)?;
                 // (Of the type itself, the impls written for it.)
-                let view = ReplFiles {
-                    sources: session.sources(),
-                    cwd: self.cwd.as_deref(),
-                };
                 if def == ty_def
-                    && let Some(impls) = session.impls_line(def, &view)
+                    && let Some(impls) = self.impls_line(def)
                 {
                     text.push_str(&format!("\n{impls}"));
                 }
