@@ -1137,7 +1137,7 @@ pub struct Scheme {
 /// of `range`, then each with 1, 2, ... behind it (`a`..`z`, `a1`..`z1`,
 /// `a2`, ...), so that every variable has a name of its own a program
 /// can write. Type constructor variables take `m`..`r`.
-pub fn var_names(range: std::ops::RangeInclusive<char>) -> impl Iterator<Item = String> {
+pub(crate) fn var_names(range: std::ops::RangeInclusive<char>) -> impl Iterator<Item = String> {
     (0..).flat_map(move |n: u32| {
         range.clone().map(move |c| match n {
             0 => c.to_string(),
