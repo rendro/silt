@@ -923,7 +923,7 @@ impl TypeChecker {
     /// as an import here puts it in reach (`regex.Regex` under `import
     /// regex`), else with the import to add (`regex.Regex` (a type of
     /// module `regex`, after `import regex`)); of several types of one
-    /// name the first of those, in that order. Not a type no import
+    /// name the first of those, in that order (`lowest_ranked`). Not a type no import
     /// written here reaches, a type another module keeps private, nor
     /// `Fn` and `Tuple`, which name a type only in an impl's header. One
     /// pass over the session's types.
@@ -941,38 +941,57 @@ impl TypeChecker {
             .copied();
         let private =
             |r: TypeRef| (self.def(r.id.0)).is_some_and(|def| def.vis == crate::defs::Vis::Private);
-        let mut offered: HashMap<String, (u8, String)> = HashMap::new();
-        for r in builtin.chain(declared) {
-            if super::typeexpr::impl_only_type_message(r).is_some() {
-                continue;
+        lowest_ranked((builtin.chain(declared)).filter_map(|r| {
+            let module = self.module_of_type(r);
+            if super::typeexpr::impl_only_type_message(r).is_some()
+                || (module.is_some_and(|m| m != self.module) && private(r))
+            {
+                return None;
             }
             let name = resolve(r.name);
-            let shown = match self.module_of_type(r) {
-                None => Some((0, format!("`{name}`"))),
-                Some(module) if module == self.module => Some((0, format!("`{name}`"))),
-                Some(_) if private(r) => None,
-                Some(module) => match self.spelling_in_reach(module, &name) {
-                    Some(written) => Some((1, format!("`{written}`"))),
-                    None => self.import_path(module).map(|path| {
-                        (
-                            2,
-                            format!(
-                                "`{path}.{name}` (a type of module `{path}`, after `import {path}`)"
-                            ),
-                        )
-                    }),
-                },
-            };
-            if let Some(shown) = shown
-                && offered.get(&name).is_none_or(|known| shown < *known)
-            {
-                offered.insert(name, shown);
-            }
-        }
-        (offered.into_iter())
-            .map(|(name, (_, shown))| (name, shown))
-            .collect()
+            let shown = self.offered_spelling(module, &name, "type")?;
+            Some((name, shown))
+        }))
     }
+
+    /// How a "did you mean" writes `name`, a `what` ("type", "trait") of
+    /// `module` (none: silt's own), with its rank: bare for the module's
+    /// own and silt's (0), as an import here puts it in reach (1), else
+    /// with the import to add (2); none where no import written here
+    /// reaches the module.
+    pub(super) fn offered_spelling(
+        &self,
+        module: Option<crate::defs::ModuleId>,
+        name: &str,
+        what: &str,
+    ) -> Option<(u8, String)> {
+        match module {
+            Some(module) if module != self.module => match self.spelling_in_reach(module, name) {
+                Some(written) => Some((1, format!("`{written}`"))),
+                None => self.import_path(module).map(|path| {
+                    let help = format!("(a {what} of module `{path}`, after `import {path}`)");
+                    (2, format!("`{path}.{name}` {help}"))
+                }),
+            },
+            _ => Some((0, format!("`{name}`"))),
+        }
+    }
+}
+
+/// Of the spellings of each name (`TypeChecker::offered_spelling`), the
+/// one of the lowest rank, of those the first in text order.
+pub(super) fn lowest_ranked(
+    candidates: impl IntoIterator<Item = (String, (u8, String))>,
+) -> HashMap<String, String> {
+    let mut offered: HashMap<String, (u8, String)> = HashMap::new();
+    for (name, shown) in candidates {
+        if offered.get(&name).is_none_or(|known| shown < *known) {
+            offered.insert(name, shown);
+        }
+    }
+    (offered.into_iter())
+        .map(|(name, (_, shown))| (name, shown))
+        .collect()
 }
 
 /// Call `f` with each unification variable of `ty` (those of type

@@ -514,28 +514,14 @@ impl TypeChecker {
     }
 
     /// The traits a "did you mean" may offer where a trait is wanted, by
-    /// name, each as this module can write it: of a name, the first
-    /// spelling in text order. The module's own, whether registered yet
-    /// or not (top-level declarations are in no order); the prelude's
-    /// (for an impl, `bound` false, but the sealed ones); a module's, as
-    /// `similar_trait_help` says.
+    /// name, each as this module can write it (`offered_spelling`, of a
+    /// name the spelling `lowest_ranked`). The module's own, whether
+    /// registered yet or not (top-level declarations are in no order);
+    /// the prelude's (for an impl, `bound` false, but the sealed ones); a
+    /// module's, as `similar_trait_help` says.
     fn traits_offered(&self, bound: bool) -> HashMap<String, String> {
-        // (Each candidate: the name compared, and how the help writes it.)
-        // (A trait of another module, as this one writes it
-        // (`spelling_in_reach`), else with the import to add where one
-        // written here can reach the module; else not offered.)
-        let spelled = |module: crate::defs::ModuleId, name: &str| -> Option<String> {
-            match self.spelling_in_reach(module, name) {
-                Some(written) => Some(format!("`{written}`")),
-                None => {
-                    let path = self.import_path(module)?;
-                    Some(format!(
-                        "`{path}.{name}` (a trait of module `{path}`, after `import {path}`)"
-                    ))
-                }
-            }
-        };
-        let mut candidates: Vec<(String, String)> = Vec::new();
+        let spelled = |module, name: &str| self.offered_spelling(Some(module), name, "trait");
+        let mut candidates: Vec<(String, (u8, String))> = Vec::new();
         for key in self.tables.traits.keys() {
             let shown = resolve(key.name);
             match crate::defs::builtin_trait_of_id(key.id.0) {
@@ -543,48 +529,33 @@ impl TypeChecker {
                 Some((builtin, Some(module))) => {
                     let spelling =
                         crate::defs::ModuleId::builtin(module).and_then(|id| spelled(id, builtin));
-                    if let Some(spelling) = spelling {
-                        candidates.push((builtin.to_string(), spelling));
-                    }
+                    candidates.extend(spelling.map(|spelling| (builtin.to_string(), spelling)));
                 }
                 None => {
                     let Some(def) = self.def(key.id.0) else {
                         continue;
                     };
-                    if def.module == self.module {
-                        candidates.push((shown.clone(), format!("`{shown}`")));
-                    } else if def.vis != crate::defs::Vis::Private
-                        && let Some(spelling) = spelled(def.module, &shown)
-                    {
-                        candidates.push((shown.clone(), spelling));
+                    if def.module == self.module || def.vis != crate::defs::Vis::Private {
+                        candidates.extend(spelled(def.module, &shown).map(|s| (shown.clone(), s)));
                     }
                 }
             }
         }
+        let bare = |name: String| (name.clone(), (0, format!("`{name}`")));
         for prelude in crate::defs::PRELUDE_TRAITS {
             if bound || !crate::defs::SEALED_TRAITS.contains(prelude) {
-                candidates.push((prelude.to_string(), format!("`{prelude}`")));
+                candidates.push(bare(prelude.to_string()));
             }
         }
         if let Some(defs) = &self.defs {
             for id in defs.of_module(self.module) {
                 let def = defs.get(*id);
                 if matches!(def.kind, crate::defs::DefKind::Trait(_)) {
-                    let shown = resolve(def.name);
-                    candidates.push((shown.clone(), format!("`{shown}`")));
+                    candidates.push(bare(resolve(def.name)));
                 }
             }
         }
-        let mut offered: HashMap<String, String> = HashMap::new();
-        for (name, shown) in candidates {
-            match offered.get(&name) {
-                Some(known) if *known <= shown => {}
-                _ => {
-                    offered.insert(name, shown);
-                }
-            }
-        }
-        offered
+        super::show::lowest_ranked(candidates)
     }
 
     /// What `part`, which the `where` clause of the impl `key` asks the
