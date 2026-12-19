@@ -13,11 +13,11 @@ use rustyline::{Context, Editor, Helper};
 
 use crate::builtins::registry::docs::signature_block;
 use crate::defs::ModuleId;
-use crate::diagnostic::{Diagnostic, Located, SourceView, render_human};
+use crate::diagnostic::{Diagnostic, FilesFrom, render_human};
 use crate::intern;
 use crate::lexer::Lexer;
 use crate::session::{Config, Entry, LockPolicy, ProjectSetup, Session};
-use crate::source::{FileId, SourceMap, SourceName, Span};
+use crate::source::{FileId, SourceMap, Span};
 use crate::typechecker::names::Binding;
 use crate::types::{Pred, Scheme, Type, substitute_vars};
 use crate::value::Value;
@@ -173,14 +173,14 @@ pub(crate) fn run_repl() {
     let mut typing = false;
     // Input that is not typed at a terminal (a pipe, a file) is read as
     // a file is: a line that starts with an operator that goes on with
-    // the line above (`|>`, `.`) goes on with the entry before it. So a
-    // complete entry is held until the next line shows it is not
-    // continued (the entry, and whether it is a `:type`'s).
+    // the line above (`|>`, `.`) goes on with the entry before it
+    // (`next_line_goes_on`). Its lines are read through the stdin the
+    // entries' programs read.
     let piped = {
         use std::io::IsTerminal;
         !std::io::stdin().is_terminal()
     };
-    let mut held: Option<(String, bool)> = None;
+    repl.borrow_mut().at_the_prompt = !piped;
 
     loop {
         // An entry, or a task of one, has called `process.exit`.
@@ -196,7 +196,11 @@ pub(crate) fn run_repl() {
         // (A panic of the helper, which the editor calls while it holds
         // the terminal, unwinds through the editor: the terminal is put
         // back before the process ends.)
-        match crate::scheduler::unwinding(|| rl.readline(prompt)) {
+        let read = match piped {
+            true => read_piped_line(),
+            false => crate::scheduler::unwinding(|| rl.readline(prompt)),
+        };
+        match read {
             // A task of an earlier entry may have called `process.exit`
             // while the line was being read: the session has ended, and
             // the line does not run.
@@ -206,25 +210,12 @@ pub(crate) fn run_repl() {
                 // spaces at its end can be in a string that goes on.)
                 let mut line = line.as_str();
 
-                // An entry held for this line: continued by it, or run.
-                if let Some((entry, was_typing)) = held.take() {
-                    if continues_the_entry_above(line) {
-                        buffer = entry;
-                        typing = was_typing;
-                    } else {
-                        run_entry(&mut rl, &mut repl.borrow_mut(), &entry, was_typing);
-                        if repl.borrow().exited().is_some() {
-                            break;
-                        }
-                    }
-                }
-
-                // A command (`is_command`) is one also while an entry is
+                // A command (`command_of`) is one also while an entry is
                 // being read: the entry is dropped, and the REPL says so.
                 // (In the text of a string or a block comment that is
                 // still open, a line is text.)
                 if !buffer.is_empty()
-                    && is_command(line)
+                    && command_of(line).is_some()
                     && !Lexer::new(FileId::default(), &buffer)
                         .tokenize()
                         .is_cut_short()
@@ -241,44 +232,52 @@ pub(crate) fn run_repl() {
                     // (A command between a comment and a declaration: the
                     // comment documents nothing, as nothing can stand
                     // between them in a file.)
-                    if starts_with_colon(line.trim()) {
+                    let trimmed = line.trim();
+                    if starts_with_colon(trimmed) {
                         repl.borrow_mut().pending_doc.clear();
                     }
-                    match line.trim() {
-                        ":quit" | ":q" => break,
-                        ":help" | ":h" => {
+                    match command_of(line) {
+                        Some(("quit" | "q", "")) => break,
+                        Some(("help" | "h", "")) => {
                             print_help();
                             continue;
                         }
-                        "" => {
+                        Some((name @ ("quit" | "q" | "help" | "h"), _)) => {
+                            crate::scheduler::report(|| eprintln!(":{name} takes no argument"));
+                            continue;
+                        }
+                        Some(("type", "")) => {
+                            show_type(&mut rl, &mut repl.borrow_mut(), "");
+                            continue;
+                        }
+                        Some(("type", expression)) => {
+                            typing = true;
+                            line = expression;
+                        }
+                        // (`:doc`.)
+                        Some((_, name)) => {
+                            let _ = rl.add_history_entry(trimmed);
+                            show_doc(&repl.borrow(), name);
+                            continue;
+                        }
+                        None if trimmed.is_empty() => {
                             // (A blank line between a comment and a
                             // declaration: the comment documents nothing,
                             // as in a file.)
                             repl.borrow_mut().pending_doc.clear();
                             continue;
                         }
-                        other if command(other, ":type") == Some("") => {
-                            show_type(&mut rl, &mut repl.borrow_mut(), "");
-                            continue;
-                        }
-                        other if command(other, ":type").is_some() => {
-                            typing = true;
-                            line = command(other, ":type").unwrap_or_default();
-                        }
-                        other if command(other, ":doc").is_some() => {
-                            let _ = rl.add_history_entry(other);
-                            show_doc(&repl.borrow(), command(other, ":doc").unwrap_or_default());
-                            continue;
-                        }
                         // (No entry starts with `:`: a line that does and
                         // is no command is a command mistyped.)
-                        other if starts_with_colon(other) => {
+                        None if starts_with_colon(trimmed) => {
                             crate::scheduler::report(|| {
-                                eprintln!("unknown REPL command '{other}'; type :help for the list")
+                                eprintln!(
+                                    "unknown REPL command '{trimmed}'; type :help for the list"
+                                )
                             });
                             continue;
                         }
-                        _ => {}
+                        None => {}
                     }
                 }
 
@@ -304,20 +303,15 @@ pub(crate) fn run_repl() {
                 // operator) goes on in the next line: the lexer says so.
                 let lexed = Lexer::new(FileId::default(), &buffer).tokenize();
                 delimiter_open = lexed.ends_open();
-                if delimiter_open || lexed.ends_in_operator() {
+                if delimiter_open || lexed.ends_in_operator() || (piped && next_line_goes_on()) {
                     continue;
                 }
 
                 let input = std::mem::take(&mut buffer);
                 let was_typing = std::mem::take(&mut typing);
-                if piped {
-                    held = Some((input, was_typing));
-                    continue;
-                }
                 run_entry(&mut rl, &mut repl.borrow_mut(), &input, was_typing);
             }
             Err(ReadlineError::Interrupted) => {
-                held = None;
                 buffer.clear();
                 delimiter_open = false;
                 typing = false;
@@ -326,12 +320,6 @@ pub(crate) fn run_repl() {
             // The input ends: an entry that was still being read is
             // evaluated (or typed) as it is, and says what it lacks.
             Err(ReadlineError::Eof) => {
-                if let Some((entry, was_typing)) = held.take() {
-                    run_entry(&mut rl, &mut repl.borrow_mut(), &entry, was_typing);
-                    if repl.borrow().exited().is_some() {
-                        break;
-                    }
-                }
                 let input = std::mem::take(&mut buffer);
                 run_entry(&mut rl, &mut repl.borrow_mut(), &input, typing);
                 break;
@@ -364,35 +352,24 @@ pub(crate) fn run_repl() {
 /// The names of the REPL's commands, each written after a `:`.
 const COMMANDS: [&str; 6] = ["help", "h", "quit", "q", "type", "doc"];
 
-/// Whether `line` is a REPL command: after its leading spaces, `:` and
-/// the name of a command (`:type 1`, `:quit`), then the end of the line
-/// or a space. Any other line is code, also one that starts with `:` in
-/// an entry being read (`: Int) -> Int { n }`, a parameter's type on a
-/// line of its own), however far in it stands.
-fn is_command(line: &str) -> bool {
-    let Some(rest) = line.trim_start().strip_prefix(':') else {
-        return false;
-    };
-    COMMANDS.iter().any(|name| {
-        (rest.strip_prefix(name))
-            .is_some_and(|after| after.chars().next().is_none_or(char::is_whitespace))
+/// The REPL command `line` is, by its name, and what follows the name
+/// (`:type 1 + 2`: `type` and `1 + 2`): after its leading spaces, `:`
+/// and the name of a command, then the end of the line or a space. The
+/// one rule, at an empty entry and in an entry being read. Any other
+/// line is code, also one that starts with `:` in an entry being read
+/// (`: Int) -> Int { n }`, a parameter's type on a line of its own),
+/// however far in it stands.
+fn command_of(line: &str) -> Option<(&'static str, &str)> {
+    let rest = line.trim_start().strip_prefix(':')?;
+    COMMANDS.iter().find_map(|&name| {
+        let after = rest.strip_prefix(name)?;
+        (after.chars().next().is_none_or(char::is_whitespace)).then(|| (name, after.trim()))
     })
 }
 
 /// Whether `line` starts with `:` (not `::`).
 fn starts_with_colon(line: &str) -> bool {
     line.starts_with(':') && !line.starts_with("::")
-}
-
-/// What follows the command `name` on the line `line` (`:type 1 + 2`
-/// for `:type`: `1 + 2`), if the line is that command.
-fn command<'a>(line: &'a str, name: &str) -> Option<&'a str> {
-    let rest = line.strip_prefix(name)?;
-    match rest.chars().next() {
-        None => Some(""),
-        Some(c) if c.is_whitespace() => Some(rest.trim()),
-        Some(_) => None,
-    }
 }
 
 /// `:type input`: the diagnostics of the expression `input` and its
@@ -680,6 +657,9 @@ pub struct Repl {
     /// The doc comments that inputs of comments gave the declarations
     /// of the next input, by the span of the declared name.
     input_docs: HashMap<Span, String>,
+    /// Whether the entries are typed at a terminal, each read by itself,
+    /// not read from a pipe or a file as a file is read.
+    at_the_prompt: bool,
 }
 
 /// What evaluating one input gives.
@@ -718,6 +698,7 @@ impl Repl {
             warned: HashSet::new(),
             pending_doc: String::new(),
             input_docs: HashMap::new(),
+            at_the_prompt: false,
         }
     }
 
@@ -744,11 +725,7 @@ impl Repl {
     /// files show it).
     pub fn show(&mut self, value: &Value) -> (String, Option<String>) {
         let (text, failure) = self.vm.show_text(value);
-        let view = ReplFiles {
-            sources: self.session.sources(),
-            cwd: self.cwd.as_deref(),
-        };
-        let note = failure.map(|failure| failure.note(&view));
+        let note = failure.map(|failure| failure.note(&self.files()));
         (text, note)
     }
 
@@ -806,8 +783,12 @@ impl Repl {
         let file = self.session.add_cell(input.to_string());
         let analysis = self.session.analyze(file);
         let (diagnostics, failed) = (analysis.diagnostics.clone(), analysis.has_errors());
+        let mut diagnostics = self.not_shown_yet(&diagnostics);
+        if self.at_the_prompt {
+            diagnostics = with_leading_operator_help(input, file, diagnostics);
+        }
         let mut evaluation = Evaluation {
-            diagnostics: with_leading_operator_help(input, file, self.not_shown_yet(&diagnostics)),
+            diagnostics,
             value: None,
             committed: false,
         };
@@ -835,9 +816,9 @@ impl Repl {
                 return evaluation;
             }
         };
-        self.vm.name_files(std::sync::Arc::new(HeldReplFiles {
+        self.vm.name_files(std::sync::Arc::new(FilesFrom {
             sources: program.files.clone(),
-            cwd: self.cwd.clone(),
+            dir: self.cwd.clone(),
         }));
         match self.vm.run_cell(&program) {
             Ok(value) => {
@@ -1096,12 +1077,8 @@ impl Repl {
                 let outside = session.cell_file(ty.module).is_none();
                 let mut text = session.declared_text(ty_def, outside)?;
                 // (Of the type itself, the impls written for it.)
-                let view = ReplFiles {
-                    sources: session.sources(),
-                    cwd: self.cwd.as_deref(),
-                };
                 if def == ty_def
-                    && let Some(impls) = session.impls_line(def, &view)
+                    && let Some(impls) = session.impls_line(def, &self.files())
                 {
                     text.push_str(&format!("\n{impls}"));
                 }
@@ -1197,64 +1174,23 @@ impl Repl {
 
     /// `d` rendered for the terminal.
     pub(crate) fn render(&self, d: &Diagnostic) -> String {
-        render_human(
-            &ReplFiles {
-                sources: self.session.sources(),
-                cwd: self.cwd.as_deref(),
-            },
-            d,
-        )
+        render_human(&self.files(), d)
     }
-}
 
-/// How the REPL names the files of its diagnostics: a cell as
-/// `<repl:n>`, a module file by its path from the working directory.
-struct ReplFiles<'a> {
-    sources: &'a SourceMap,
-    cwd: Option<&'a Path>,
-}
-
-impl ReplFiles<'_> {
-    /// `path` from the working directory, when it is under it. Module
-    /// paths can be canonical (on Windows in the `\\?\` form) while the
-    /// working directory is not, so both are canonicalized when the plain
-    /// comparison fails.
-    fn relative(&self, path: &Path) -> Option<String> {
-        let cwd = self.cwd?;
-        if let Ok(rel) = path.strip_prefix(cwd) {
-            return Some(rel.display().to_string());
+    /// How the REPL names the files of its diagnostics: a cell as
+    /// `<repl:n>`, a module file by its path from the working directory.
+    fn files(&self) -> FilesFrom<&SourceMap, &Path> {
+        FilesFrom {
+            sources: self.session.sources(),
+            dir: self.cwd.as_deref(),
         }
-        let (path, cwd) = (
-            std::fs::canonicalize(path).ok()?,
-            std::fs::canonicalize(cwd).ok()?,
-        );
-        path.strip_prefix(&cwd)
-            .ok()
-            .map(|rel| rel.display().to_string())
     }
 }
 
-impl SourceView for ReplFiles<'_> {
-    fn locate(&self, span: Span) -> Option<Located> {
-        let name = &self.sources.get(span.file)?.path;
-        let file = match name {
-            SourceName::Path(p) | SourceName::Overlay(p) | SourceName::Manifest(p) => {
-                self.relative(p).unwrap_or_else(|| p.display().to_string())
-            }
-            other => crate::diagnostic::source_name_for_display(other)?,
-        };
-        Some(Located {
-            file,
-            position: self.sources.position(span),
-            shown: crate::package_graph::shown_place(name),
-        })
-    }
-}
-
-/// `diagnostics` of the entry `input` (the cell `file`), with help on
-/// the error at its first token when that token is an operator that
-/// goes on with the line above (`|>`, `.`): at the prompt each entry is
-/// read by itself, so it has no line above.
+/// `diagnostics` of the entry `input` (the cell `file`) typed at the
+/// prompt, with help on the error at its first token when that token is
+/// an operator that goes on with the line above (`|>`, `.`): at the
+/// prompt each entry is read by itself, so it has no line above.
 fn with_leading_operator_help(
     input: &str,
     file: FileId,
@@ -1283,33 +1219,43 @@ fn with_leading_operator_help(
         .collect()
 }
 
-/// Whether the line `line` goes on with the entry above it, as in a file:
-/// its first token is an operator that continues a line (`|>`, `.`,
-/// `&&`; not `+` or `-`, which start a statement).
-fn continues_the_entry_above(line: &str) -> bool {
-    let lexed = Lexer::new(FileId::default(), line).tokenize();
-    lexed
-        .tokens
-        .first()
-        .is_some_and(|tok| tok.kind.continues_a_line())
-}
-
-/// [`ReplFiles`] that holds what it names the files by: how the VM of
-/// the session names them in the report of a runtime error that
-/// `task.guard` caught (`Vm::name_files`).
-struct HeldReplFiles {
-    sources: std::sync::Arc<SourceMap>,
-    cwd: Option<std::path::PathBuf>,
-}
-
-impl SourceView for HeldReplFiles {
-    fn locate(&self, span: Span) -> Option<Located> {
-        let view = ReplFiles {
-            sources: &self.sources,
-            cwd: self.cwd.as_deref(),
-        };
-        view.locate(span)
+/// The next line of input that is not typed at a terminal, read as
+/// the editor reads it: without its line end.
+fn read_piped_line() -> Result<String, ReadlineError> {
+    match crate::builtins::stdin::stdin().next_line() {
+        Ok(Some(line)) => Ok(line),
+        Ok(None) => Err(ReadlineError::Eof),
+        Err(err) => Err(ReadlineError::Io(err)),
     }
+}
+
+/// Whether the entry read so far from input that is not typed at a
+/// terminal goes on in the lines after it, as in a file: the first of
+/// them that is not blank or only comments starts with an operator that
+/// continues a line (`|>`, `.`, `&&`; not `+` or `-`, which start a
+/// statement). Only the lines stdin already has are looked at, and none
+/// is taken: a line not written yet (a program that sends an entry and
+/// waits for its answer) does not hold the entry, and a line that does
+/// not go on with it is left to the program the entry runs
+/// (`io.read_line`).
+fn next_line_goes_on() -> bool {
+    let mut stdin = crate::builtins::stdin::stdin();
+    for n in 0.. {
+        let Some(line) = stdin.line_ahead(n) else {
+            return false;
+        };
+        let lexed = Lexer::new(FileId::default(), &line).tokenize();
+        match lexed.tokens.first() {
+            Some(tok) if !matches!(tok.kind, crate::lexer::Token::Eof) => {
+                return tok.kind.continues_a_line();
+            }
+            // (A block comment or a string that is still open at the
+            // line's end: not a line of comments.)
+            _ if lexed.is_cut_short() => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Report on stderr the failures so far that nothing read (a stream
@@ -1485,20 +1431,50 @@ mod tests {
         );
     }
 
+    /// An entry that starts with an operator that goes on with the line
+    /// above gets help at the prompt, where each entry is read by itself;
+    /// read from a pipe or a file, where such a line goes on with the
+    /// entry above it, it gets none (R16 RP-2: the help said piped input
+    /// goes on, to piped input).
+    #[test]
+    fn an_entry_that_starts_with_a_continuing_operator_gets_help_only_at_the_prompt() {
+        let shown = |at_the_prompt: bool| {
+            let mut repl = repl();
+            repl.at_the_prompt = at_the_prompt;
+            let evaluation = repl.eval("|> string.length");
+            (evaluation.diagnostics.iter())
+                .map(|d| repl.render(d))
+                .collect::<String>()
+        };
+        let (at_the_prompt, piped) = (shown(true), shown(false));
+        assert!(
+            at_the_prompt.contains(
+                "help: a line that starts with `|>` goes on with the line above it in a file \
+                 and in piped input; at the prompt, end the line above with `|>`, or put the \
+                 whole expression in ( )"
+            ),
+            "{at_the_prompt}"
+        );
+        assert!(piped.contains("expected expression, found |>"), "{piped}");
+        assert!(!piped.contains("help:"), "{piped}");
+    }
+
     /// A command is `:` and a command's name, then the end of the line or
     /// a space, however far in the line stands; any other line is code
     /// (R15 review of #611: the column must not decide).
     #[test]
     fn a_command_is_a_colon_and_a_command_name_wherever_the_line_starts() {
-        for line in [
-            ":type 1",
-            "  :type 1",
-            ":q",
-            "\t:doc list.map",
-            ":help",
-            ":quit  ",
+        for (line, command) in [
+            (":type 1", ("type", "1")),
+            ("  :type 1", ("type", "1")),
+            (":q", ("q", "")),
+            ("\t:doc list.map", ("doc", "list.map")),
+            (":help", ("help", "")),
+            (":quit  ", ("quit", "")),
+            (":help me", ("help", "me")),
+            (":h x", ("h", "x")),
         ] {
-            assert!(is_command(line), "`{line}`");
+            assert_eq!(command_of(line), Some(command), "`{line}`");
         }
         for line in [
             ": Int) -> Int { n }",
@@ -1509,7 +1485,7 @@ mod tests {
             "q",
             ":type(1)",
         ] {
-            assert!(!is_command(line), "`{line}`");
+            assert_eq!(command_of(line), None, "`{line}`");
         }
     }
 

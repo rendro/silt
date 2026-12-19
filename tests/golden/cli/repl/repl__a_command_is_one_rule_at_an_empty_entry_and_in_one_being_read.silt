@@ -1,0 +1,9 @@
+-- cmd: repl
+-- stdin: :help me\n:types 1\nlet a = 1 +\n:types 1\n2\nlet b = 1 +\n:quit now\n3\n:h x\n:q\n4\n
+-- A line that is a command is one by one rule, at an empty entry and in
+-- an entry being read: `:help me` and `:quit now` are the commands :help
+-- and :quit, which take no argument, the same at every state (the entry
+-- being read is dropped for them). A line that names no command is code
+-- in an entry being read (`:types 1`), and a command mistyped at an
+-- empty entry. `:help me` in an entry used to drop the entry and then be
+-- an unknown command (R16 RP-6).

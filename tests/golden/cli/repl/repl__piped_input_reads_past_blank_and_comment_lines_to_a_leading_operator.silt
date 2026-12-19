@@ -1,0 +1,6 @@
+-- cmd: repl
+-- stdin: import list\nlet b = [1, 2]\n\n  |> list.length\nb\nlet c = [3]\n    -- note\n  |> list.length\nc\n
+-- Input that is not typed at a terminal reads as a file does: blank and
+-- comment lines may stand between a line and the line starting with |>
+-- that goes on with it. The entry was split at the blank or comment line
+-- (R16 RP-2).

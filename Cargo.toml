@@ -128,6 +128,8 @@ libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
 # typedef, and the `SOCKET` typedef. Prefer `windows-sys` over
 # `winapi`: it is smaller and Microsoft-maintained. `Win32_System_Console`:
 # the Ctrl-C and Ctrl-Break handler of `process.stop_signals`.
+# `Win32_System_Pipes`: whether a piped stdin has bytes waiting (the
+# REPL, src/builtins/stdin.rs).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
@@ -135,6 +137,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_IO",
+    "Win32_System_Pipes",
 ] }
 
 [dev-dependencies]
