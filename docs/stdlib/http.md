@@ -474,6 +474,60 @@ fn main() -> Result((), tcp.TcpError) {
 }
 ```
 
+### A handler that refuses a request
+
+A handler that answers `400` to a request it cannot take (a body that is no
+order) writes each step as a function that returns `Result(a,
+http.Response)`: its `Err` is the response that refuses. A function that
+returns `Result(http.Response, http.Response)` takes the steps with `?`, and
+the handler's one `match` sends either side. `result.map_err` turns another
+error into such a response:
+
+```silt
+import bytes
+import http
+import json
+import result
+import tcp
+
+type Order {
+  sku: String,
+  qty: Int,
+}
+
+fn reply(status: Int, body: String) -> http.Response {
+  http.Response { status, body: bytes.from_string(body), headers: #{} }
+}
+
+fn order_of(req: http.Request) -> Result(Order, http.Response) {
+  let text = bytes.to_string(req.body)
+    |> result.map_err { _ -> reply(400, "the body is no UTF-8 text") }?
+  json.parse(text, Order) |> result.map_err { e -> reply(400, "{e}") }
+}
+
+fn create(req: http.Request) -> Result(http.Response, http.Response) {
+  let order = order_of(req)?
+  when order.qty > 0 else {
+    return Err(reply(400, "qty must be at least 1"))
+  }
+  Ok(reply(201, "ordered {order.qty} of {order.sku}"))
+}
+
+fn main() -> Result((), tcp.TcpError) {
+  let listener = tcp.listen("127.0.0.1:8080")?
+  http.serve(listener) { req ->
+    match create(req) {
+      Ok(response) -> response
+      Err(refusal) -> refusal
+    }
+  }
+  Ok(())
+}
+```
+
+A body `{"sku": "x", "qty": "one"}` is answered `400` with `json type
+mismatch at line 1, column 21: expected Int, got string at qty`.
+
 ### Connections and handlers
 
 Each connection has a task of its own. It reads a request, calls the

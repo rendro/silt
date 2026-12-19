@@ -1,9 +1,9 @@
 -- cmd: run
 -- exit: 0
 -- An error an impl got from `json.decode` of its part, which has a
--- path of its own, gets the part's path appended as it is, in a TOML
--- document as in a JSON one: a message ends with `at k at w`; a missing
--- field's path is joined to the part's, `w.k`.
+-- path of its own, has it joined to the part's path, in a TOML document
+-- as in a JSON one: a message ends with `at w.k`; a missing field's
+-- path is joined the same way, `w.k`.
 import json
 import toml
 

@@ -1,4 +1,4 @@
-WL -> Err impl D(List(Map)) at l
-WO -> Err impl D(Option(Map)) at o
-WA -> Err impl D((Int, Map)) at a
-WB -> Err impl D((String, Map)) at b
+WL -> Err json error at line 1, column 7: impl D(List(Map)) at l
+WO -> Err json error at line 1, column 7: impl D(Option(Map)) at o
+WA -> Err json error at line 1, column 7: impl D((Int, Map)) at a
+WB -> Err json error at line 1, column 7: impl D((String, Map)) at b

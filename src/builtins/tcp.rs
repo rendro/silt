@@ -594,9 +594,8 @@ const BACKLOG: i32 = if cfg!(windows) { -4096 } else { 4096 };
 /// it was first given on Windows, whatever it is asked later: the
 /// socket is made here, not by `TcpListener::bind`.)
 pub(crate) fn bind(addr: &str) -> std::io::Result<TcpListener> {
-    use std::net::ToSocketAddrs;
     let mut last = None;
-    for addr in addr.to_socket_addrs()? {
+    for addr in addresses(addr)? {
         match bind_to(addr) {
             Ok(listener) => return Ok(listener),
             Err(e) => last = Some(e),
@@ -608,6 +607,20 @@ pub(crate) fn bind(addr: &str) -> std::io::Result<TcpListener> {
             "could not resolve to any addresses",
         )
     }))
+}
+
+/// The addresses that `addr` names, `host:port`. One the system cannot
+/// read as such (no port, a port out of range) is refused with the text
+/// as it was given and the form it takes.
+fn addresses(addr: &str) -> std::io::Result<std::vec::IntoIter<std::net::SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    addr.to_socket_addrs().map_err(|e| match e.kind() {
+        std::io::ErrorKind::InvalidInput => std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{e} `{addr}` (expected host:port, such as 127.0.0.1:8080)"),
+        ),
+        _ => e,
+    })
 }
 
 /// [`bind`] to the one address `addr`.
@@ -649,9 +662,8 @@ pub(crate) fn connect_shuttered(
     addr: &str,
     shutter: &crate::runtime::handle::Shutter,
 ) -> std::io::Result<TcpStream> {
-    use std::net::ToSocketAddrs;
     let mut last = None;
-    for addr in addr.to_socket_addrs()? {
+    for addr in addresses(addr)? {
         match connect_shuttered_to(addr, shutter, None) {
             Ok(stream) => return Ok(stream),
             Err(e) if e.kind() == std::io::ErrorKind::NotConnected && shutter.is_shut() => {

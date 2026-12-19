@@ -3,7 +3,7 @@ Err cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is
 Ok
 Err cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 Ok
-Err cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+Err json error at line 1, column 1: cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 Ok
 Err cannot decode `Page(W^32(Int))`: field `x` has type `N(W^32(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 Ok 1

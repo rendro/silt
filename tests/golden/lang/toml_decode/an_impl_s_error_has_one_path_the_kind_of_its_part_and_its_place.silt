@@ -1,0 +1,58 @@
+-- Through toml.parse, the error a json.Decode impl gives for its part: a
+-- TypeMismatch whose actual the impl left "" says the kind of the part in
+-- TOML's words (integer, float, datetime, table); a path the impl's text
+-- ends with, of an error it got from json.decode, is joined to the part's;
+-- a text the impl wrote itself gets the path appended ("at checkout",
+-- "at 3.5"); an Other shows its line and column.
+import json
+import toml
+
+type Money {
+  cents: Int,
+}
+
+trait json.Decode for Money {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match value {
+      json.String("free") -> Err(json.Other("free is no amount", 0, 0, 0))
+      json.String("later") -> Err(json.Other("must be paid at checkout", 0, 0, 0))
+      json.Bool(_) -> Err(json.TypeMismatch("amount string", "too hot at 3.5", 0, 0, 0))
+      json.String(_) -> Ok(Money { cents: 500 })
+      _ -> Err(json.TypeMismatch("amount string", "", 0, 0, 0))
+    }
+  }
+}
+
+type Page(a) {
+  items: List(a),
+}
+
+type Raw(a) {
+  data: List(a),
+}
+
+trait json.Decode for Page(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    let raw = json.decode(value, Raw(a))?
+    Ok(Page { items: raw.data })
+  }
+}
+
+type Pricing {
+  min_order: Money,
+}
+
+type Book {
+  page: Page(Money),
+}
+
+fn main() {
+  println(toml.parse("min_order = 5\n", Pricing))
+  println(toml.parse("min_order = 5.5\n", Pricing))
+  println(toml.parse("min_order = [1]\n", Pricing))
+  println(toml.parse("[min_order]\ncents = 5\n", Pricing))
+  println(toml.parse("min_order = \"free\"\n", Pricing))
+  println(toml.parse("[page]\ndata = [\"1.00\", 2]\n", Book))
+  println(toml.parse("min_order = \"later\"\n", Pricing))
+  println(toml.parse("min_order = true\n", Pricing))
+}

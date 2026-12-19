@@ -49,21 +49,21 @@
   impl P String("mb")
   impl P String("l0")
   impl P String("bad")
-postgres type mismatch on column `x`: expected Inner, got jsonb: P refuses bad at l[1]
+postgres type mismatch on column `x`: expected Inner, got jsonb: json error at line 1, column 24: P refuses bad at l[1]
   impl P String("z")
   impl P String("a")
   impl P String("ma")
   impl P String("mb")
   impl P String("l0")
   impl P String("bad")
-postgres type mismatch on column `xs`: expected Inner, got jsonb[]: P refuses bad at l[1]
+postgres type mismatch on column `xs`: expected Inner, got jsonb[]: json error at line 1, column 24: P refuses bad at l[1]
   impl P String("z")
   impl P String("a")
   impl P String("ma")
   impl P String("mb")
   impl P String("l0")
   impl P String("bad")
-postgres type mismatch on column `x`: expected Inner, got jsonb: P refuses bad at l[1]
+postgres type mismatch on column `x`: expected Inner, got jsonb: json error at line 1, column 24: P refuses bad at l[1]
 == {"n": 1, "l": ["l0"], "m": {"b": "mb", "a": "ma"}, "a": "a", "z": "z"} / {"n": 1, "l": [], "m": {"b": "bad", "a": "ma"}, "a": "a", "z": "z"}
   impl P String("z")
   impl P String("a")
@@ -74,7 +74,7 @@ postgres type mismatch on column `x`: expected Inner, got jsonb: P refuses bad a
   impl P String("a")
   impl P String("ma")
   impl P String("bad")
-postgres type mismatch on column `y`: expected Inner, got json: P refuses bad at m.b
+postgres type mismatch on column `y`: expected Inner, got json: json error at line 1, column 30: P refuses bad at m.b
   impl P String("z")
   impl P String("a")
   impl P String("ma")
@@ -84,7 +84,7 @@ postgres type mismatch on column `y`: expected Inner, got json: P refuses bad at
   impl P String("a")
   impl P String("ma")
   impl P String("bad")
-postgres type mismatch on column `xs`: expected Inner, got jsonb[]: P refuses bad at m.b
+postgres type mismatch on column `xs`: expected Inner, got jsonb[]: json error at line 1, column 43: P refuses bad at m.b
   impl P String("z")
   impl P String("a")
   impl P String("ma")
@@ -94,7 +94,7 @@ postgres type mismatch on column `xs`: expected Inner, got jsonb[]: P refuses ba
   impl P String("a")
   impl P String("ma")
   impl P String("bad")
-postgres type mismatch on column `y`: expected Inner, got jsonb: P refuses bad at m.b
+postgres type mismatch on column `y`: expected Inner, got jsonb: json error at line 1, column 43: P refuses bad at m.b
 == {"n": 1, "l": [], "m": {}, "z": "z"} / {"n": 1, "l": ["l0"], "m": {"b": "mb", "a": "ma"}, "a": "a", "z": "z"}
   impl P String("z")
 postgres type mismatch on column `x`: expected Inner, got jsonb: json missing field at line 1, column 1: a
