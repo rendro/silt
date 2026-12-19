@@ -650,7 +650,7 @@ let _ = stream.collect(worker)
 ",
     );
     assert_eq!(
-        output, "Some(\"first\")\nfirst\nSome(\"first\")\n",
+        output, "Some(\"first\")\n\"first\"\nSome(\"first\")\n",
         "{errors}"
     );
     let errors: Vec<&str> = (errors.lines())
@@ -745,9 +745,9 @@ match task.map([1], 1) {{ _ -> \"{{late.stamp}} {{late.tag()}}\" }} {{
 }
 
 const IMPORTED_TWICE: &str = "Some(\"poke\")
-two two tag-two [tag-two]
+\"two two tag-two [tag-two]\"
 Some(\"two two tag-two [tag-two]\")
-two tag-two
+\"two tag-two\"
 ";
 
 /// An entry that fails when it runs has defined things: the `let`s and
