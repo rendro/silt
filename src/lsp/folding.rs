@@ -2,7 +2,8 @@
 //! constructs so editors can collapse them.
 //!
 //! Covered:
-//!   * Function bodies (`fn foo() { ... }`) — fold the `{ ... }`.
+//!   * Bodies (`fn foo() { ... }`, a method's, the blocks of a
+//!     top-level `let`'s value) — fold the `{ ... }`.
 //!   * Trait decls & trait impls — fold the body braces.
 //!   * Type decls with a body — fold the enum/record body.
 //!   * Match arms' RHS blocks and block expressions.
@@ -18,6 +19,7 @@ use crate::ast::*;
 use crate::source::{SourceFile, Span};
 
 use super::Server;
+use super::ast_walk::bodies;
 
 impl Server {
     pub(super) fn folding_range(
@@ -31,42 +33,20 @@ impl Server {
 
         let mut folds: Vec<FoldingRange> = Vec::new();
         for decl in &program.decls {
-            collect_decl_folds(decl, source, &mut folds);
+            // A type's, a trait's or an impl's span covers the whole
+            // declaration: fold from its first line to its last.
+            if let Decl::Type(TypeDecl { span, .. })
+            | Decl::Trait(TraitDecl { span, .. })
+            | Decl::TraitImpl(TraitImpl { span, .. }) = decl
+            {
+                push_span_fold(span, source, &mut folds);
+            }
+            // A body's block is folded by the walk (its `Block` arm).
+            for body in bodies(decl) {
+                walk_expr_folds(body.expr(), source, &mut folds);
+            }
         }
         if folds.is_empty() { None } else { Some(folds) }
-    }
-}
-
-fn collect_decl_folds(decl: &Decl, source: &SourceFile, out: &mut Vec<FoldingRange>) {
-    match decl {
-        Decl::Fn(f) => {
-            // The fn body is itself an `ExprKind::Block`, and the walker's
-            // Block arm pushes the block fold for us. Pushing one here in
-            // addition would duplicate the fold.
-            walk_expr_folds(&f.body, source, out);
-        }
-        Decl::Type(td) => {
-            // The type decl's span covers the full `type Foo { ... }`:
-            // fold from its first line to its last.
-            push_span_fold(&td.span, source, out);
-        }
-        Decl::Trait(t) => {
-            push_span_fold(&t.span, source, out);
-            for method in &t.methods {
-                // Same reason as `Decl::Fn`: the walker handles the body
-                // block. Avoid double-pushing.
-                walk_expr_folds(&method.body, source, out);
-            }
-        }
-        Decl::TraitImpl(ti) => {
-            push_span_fold(&ti.span, source, out);
-            for method in &ti.methods {
-                // Same reason as `Decl::Fn`: the walker handles the body
-                // block. Avoid double-pushing.
-                walk_expr_folds(&method.body, source, out);
-            }
-        }
-        _ => {}
     }
 }
 
