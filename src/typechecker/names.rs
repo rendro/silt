@@ -3463,8 +3463,8 @@ impl Resolver<'_> {
             let shown = as_written(variant);
             match self.defs.get(variant).kind {
                 DefKind::Variant { arity, .. } if arity > 0 => {
-                    let fields: Vec<String> = (0..arity)
-                        .map(|i| char::from(b'a' + (i % 26) as u8).to_string())
+                    let fields: Vec<String> = crate::types::var_names('a'..='z')
+                        .take(arity.into())
                         .collect();
                     format!("{shown}({})", fields.join(", "))
                 }
@@ -3533,9 +3533,7 @@ impl Resolver<'_> {
             n => {
                 let fields: Vec<String> = match fields.len() == usize::from(n) {
                     true => fields.to_vec(),
-                    false => (0..n)
-                        .map(|i| char::from(b'a' + (i % 26) as u8).to_string())
-                        .collect(),
+                    false => crate::types::var_names('a'..='z').take(n.into()).collect(),
                 };
                 let count = if n == 1 {
                     "1 field".to_string()

@@ -89,8 +89,10 @@ impl TypeChecker {
         taken.extend(declared.values().map(|name| resolve(*name)));
         let mut used: Vec<String> = Vec::new();
         let mut mapping: HashMap<TyVar, Type> = HashMap::new();
-        let mut constructors = ["m", "n", "o", "p", "q", "r"].into_iter().map(String::from);
-        let mut letters = ('a'..='z').map(|c| c.to_string());
+        let (mut constructors, mut letters) = (
+            crate::types::var_names('m'..='r'),
+            crate::types::var_names('a'..='z'),
+        );
         for v in free {
             if !quantified.contains(&v) {
                 continue;
@@ -104,12 +106,13 @@ impl TypeChecker {
                         .map(|name| resolve(*name))
                         .filter(|name| heads.contains(&v) && !taken.contains(name))
                 });
-            let name = match written {
-                Some(name) => Some(name),
-                None if heads.contains(&v) => constructors.find(|n| !taken.contains(n)),
-                None => letters.find(|n| !taken.contains(n)),
-            }
-            .unwrap_or_else(|| "_".to_string());
+            let names = match heads.contains(&v) {
+                true => &mut constructors,
+                false => &mut letters,
+            };
+            let Some(name) = written.or_else(|| names.find(|n| !taken.contains(n))) else {
+                continue;
+            };
             taken.push(name.clone());
             used.push(name.clone());
             let id = RigidId {

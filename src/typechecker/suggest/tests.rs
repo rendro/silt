@@ -539,3 +539,34 @@ fn a_lower_case_name_is_offered_a_capitalised_one_only_but_for_case() {
     );
 }
 
+#[test]
+fn a_help_that_writes_more_than_26_type_variables_names_each_its_own() {
+    let ints = vec!["Int"; 27].join(", ");
+    let params: Vec<String> = (0..27).map(|i| format!("p{i}")).collect();
+    let letters: Vec<String> = crate::types::var_names('a'..='z').take(27).collect();
+    assert_eq!(letters[26], "a1");
+    let header = format!("Big({})", letters.join(", "));
+    let source = format!(
+        "type Big({}) {{ v: p0 }}\ntrait Display for Big({ints}) {{\n  fn display(self) -> String {{ \"x\" }}\n}}\nfn main() {{ }}\n",
+        params.join(", ")
+    );
+    applies(
+        &source,
+        &format!("Big({ints})"),
+        &format!("write it for every instantiation: `trait Display for {header}`"),
+        &header,
+        "",
+    );
+    let pattern = format!(
+        "type Big {{ V({ints}), Other }}\nfn f(b: Big) -> Int {{\n  match b {{\n    V {{ x }} -> 1\n    Other -> 0\n  }}\n}}\nfn main() {{ let _ = f(Other) }}\n"
+    );
+    let fields = format!("V({})", letters.join(", "));
+    applies(
+        &pattern,
+        "V { x }",
+        &format!("`V` takes 27 fields: write `{fields}`"),
+        &fields,
+        "",
+    );
+}
+

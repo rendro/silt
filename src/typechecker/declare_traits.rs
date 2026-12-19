@@ -451,9 +451,10 @@ impl TypeChecker {
             }
         }
         for v in free_vars_in(&self.apply(self_ty)) {
-            if !names.iter().any(|(known, _)| *known == v) {
-                let letter = char::from(b'a' + (names.len() % 26) as u8);
-                names.push((v, intern(&letter.to_string())));
+            if !names.iter().any(|(known, _)| *known == v)
+                && let Some(letter) = crate::types::var_names('a'..='z').nth(names.len())
+            {
+                names.push((v, intern(&letter)));
             }
         }
         let mapping: HashMap<TyVar, Type> = names
@@ -1988,16 +1989,14 @@ impl TypeChecker {
             .and_then(|tr| self.tables.traits.get(&tr))
             .map_or_else(Vec::new, |info| info.params.clone());
         let taken = |name: &str| ti.target_param_names.iter().any(|p| resolve(*p) == name);
-        let mut spare = ('a'..='z')
-            .map(|c| c.to_string())
-            .filter(|name| !taken(name));
+        let mut spare = crate::types::var_names('a'..='z').filter(|name| !taken(name));
         let args: Vec<String> = (ti.trait_args.iter().enumerate())
-            .map(|(i, arg)| match is_hole(arg) {
+            .filter_map(|(i, arg)| match is_hole(arg) {
                 true => match params.get(i).map(|p| resolve(*p)) {
-                    Some(param) if !taken(&param) => param,
-                    _ => spare.next().unwrap_or_else(|| "_".to_string()),
+                    Some(param) if !taken(&param) => Some(param),
+                    _ => spare.next(),
                 },
-                false => type_expr_text(arg),
+                false => Some(type_expr_text(arg)),
             })
             .collect();
         match args.is_empty() {
@@ -2063,19 +2062,19 @@ impl TypeChecker {
         else {
             return true;
         };
-        let mut fresh = ('b'..='z')
-            .map(|c| c.to_string())
+        let mut fresh = crate::types::var_names('b'..='z')
             .filter(|name| !ti.target_param_names.iter().any(|p| resolve(*p) == *name));
-        let args: Vec<String> = std::iter::once("_".to_string())
+        let args: Vec<String> = std::iter::once(Some("_".to_string()))
             .chain(
                 ti.target_type_args
                     .iter()
                     .skip(1)
                     .map(|arg| match is_variable(arg) {
-                        true => type_expr_text(arg),
-                        false => fresh.next().unwrap_or_else(|| "_".to_string()),
+                        true => Some(type_expr_text(arg)),
+                        false => fresh.next(),
                     }),
             )
+            .flatten()
             .collect();
         let message = format!(
             "the type arguments after '_' in an impl of '{trait_name}' are type variables, \
@@ -2250,13 +2249,12 @@ impl TypeChecker {
             }
             let trait_name = self.impl_trait_name(ti);
             // Each `_` a name the header does not use yet.
-            let mut letters = ('a'..='z')
-                .map(|c| c.to_string())
+            let mut letters = crate::types::var_names('a'..='z')
                 .filter(|name| !ti.target_param_names.iter().any(|p| resolve(*p) == *name));
             let args: Vec<String> = (ti.target_type_args.iter())
-                .map(|arg| match is_hole(arg) {
-                    true => letters.next().unwrap_or_else(|| "_".to_string()),
-                    false => type_expr_text(arg),
+                .filter_map(|arg| match is_hole(arg) {
+                    true => letters.next(),
+                    false => Some(type_expr_text(arg)),
                 })
                 .collect();
             let message = format!(
@@ -2294,25 +2292,24 @@ impl TypeChecker {
                 // The header with `_` first: the arguments it writes after
                 // the first (a name for a second `_`), else the type's
                 // parameters.
-                let mut fresh = ('b'..='z')
-                    .map(|c| c.to_string())
+                let mut fresh = crate::types::var_names('b'..='z')
                     .filter(|name| !ti.target_param_names.iter().any(|p| resolve(*p) == *name));
                 let rest: Vec<String> = match ti.target_type_args.split_first() {
                     Some((_, rest)) => (rest.iter())
-                        .map(|arg| match is_hole(arg) {
-                            true => fresh.next().unwrap_or_else(|| "_".to_string()),
-                            false => type_expr_text(arg),
+                        .filter_map(|arg| match is_hole(arg) {
+                            true => fresh.next(),
+                            false => Some(type_expr_text(arg)),
                         })
                         .collect(),
                     None => {
                         let declared: Vec<String> = (self.tables.enums.get(&written))
                             .map(|e| e.params.iter().skip(1).map(|p| resolve(*p)).collect())
                             .unwrap_or_default();
-                        let mut letters = ('b'..='z').map(|c| c.to_string());
+                        let mut letters = crate::types::var_names('b'..='z');
                         (1..arity.unwrap_or(1))
-                            .map(|i| match declared.get(i - 1) {
-                                Some(name) => name.clone(),
-                                None => letters.next().unwrap_or_else(|| "_".to_string()),
+                            .filter_map(|i| match declared.get(i - 1) {
+                                Some(name) => Some(name.clone()),
+                                None => letters.next(),
                             })
                             .collect()
                     }
@@ -2639,7 +2636,9 @@ impl TypeChecker {
         // The type variables of a target written without its arguments
         // (`trait T for Box`, `trait T for List`) are rigid as well: the
         // impl is for every `Box(a)`. They take the first free letters.
-        let mut letters = ('a'..='z').map(|c| intern(&c.to_string()));
+        let mut letters = (crate::types::var_names('a'..='z'))
+            .map(|c| intern(&c))
+            .filter(|name| !impl_param_map.contains_key(name));
         for var in free_vars_in(&self.apply(&self_type)) {
             if rigid.iter().any(|r| r.var == var) {
                 continue;
@@ -2647,13 +2646,10 @@ impl TypeChecker {
             // (The self type of an impl for every function or tuple
             // is shown by the target's name.)
             let name = match self.shape_vars.contains_key(&var) {
-                true => target_type.name,
-                false => letters
-                    .by_ref()
-                    .find(|name| !impl_param_map.contains_key(name))
-                    .unwrap_or_else(|| intern("_")),
+                true => Some(target_type.name),
+                false => letters.next(),
             };
-            rigid.push(RigidId { var, name });
+            rigid.extend(name.map(|name| RigidId { var, name }));
         }
         let body_self = rigidify(&self_type, &rigid);
         impl_names.insert(intern("Self"), body_self.clone());
@@ -3580,14 +3576,10 @@ impl TypeChecker {
                 || ti.target_param_names.contains(&c)
                 || writes.contains(&c)
         };
-        let mut fresh: Vec<String> = ('b'..='z')
-            .map(|c| c.to_string())
+        let fresh: Vec<String> = crate::types::var_names('b'..='z')
             .filter(|c| !taken(c))
             .take(names.len())
             .collect();
-        for name in names.iter().skip(fresh.len()) {
-            fresh.push(format!("{name}2"));
-        }
         // "`a`", "`a` and `b`", "`a`, `b` and `c`".
         let listed = |items: Vec<String>| match items.split_last() {
             Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
@@ -4524,7 +4516,7 @@ impl TypeChecker {
             true => "encoded",
             false => "shown",
         };
-        let params: Vec<String> = (('a'..='z').map(|c| c.to_string()))
+        let params: Vec<String> = crate::types::var_names('a'..='z')
             .take(self.type_arity(ty).unwrap_or(1))
             .collect();
         let every = format!(

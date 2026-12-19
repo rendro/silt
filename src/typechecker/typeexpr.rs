@@ -149,7 +149,7 @@ impl TypeChecker {
             // (A record named in a field before the declarations are in.)
             None => self.type_arity(ty).unwrap_or(0),
         };
-        ('a'..='z').take(arity).map(String::from).collect()
+        crate::types::var_names('a'..='z').take(arity).collect()
     }
 
     /// What is wrong with `shown`, a use of the type `ty` with no type

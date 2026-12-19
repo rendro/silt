@@ -1008,10 +1008,10 @@ impl TypeChecker {
         span: Span,
     ) -> Option<Diagnostic> {
         let shown_builtin = self.written_builtin(builtin_name);
-        let mut letters = (b'a'..=b'z').map(|letter| char::from(letter).to_string());
         let names: HashMap<TyVar, Type> = (free_vars_in(ty).into_iter())
-            .map(|var| {
-                let name = intern(&letters.next().unwrap_or_else(|| "_".to_string()));
+            .zip(crate::types::var_names('a'..='z'))
+            .map(|(var, name)| {
+                let name = intern(&name);
                 (var, Type::Rigid(crate::types::RigidId { var, name }))
             })
             .collect();
