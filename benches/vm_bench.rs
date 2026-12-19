@@ -41,6 +41,48 @@ fn bench(name: &str, source: &str) -> Duration {
     per_iter
 }
 
+/// As [`bench`], with the processor time of the process (user and
+/// system, every thread) per run beside the wall time.
+fn bench_cpu(name: &str, source: &str) {
+    const RUNS: u32 = 20;
+    let script = compile(source);
+    run_once(&script);
+    let (start, cpu) = (Instant::now(), cpu_time());
+    for _ in 0..RUNS {
+        run_once(&script);
+    }
+    let wall = start.elapsed() / RUNS;
+    match (cpu, cpu_time()) {
+        (Some(before), Some(after)) => {
+            let cpu = (after - before) / RUNS;
+            println!("{name:40} {wall:>10.2?}  cpu {cpu:>10.2?}  ({RUNS} iterations)");
+        }
+        _ => println!("{name:40} {wall:>10.2?}  ({RUNS} iterations)"),
+    }
+}
+
+/// The processor time the process has used, user and system.
+#[cfg(unix)]
+fn cpu_time() -> Option<Duration> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: getrusage writes the whole struct when it returns 0.
+    let usage = unsafe {
+        if libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) != 0 {
+            return None;
+        }
+        usage.assume_init()
+    };
+    let time = |t: libc::timeval| {
+        Duration::from_secs(t.tv_sec as u64) + Duration::from_micros(t.tv_usec as u64)
+    };
+    Some(time(usage.ru_utime) + time(usage.ru_stime))
+}
+
+#[cfg(not(unix))]
+fn cpu_time() -> Option<Duration> {
+    None
+}
+
 /// The program of benches/collections.silt that `kind` names, run on
 /// `n` elements.
 fn collections_program(kind: &str, n: usize) -> String {
@@ -574,6 +616,29 @@ fn main() {
 }
         "#;
         bench("channel.select: 2ch x 500 msg", source);
+    }
+
+    // A stream source and the fold that reads it are two tasks that
+    // hand values over: the rows give the processor time with the
+    // wall time, which a wait that spins instead of sleeping shows. The
+    // list row is the same work in one task.
+    for kind in ["stream", "list"] {
+        let source = r#"
+import list
+import stream
+import string
+fn work(i: Int) -> Int {
+  string.split("a b c d e f g h {i}", " ") |> list.map { w -> string.length(string.to_upper(w)) } |> list.sum
+}
+fn main() {
+  let _ = match "KIND" {
+    "stream" -> stream.from_range(1, 20000) |> stream.fold(0) { acc, i -> acc + work(i) }
+    _ -> list.fold(1..20000, 0) { acc, i -> acc + work(i) }
+  }
+}
+        "#
+        .replace("KIND", kind);
+        bench_cpu(&format!("{kind}: fold of 20K, cpu"), &source);
     }
 
     println!();

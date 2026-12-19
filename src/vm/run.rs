@@ -1882,6 +1882,7 @@ impl Vm {
             // returned does not count against the tasks it waits for.
             self.give_back_frames();
             crate::scheduler::run_deferred();
+            scheduler.slice_ended();
             if program {
                 scheduler.give_panic_on();
             }

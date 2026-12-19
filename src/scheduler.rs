@@ -72,6 +72,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::runtime::handle::{StageOf, TaskHandle};
+use crate::runtime::sync::channel::{Holding, let_go_held, task_slice};
 use crate::runtime::sync::{
     self, Channel, Counted, Counts, Fired, Parking, Resumed, Source, TaskId, Wait, Waiting,
 };
@@ -572,6 +573,9 @@ pub(crate) struct Running {
     counted: Option<Arc<Group>>,
     /// The code ended by a failure ([`Running::failed`]).
     failed: bool,
+    /// The feeders its takes hold back until it waits or ends
+    /// ([`Holding`]); with `counted`.
+    holding: Option<Holding>,
 }
 
 impl Running {
@@ -593,6 +597,9 @@ impl Drop for Running {
                 self.inner.io.drain_failing(LAST_WORDS);
             } else {
                 self.inner.io.drain();
+            }
+            if let Some(holding) = self.holding.take() {
+                holding.end(&self.inner.parking);
             }
             let _ = COUNTED.try_with(|counted| counted.set(false));
             group.live.fetch_sub(1, Ordering::SeqCst);
@@ -854,6 +861,12 @@ impl Scheduler {
         &self.inner.parking
     }
 
+    /// A slice of the code that this thread runs has ended: the feeders
+    /// it held back go on (`Holding`), as they do after a task's slice.
+    pub(crate) fn slice_ended(&self) {
+        let_go_held(&self.inner.parking);
+    }
+
     /// A cancel of the task `handle` (a stream stage that nobody reads
     /// any more, a deadline's function that its caller let go of). What
     /// becomes of the task depends on where it is:
@@ -923,6 +936,7 @@ impl Scheduler {
         });
         Running {
             inner: self.inner.clone(),
+            holding: counted.as_ref().map(|_| Holding::begin()),
             counted,
             failed: false,
         }
@@ -1079,6 +1093,9 @@ impl Scheduler {
     pub(crate) fn block_thread(&self, wait: Wait, who: Blocks) -> Result<Fired, VmError> {
         let main = matches!(who, Blocks::Program);
         let inner = &self.inner;
+        // The feeders that the code held back go on before it waits
+        // (`Holding`): it may wait for what they do.
+        let_go_held(&inner.parking);
         let _counted = self.enter();
         let group = inner.group(inner.current_owner());
         // The names of spawned tasks count up from 0.
@@ -2505,10 +2522,13 @@ impl Inner {
         // over, or at the first operation that would take something
         // new, which begins a wait that nothing can end
         // (`Vm::takes_nothing_new`).
-        let (result, spent) = match cancelled || self.over(&task) {
-            true => Self::late_slice(&mut task, slice),
-            false => (task.vm.execute_slice(slice), false),
-        };
+        // The feeders the slice holds back go on before the task waits
+        // or ends; its park and its end hold nothing back (`task_slice`).
+        let ((result, spent), _outside) =
+            task_slice(&self.parking, || match cancelled || self.over(&task) {
+                true => Self::late_slice(&mut task, slice),
+                false => (task.vm.execute_slice(slice), false),
+            });
         task.ran = true;
         RUNNING_TASK.with(|was| was.set(running));
         // (The handle this gives back is dropped out of the borrow.)
