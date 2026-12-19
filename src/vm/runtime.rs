@@ -715,22 +715,13 @@ pub(crate) struct Runtime {
     /// of record fields here ([`Vm::type_info`]). One table for the VM
     /// and the VMs of its tasks; a REPL entry adds its types to it.
     pub(crate) types: parking_lot::Mutex<crate::typeinfo::TypeTable>,
-    /// Whether the decoders of a family have a value of a type of the
-    /// program, by the type's id and the family: the message of their
-    /// refusal, or `None` (`crate::builtins::decode::refusal`). Decided
-    /// once per type and family, and forgotten when a program is taken in
-    /// (`Vm::load`: a REPL entry's definitions are new ones, with ids of
-    /// their own, but a description taken in anew replaces the old).
-    /// By the type's number, then the family's (`Family as usize`): no
-    /// key is hashed on a call.
-    pub(crate) refusals: parking_lot::RwLock<
-        Vec<[Option<Option<String>>; crate::builtins::registry::decoding::Family::ALL.len()]>,
-    >,
-    /// As `refusals`, of a type given to a decoder that is no record or
-    /// enum type without parameters (`Box(Int)`, `List(Box(Int))`):
-    /// decided once per type and family, the type found by its shape
-    /// (`crate::builtins::decode::KnownRefusals`), and forgotten with
-    /// `refusals`.
+    /// Whether the decoders of a family have a value of a type given to
+    /// them: what they found of it (`crate::builtins::decode::judged`),
+    /// the type found by its shape (`crate::builtins::decode::KnownRefusals`).
+    /// Decided once per type and family, and forgotten when a program is
+    /// taken in (`Vm::load`: a REPL entry's definitions are new ones,
+    /// with ids of their own, but a description taken in anew replaces
+    /// the old).
     pub(crate) value_refusals: parking_lot::RwLock<crate::builtins::decode::KnownRefusals>,
 
     // ── Per-VM generators ───────────────────────────────────────

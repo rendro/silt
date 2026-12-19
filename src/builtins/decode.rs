@@ -951,11 +951,11 @@ pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
 // then put in, document after document.
 
 /// What a decoder reads with: the runtime, and the impls a program wrote
-/// for the types it decodes, if it honours them (json does).
+/// for the types it decodes.
 pub(crate) struct Reader<'a> {
     rt: &'a Runtime,
     /// The slot of the `decode` the program wrote for a type.
-    impls: Option<Impls<'a>>,
+    impls: Impls<'a>,
 }
 
 /// Where a reader finds the impls a program wrote.
@@ -1015,17 +1015,19 @@ impl std::ops::Deref for Reader<'_> {
 }
 
 impl<'a> Reader<'a> {
-    /// A reader that decodes every type by its structure.
+    /// A reader of a program that wrote no impl: it decodes every type
+    /// by its structure.
     #[cfg(test)]
     pub(crate) fn new(rt: &'a Runtime) -> Reader<'a> {
-        Reader { rt, impls: None }
+        static NONE: fn(TypeId, &dyn Arguments) -> Impl = |_, _| Impl::None;
+        Reader::with_written(rt, &NONE)
     }
 
     /// A reader that honours the impls the program of `table` wrote.
     pub(crate) fn with_impls(rt: &'a Runtime, table: &'a crate::bytecode::Globals) -> Reader<'a> {
         Reader {
             rt,
-            impls: Some(Impls::Table(table)),
+            impls: Impls::Table(table),
         }
     }
 
@@ -1034,7 +1036,7 @@ impl<'a> Reader<'a> {
     pub(crate) fn with_written(rt: &'a Runtime, written: &'a Written<'a>) -> Reader<'a> {
         Reader {
             rt,
-            impls: Some(Impls::Written(written)),
+            impls: Impls::Written(written),
         }
     }
 
@@ -1042,10 +1044,9 @@ impl<'a> Reader<'a> {
     /// arguments `args`.
     pub(crate) fn written(&self, id: TypeId, args: &dyn Arguments) -> Impl {
         match self.impls {
-            None => Impl::None,
-            Some(Impls::Table(table)) => table.decoded(id, args),
+            Impls::Table(table) => table.decoded(id, args),
             #[cfg(any(test, feature = "postgres", feature = "test-hooks"))]
-            Some(Impls::Written(written)) => written(id, args),
+            Impls::Written(written) => written(id, args),
         }
     }
 
@@ -1054,8 +1055,9 @@ impl<'a> Reader<'a> {
     /// (`Impl::Unfit`): as the checker says it (`Lack::NoImpl`).
     fn unfit(&self, id: TypeId, args: Vec<FieldType>) -> Lack {
         let table = match self.impls {
-            Some(Impls::Table(table)) => Some(table),
-            _ => None,
+            Impls::Table(table) => Some(table),
+            #[cfg(any(test, feature = "postgres", feature = "test-hooks"))]
+            Impls::Written(_) => None,
         };
         let patterns = (table.into_iter()).flat_map(|table| table.decoded_patterns(id));
         let impls: Vec<std::string::String> = patterns
@@ -1879,37 +1881,17 @@ fn record_judged(rt: &Reader, family: Family, ty: &TypeInfo, args: &[FieldType])
         let refusal = refusal_of(found, || shown_at(rt, &seen, ty, &args));
         Judged { refusal, written }
     };
-    // (Walked once per type and family: see `Runtime::refusals`; with
-    // the impls a program wrote, or at a generic type's arguments, once
-    // per type at them, family and impls: `Runtime::value_refusals`.)
-    if rt.impls.is_some() || !args.is_empty() {
-        let at = match (args.is_empty(), &ty.shape) {
-            (false, _) => FieldType::Applied(ty.id, args.to_vec()),
-            (true, Shape::Enum(_)) => FieldType::Enum(ty.id),
-            (true, _) => FieldType::Record(ty.id),
-        };
-        return known(rt, (at, family, rt.impls.is_some()), decide);
-    }
-    let (at, of) = (ty.id.0.0 as usize, family as usize);
-    if let Some(Some(refusal)) = rt.refusals.read().get(at).map(|known| &known[of]) {
-        let refusal = refusal.clone();
-        return Judged {
-            refusal,
-            written: false,
-        };
-    }
-    let found = decide();
-    let mut refusals = rt.refusals.write();
-    if refusals.len() <= at {
-        refusals.resize(at + 1, Default::default());
-    }
-    refusals[at][of] = Some(found.refusal.clone());
-    found
+    let at = match (args.is_empty(), &ty.shape) {
+        (false, _) => FieldType::Applied(ty.id, args.to_vec()),
+        (true, Shape::Enum(_)) => FieldType::Enum(ty.id),
+        (true, _) => FieldType::Record(ty.id),
+    };
+    known(rt, (at, family), decide)
 }
 
 /// What the decoders found of the type of `key` (`Runtime::value_refusals`),
 /// `decide`d the first time.
-fn known(rt: &Reader, key: (FieldType, Family, bool), decide: impl FnOnce() -> Judged) -> Judged {
+fn known(rt: &Reader, key: (FieldType, Family), decide: impl FnOnce() -> Judged) -> Judged {
     if let Some(found) = rt.value_refusals.read().get(&key) {
         return found.clone();
     }
@@ -1936,10 +1918,9 @@ pub(crate) fn judged(rt: &Reader, family: Family, target: &Target) -> Judged {
         };
         return record_judged(rt, family, &info, args);
     }
-    // (Walked once per type and family, and with or without the impls
-    // the program wrote, which are its own until a program is taken in
-    // anew.)
-    known(rt, (field_type.clone(), family, rt.impls.is_some()), || {
+    // (Walked once per type and family, with the impls the program
+    // wrote, which are its own until a program is taken in anew.)
+    known(rt, (field_type.clone(), family), || {
         let mut seen = Seen::default();
         let id = seen.at(field_type, &[]);
         match lacking(rt, family, id, &mut seen) {
@@ -1956,7 +1937,7 @@ pub(crate) fn judged(rt: &Reader, family: Family, target: &Target) -> Judged {
             {
                 Judged {
                     refusal: None,
-                    written: rt.impls.is_some(),
+                    written: true,
                 }
             }
             (found, written) => Judged {
@@ -1974,11 +1955,10 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
     judged(rt, family, target).refusal
 }
 
-/// What the decoders decided of the types given to them that are no
-/// record or enum type without parameters, or with the impls a program
-/// wrote (`Runtime::value_refusals`): of each type, with its family and
-/// whether the decoder had the impls, what it found.
-pub(crate) type KnownRefusals = std::collections::HashMap<(FieldType, Family, bool), Judged>;
+/// What the decoders decided of the types given to them, with the impls
+/// a program wrote (`Runtime::value_refusals`): of each type, with its
+/// family, what it found.
+pub(crate) type KnownRefusals = std::collections::HashMap<(FieldType, Family), Judged>;
 
 /// The error a decoder of the format of `rules` gives for `target`, if
 /// a field no decoder fills is in the type ([`refusal`]).
@@ -2603,8 +2583,8 @@ mod tests {
     /// arguments of 2,047 types, the type of the golden
     /// `a_type_at_the_decoders_bounds_is_checked_in_a_moment`) it costs
     /// about what it costs at arguments of 31 types, where giving every
-    /// instance its arguments afresh cost seconds. So with the impls a
-    /// program wrote too, which it asks of each instance at its arguments
+    /// instance its arguments afresh cost seconds, though it asks the
+    /// impls a program wrote of each instance at its arguments
     /// (`json.parse` reads with them, whether the program wrote any).
     #[test]
     fn a_walk_at_the_decoders_bounds_costs_what_it_costs_at_small_arguments() {
@@ -2633,8 +2613,6 @@ mod tests {
             rt.types.lock().insert(ty);
         }
         let doubled = |depth| (0..depth).fold(F::Int, |t, _| F::Tuple(vec![t.clone(), t]));
-        let none = |_, _: &dyn Arguments| Impl::None;
-        let with_impls = &Reader::with_written(&vm.runtime, &none);
         let cost = |rt: &Reader, depth| {
             let target = Target::Value(F::Applied(top, vec![doubled(depth)]));
             (0..3)
@@ -2647,13 +2625,11 @@ mod tests {
                 .min()
                 .expect("three walks")
         };
-        for rt in [rt, with_impls] {
-            let (small, large) = (cost(rt, 4), cost(rt, 10));
-            assert!(
-                large < small * 4,
-                "{large:?} at arguments of 2,047 types, {small:?} at 31"
-            );
-        }
+        let (small, large) = (cost(rt, 4), cost(rt, 10));
+        assert!(
+            large < small * 4,
+            "{large:?} at arguments of 2,047 types, {small:?} at 31"
+        );
     }
 
     /// A written impl's pattern fits the walk's view of an instance's
