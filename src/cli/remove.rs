@@ -61,7 +61,11 @@ pub(crate) fn dispatch(args: &[String]) {
 /// which the package graph rewrites. If the graph does not resolve
 /// without it, silt.toml gets its old text back.
 fn remove(args: &[String]) -> Result<(), RemoveError> {
-    // `silt remove` takes no flag but `--help` (read before this).
+    // `silt remove` takes no flag but `--help` (read before this), and
+    // runs no program to take what `--` would pass.
+    if args.iter().any(|arg| arg == "--") {
+        crate::cli::usage_error("remove", "unexpected extra argument '--'");
+    }
     if let Some(flag) = args.iter().find(|arg| arg.starts_with('-')) {
         crate::cli::usage_error("remove", &crate::cli::unknown_flag(flag, &[]));
     }

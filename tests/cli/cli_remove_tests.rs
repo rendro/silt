@@ -139,6 +139,48 @@ fn remove_and_add_keep_a_crlf_manifest_crlf() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// `silt remove` and `silt add` rewrite only the dependency's line of a
+/// silt.toml whose lines end in CRLF and in LF: every other line keeps
+/// its bytes, and a line added ends as the first line does. FAILS on the
+/// base (R16 TL-12): every line was written with the first line's
+/// ending.
+#[test]
+fn remove_and_add_keep_each_other_line_of_a_mixed_manifest() {
+    let (ws, app) = workspace_with_two_deps("mixed");
+    let lf = fs::read_to_string(app.join("silt.toml")).unwrap();
+    // CRLF on every line of the [package] table, LF below it.
+    let (package, rest) = lf.split_at(lf.find("\n\n").unwrap() + 1);
+    let mixed = format!("{}{rest}", package.replace('\n', "\r\n"));
+    fs::write(app.join("silt.toml"), &mixed).unwrap();
+
+    let out = silt(&app, &["remove", "calc"]);
+    assert!(out.status.success(), "silt remove failed: {}", stderr(&out));
+    let kept = "[package]\r\nname = \"app\"\r\nversion = \"0.1.0\"\r\n\n\
+                # the deps of the app\n[dependencies]\n\
+                util = { path = \"../util\" }\n";
+    assert_eq!(fs::read_to_string(app.join("silt.toml")).unwrap(), kept);
+
+    let out = silt(&app, &["add", "deep", "--path", "../deep"]);
+    assert!(out.status.success(), "silt add failed: {}", stderr(&out));
+    assert_eq!(
+        fs::read_to_string(app.join("silt.toml")).unwrap(),
+        format!("{kept}deep = {{ path = \"../deep\" }}\r\n")
+    );
+    // The first line in LF: the line added ends in LF, the CRLF lines
+    // stay.
+    fs::write(app.join("silt.toml"), kept.replacen("\r\n", "\n", 1)).unwrap();
+    let out = silt(&app, &["add", "deep", "--path", "../deep"]);
+    assert!(out.status.success(), "silt add failed: {}", stderr(&out));
+    assert_eq!(
+        fs::read_to_string(app.join("silt.toml")).unwrap(),
+        format!(
+            "{}deep = {{ path = \"../deep\" }}\n",
+            kept.replacen("\r\n", "\n", 1)
+        )
+    );
+    let _ = fs::remove_dir_all(&ws);
+}
+
 #[test]
 fn test_remove_of_an_undeclared_name_changes_nothing() {
     let (ws, app) = workspace_with_two_deps("undeclared");
@@ -191,6 +233,20 @@ fn test_remove_refuses_every_flag() {
         (&["remove", "--watch"], watch.to_string()),
         (&["remove", "calc", "-w"], watch.to_string()),
         (&["remove", "-w", "calc"], watch.to_string()),
+        // `--` is no flag: `silt remove` runs no program to pass
+        // arguments to (FAILS on the base, R16 TL-11: "unknown flag '--'").
+        (
+            &["remove", "--"],
+            "error: silt remove: unexpected extra argument '--'\n\
+             Run 'silt remove --help' for usage.\n"
+                .to_string(),
+        ),
+        (
+            &["remove", "calc", "--"],
+            "error: silt remove: unexpected extra argument '--'\n\
+             Run 'silt remove --help' for usage.\n"
+                .to_string(),
+        ),
     ] {
         let out = silt(&app, args);
         assert_eq!(out.status.code(), Some(1), "{args:?}");

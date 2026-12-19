@@ -190,4 +190,17 @@ mod tests {
             crate::cli::COMMANDS.iter().map(|(name, _)| *name).collect();
         assert_eq!(rows, commands);
     }
+
+    /// The rows that show `[--watch]` are those of the commands that take
+    /// it (`cli::WATCHING`), and no other.
+    #[test]
+    fn the_watch_rows_are_the_watching_commands() {
+        let rows: std::collections::BTreeSet<&str> = (USAGE.iter())
+            .filter(|(usage, _)| usage.contains("[--watch]"))
+            .filter_map(|(usage, _)| usage.strip_prefix("silt ")?.split(' ').next())
+            .collect();
+        let watching: std::collections::BTreeSet<&str> =
+            crate::cli::WATCHING.iter().map(|(name, _)| *name).collect();
+        assert_eq!(rows, watching);
+    }
 }
