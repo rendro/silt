@@ -1,7 +1,7 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: error[type]
--- stderr-contains: unknown field 'nonexistent'
+-- stderr-contains: type 'Config' has no field 'nonexistent'
 type Config { host: String, port: Int }
 fn update(c: Config) -> Config { c.{ nonexistent: "bogus", port: 9090 } }
 fn main() {

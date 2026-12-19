@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- A field the record type does not declare is told in one text and code
+-- (E0305) wherever it is written: a literal, an update of a base known at
+-- once and of one learnt later, a pattern, an access.
+type Box(a) { name: a }
+
+fn main() {
+  let b = Box { name: 1, nmae: 2 }
+  let c = b.{ nmae: 3 }
+  let g = { r -> r.{ nmae: 4 } }
+  let d = g(Box { name: 1 })
+  let Box { nmae: _ } = b
+  println(c)
+  println(d)
+  println(b.nmae)
+}

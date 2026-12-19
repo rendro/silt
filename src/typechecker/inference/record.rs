@@ -161,7 +161,8 @@ impl TypeChecker {
             // A declared record's fields are checked now (`update_field`); a
             // base whose type is unknown has each field wait for it
             // (`Goal::Update`); any other base is no record.
-            let record = matches!(&resolved, Type::Generic(name, _) if self.tables.records.contains_key(name));
+            let record = matches!(&resolved, Type::Generic(name, _)
+                if self.tables.records.contains_key(name));
             let waits = matches!(resolved, Type::Var(_));
             for (field_name, field_expr) in &mut *fields {
                 let value = self.infer_expr(field_expr, env);

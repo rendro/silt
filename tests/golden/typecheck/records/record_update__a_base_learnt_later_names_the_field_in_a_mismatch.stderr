@@ -1,0 +1,11 @@
+error[type]: field `v` expects Int, got String
+ --> record_update__a_base_learnt_later_names_the_field_in_a_mismatch.silt:9:18
+   |
+ 9 |   let c = b.{ v: "s" }
+   |                  ^^^ field `v` expects Int, got String
+
+error[type]: field `v` expects Int, got String
+ --> record_update__a_base_learnt_later_names_the_field_in_a_mismatch.silt:10:18
+    |
+ 10 |   let g = { r -> r.{ v: "t" } }
+    |                  ^^^^^^^^^^^^ field `v` expects Int, got String
