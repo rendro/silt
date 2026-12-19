@@ -485,7 +485,9 @@ the fields once per result, before the statement runs:
   its values (an `Int` field is not filled from a `float8` column even
   where the value is `2.0`). The error shown, `"{e}"`, says how to go on:
   ``postgres type mismatch on column `id`: expected Int, got float8;
-  cast it in SQL, for example id::text``. A field that only a json
+  cast it in SQL, for example id::bigint``, to a column type that fills
+  the field (`bigint`, `float8`, `text`, `boolean`, `bytea`, `date`,
+  `time`, `timestamp`; an array of it for a list). A field that only a json
   document fills (a record, a map, a tuple, a type with a `json.Decode`
   impl) says so instead: ``postgres type mismatch on column `meta`:
   expected Meta, got text; a field of type `Meta` is filled only from a
@@ -509,7 +511,9 @@ any other field with nothing, `Err(TypeMismatch(column, field type,
 field's list has levels is `TypeMismatch(column, "List(List(Int))",
 "int4[] with 1 dimension")`. The message of each says to cast the
 column in SQL, but that of a `NULL` does not, nor that of anything a
-`json` or `jsonb` column holds. A failed decode is never a value: it is
+`json` or `jsonb` column holds, nor that of a text that is no URL for a
+`url.Url` field: the URL's own error is the message,
+`TypeMismatch("u", "url.Url", "invalid url.Url: ...")`. A failed decode is never a value: it is
 the call's `Err`.
 
 | Column type | Field types it fills | In a `json.Value` row |

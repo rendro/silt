@@ -3442,7 +3442,7 @@ pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
             let text =
                 format!("postgres type mismatch on column `{col}`: expected {exp}, got {act}");
             match mend(exp, act) {
-                Mend::Cast => format!("{text}; cast it in SQL, for example {col}::text"),
+                Mend::Cast(ty) => format!("{text}; cast it in SQL, for example {col}::{ty}"),
                 Mend::Timestamptz { array } => {
                     let brackets = if array { "[]" } else { "" };
                     format!("{text}; cast it in SQL, for example {col}::timestamptz{brackets}")
@@ -3478,8 +3478,9 @@ pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
 /// What the message of a `TypeMismatch` says to do.
 #[derive(Debug, PartialEq)]
 enum Mend {
-    /// Cast the column in SQL.
-    Cast,
+    /// Cast the column in SQL, to this type: the column type that fills
+    /// the field.
+    Cast(String),
     /// Cast the `timestamp` column (an array of them: `array`) to a
     /// `timestamptz`, the one column type but a document's that fills an
     /// `Instant`.
@@ -3531,7 +3532,8 @@ fn lists_in_full(expected: &str) -> std::borrow::Cow<'_, str> {
 /// NULL, which a cast leaves NULL, nor for what a `json` or `jsonb`
 /// column holds (the decoder builds those with the column's type at
 /// their head, or as the whole actual part when the plan refuses the
-/// column), as casting a document to text is rarely what mends it. A
+/// column), as casting a document to text is rarely what mends it, nor
+/// for a text that is no URL, whose own error says what is wrong. A
 /// field that only a document fills (a record, a map, a tuple, a type
 /// with a `json.Decode` impl: any type but those a column of another
 /// type holds, and lists of them) says so; any other is cast.
@@ -3540,30 +3542,37 @@ fn lists_in_full(expected: &str) -> std::borrow::Cow<'_, str> {
 fn mend(expected: &str, actual: &str) -> Mend {
     let expected = &*lists_in_full(expected);
     let head = actual.split(':').next().unwrap_or(actual);
-    if actual == "NULL" || matches!(head.trim_end_matches("[]"), "json" | "jsonb") {
+    let no_url = actual.starts_with("invalid url.Url");
+    if actual == "NULL" || no_url || matches!(head.trim_end_matches("[]"), "json" | "jsonb") {
         return Mend::None;
     }
-    // (The type as `decode::shown` writes it. An array's element may be
-    // NULL: `List(Option(Int))`.)
-    fn from_a_column(ty: &str) -> bool {
+    // The column type that fills a field of the type `ty` (as
+    // `decode::shown` writes it; an array's element may be NULL:
+    // `List(Option(Int))`), if one does.
+    fn column_of(ty: &str) -> Option<String> {
         fn inner<'t>(ty: &'t str, head: &str) -> Option<&'t str> {
             ty.strip_prefix(head)?.strip_suffix(')')
         }
-        match inner(ty, "List(").map(|t| inner(t, "Option(").unwrap_or(t)) {
-            Some(element) => from_a_column(element),
-            None => matches!(
-                ty,
-                "Int"
-                    | "Float"
-                    | "String"
-                    | "Bool"
-                    | "Bytes"
-                    | "time.Date"
-                    | "time.Time"
-                    | "time.DateTime"
-                    | "json.Value"
-            ),
+        if let Some(element) = inner(ty, "List(").map(|t| inner(t, "Option(").unwrap_or(t)) {
+            // (An array of any dimensions is cast to `T[]`.)
+            let column = column_of(element)?;
+            return Some(match column.ends_with("[]") {
+                true => column,
+                false => format!("{column}[]"),
+            });
         }
+        let column = match ty {
+            "Int" => "bigint",
+            "Float" => "float8",
+            "String" | "url.Url" | "json.Value" => "text",
+            "Bool" => "boolean",
+            "Bytes" => "bytea",
+            "time.Date" => "date",
+            "time.Time" => "time",
+            "time.DateTime" => "timestamp",
+            _ => return None,
+        };
+        Some(column.to_string())
     }
     let mut element = expected;
     while let Some(inner) = ["List(", "Option("]
@@ -3589,10 +3598,10 @@ fn mend(expected: &str, actual: &str) -> Mend {
             _ => return Mend::Instant { array: list },
         }
     }
-    match (from_a_column(expected), expected.starts_with("List(")) {
-        (true, _) => Mend::Cast,
-        (false, false) => Mend::Json,
-        (false, true) => Mend::JsonArray,
+    match (column_of(expected), expected.starts_with("List(")) {
+        (Some(column), _) => Mend::Cast(column),
+        (None, false) => Mend::Json,
+        (None, true) => Mend::JsonArray,
     }
 }
 
@@ -4194,6 +4203,36 @@ mod tests {
     /// holds; a field only a document fills says so, whatever the
     /// column.
     #[test]
+    fn the_cast_a_mismatch_names_is_to_the_column_type_that_fills_the_field() {
+        let shown = |col: &str, expected: &str, actual: &str| {
+            let fields = [col, expected, actual].map(Value::string);
+            error_text("TypeMismatch", &fields).expect("a TypeMismatch")
+        };
+        let head = "postgres type mismatch on column";
+        assert_eq!(
+            shown("n", "Int", "float8"),
+            format!("{head} `n`: expected Int, got float8; cast it in SQL, for example n::bigint")
+        );
+        assert_eq!(
+            shown("d", "time.Date", "text"),
+            format!(
+                "{head} `d`: expected time.Date, got text; cast it in SQL, for example d::date"
+            )
+        );
+        assert_eq!(
+            shown("u", "url.Url", "int4"),
+            format!("{head} `u`: expected url.Url, got int4; cast it in SQL, for example u::text")
+        );
+        // A text that is no URL: its own error is the whole text.
+        let no_url =
+            "invalid url.Url: a URL starts with a scheme, such as `https://` (character 0)";
+        assert_eq!(
+            shown("u", "url.Url", no_url),
+            format!("{head} `u`: expected url.Url, got {no_url}")
+        );
+    }
+
+    #[test]
     fn the_hint_is_a_cast_but_for_null_documents_and_what_only_a_document_fills() {
         for actual in [
             "float8",
@@ -4203,19 +4242,34 @@ mod tests {
             "MyType",
             "24:00:00",
         ] {
-            for expected in ["Int", "List(List(Int))", "time.Date", "Bytes", "json.Value"] {
-                assert_eq!(mend(expected, actual), Mend::Cast, "{expected} {actual}");
+            let cast = |column: &str| Mend::Cast(column.to_string());
+            for (expected, column) in [
+                ("Int", "bigint"),
+                ("List(List(Int))", "bigint[]"),
+                ("time.Date", "date"),
+                ("Bytes", "bytea"),
+                ("json.Value", "text"),
+                ("url.Url", "text"),
+            ] {
+                assert_eq!(mend(expected, actual), cast(column), "{expected} {actual}");
             }
             assert_eq!(mend("Meta", actual), Mend::Json, "{actual}");
             assert_eq!(mend("Map(String, Int)", actual), Mend::Json, "{actual}");
             assert_eq!(mend("(Int, String)", actual), Mend::Json, "{actual}");
             assert_eq!(mend("List(Meta)", actual), Mend::JsonArray, "{actual}");
-            assert_eq!(mend("List(Option(Int))", actual), Mend::Cast, "{actual}");
-            assert_eq!(mend("List(List(Option(time.Date)))", actual), Mend::Cast);
+            assert_eq!(
+                mend("List(Option(Int))", actual),
+                cast("bigint[]"),
+                "{actual}"
+            );
+            assert_eq!(
+                mend("List(List(Option(time.Date)))", actual),
+                cast("date[]")
+            );
             assert_eq!(mend("List(Option(Meta))", actual), Mend::JsonArray);
             // (As `decoding::shown_short` writes a run of three lists.)
-            assert_eq!(mend("List^3(Int)", actual), Mend::Cast, "{actual}");
-            assert_eq!(mend("List^3(Option(time.Date))", actual), Mend::Cast);
+            assert_eq!(mend("List^3(Int)", actual), cast("bigint[]"), "{actual}");
+            assert_eq!(mend("List^3(Option(time.Date))", actual), cast("date[]"));
             assert_eq!(mend("List(Option(List^4(Meta)))", actual), Mend::JsonArray);
             // (An `Instant` is filled from a `timestamptz` or a document.)
             let instant = |array| Mend::Instant { array };
