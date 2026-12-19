@@ -710,8 +710,8 @@ impl SourceView for SourceMap {
 /// program's run-time errors (where no front door names them) the files
 /// from its entry file's directory.
 pub(crate) struct FilesFrom<S, D> {
-    pub sources: S,
-    pub dir: Option<D>,
+    pub(crate) sources: S,
+    pub(crate) dir: Option<D>,
 }
 
 impl<S: std::ops::Deref<Target = SourceMap>, D: AsRef<std::path::Path>> FilesFrom<S, D> {

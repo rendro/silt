@@ -241,7 +241,7 @@ pub(crate) struct Source<'a> {
     pub hidden_imports: &'a HashMap<Symbol, Symbol>,
     /// For a REPL entry: the modules that earlier entries which were
     /// refused imported.
-    pub refused_imports: &'a HashSet<Symbol>,
+    pub(crate) refused_imports: &'a HashSet<Symbol>,
     /// Whether `import name` would load a module other than this one:
     /// a module of the package or a key of its `[dependencies]`.
     pub importable: &'a dyn Fn(Symbol) -> bool,
