@@ -256,3 +256,56 @@ fn keywords_are_offered_by_the_place_at_the_cursor() {
     client.shutdown();
     let _ = fs::remove_dir_all(&base);
 }
+
+const KINDS_MAIN: &str = "import shapes.{ Square, Area }\n\ntype Shape { Circle(Int), Dot }\n\ntrait Sized {\n  fn size(self) -> Int\n}\n\nfn main() {\n  let s = Circle(1)\n  println(s)\n  \n}\n";
+
+/// A file's own types, variants and traits, and the items it imports
+/// by name, have the kinds of what they name, as every other name has:
+/// a type a class, a variant a constructor, a trait an interface; they
+/// sort in the group before the names in scope. FAILS on the base: the
+/// file's own `Shape`, `Circle`, `Dot` and `Sized` are variables.
+#[test]
+fn own_names_have_the_kind_of_what_they_name() {
+    let n = crate::support::next_id();
+    let dir = std::env::temp_dir().join(format!(
+        "silt_lsp_completion_kinds_{}_{n}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("mkdir");
+    let dir = silt::testing::source::canonical_path(&dir);
+    let shapes = "pub type Sq { Square(Int) }\n\npub trait Area {\n  fn area(self) -> Int\n}\n";
+    fs::write(dir.join("shapes.silt"), shapes).expect("write");
+    let main = dir.join("main.silt");
+    fs::write(&main, KINDS_MAIN).expect("write");
+    let main_uri = uri(&main);
+    let mut client = LspClient::spawn_with_root(Some(&uri(&dir)));
+    client.did_open(&main_uri, KINDS_MAIN);
+    let _ = client.wait_for_diagnostics(&main_uri);
+    let resp = client.completion(&main_uri, 11, 2);
+    let found = items(&resp);
+    let item = |label: &str| {
+        (found.iter().find(|i| i["label"] == label))
+            .unwrap_or_else(|| panic!("{label} missing: {resp}"))
+            .clone()
+    };
+    for (label, kind) in [
+        ("Shape", 7),
+        ("Circle", 4),
+        ("Dot", 4),
+        ("Sized", 8),
+        ("Square", 4),
+        ("Area", 8),
+        ("main", 3),
+        ("Option", 7),
+    ] {
+        assert_eq!(item(label)["kind"], kind, "{label}: {resp}");
+    }
+    assert_eq!(item("main")["detail"], "Fn() -> ()", "{resp}");
+    let sort = |label: &str| item(label)["sortText"].as_str().unwrap_or_default().to_string();
+    for own in ["Shape", "Square", "main"] {
+        assert!(sort(own) < sort("println"), "{own}: {resp}");
+    }
+    client.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

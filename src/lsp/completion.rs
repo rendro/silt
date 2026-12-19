@@ -20,7 +20,7 @@ use super::conversions::position_to_offset;
 use super::fields::{RecordFields, record_fields_from_type};
 use super::local_bindings::{nearest_local_binding_for, visible_at};
 use super::modules::ModuleView;
-use super::state::{Document, LocalBinding};
+use super::state::{DefInfo, Document, LocalBinding};
 
 impl Server {
     // ── Completion ─────────────────────────────────────────────────
@@ -143,11 +143,14 @@ impl Server {
             .collect();
         let keywords_end = items.len();
 
-        // The names in scope at the top level: the prelude, and the
-        // names the module sees, as the REPL and the playground offer
-        // them (`ModuleScope::completion_names`): what its declarations
-        // and imports bind, an imported module's members (`geo.mk`) and
-        // an enum's variants (`Shape.Circle`).
+        // The names in scope at the top level: the names the module sees,
+        // as the REPL and the playground offer them
+        // (`ModuleScope::completion_names`): what its declarations and
+        // imports bind, an imported module's members (`geo.mk`) and an
+        // enum's variants (`Shape.Circle`); and the prelude. Each has the
+        // kind of what it names; the module's own definitions and the
+        // items of its `import m.{ ... }` have their types, and come
+        // before the rest.
         let (_, builtin_scopes) = crate::typechecker::names::builtins();
         let session = doc
             .and_then(|doc| doc.module.as_ref())
@@ -178,96 +181,48 @@ impl Server {
         }
         names.sort_by(|a, b| a.0.cmp(&b.0));
         names.dedup_by(|a, b| a.0 == b.0);
-        // The document's own definitions and the items of its
-        // `import m.{ ... }` are offered below, with their types.
-        let mut own: HashSet<String> = doc
-            .map(|doc| doc.definitions.keys().map(|n| n.to_string()).collect())
-            .unwrap_or_default();
-        if let Some(program) = doc.and_then(|doc| doc.program.as_ref()) {
-            for decl in &program.decls {
-                if let Decl::Import(ImportTarget::Items(module, imported), _) = decl
-                    && !module::is_builtin_module(&resolve(*module))
-                {
-                    own.extend(imported.iter().map(|(item, _)| item.to_string()));
-                }
-            }
-        }
+        let mut groups = vec![3; keywords_end];
         for (label, kind) in names {
-            if own.contains(&label) {
-                continue;
-            }
-            let detail = self.builtin_sigs.get(&label).cloned();
-            let documentation = self
-                .builtin_docs
-                .get(&label)
-                .map(|d| Documentation::MarkupContent(super::conversions::markdown(d.clone())));
-            items.push(CompletionItem {
-                label,
-                kind: Some(kind),
-                detail,
-                documentation,
-                ..CompletionItem::default()
-            });
+            let name = intern(&label);
+            let written = |doc, t: &Type| self.written_here(doc, t);
+            let (group, item) = if let Some(doc) = doc
+                && let Some(def) = doc.definitions.get(&name)
+            {
+                let item = def_item(label, kind, Some(def), &|t| written(doc, t), &|s| {
+                    s.text.clone()
+                });
+                (1, item)
+            } else if let Some(doc) = doc
+                && let Some(view) = self.item_module(doc, name)
+            {
+                let def = view.definitions.get(&name);
+                let signature = |s: &_| self.written_signature(doc, s);
+                (
+                    1,
+                    def_item(label, kind, def, &|t| written(doc, t), &signature),
+                )
+            } else {
+                let documentation = (self.builtin_docs.get(&label))
+                    .map(|d| Documentation::MarkupContent(super::conversions::markdown(d.clone())));
+                let item = CompletionItem {
+                    detail: self.builtin_sigs.get(&label).cloned(),
+                    documentation,
+                    label,
+                    kind: Some(kind),
+                    ..CompletionItem::default()
+                };
+                (2, item)
+            };
+            groups.push(group);
+            items.push(item);
         }
 
-        let names_end = items.len();
-        // User-defined names from the current document
-        let mut own_end = items.len();
+        // The local bindings visible at the cursor, each with its type.
         if let Some(doc) = doc {
-            let mut definitions: Vec<_> = doc.definitions.iter().collect();
-            definitions.sort_by_key(|(name, _)| resolve(**name));
-            for (name, def) in definitions {
-                let kind = match &def.ty {
-                    Some(Type::Fun(..)) => CompletionItemKind::FUNCTION,
-                    _ => CompletionItemKind::VARIABLE,
-                };
-                // (A generic function by its signature.)
-                let detail = match &def.signature {
-                    Some(signature) => Some(signature.text.clone()),
-                    None => (def.ty.as_ref()).map(|t| format!("{}", self.written_here(doc, t))),
-                };
-                let documentation = def
-                    .doc
-                    .as_ref()
-                    .map(|d| Documentation::MarkupContent(super::conversions::markdown(d.clone())));
-                items.push(CompletionItem {
-                    label: name.to_string(),
-                    kind: Some(kind),
-                    detail,
-                    documentation,
-                    ..CompletionItem::default()
-                });
-            }
-
-            // The items of `import m.{ a, B }`, as their module has them.
-            if let Some(program) = &doc.program {
-                for decl in &program.decls {
-                    let Decl::Import(ImportTarget::Items(_, imported), _) = decl else {
-                        continue;
-                    };
-                    for (item, _) in imported {
-                        let Some(view) = self.item_module(doc, *item) else {
-                            continue;
-                        };
-                        if let Some((_, kind)) = view.members.iter().find(|(m, _)| m == item) {
-                            items.push(member_item(
-                                &view,
-                                *item,
-                                *kind,
-                                &|t| self.written_here(doc, t),
-                                &|s| self.written_signature(doc, s),
-                            ));
-                        }
-                    }
-                }
-            }
-
-            own_end = items.len();
-            // The local bindings visible at the cursor, each with its
-            // type.
             let cursor = position_to_offset(&doc.source, &pos);
             for local in visible_at(&doc.locals, cursor) {
                 let detail = (local.ty.as_ref()).map(|t| format!("{}", self.written_here(doc, t)));
+                groups.push(0);
                 items.push(CompletionItem {
                     label: resolve(local.name),
                     kind: Some(CompletionItemKind::VARIABLE),
@@ -279,13 +234,7 @@ impl Server {
 
         // The locals first, then the document's own names and what it
         // imports by name, the names in scope, the keywords.
-        for (i, item) in items.iter_mut().enumerate() {
-            let group = match i {
-                i if i < keywords_end => 3,
-                i if i < names_end => 2,
-                i if i < own_end => 1,
-                _ => 0,
-            };
+        for (item, group) in items.iter_mut().zip(groups) {
             item.sort_text = Some(format!("{group}{}", item.label));
         }
         if let Some(bound) = bound {
@@ -629,10 +578,10 @@ impl Server {
             .members
             .iter()
             .map(|(member, kind)| {
-                member_item(
-                    &view,
-                    *member,
+                def_item(
+                    resolve(*member),
                     *kind,
+                    view.definitions.get(member),
                     &|t| self.written_here(doc, t),
                     &|s| self.written_signature(doc, s),
                 )
@@ -735,18 +684,18 @@ impl Server {
     }
 }
 
-/// The completion item of the member `member` of the imported module
-/// `view`.
-fn member_item(
-    view: &ModuleView,
-    member: Symbol,
+/// The completion item of `label`, of the kind `kind`, defined by
+/// `def`: with its signature or type as `signature` and `written` write
+/// them, and its doc.
+fn def_item(
+    label: String,
     kind: CompletionItemKind,
+    def: Option<&DefInfo>,
     written: &dyn Fn(&Type) -> Type,
     signature: &dyn Fn(&crate::typechecker::Signature) -> String,
 ) -> CompletionItem {
-    let def = view.definitions.get(&member);
     CompletionItem {
-        label: resolve(member),
+        label,
         kind: Some(kind),
         detail: def.and_then(|d| match &d.signature {
             Some(s) => Some(signature(s)),
