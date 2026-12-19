@@ -186,7 +186,7 @@ pub(super) fn format_symbol_set(set: &BTreeSet<Symbol>) -> String {
 /// Append a "did you mean `<cand>`?" hint when a
 /// record-field diagnostic mentions a name that's close in edit
 /// distance to one of the record's declared fields. Used by every
-/// "record 'X' has no field 'Y'" / "unknown field 'Y' in X" site so
+/// "type 'X' has no field 'Y'" site so
 /// `u.nam` on `type User { name, age }` gets `did you mean \`name\`?`.
 /// Delegates to `suggest::suggest_similar` for the threshold policy
 /// (single-edit only for names up to 5 chars; scaled for longer names).
@@ -1914,6 +1914,25 @@ impl TypeChecker {
             }
         };
         self.error_help(Code::UnknownField, (base, help), span);
+    }
+
+    /// Report the field `field` that a record literal, update or pattern
+    /// gives and the record type `ty` (its fields `fields`) does not
+    /// declare, in the words of `recv.field`, with a field of a similar
+    /// name as help.
+    pub(super) fn unknown_field(
+        &mut self,
+        ty: &Type,
+        field: Symbol,
+        fields: &[(Symbol, Type)],
+        span: Span,
+    ) {
+        let base = format!(
+            "type '{}' has no field '{field}'",
+            self.show_type(&self.apply(ty))
+        );
+        let told = format_record_field_suggestion(base, field, fields);
+        self.error_help(Code::UnknownField, told, span);
     }
 
     /// The help for `V.field`, where the name `V` is a variant and a

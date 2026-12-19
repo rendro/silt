@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: unknown field 'nam'
+-- stderr-contains: type 'User' has no field 'nam'
 -- stderr-contains: did you mean `name`?
 type User { name: String, age: Int }
 fn main() {
