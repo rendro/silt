@@ -110,7 +110,10 @@ pub enum Value {
 /// character offset is a byte offset, which `string.length`,
 /// `string.slice` and their neighbours take at once instead of walking
 /// the text from its start. It is made only by looking at the text
-/// ([`Ascii::of`]), so it never says ASCII of other text.
+/// ([`Ascii::of`]), so it never says ASCII of other text. Beside it is
+/// the mark its maker may give the string ([`Ascii::marked`]), which the
+/// value passed on as it is keeps and a string made anew has not (a
+/// decoder marks its error texts: src/builtins/decode.rs).
 ///
 /// One byte with no spare values (a `u8`, not a `bool`): it sits in the
 /// word of the value's kind, after the tag, and the kind stays a plain
@@ -129,7 +132,20 @@ impl Ascii {
     /// Whether the string is all ASCII.
     #[inline]
     pub fn is(self) -> bool {
-        self.0 != 0
+        self.0 & 1 != 0
+    }
+
+    /// The most a mark may be.
+    pub(crate) const MARK_MOST: u8 = u8::MAX >> 1;
+
+    /// The string marked `mark` (at most [`Ascii::MARK_MOST`]).
+    pub(crate) fn marked(self, mark: u8) -> Ascii {
+        Ascii((self.0 & 1) | (mark << 1))
+    }
+
+    /// The string's mark: 0 where it has none.
+    pub(crate) fn mark(self) -> u8 {
+        self.0 >> 1
     }
 }
 

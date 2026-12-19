@@ -1,4 +1,5 @@
 Ok([R { v: Array([Object(#{ "n": Int(1) })]) }])
 Err(postgres type mismatch on column `v`: expected json.Value, got jsonb[]: json type mismatch at line 1, column 7: expected json.Value, got a number out of Float's range at n)
-Err(postgres type mismatch on column `v`: expected json.Value, got json[]: json type mismatch at line 1, column 7: expected json.Value, got a number out of Float's range at n)
+Ok([R { v: Array([Object(#{ "n": Int(1) })]) }])
+Err(postgres type mismatch on column `v`: expected json.Value, got json[]: json type mismatch at line 1, column 15: expected json.Value, got a number out of Float's range at n)
 Err(postgres type mismatch on column `v`: expected json.Value, got jsonb: json type mismatch at line 1, column 7: expected json.Value, got a number out of Float's range at n)

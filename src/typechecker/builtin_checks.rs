@@ -1359,22 +1359,35 @@ impl TypeChecker {
     /// decoders see them).
     pub(super) fn read_params_of(&self, head: TypeRef) -> Vec<bool> {
         let fields = |at: crate::defs::TypeId| {
-            let at = TypeRef {
+            let named = TypeRef {
                 id: at,
                 name: self.def(at.0)?.name,
             };
-            if self.has_decode_impl(at) {
-                return None;
+            match self.has_decode_impl(named) {
+                true => None,
+                false => self.decoded_field_types(at),
             }
-            let params: Vec<Type> = (self.tables.type_params(at).into_iter())
-                .map(Type::Var)
-                .collect();
-            let fields = (self.tables.decoded_fields(at, &[]).into_iter())
-                .map(|(field, _)| (self.tables).decoded_argument(&field, &params, &mut Vec::new()));
-            Some(fields.collect())
         };
         let count = self.tables.type_params(head).len();
         crate::builtins::registry::decoding::read_params(head.id, count, &fields)
+    }
+
+    /// The types of the fields of the record or enum type `at` as the
+    /// decoders see them, each of its parameters a `FieldType::Param`.
+    pub(super) fn decoded_field_types(
+        &self,
+        at: crate::defs::TypeId,
+    ) -> Option<Vec<crate::typeinfo::FieldType>> {
+        let at = TypeRef {
+            id: at,
+            name: self.def(at.0)?.name,
+        };
+        let params: Vec<Type> = (self.tables.type_params(at).into_iter())
+            .map(Type::Var)
+            .collect();
+        let fields = (self.tables.decoded_fields(at, &[]).into_iter())
+            .map(|(field, _)| (self.tables).decoded_argument(&field, &params, &mut Vec::new()));
+        Some(fields.collect())
     }
 }
 
