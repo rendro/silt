@@ -823,6 +823,9 @@ struct Holder {
     /// The stream that holds it waits for room in this channel, its
     /// own.
     stream_waits: Option<Weak<Channel>>,
+    /// The transaction ends ([`TxCell::end`]): no stream of it begins
+    /// or waits for room any more.
+    ending: bool,
 }
 
 impl TxCell {
@@ -831,10 +834,41 @@ impl TxCell {
     }
 
     /// The stream that holds the connection waits for room in its
-    /// channel `waits`, or (`None`) no longer does.
-    fn stream_waits(&self, waits: Option<Weak<Channel>>) {
-        self.holder().stream_waits = waits;
+    /// channel `waits`, or (`None`) no longer does; `false` (and it
+    /// does not wait) when the transaction ends.
+    fn stream_waits(&self, waits: Option<Weak<Channel>>) -> bool {
+        let mut holder = self.holder();
+        if waits.is_some() && holder.ending {
+            return false;
+        }
+        holder.stream_waits = waits;
         self.changed.notify_all();
+        true
+    }
+
+    /// Whether the transaction ends.
+    fn ends(&self) -> bool {
+        self.holder().ending
+    }
+
+    /// The transaction ends. Its end waits for the connection, so for a
+    /// stream that holds it while it fetches rows: that stream ends
+    /// cleanly at the end of its rows. A stream that holds a row it
+    /// cannot send (its channel is full) cannot be waited for, as
+    /// nobody may read it before the end: it ends after the rows its
+    /// channel holds with one more element, `Err` of
+    /// [`TX_ENDED_FIRST`], whether it waits for room now or comes to
+    /// that later; so does a stream that has not begun.
+    fn end(&self, wake: &dyn crate::runtime::sync::Wake) {
+        let waits = {
+            let mut holder = self.holder();
+            holder.ending = true;
+            holder.stream_waits.as_ref().and_then(Weak::upgrade)
+        };
+        self.changed.notify_all();
+        if let Some(ch) = waits {
+            ch.close_after(err(other_error(TX_ENDED_FIRST)), Close::default(), wake);
+        }
     }
 }
 
@@ -956,7 +990,8 @@ fn pg_closed() -> Value {
 
 /// The connection of the transaction of `cell`, for a statement or a
 /// stream: it waits while another one holds it. The `PostgresError` of
-/// one whose transaction has ended or is aborted, and of one that comes
+/// one whose transaction has ended or is aborted (of a stream, `Other`
+/// of [`TX_ENDED_FIRST`] once the transaction ends), and of one that comes
 /// while a stream of the transaction holds the connection and waits for
 /// room in its channel (`STREAM_STILL_OPEN`). A statement (whose waiter
 /// is `wanted`; a stream has none) that is not wanted any more before
@@ -966,10 +1001,18 @@ fn pg_closed() -> Value {
 /// not abort the transaction.
 fn tx_conn<'a>(cell: &'a TxCell, wanted: Option<&Wanted>) -> Result<TxGuard<'a>, Value> {
     let gave_up = not_wanted;
+    // (A stream begins only in a transaction that does not end.)
+    let ended = || match wanted {
+        Some(_) => tx_ended(),
+        None => other_error(TX_ENDED_FIRST),
+    };
     let mut holder = cell.holder();
     loop {
         if wanted.is_some_and(Wanted::gone) {
             return Err(gave_up());
+        }
+        if wanted.is_none() && holder.ending {
+            return Err(ended());
         }
         if !holder.held {
             if wanted.is_some_and(|wanted| !wanted.claim()) {
@@ -996,7 +1039,7 @@ fn tx_conn<'a>(cell: &'a TxCell, wanted: Option<&Wanted>) -> Result<TxGuard<'a>,
         cell,
     };
     if conn.ended {
-        return Err(tx_ended());
+        return Err(ended());
     }
     // A statement whose task stopped waiting for it was cancelled: the
     // transaction is aborted, whether or not the request reached the
@@ -1214,39 +1257,15 @@ fn cursor_tx_ended(id: u64) -> bool {
 // ── The streams of a transaction ───────────────────────────────────
 //
 // A stream opened on a `PgTx` holds the transaction's connection for
-// as long as its worker runs. When the transaction ends, its streams
-// are closed: a worker that waits for room ends, and gives the
-// connection back for the COMMIT or ROLLBACK. A stream still open then
-// (its worker had not sent its last row and closed it) ends with one
-// `Err` after the rows it holds ([`TX_ENDED_FIRST`]): its reader can
-// tell it from a query that had no more rows.
+// as long as its worker runs, and the transaction's end (`TxCell::end`)
+// waits for it while it fetches rows. A stream that would wait for room
+// in its channel then, or begin, ends instead with one `Err` after the
+// rows it holds ([`TX_ENDED_FIRST`]): its reader can tell it from a
+// query that had no more rows.
 
 /// The last element of a stream of a transaction that ended before the
 /// stream's worker had sent its last row.
 const TX_ENDED_FIRST: &str = "postgres: the transaction ended before the stream did";
-
-fn tx_streams() -> &'static Mutex<BTreeMap<u64, Vec<Weak<Channel>>>> {
-    static REG: OnceLock<Mutex<BTreeMap<u64, Vec<Weak<Channel>>>>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(BTreeMap::new()))
-}
-
-fn register_tx_stream(tx_id: u64, channel: &Arc<Channel>) {
-    let mut reg = tx_streams().lock().unwrap_or_else(|e| e.into_inner());
-    reg.entry(tx_id).or_default().push(Arc::downgrade(channel));
-}
-
-/// Close the streams of the transaction `tx_id` that are still there:
-/// one that is still open, after one more element, `Err` of
-/// [`TX_ENDED_FIRST`].
-fn close_tx_streams(tx_id: u64, wake: &dyn crate::runtime::sync::Wake) {
-    let streams = {
-        let mut reg = tx_streams().lock().unwrap_or_else(|e| e.into_inner());
-        reg.remove(&tx_id).unwrap_or_default()
-    };
-    for stream in streams.iter().filter_map(Weak::upgrade) {
-        stream.close_after(err(other_error(TX_ENDED_FIRST)), Close::default(), wake);
-    }
-}
 
 // ── Result / error builders ─────────────────────────────────────────
 
@@ -1616,11 +1635,6 @@ fn open_stream(
     let ch_id = vm.next_channel_id();
     let channel = Channel::new(ch_id, STREAM_CHANNEL_CAPACITY);
     let feed = Feed::of(&channel, vm.scheduler());
-
-    // A stream opened in a transaction ends with it.
-    if let Some(tx) = TxHandle::take(conn) {
-        register_tx_stream(tx.0, &channel);
-    }
 
     // Fire-and-forget: submit to io_pool. The completion's return
     // value is unused (we return the channel, not a completion).
@@ -2714,7 +2728,7 @@ impl Native for Finisher {
             }
             Finishing::Sending => {
                 if let Some(cell) = &self.waits {
-                    cell.stream_waits(None);
+                    let _ = cell.stream_waits(None);
                 }
                 if !Feed::has_room(&vm.woken()?) {
                     return Ok(Step::Done(ok(Value::Unit)));
@@ -2729,12 +2743,10 @@ impl Native for Finisher {
                     TrySend::Closed(_) => return Ok(Step::Done(ok(Value::Unit))),
                     TrySend::Full(row) => {
                         self.ready.push_front(row);
-                        let Some(room) = self.feed.room() else {
+                        let waits = self.waits.as_deref();
+                        let Some(room) = self.feed.room(waits, vm.scheduler().wake()) else {
                             return Ok(Step::Done(ok(Value::Unit)));
                         };
-                        if let Some(cell) = &self.waits {
-                            cell.stream_waits(Some(self.feed.ch.clone()));
-                        }
                         self.state = Finishing::Sending;
                         return Ok(Step::park(room));
                     }
@@ -2821,9 +2833,18 @@ impl Feed {
     }
 
     /// The wait for room in the channel, which the stream's stop ends
-    /// too; `None` once the channel is gone.
-    fn room(&self) -> Option<Wait> {
+    /// too; `None` once the channel is gone. A stream of the transaction
+    /// `waits` says that it waits, so that the transaction's statements
+    /// fail rather than wait for it; when the transaction ends it does
+    /// not wait but ends (`None`), with [`TX_ENDED_FIRST`].
+    fn room(&self, waits: Option<&TxCell>, wake: &dyn Wake) -> Option<Wait> {
         let ch = self.ch.upgrade()?;
+        if let Some(cell) = waits
+            && !cell.stream_waits(Some(self.ch.clone()))
+        {
+            ch.close_after(err(other_error(TX_ENDED_FIRST)), Close::default(), wake);
+            return None;
+        }
         Some(Wait::new(vec![
             Arm::Demand(ch, None),
             Arm::Cell(self.stopped.clone()),
@@ -2835,10 +2856,8 @@ impl Feed {
         matches!(fired, Fired::Arm(0, Outcome::Asked))
     }
 
-    /// Send `value`, waiting for room on this thread; `false` when the
-    /// stream ended. A stream of the transaction `waits` that waits for
-    /// room says so meanwhile: the transaction's statements fail rather
-    /// than wait for it.
+    /// Send `value`, waiting for room on this thread ([`Feed::room`]);
+    /// `false` when the stream ended.
     fn send(&self, scheduler: &Scheduler, mut value: Value, waits: Option<&TxCell>) -> bool {
         loop {
             value = match self.try_send(value, scheduler.wake()) {
@@ -2846,15 +2865,12 @@ impl Feed {
                 TrySend::Closed(_) => return false,
                 TrySend::Full(value) => value,
             };
-            let Some(room) = self.room() else {
+            let Some(room) = self.room(waits, scheduler.wake()) else {
                 return false;
             };
-            if let Some(cell) = waits {
-                cell.stream_waits(Some(self.ch.clone()));
-            }
             let fired = scheduler.block_thread(room, Blocks::Thread);
             if let Some(cell) = waits {
-                cell.stream_waits(None);
+                let _ = cell.stream_waits(None);
             }
             if !fired.is_ok_and(|fired| Feed::has_room(&fired)) {
                 return false;
@@ -3030,8 +3046,15 @@ fn do_stream_worker(
                         }
                         Some(Err(e)) => {
                             if flush(&mut batch, &mut running) && settle(&mut running) {
-                                let wrapped = Value::variant(bv::ERR, [pg_error_to_variant(&e)]);
-                                let _ = send_or_stop(wrapped);
+                                // (Cancelled by the end of an abandoned
+                                // transaction: `roll_back_abandoned`.)
+                                let cut = waits.as_deref().is_some_and(TxCell::ends)
+                                    && conn.canceller.was_sent();
+                                let error = match cut {
+                                    true => other_error(TX_ENDED_FIRST),
+                                    false => pg_error_to_variant(&e),
+                                };
+                                let _ = send_or_stop(Value::variant(bv::ERR, [error]));
                             }
                             break true;
                         }
@@ -4072,16 +4095,17 @@ fn begin_tx(pool: &PgPool, wanted: &Wanted) -> Value {
 }
 
 /// Take the transaction `tx_id` out of the registry, for its end: its
-/// streams are closed and its cursors reaped first.
+/// cursors are reaped first, and its streams told (`TxCell::end`).
 fn take_tx(tx_id: u64, wake: &dyn crate::runtime::sync::Wake) -> Option<TxEntry> {
-    close_tx_streams(tx_id, wake);
     // Any cursors opened inside the tx are about to become invalid —
     // PG drops server-side cursors at tx end, so we only need to reap
     // the local registry entries. Do this before running COMMIT /
     // ROLLBACK so a subsequent `cursor_next` with the same id sees a
     // clean `Closed` rather than racing with the reap.
     drain_cursors_for_tx(tx_id);
-    remove_tx(tx_id)
+    let entry = remove_tx(tx_id)?;
+    entry.cell.end(wake);
+    Some(entry)
 }
 
 /// End the transaction `tx_id` that nobody ends: take it out of the
