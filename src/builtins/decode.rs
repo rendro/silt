@@ -749,6 +749,12 @@ impl Keys {
         self.0.is_empty()
     }
 
+    /// The key a field `name` of the document's own record is read from
+    /// (a CSV row's: it has no record below it).
+    pub(crate) fn column<'k>(&'k self, name: &'k str) -> &'k str {
+        self.0.get(name).map_or(name, std::string::String::as_str)
+    }
+
     /// The keys `map`, given to `caller` for values of `expected`,
     /// says; `written`: the slot of the `json.Decode` impl the program
     /// wrote for a type at its arguments, if one. A path that is no field's, one into

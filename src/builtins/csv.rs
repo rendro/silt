@@ -15,7 +15,7 @@ use serde::de::{self, DeserializeSeed, SeqAccess, Visitor};
 use super::common::{ok, text_fits, text_within};
 use super::data::{self, Data, Format};
 use super::decode::{self, Decoder, Numbers, Rules};
-use super::registry::decoding::{Family, shown_short};
+use super::registry::decoding::Family;
 use super::typed::{self, Type, builtins, unsound};
 use crate::typeinfo::{FieldType, bv};
 use crate::value::Value;
@@ -442,35 +442,24 @@ fn record_fields(vm: &Vm, element: &FieldType) -> Vec<(String, FieldType)> {
 
 /// The column each field of the record type `element` reads, with the
 /// field's type: the one `columns` (of `csv.parse_with`) gives for it,
-/// else the column of the field's own name. A key of `columns` that
-/// names no field is a runtime error of `caller`: the map is the
-/// program's, not the text's.
+/// else the column of the field's own name. The map is the one of every
+/// `parse_with` ([`decode::Keys::of`]): a key that names no field, and
+/// one column for two fields, are runtime errors of `caller`.
 fn field_columns(
     vm: &Vm,
     caller: &str,
     element: &FieldType,
     columns: Option<typed::Map>,
 ) -> Result<Vec<(String, String, FieldType)>, VmError> {
-    let fields = record_fields(vm, element);
-    let mut named = Vec::new();
-    for (key, column) in columns.iter().flat_map(|map| map.iter()) {
-        let (Value::String(key, _), Value::String(column, _)) = (key, column) else {
-            return Err(unsound(caller, "columns"));
-        };
-        if !fields.iter().any(|(name, _)| **name == **key) {
-            let ty = shown_short(&*vm.runtime, element);
-            return Err(VmError::new(format!(
-                "{caller}: the map names the field `{key}`, and {ty} has no field of that name"
-            )));
-        }
-        named.push((key.to_string(), column.to_string()));
-    }
-    Ok(fields
-        .into_iter()
+    let keys = match columns {
+        Some(map) => decode::Keys::of(&vm.runtime, caller, element, map, &|_, _| {
+            decode::Impl::None
+        })?,
+        None => decode::Keys::default(),
+    };
+    Ok((record_fields(vm, element).into_iter())
         .map(|(name, field)| {
-            let column = (named.iter())
-                .find(|(key, _)| *key == name)
-                .map_or_else(|| name.clone(), |(_, column)| column.clone());
+            let column = keys.column(&name).to_string();
             (name, column, field)
         })
         .collect())
