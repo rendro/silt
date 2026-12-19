@@ -7,7 +7,6 @@ use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionResponse, Documentation, Position, Uri,
 };
 
-use crate::ast::*;
 use crate::defs::DefKind;
 use crate::intern::{Symbol, intern, resolve};
 use crate::lexer::{KEYWORD_LITERALS, Tok, Token, is_word};
@@ -19,7 +18,6 @@ use super::Server;
 use super::conversions::position_to_offset;
 use super::fields::{RecordFields, record_fields_from_type};
 use super::local_bindings::{nearest_local_binding_for, visible_at};
-use super::modules::ModuleView;
 use super::state::{DefInfo, Document, LocalBinding};
 
 impl Server {
@@ -151,7 +149,6 @@ impl Server {
         // kind of what it names; the module's own definitions and the
         // items of its `import m.{ ... }` have their types, and come
         // before the rest.
-        let (_, builtin_scopes) = crate::typechecker::names::builtins();
         let session = doc
             .and_then(|doc| doc.module.as_ref())
             .and_then(|m| self.projects.get(&m.project))
@@ -173,11 +170,9 @@ impl Server {
                 names.extend(kind.map(|kind| (name, kind)));
             }
         }
-        let prelude = &builtin_scopes.prelude;
-        for (name, binding) in prelude.values.iter().chain(&prelude.types) {
-            if let Some(kind) = Self::binding_kind(session.map(|s| s.defs()), binding) {
-                names.push((resolve(*name), kind));
-            }
+        for (name, id) in crate::typechecker::names::prelude_names() {
+            let kind = Self::binding_kind(session.map(|s| s.defs()), &Binding::Def(id));
+            names.extend(kind.map(|kind| (resolve(name), kind)));
         }
         names.sort_by(|a, b| a.0.cmp(&b.0));
         names.dedup_by(|a, b| a.0 == b.0);
