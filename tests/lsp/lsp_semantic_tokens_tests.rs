@@ -57,20 +57,21 @@ fn tokens_of(client: &mut LspClient, uri: &str) -> Vec<(u64, u64, u64, u64)> {
 fn semantic_tokens_colour_the_names_references_find() {
     let mut client = LspClient::spawn();
     let uri = "file:///tmp/silt_sem_tokens_names.silt";
-    let src = "type Shape { Circle(Int), Dot }
-               
-               fn area(s: Shape) -> Int {
-                   match s {
-                       Circle(r) -> r * r
-                       Dot -> 0
-                   }
-               }
-               
-               fn main() {
-                   let c: Shape = Circle(2)
-                   println(area(c))
-               }
-";
+    let src = concat!(
+        "type Shape { Circle(Int), Dot }\n",
+        "\n",
+        "fn area(s: Shape) -> Int {\n",
+        "  match s {\n",
+        "    Circle(r) -> r * r\n",
+        "    Dot -> 0\n",
+        "  }\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "  let c: Shape = Circle(2)\n",
+        "  println(area(c))\n",
+        "}\n",
+    );
     client.did_open_and_wait(uri, src);
     let tokens = tokens_of(&mut client, uri);
     for (want, what) in [
@@ -111,14 +112,15 @@ fn a_record_name_of_nothing_has_no_token() {
 fn semantic_tokens_of_pattern_binders() {
     let mut client = LspClient::spawn();
     let uri = "file:///tmp/silt_sem_tokens_binders.silt";
-    let src = "type Pt { x: Int, y: Int }
-               fn main() {
-                   let [h, ..t] = [1, 2, 3]
-                   let Pt {x, y} = Pt { x: 1, y: 2 }
-                   println(h + x + y + Pt { x: 3, y: 4 }.x)
-                   println(t)
-               }
-";
+    let src = concat!(
+        "type Pt { x: Int, y: Int }\n",
+        "fn main() {\n",
+        "  let [h, ..t] = [1, 2, 3]\n",
+        "  let Pt {x, y} = Pt { x: 1, y: 2 }\n",
+        "  println(h + x + y + Pt { x: 3, y: 4 }.x)\n",
+        "  println(t)\n",
+        "}\n",
+    );
     client.did_open_and_wait(uri, src);
     let tokens = tokens_of(&mut client, uri);
     for (want, what) in [
