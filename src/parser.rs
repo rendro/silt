@@ -865,6 +865,7 @@ impl<'src> Parser<'src> {
             Token::Question => {
                 d.with_help("`?` does not cross a line break; put it at the end of the line above")
             }
+            Token::Plus if self.plus_plus_here().is_some() => self.line_start_plus(d),
             op @ (Token::Plus | Token::Minus) => d.with_help(format!(
                 "`+` and `-` continue an expression only at the end of a line; end the line \
                  above with the `{op}`"
@@ -1400,7 +1401,19 @@ impl<'src> Parser<'src> {
             .skip(1)
             .rev()
             .find_map(|(i, tok)| {
-                let keyword = tok.kind.keyword()?;
+                // (Only a keyword that starts a statement: `type`, a
+                // common field name, read so is most likely meant.)
+                let keyword = match tok.kind {
+                    Token::Let
+                    | Token::Match
+                    | Token::When
+                    | Token::Return
+                    | Token::Fn
+                    | Token::Pub
+                    | Token::Import
+                    | Token::Trait => tok.kind.keyword()?,
+                    _ => return None,
+                };
                 let between = self
                     .source
                     .get(tok.span.start_offset()..error.span.start_offset())?;
@@ -5193,17 +5206,24 @@ impl<'src> Parser<'src> {
     /// `++` there, the error that silt has none (the `+` help would lead
     /// two strings into a type error).
     fn line_start_plus(&self, d: Diagnostic) -> Diagnostic {
-        let cur = &self.tokens[self.pos];
-        match self.tokens.get(self.pos + 1) {
-            Some(next) if next.kind == Token::Plus && cur.span.end == next.span.start => {
+        match self.plus_plus_here() {
+            Some(plus_plus) => plus_plus,
+            None => d.with_help(LINE_START_PLUS),
+        }
+    }
+
+    /// The error of a `++` at the cursor (two glued `+`), if one is there.
+    fn plus_plus_here(&self) -> Option<Diagnostic> {
+        let cur = self.tokens.get(self.pos)?;
+        let next = self.tokens.get(self.pos + 1)?;
+        (cur.kind == Token::Plus && next.kind == Token::Plus && cur.span.end == next.span.start)
+            .then(|| {
                 Diagnostic::error(
                     Code::UnsupportedSyntax,
                     cur.span.to(next.span),
                     NO_PLUS_PLUS,
                 )
-            }
-            _ => d.with_help(LINE_START_PLUS),
-        }
+            })
     }
 
     /// The error `d` for a `fn` where an expression is expected, in the
