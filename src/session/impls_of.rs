@@ -12,7 +12,8 @@ impl Session {
     /// impl is, its file as `view` names it, a file named once for the
     /// impls in a row in it (`impls: json.Encode, json.Decode
     /// (model.silt:40, :52)`). `None` for a type with no impl written,
-    /// or no type.
+    /// or no type. An impl of a REPL cell that was not committed is no
+    /// impl of the session: the cell changed nothing.
     pub(crate) fn impls_line(&self, def: DefId, view: &dyn SourceView) -> Option<String> {
         let DefKind::Type(ty) = self.defs().get(def).kind else {
             return None;
@@ -20,6 +21,11 @@ impl Session {
         // (file, line, trait), in the order of the files and lines.
         let mut impls: Vec<(String, usize, String)> = Vec::new();
         for span in self.tables().written_impl_spans(ty) {
+            let dropped =
+                (self.file_modules.get(&span.file)).is_some_and(|id| self.cells.is_dropped(*id));
+            if dropped {
+                continue;
+            }
             let source = self.sources().get(span.file);
             let header = source.and_then(|s| s.text.get(span.start as usize..span.end as usize));
             let located = view.locate(span);

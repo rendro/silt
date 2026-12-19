@@ -572,8 +572,18 @@ impl crate::diagnostic::SourceView for ProjectFiles<'_> {
         use crate::source::SourceName;
         let name = &self.sources.get(span.file)?.path;
         let file = match name {
+            // (From the project's directory with `/` on every system, as
+            // the file is named in the code.)
             SourceName::Path(p) | SourceName::Overlay(p) | SourceName::Manifest(p) => {
-                (p.strip_prefix(self.dir).unwrap_or(p).display()).to_string()
+                match p.strip_prefix(self.dir) {
+                    Ok(relative) => {
+                        let parts: Vec<String> = (relative.components())
+                            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                            .collect();
+                        crate::source::shown_path(parts.join("/"))
+                    }
+                    Err(_) => crate::source::shown_path(p),
+                }
             }
             other => crate::diagnostic::source_name_for_display(other)?,
         };

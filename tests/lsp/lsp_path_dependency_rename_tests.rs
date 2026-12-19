@@ -181,3 +181,39 @@ fn a_rename_no_other_package_sees_edits_the_package() {
     client.shutdown();
     let _ = fs::remove_dir_all(&base);
 }
+
+/// From `mdlib` (the open folder), with one file of the dependent
+/// `app` open in the editor and its test not: the rename reads `app`
+/// whole and edits its test too. It counted `app` as known because a
+/// document of it was open, and left `app/src/main_test.silt` with the
+/// old name (round 14, review of F1).
+#[test]
+fn a_dependent_with_an_open_file_is_renamed_whole() {
+    let base = workspace("open_dependent", APP_DEPENDS);
+    let main_test = "import mdlib\nimport test\n\nfn test_main() {\n  test.assert_eq(mdlib.open_todos(1), 2)\n}\n";
+    fs::write(base.join("app/src/main_test.silt"), main_test).expect("write");
+    let lib_uri = uri(&base.join("mdlib/src/lib.silt"));
+    let main_uri = uri(&base.join("app/src/main.silt"));
+    let mut client = LspClient::spawn_with_root(Some(&uri(&base.join("mdlib"))));
+    client.did_open_and_wait(&main_uri, MAIN);
+    client.did_open_and_wait(&lib_uri, LIB);
+    let at = json!({ "line": 0, "character": 8 });
+    let all = set(&[
+        "app/src/main.silt",
+        "app/src/main_test.silt",
+        "mdlib/src/lib.silt",
+        "mdlib/src/lib_test.silt",
+    ]);
+    let refs = client.request_result(
+        "textDocument/references",
+        json!({ "textDocument": { "uri": lib_uri }, "position": at, "context": { "includeDeclaration": true } }),
+    );
+    assert_eq!(files_of(&base, &refs), all, "{refs}");
+    let edit = client.request_result(
+        "textDocument/rename",
+        json!({ "textDocument": { "uri": lib_uri }, "position": at, "newName": "open_tasks" }),
+    );
+    assert_eq!(files_of(&base, &edit), all, "{edit}");
+    client.shutdown();
+    let _ = fs::remove_dir_all(&base);
+}

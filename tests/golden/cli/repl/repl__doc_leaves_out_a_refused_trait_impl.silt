@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: trait Tag { fn tag(self) -> String }\ntype T { n: Int }\ntrait Tag for T { fn tag(self) -> String { 5 } }\n:doc T\nT { n: 1 }.tag()\n:quit\n
+-- An entry with an error changes nothing: `:doc` right after it names
+-- no impl the entry wrote (round 14, review of M10).

@@ -756,7 +756,7 @@ impl Repl {
     /// quotes and escaped, as a program writes it and as it is shown
     /// inside a structure (`""`, `"3"`); any other value as [`Repl::show`]
     /// shows it.
-    pub fn echo(&mut self, value: &Value) -> (String, Option<String>) {
+    pub(crate) fn echo(&mut self, value: &Value) -> (String, Option<String>) {
         match value {
             Value::String(text, _) => {
                 let mut quoted = String::from("\"");
