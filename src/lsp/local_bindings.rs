@@ -153,13 +153,14 @@ fn collect_local_bindings_in_expr(expr: &Expr, scope_end: usize, out: &mut Colle
             for stmt in stmts.iter() {
                 match stmt {
                     Stmt::Let { pattern, value, .. } => {
-                        // The names are visible behind the value:
-                        // `let x = x + 1` uses the `x` before it. A
-                        // closure is its own name inside it:
-                        // `let f = { n -> f(n - 1) }`, also under `as`.
+                        // The names are visible behind the value, not
+                        // at the end of its last word: `let x = x + 1`
+                        // uses the `x` before it. A closure is its own
+                        // name inside it: `let f = { n -> f(n - 1) }`,
+                        // also under `as`.
                         let visible = match &pattern.kind {
                             PatternKind::Ident(_) if value.is_closure_literal() => value.span.start,
-                            _ => value.span.end,
+                            _ => value.span.end + 1,
                         };
                         collect_pattern_bindings(
                             pattern,
