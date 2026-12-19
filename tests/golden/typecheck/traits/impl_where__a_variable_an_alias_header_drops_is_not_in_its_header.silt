@@ -1,7 +1,7 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: error[type]: type variable 'a' in the where clause of the impl of 'Sz' for 'Ph(a)' is not in its header
--- stderr-contains: note: 'Ph(a)' is an alias of a type that does not write 'a'
+-- stderr-contains: note: 'Ph(a)' names an alias that drops 'a'
 -- stderr-contains: help: remove the bound `a: Mk`
 -- stderr-not-contains: cannot infer
 -- A variable the header writes that the alias it names drops (`type
