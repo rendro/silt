@@ -1,0 +1,9 @@
+-- cmd: repl
+-- stdin: import bad\nbad.f()\nstring.length("ab")\n:quit\n
+-- A use of a module whose import an earlier entry entered and that was
+-- refused (bad.silt has an error) says so, instead of telling to enter
+-- the import first (R16 DC-O3). A module no entry imported is told to
+-- be imported.
+fn main() {
+  println("not run")
+}

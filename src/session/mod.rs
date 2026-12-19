@@ -28,7 +28,7 @@ mod packages;
 #[cfg(any(test, feature = "test-hooks"))]
 pub(crate) mod testing;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -456,6 +456,8 @@ impl Session {
     pub(crate) fn add_cell(&mut self, text: String) -> FileId {
         // What an earlier cell that was not committed declared is gone.
         for cell in self.cells.take_dropped() {
+            let imports = self.graph.module(cell).imports.iter();
+            (self.cells.refused_imports).extend(imports.map(|import| import.name));
             self.tables.forget(cell);
             self.release_cell(cell);
         }
@@ -808,6 +810,11 @@ impl Session {
             ModuleKind::Cell => self.cells.hidden_imports(),
             _ => HashMap::new(),
         };
+        let no_imports = HashSet::new();
+        let refused_imports = match kind {
+            ModuleKind::Cell => &self.cells.refused_imports,
+            _ => &no_imports,
+        };
         let packages = match &self.packages {
             Some(Ok(packages)) => packages,
             _ => &self.fallback_packages,
@@ -836,6 +843,7 @@ impl Session {
                 text: text.map_or("", |file| &file.text),
                 complete: !module.incomplete,
                 hidden_imports: &hidden_imports,
+                refused_imports,
                 importable: &importable,
             },
         );
