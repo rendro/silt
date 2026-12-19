@@ -2675,8 +2675,9 @@ impl TypeChecker {
         // self_type `List(Int)`). The subject's positional args are
         // compared with the impl self type's: a concrete mismatch is
         // reported; a repeated binder of a NON-LINEAR impl self type
-        // (`type Pair(a) = (a, a)`) must see equal types
-        // (`impl_self_args_consistent`). A length mismatch between two
+        // (`type P(a) = (a, a)` in `Box(P(a))`) must see equal types
+        // (`could_unify` binds each variable once; the first-occurrence
+        // where-clause index of `register_trait_impl` rests on it). A length mismatch between two
         // tuples or two functions is a mismatch; otherwise the impl's
         // self type says nothing of the subject's parts (the impl for
         // every tuple or function, whose self type is a variable):
@@ -2694,7 +2695,7 @@ impl TypeChecker {
                 not_implemented(&obligated, &bound, &[only])
             };
             if obligated_args.len() == impl_args.len() {
-                if !self.impl_self_args_consistent(&obligated_args, &impl_args) {
+                if self.could_unify(&obligated_args, &impl_args).is_none() {
                     self.refuse_use(used, &resolved, span, only_one);
                     return;
                 }
@@ -2757,13 +2758,13 @@ impl TypeChecker {
                     checker.show_bound(trait_name, &impl_trait_args),
                 )
             };
-            for (bound_arg, impl_arg) in bound_trait_args.iter().zip(&impl_trait_args) {
-                let b = self.apply(bound_arg);
-                let i = self.apply(impl_arg);
-                if !fitted && !self.trait_arg_compatible(&b, &i) {
-                    self.refuse_use(used, &resolved, span, matched);
-                    return;
-                }
+            if !fitted
+                && self
+                    .could_unify(bound_trait_args, &impl_trait_args)
+                    .is_none()
+            {
+                self.refuse_use(used, &resolved, span, matched);
+                return;
             }
             // (The impl's variables are the subject's parts by now: an
             // argument built from one must be the use's.)
@@ -2901,101 +2902,6 @@ impl TypeChecker {
             None,
         );
         self.wanted.truncate(owed);
-    }
-
-    /// Consistency-tracking variant of the per-slot compatibility walk
-    /// for `verify_trait_obligation`'s self-type-args check.
-    /// A stateless per-pair `trait_arg_compatible` would lose the
-    /// cross-slot linkage of NON-LINEAR impl self types — a repeated
-    /// binder, reachable only via alias expansion (the parser rejects
-    /// duplicate binders in direct impl targets): `Pair(a) = (a, a)` →
-    /// `(Var a', Var a')`, ditto `Square(a) = Map(a, a)`. An obligated
-    /// `(Int, Fn)` would defer each slot against `Var a'` alone, satisfy
-    /// the bound, and die at runtime. Here a binding map is
-    /// threaded across ALL slots: the first obligated type an impl-side
-    /// `Var` meets binds it; every re-encounter must be compatible with
-    /// that binding. Obligated-side `Var`s still defer (inference may
-    /// resolve them later), and concrete/concrete pairs walk structurally
-    /// exactly as before.
-    ///
-    /// Enforcing the linkage here also keeps the first-occurrence-only
-    /// where-clause obligation index (the `.position(..)` over
-    /// `expanded_self_args` in `register_trait_impl`) sound: once every
-    /// slot sharing a binder is forced equal, checking the bound at the
-    /// binder's first slot covers all of them.
-    fn impl_self_args_consistent(&self, obligated: &[Type], impl_args: &[Type]) -> bool {
-        let mut bindings: HashMap<TyVar, Type> = HashMap::new();
-        obligated.iter().zip(impl_args.iter()).all(|(ob, im)| {
-            let ob = crate::types::canonical::canonicalize(&self.tables.resolver, ob);
-            let im = crate::types::canonical::canonicalize(&self.tables.resolver, im);
-            Self::impl_arg_matches_canon(&ob, &im, &mut bindings)
-        })
-    }
-
-    /// One-sided structural matcher threading `bindings` for
-    /// `impl_self_args_consistent`. Mirrors `trait_arg_compatible_canon`'s
-    /// recursive arms; both inputs are pre-canonicalised (deep), so the
-    /// recursion never re-canonicalises. Leaf pairs with no impl-side
-    /// binder to thread (scalars, nominal `Record`/`Generic` head-name
-    /// comparisons without args, `Never`, mismatches) delegate to the
-    /// existing stateless walk via the catch-all.
-    fn impl_arg_matches_canon(ob: &Type, im: &Type, bindings: &mut HashMap<TyVar, Type>) -> bool {
-        match (ob, im) {
-            (Type::Error, _) | (_, Type::Error) => true,
-            // Obligated side unresolved: defer, as before. (Deliberately
-            // no binding — a caller-side tyvar may resolve after this
-            // check; rejecting on it would be a false negative.)
-            (Type::Var(_), _) => true,
-            // Impl-side binder: bind on first encounter, require
-            // compatibility with the binding on re-encounter.
-            // `trait_arg_compatible_canon` is the right comparator —
-            // a nested `Var` on either side keeps deferring
-            // conservatively, while concrete mismatches reject.
-            (_, Type::Var(tv)) => match bindings.get(tv) {
-                Some(bound) => Self::trait_arg_compatible_canon(bound, ob),
-                None => {
-                    bindings.insert(*tv, ob.clone());
-                    true
-                }
-            },
-            _ => match ob.zip_parts(im) {
-                Some(mut pairs) => pairs.all(|(x, y)| Self::impl_arg_matches_canon(x, y, bindings)),
-                None => Self::trait_arg_compatible_canon(ob, im),
-            },
-        }
-    }
-
-    /// Side-effect-free compatibility check between a bound's trait-arg
-    /// and an impl's trait-arg. Returns true when the pair could unify:
-    /// either side is a type variable (defer), or both are concrete and
-    /// structurally equal. Used by `verify_trait_obligation` to reject
-    /// `where a: TryInto(Int)` when only `TryInto(Float) for ...` exists.
-    ///
-    /// Both sides are canonicalised at entry.
-    pub(super) fn trait_arg_compatible(&self, a: &Type, b: &Type) -> bool {
-        let a = crate::types::canonical::canonicalize(&self.tables.resolver, a);
-        let b = crate::types::canonical::canonicalize(&self.tables.resolver, b);
-        Self::trait_arg_compatible_canon(&a, &b)
-    }
-
-    fn trait_arg_compatible_canon(a: &Type, b: &Type) -> bool {
-        match (a, b) {
-            (Type::Error, _) | (_, Type::Error) => true,
-            (Type::Var(_), _) | (_, Type::Var(_)) => true,
-            (Type::Int, Type::Int)
-            | (Type::Float, Type::Float)
-            | (Type::Bool, Type::Bool)
-            | (Type::String, Type::String)
-            | (Type::Unit, Type::Unit) => true,
-            (a, b) if let Some(mut pairs) = a.zip_parts(b) => {
-                pairs.all(|(x, y)| Self::trait_arg_compatible_canon(x, y))
-            }
-            // `Never` is uninhabited; only equal to itself. Symmetry arm
-            // for completeness — entry-point `canonicalize` doesn't
-            // collapse `Never` to anything else.
-            (Type::Never, Type::Never) => true,
-            _ => false,
-        }
     }
 
     /// The trait the definition `id` is, if it is one.

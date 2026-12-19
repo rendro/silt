@@ -916,14 +916,9 @@ impl TypeChecker {
                             &expected_super_args,
                             &actual_super_args,
                         ),
-                        None => expected_super_args
-                            .iter()
-                            .zip(actual_super_args.iter())
-                            .all(|(e, a)| {
-                                let e = self.apply(e);
-                                let a = self.apply(a);
-                                self.trait_arg_compatible(&e, &a)
-                            }),
+                        None => {
+                            (self.could_unify(&expected_super_args, &actual_super_args)).is_some()
+                        }
                     };
                 // (The impl it found is at those trait arguments, but what
                 // that impl's header asks, a part of this impl's type lacks:
