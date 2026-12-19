@@ -1186,7 +1186,7 @@ fn one_a_read(
 /// error, after the lines before it, as `file_lines` ends.
 fn stdin_line_reads() -> impl FnMut() -> Vec<Value> + Send + 'static {
     use std::io::Read;
-    let mut lines = LineReads::new(|buf: &mut [u8]| std::io::stdin().lock().read(buf));
+    let mut lines = LineReads::new(|buf: &mut [u8]| super::stdin::stdin().read(buf));
     move || lines.next_lines()
 }
 
