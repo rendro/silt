@@ -1322,40 +1322,22 @@ impl TypeChecker {
         }
         rings.sort_unstable();
         for ring in rings {
-            // The shortest way from the ring's first trait back to it.
+            // The shortest way from the ring's first trait back to it, at
+            // the place its first supertrait is written.
             let start = ring[0];
-            let mut from: HashMap<usize, (usize, Span)> = HashMap::new();
-            let mut queue = std::collections::VecDeque::from([start]);
-            let mut closing = None;
-            'search: while let Some(node) = queue.pop_front() {
-                for &(to, at) in &edges[node] {
-                    if !ring.contains(&to) {
-                        continue;
-                    }
-                    if to == start {
-                        closing = Some((node, at));
-                        break 'search;
-                    }
-                    if let std::collections::hash_map::Entry::Vacant(e) = from.entry(to) {
-                        e.insert((node, at));
-                        queue.push_back(to);
-                    }
-                }
-            }
-            let Some((last, _)) = closing else { continue };
-            let mut path = vec![start];
-            let mut node = last;
-            while node != start {
-                path.push(node);
-                node = from[&node].0;
-            }
-            path[1..].reverse();
-            path.push(start);
-            let at = match path.get(1) {
-                Some(&second) if second != start => from[&second].1,
-                _ => closing.map_or(traits[start].span, |(_, at)| at),
+            let next = |node: usize| {
+                edges[node]
+                    .iter()
+                    .filter(|(to, _)| ring.contains(to))
+                    .copied()
             };
-            let shown: Vec<String> = path.iter().map(|&i| traits[i].name.to_string()).collect();
+            let way = super::order::way_to(next, start, start);
+            let Some(&(_, at)) = way.first() else {
+                continue;
+            };
+            let shown: Vec<String> = (std::iter::once(start).chain(way.iter().map(|s| s.0)))
+                .map(|i| traits[i].name.to_string())
+                .collect();
             self.error(
                 Code::InvalidTraitDeclaration,
                 format!(
