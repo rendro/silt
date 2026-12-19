@@ -13,11 +13,11 @@ use rustyline::{Context, Editor, Helper};
 
 use crate::builtins::registry::docs::signature_block;
 use crate::defs::ModuleId;
-use crate::diagnostic::{Diagnostic, Located, SourceView, render_human};
+use crate::diagnostic::{Diagnostic, FilesFrom, render_human};
 use crate::intern;
 use crate::lexer::Lexer;
 use crate::session::{Config, Entry, LockPolicy, ProjectSetup, Session};
-use crate::source::{FileId, SourceMap, SourceName, Span};
+use crate::source::{FileId, SourceMap, Span};
 use crate::typechecker::names::Binding;
 use crate::types::{Pred, Scheme, Type, substitute_vars};
 use crate::value::Value;
@@ -725,11 +725,7 @@ impl Repl {
     /// files show it).
     pub fn show(&mut self, value: &Value) -> (String, Option<String>) {
         let (text, failure) = self.vm.show_text(value);
-        let view = ReplFiles {
-            sources: self.session.sources(),
-            cwd: self.cwd.as_deref(),
-        };
-        let note = failure.map(|failure| failure.note(&view));
+        let note = failure.map(|failure| failure.note(&self.files()));
         (text, note)
     }
 
@@ -820,9 +816,9 @@ impl Repl {
                 return evaluation;
             }
         };
-        self.vm.name_files(std::sync::Arc::new(HeldReplFiles {
+        self.vm.name_files(std::sync::Arc::new(FilesFrom {
             sources: program.files.clone(),
-            cwd: self.cwd.clone(),
+            dir: self.cwd.clone(),
         }));
         match self.vm.run_cell(&program) {
             Ok(value) => {
@@ -1081,12 +1077,8 @@ impl Repl {
                 let outside = session.cell_file(ty.module).is_none();
                 let mut text = session.declared_text(ty_def, outside)?;
                 // (Of the type itself, the impls written for it.)
-                let view = ReplFiles {
-                    sources: session.sources(),
-                    cwd: self.cwd.as_deref(),
-                };
                 if def == ty_def
-                    && let Some(impls) = session.impls_line(def, &view)
+                    && let Some(impls) = session.impls_line(def, &self.files())
                 {
                     text.push_str(&format!("\n{impls}"));
                 }
@@ -1182,57 +1174,16 @@ impl Repl {
 
     /// `d` rendered for the terminal.
     pub(crate) fn render(&self, d: &Diagnostic) -> String {
-        render_human(
-            &ReplFiles {
-                sources: self.session.sources(),
-                cwd: self.cwd.as_deref(),
-            },
-            d,
-        )
+        render_human(&self.files(), d)
     }
-}
 
-/// How the REPL names the files of its diagnostics: a cell as
-/// `<repl:n>`, a module file by its path from the working directory.
-struct ReplFiles<'a> {
-    sources: &'a SourceMap,
-    cwd: Option<&'a Path>,
-}
-
-impl ReplFiles<'_> {
-    /// `path` from the working directory, when it is under it. Module
-    /// paths can be canonical (on Windows in the `\\?\` form) while the
-    /// working directory is not, so both are canonicalized when the plain
-    /// comparison fails.
-    fn relative(&self, path: &Path) -> Option<String> {
-        let cwd = self.cwd?;
-        if let Ok(rel) = path.strip_prefix(cwd) {
-            return Some(rel.display().to_string());
+    /// How the REPL names the files of its diagnostics: a cell as
+    /// `<repl:n>`, a module file by its path from the working directory.
+    fn files(&self) -> FilesFrom<&SourceMap, &Path> {
+        FilesFrom {
+            sources: self.session.sources(),
+            dir: self.cwd.as_deref(),
         }
-        let (path, cwd) = (
-            std::fs::canonicalize(path).ok()?,
-            std::fs::canonicalize(cwd).ok()?,
-        );
-        path.strip_prefix(&cwd)
-            .ok()
-            .map(|rel| rel.display().to_string())
-    }
-}
-
-impl SourceView for ReplFiles<'_> {
-    fn locate(&self, span: Span) -> Option<Located> {
-        let name = &self.sources.get(span.file)?.path;
-        let file = match name {
-            SourceName::Path(p) | SourceName::Overlay(p) | SourceName::Manifest(p) => {
-                self.relative(p).unwrap_or_else(|| p.display().to_string())
-            }
-            other => crate::diagnostic::source_name_for_display(other)?,
-        };
-        Some(Located {
-            file,
-            position: self.sources.position(span),
-            shown: crate::package_graph::shown_place(name),
-        })
     }
 }
 
@@ -1305,24 +1256,6 @@ fn next_line_goes_on() -> bool {
         }
     }
     false
-}
-
-/// [`ReplFiles`] that holds what it names the files by: how the VM of
-/// the session names them in the report of a runtime error that
-/// `task.guard` caught (`Vm::name_files`).
-struct HeldReplFiles {
-    sources: std::sync::Arc<SourceMap>,
-    cwd: Option<std::path::PathBuf>,
-}
-
-impl SourceView for HeldReplFiles {
-    fn locate(&self, span: Span) -> Option<Located> {
-        let view = ReplFiles {
-            sources: &self.sources,
-            cwd: self.cwd.as_deref(),
-        };
-        view.locate(span)
-    }
 }
 
 /// Report on stderr the failures so far that nothing read (a stream

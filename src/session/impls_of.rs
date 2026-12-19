@@ -41,7 +41,9 @@ impl Session {
                 .skip(1)
                 .take_while(|word| *word != "for")
                 .collect();
-            impls.push((located.file, position.line, written.join(" ")));
+            // (By the display rule of every line silt writes.)
+            let file = crate::source::shown_path(&located.file);
+            impls.push((file, position.line, written.join(" ")));
         }
         if impls.is_empty() {
             return None;

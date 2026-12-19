@@ -700,6 +700,58 @@ impl SourceView for SourceMap {
     }
 }
 
+/// The files of `sources` named by their path from the directory `dir`
+/// (`src/model.silt`), with `/` on every system as the code names
+/// them; a file outside it by its whole path. A path can be canonical
+/// (on Windows in the `\\?\\` form) where `dir` is not, or the other way
+/// round: both are compared canonical when the plain comparison fails.
+/// How the REPL names the files from its working directory, the
+/// editor's hover a project's from the project's directory, and a
+/// program's run-time errors (where no front door names them) the files
+/// from its entry file's directory.
+pub(crate) struct FilesFrom<S, D> {
+    pub sources: S,
+    pub dir: Option<D>,
+}
+
+impl<S: std::ops::Deref<Target = SourceMap>, D: AsRef<std::path::Path>> FilesFrom<S, D> {
+    /// `path` from `dir`, when it is in it.
+    fn relative(&self, path: &std::path::Path) -> Option<String> {
+        let dir = self.dir.as_ref()?.as_ref();
+        let canonical = |path| std::fs::canonicalize(path).ok();
+        let relative = match path.strip_prefix(dir) {
+            Ok(relative) => relative.to_path_buf(),
+            Err(_) => canonical(path)?
+                .strip_prefix(canonical(dir)?)
+                .ok()?
+                .to_path_buf(),
+        };
+        let parts: Vec<String> = (relative.components())
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        Some(parts.join("/"))
+    }
+}
+
+impl<S: std::ops::Deref<Target = SourceMap>, D: AsRef<std::path::Path>> SourceView
+    for FilesFrom<S, D>
+{
+    fn locate(&self, span: Span) -> Option<Located> {
+        let name = &self.sources.get(span.file)?.path;
+        let file = match name {
+            SourceName::Path(p) | SourceName::Overlay(p) | SourceName::Manifest(p) => {
+                self.relative(p).unwrap_or_else(|| p.display().to_string())
+            }
+            other => source_name_for_display(other)?,
+        };
+        Some(Located {
+            file,
+            position: self.sources.position(span),
+            shown: crate::package_graph::shown_place(name),
+        })
+    }
+}
+
 // ── Color ───────────────────────────────────────────────────────────
 
 /// Check whether stderr should receive ANSI color escapes.
@@ -1448,6 +1500,50 @@ mod tests {
         let fits = "\u{4e2d}".repeat(CARET_LABEL_MAX / 2);
         let out = render_human(&map, &error(&fits));
         assert_eq!(out.matches(&fits).count(), 2, "{out}");
+    }
+
+    /// A file in the directory is named by its path from there with `/`
+    /// on every system, one reached through a link to the directory (its
+    /// path canonical only) the same, one outside by its whole path, and
+    /// a REPL entry as `<repl:n>` (R16 CS-RP-5: the REPL wrote `\` on
+    /// Windows, the hover had no canonical retry).
+    #[test]
+    fn files_from_a_directory_are_named_by_their_path_from_it() {
+        let root = std::env::temp_dir().join(format!("silt_files_from_{}", std::process::id()));
+        let dir = root.join("project");
+        std::fs::create_dir_all(dir.join("src")).expect("the project");
+        std::fs::write(dir.join("src").join("model.silt"), "x").expect("a file");
+        let outside = root.join("other.silt");
+        let mut map = SourceMap::new();
+        let mut file = |name: SourceName| map.add(name, "x".into());
+        let plain = file(SourceName::Path(dir.join("src").join("model.silt")));
+        let away = file(SourceName::Path(outside.clone()));
+        let cell = file(SourceName::Repl(3));
+        #[cfg(unix)]
+        let linked = {
+            let link = root.join("link");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&dir, &link).expect("a link to the project");
+            file(SourceName::Path(link.join("src").join("model.silt")))
+        };
+        let files = FilesFrom {
+            sources: &map,
+            dir: Some(dir.as_path()),
+        };
+        let named = |file| {
+            let span = Span {
+                file,
+                start: 0,
+                end: 1,
+            };
+            files.locate(span).map(|located| located.file)
+        };
+        assert_eq!(named(plain).as_deref(), Some("src/model.silt"));
+        assert_eq!(named(away), Some(outside.display().to_string()));
+        assert_eq!(named(cell).as_deref(), Some("<repl:3>"));
+        #[cfg(unix)]
+        assert_eq!(named(linked).as_deref(), Some("src/model.silt"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn sources(text: &str) -> SourceMap {
