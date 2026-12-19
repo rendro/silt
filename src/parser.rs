@@ -1097,27 +1097,22 @@ impl<'src> Parser<'src> {
     // construct isn't closed. Rather than the generic
     //     expected expression, found }
     // they report
-    //     expected ']' or ',' to continue list literal starting at line N, found }
-    // pointing at the current token. `construct` names the enclosing form
-    // (e.g. "list literal") and `closer` is the expected closing delimiter.
+    //     expected ']' or ',' to continue list literal, found }
+    // pointing at the current token, with a label at the opener.
 
-    /// Build an "unclosed delimiter" error for a construct that does not
-    /// use commas internally (block expressions).
-    fn delim_unclosed_err_no_comma(
-        &self,
-        construct: &str,
-        closer: char,
-        opener_span: Span,
-    ) -> Diagnostic {
+    /// The error for the `what` opened at `open` (a block, a body, a
+    /// parenthesized expression: no commas in it) whose `closer` is
+    /// missing at the current token.
+    fn unclosed_err(&self, what: &str, closer: char, open: Span) -> Diagnostic {
         Diagnostic::error(
             Code::UnclosedDelimiter,
             self.found_span(),
             format!(
-                "expected '{closer}' to close {construct}, found {}",
+                "expected '{closer}' to close the {what}, found {}",
                 self.found()
             ),
         )
-        .with_label(opener_span, format!("the {construct} starts here"))
+        .with_label(open, format!("the {what} starts here"))
     }
 
     /// True if the current token is a closing delimiter that is NOT the
@@ -1189,18 +1184,6 @@ impl<'src> Parser<'src> {
         let (from, to) = (prev.span.end, self.span().start);
         let at = self.semicolons.partition_point(|s| *s < from);
         self.semicolons.get(at).is_some_and(|s| *s < to)
-    }
-
-    /// The error for the body of a trait or an impl (`what`), opened by
-    /// the `{` at `open`, that the text ends in: its `}` is missing (the
-    /// next `fn` was read as one of its methods).
-    fn unclosed_body_err(&self, what: &str, open: Span) -> Diagnostic {
-        Diagnostic::error(
-            Code::UnclosedDelimiter,
-            self.span(),
-            format!("expected `}}` to close the {what}, found {}", self.found()),
-        )
-        .with_label(open, format!("the {what} starts here"))
     }
 
     /// The error for a comma-separated list that is not closed; see
@@ -1740,7 +1723,7 @@ impl<'src> Parser<'src> {
             if let Some(open) = open
                 && self.at(&Token::Eof)
             {
-                return Err(self.unclosed_body_err(what, open));
+                return Err(self.unclosed_err(what, '}', open));
             }
             if !self.parse_method(&mut methods, body)? {
                 break;
@@ -3686,7 +3669,7 @@ impl<'src> Parser<'src> {
         self.expect(&Token::LBrace)?;
         let stmts = self.parse_stmt_list(&Token::RBrace)?;
         if self.at(&Token::Eof) {
-            return Err(self.delim_unclosed_err_no_comma("block", '}', opener));
+            return Err(self.unclosed_err("block", '}', opener));
         }
         self.expect(&Token::RBrace)?;
         Ok(self.mk_expr(ExprKind::Block(stmts), span))
@@ -5072,11 +5055,7 @@ impl<'src> Parser<'src> {
                     p.at(&Token::Eof) || p.at_foreign_closer(&Token::RParen) || p.at_fn_decl()
                 };
                 if unclosed(self) {
-                    return Err(self.delim_unclosed_err_no_comma(
-                        "parenthesized expression",
-                        ')',
-                        span,
-                    ));
+                    return Err(self.unclosed_err("parenthesized expression", ')', span));
                 }
                 let first = self.parse_expr()?;
                 if self.at(&Token::Comma) {
@@ -5091,7 +5070,7 @@ impl<'src> Parser<'src> {
                     )?);
                     Ok(self.mk_expr(ExprKind::Tuple(elems), span))
                 } else if unclosed(self) {
-                    Err(self.delim_unclosed_err_no_comma("parenthesized expression", ')', span))
+                    Err(self.unclosed_err("parenthesized expression", ')', span))
                 } else {
                     // Parenthesized expression
                     self.expect(&Token::RParen)?;
@@ -5263,7 +5242,7 @@ impl<'src> Parser<'src> {
         let Some(Token::Ident(name)) = self.tokens.get(at + 1).map(|tok| &tok.kind) else {
             return d;
         };
-        let d = self.delim_unclosed_err_no_comma("function body", '}', open);
+        let d = self.unclosed_err("function body", '}', open);
         // The innermost bracket still open, when it is not the body's
         // own `{` (a closure's, a call's), is where the `}` most likely
         // is missing.
