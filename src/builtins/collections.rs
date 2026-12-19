@@ -8,7 +8,7 @@ use crate::bytecode::dict::Dict;
 use crate::typeinfo::bv;
 use crate::value::{IntTotal, MAX_COLLECTION_LEN, Value};
 use crate::vm::{
-    Flow, Native, Step, Vm, VmError, after_args, call_then, item_arg, iterate, next, stop,
+    Flow, Items, Native, Step, Vm, VmError, after_args, call_then, item_arg, iterate, next, stop,
 };
 
 /// Which total of a list of numbers `list.sum` and `list.product` are.
@@ -184,6 +184,31 @@ fn keep_item_if(out: &mut Vec<Value>, item: Value, result: Value) -> Flow {
 fn acc_key_and_value(acc: &mut Value, entry: &Value, stack: &mut Vec<Value>) {
     stack.push(std::mem::replace(acc, Value::Unit));
     key_and_value(acc, entry, stack);
+}
+
+/// `any` (`any` is `true`: whether `f` holds for an item of `items`,
+/// which the first one it holds for answers) or `all` (`false`: whether
+/// it holds for each, which the first one it does not hold for answers),
+/// of a list, a map or a set.
+fn quantify(
+    name: &'static str,
+    items: impl Into<Items>,
+    f: &Value,
+    args: fn(&mut bool, &Value, &mut Vec<Value>),
+    any: bool,
+) -> Step {
+    iterate(
+        name,
+        items,
+        f.clone(),
+        any,
+        args,
+        |any, _, holds| match truthy(&holds) == *any {
+            true => stop(Value::Bool(*any)),
+            false => next(),
+        },
+        |any| Ok(Value::Bool(!*any)),
+    )
 }
 
 fn ignore<S>(_: &mut S, _item: Value, _result: Value) -> Flow {
@@ -604,33 +629,11 @@ pub(crate) mod list {
         }
 
         fn any(xs: List, f: &Value) -> Step {
-            iterate(
-                "list.any",
-                xs.clone(),
-                f.clone(),
-                (),
-                item_arg,
-                |_, _, holds| match truthy(&holds) {
-                    true => stop(Value::Bool(true)),
-                    false => next(),
-                },
-                |_| Ok(Value::Bool(false)),
-            )
+            quantify("list.any", xs.clone(), f, item_arg, true)
         }
 
         fn all(xs: List, f: &Value) -> Step {
-            iterate(
-                "list.all",
-                xs.clone(),
-                f.clone(),
-                (),
-                item_arg,
-                |_, _, holds| match truthy(&holds) {
-                    true => next(),
-                    false => stop(Value::Bool(false)),
-                },
-                |_| Ok(Value::Bool(true)),
-            )
+            quantify("list.all", xs.clone(), f, item_arg, false)
         }
 
         // The longest prefix whose elements f accepts: f is not called
@@ -1103,33 +1106,11 @@ pub(crate) mod map {
         }
 
         fn any(m: Map, f: &Value) -> Step {
-            iterate(
-                "map.any",
-                m.clone(),
-                f.clone(),
-                (),
-                key_and_value,
-                |_, _, holds| match truthy(&holds) {
-                    true => stop(Value::Bool(true)),
-                    false => next(),
-                },
-                |_| Ok(Value::Bool(false)),
-            )
+            quantify("map.any", m.clone(), f, key_and_value, true)
         }
 
         fn all(m: Map, f: &Value) -> Step {
-            iterate(
-                "map.all",
-                m.clone(),
-                f.clone(),
-                (),
-                key_and_value,
-                |_, _, holds| match truthy(&holds) {
-                    true => next(),
-                    false => stop(Value::Bool(false)),
-                },
-                |_| Ok(Value::Bool(true)),
-            )
+            quantify("map.all", m.clone(), f, key_and_value, false)
         }
 
         fn update(m: Map, key: &Value, default: &Value, f: &Value) -> Result<Step, VmError> {
@@ -1250,33 +1231,11 @@ pub(crate) mod set {
         }
 
         fn any(s: Set, f: &Value) -> Step {
-            iterate(
-                "set.any",
-                s.clone(),
-                f.clone(),
-                (),
-                item_arg,
-                |_, _, holds| match truthy(&holds) {
-                    true => stop(Value::Bool(true)),
-                    false => next(),
-                },
-                |_| Ok(Value::Bool(false)),
-            )
+            quantify("set.any", s.clone(), f, item_arg, true)
         }
 
         fn all(s: Set, f: &Value) -> Step {
-            iterate(
-                "set.all",
-                s.clone(),
-                f.clone(),
-                (),
-                item_arg,
-                |_, _, holds| match truthy(&holds) {
-                    true => next(),
-                    false => stop(Value::Bool(false)),
-                },
-                |_| Ok(Value::Bool(true)),
-            )
+            quantify("set.all", s.clone(), f, item_arg, false)
         }
 
         fn fold(s: Set, init: &Value, f: &Value) -> Step {

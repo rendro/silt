@@ -1,0 +1,64 @@
+-- timeout: 30
+-- requires-feature: http
+-- requires-feature: tcp
+-- A packed (gzip) body that is whole and followed by bytes that are no
+-- gzip is refused as such, whether those bytes are fewer than a gzip
+-- header or more; packed bytes that stop short are refused as before.
+import bytes
+import http
+import list
+import task
+import tcp
+import url
+
+fn packed() -> Bytes {
+  match bytes.from_base64("H4sIAAAAAAACA8tIzcnJV8ggiyzPL8pJickDAHzu4DdDAAAA") {
+    Ok(b) -> b
+    Err(e) -> panic("{e}")
+  }
+}
+
+fn answer(body: Bytes) -> Bytes {
+  let head = "HTTP/1.1 200 OK\r\ncontent-encoding: gzip\r\ncontent-length: {bytes.length(body)}\r\nconnection: close\r\n\r\n"
+  bytes.concat(bytes.from_string(head), body)
+}
+
+fn bodies() -> List(Bytes) {
+  let g = packed()
+  [
+    g,
+    bytes.slice(g, 0, bytes.length(g) - 6),
+    bytes.concat(g, bytes.from_string("junk")),
+    bytes.concat(g, bytes.from_string("and some more junk after it")),
+  ]
+}
+
+fn serve(listener, body: Bytes) {
+  when let Ok(conn) = tcp.accept(listener) else {
+    panic("no client")
+  }
+  let _ = tcp.read(conn, 65536)
+  let _ = tcp.write(conn, answer(body))
+  tcp.close(conn)
+}
+
+fn main() {
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else {
+    panic("cannot listen")
+  }
+  let port = tcp.local_port(listener)
+  when let Ok(to) = url.parse("http://127.0.0.1:{port}/") else {
+    panic("no url")
+  }
+  task.join([
+    { -> list.each(bodies()) { body -> serve(listener, body) } },
+    { ->
+      list.each(bodies()) { _ ->
+        match http.get(to) {
+          Ok(resp) -> println("Ok {resp.status} {bytes.to_string_lossy(resp.body)}")
+          Err(e) -> println("Err {e}")
+        }
+      }
+    },
+  ])
+}

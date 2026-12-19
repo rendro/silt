@@ -93,7 +93,7 @@ fn body_within(
     let mut body = Vec::new();
     let reader = response.body_mut().as_reader();
     match packed {
-        true => Unpacked(flate2::read::MultiGzDecoder::new(Wire(reader)))
+        true => Unpacked::new(Wire(reader))
             .take(most)
             .read_to_end(&mut body)?,
         false => reader.take(most).read_to_end(&mut body)?,
@@ -105,13 +105,31 @@ fn body_within(
 /// library ([`Wire`]). A failure of that reader (the connection, a
 /// time) is given as it is, as for a body that is not packed; any other
 /// is the unpacker's, an [`Unpacking`].
-struct Unpacked<R>(flate2::read::MultiGzDecoder<Wire<R>>);
+struct Unpacked<R> {
+    gz: flate2::read::MultiGzDecoder<Wire<R>>,
+    /// The header of the first gzip member has been read.
+    begun: bool,
+}
+
+impl<R: std::io::Read> Unpacked<R> {
+    fn new(wire: Wire<R>) -> Unpacked<R> {
+        Unpacked {
+            gz: flate2::read::MultiGzDecoder::new(wire),
+            begun: false,
+        }
+    }
+}
 
 impl<R: std::io::Read> std::io::Read for Unpacked<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read(buf).map_err(|e| {
+        let read = self.gz.read(buf);
+        // (The decoder has no header while it reads one: after the
+        // first member, the header of a next one.)
+        let after = self.begun && self.gz.header().is_none();
+        self.begun |= self.gz.header().is_some();
+        read.map_err(|e| {
             let kind = e.kind();
-            let own = |e| std::io::Error::other(Unpacking(e));
+            let own = |error| std::io::Error::other(Unpacking { error, after });
             match e.into_inner().map(|inner| inner.downcast::<FromWire>()) {
                 Some(Ok(from_wire)) => from_wire.0,
                 Some(Err(inner)) => own(std::io::Error::new(kind, inner)),
@@ -149,13 +167,23 @@ impl std::fmt::Display for FromWire {
 impl std::error::Error for FromWire {}
 
 /// A failure of the packed bytes of a body: they do not unpack, or
-/// they stop short in a body that is all there.
+/// they stop short in a body that is all there, or (`after`) the bytes
+/// after a whole gzip member are no gzip.
 #[derive(Debug)]
-struct Unpacking(std::io::Error);
+struct Unpacking {
+    error: std::io::Error,
+    after: bool,
+}
 
 impl std::fmt::Display for Unpacking {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "gzip decompression failed: {}", self.0)
+        match self.after {
+            true => write!(
+                f,
+                "gzip decompression failed: the bytes after the gzip body are not gzip"
+            ),
+            false => write!(f, "gzip decompression failed: {}", self.error),
+        }
     }
 }
 

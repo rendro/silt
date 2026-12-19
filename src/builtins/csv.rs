@@ -21,22 +21,6 @@ use crate::typeinfo::{FieldType, bv};
 use crate::value::Value;
 use crate::vm::{Source, Step, Vm, VmError};
 
-/// How `CsvError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("Syntax", [Value::String(m, _), Value::Int(offset)]) => {
-            format!("csv syntax error at byte {offset}: {m}")
-        }
-        ("TypeMismatch", [Value::String(exp, _), Value::String(act, _)]) => {
-            format!("csv type mismatch: expected {exp}, got {act}")
-        }
-        ("MissingField", [Value::String(n, _)]) => format!("csv missing field: {n}"),
-        ("Other", [Value::String(m, _)]) => m.to_string(),
-        _ => return None,
-    })
-}
-
 /// Why a text is no CSV, and the byte of the text where.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Malformed {

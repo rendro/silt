@@ -1,6 +1,7 @@
 -- requires-feature: postgres
 -- The message of a column's type mismatch says how to go on: a field a
--- column of another type can fill is cast in SQL; a field that only a
+-- column of another type can fill is cast in SQL, to a column type that
+-- fills it; a text that is no URL is its own error; a field that only a
 -- json document fills (a record, a map, a tuple, a type with a
 -- `json.Decode` impl) says so, a list of one that an array of documents
 -- fills too; a NULL, and what a json document holds, say nothing more.
@@ -13,6 +14,9 @@ fn main() {
     postgres.TypeMismatch("ids", "List(Int)", "text[]"),
     postgres.TypeMismatch("days", "List(Option(time.Date))", "text[]"),
     postgres.TypeMismatch("r", "json.Value", "interval"),
+    postgres.TypeMismatch("d", "time.Date", "text"),
+    postgres.TypeMismatch("u", "url.Url", "int4"),
+    postgres.TypeMismatch("u", "url.Url", "invalid url.Url: a URL starts with a scheme, such as `https://` (character 0)"),
     postgres.TypeMismatch("meta", "Meta", "text"),
     postgres.TypeMismatch("tags", "Map(String, Int)", "text"),
     postgres.TypeMismatch("pair", "(Int, String)", "int4"),

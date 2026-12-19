@@ -1,7 +1,10 @@
-postgres type mismatch on column `id`: expected Int, got float8; cast it in SQL, for example id::text
-postgres type mismatch on column `ids`: expected List(Int), got text[]; cast it in SQL, for example ids::text
-postgres type mismatch on column `days`: expected List(Option(time.Date)), got text[]; cast it in SQL, for example days::text
+postgres type mismatch on column `id`: expected Int, got float8; cast it in SQL, for example id::bigint
+postgres type mismatch on column `ids`: expected List(Int), got text[]; cast it in SQL, for example ids::bigint[]
+postgres type mismatch on column `days`: expected List(Option(time.Date)), got text[]; cast it in SQL, for example days::date[]
 postgres type mismatch on column `r`: expected json.Value, got interval; cast it in SQL, for example r::text
+postgres type mismatch on column `d`: expected time.Date, got text; cast it in SQL, for example d::date
+postgres type mismatch on column `u`: expected url.Url, got int4; cast it in SQL, for example u::text
+postgres type mismatch on column `u`: expected url.Url, got invalid url.Url: a URL starts with a scheme, such as `https://` (character 0)
 postgres type mismatch on column `meta`: expected Meta, got text; a field of type `Meta` is filled only from a json or jsonb column
 postgres type mismatch on column `tags`: expected Map(String, Int), got text; a field of type `Map(String, Int)` is filled only from a json or jsonb column
 postgres type mismatch on column `pair`: expected (Int, String), got int4; a field of type `(Int, String)` is filled only from a json or jsonb column

@@ -19,24 +19,6 @@ use crate::typeinfo::bv;
 use crate::value::Value;
 use crate::vm::VmError;
 
-/// How `BytesError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("InvalidUtf8", [Value::Int(offset)]) => {
-            format!("invalid UTF-8 at byte {offset}")
-        }
-        ("InvalidHex", [Value::String(m, _)]) => format!("invalid hex: {m}"),
-        ("InvalidBase64", [Value::String(m, _)]) => {
-            format!("invalid base64: {m}")
-        }
-        ("ByteOutOfRange", [Value::Int(v)]) => {
-            format!("byte value out of range (expected 0..=255): {v}")
-        }
-        _ => return None,
-    })
-}
-
 // ── Helpers ────────────────────────────────────────────────────────────
 
 fn bytes_err(variant: Value) -> Value {
@@ -148,21 +130,19 @@ builtins! {
         Ok(Value::string(text.as_ref()))
     }
 
+    // (Counted and named by characters, as `string.length` counts.)
     fn from_hex(s: &str) -> Value {
-        if !s.len().is_multiple_of(2) {
+        let chars = s.chars().count();
+        if !chars.is_multiple_of(2) {
             return err_hex(format!(
-                "hex string must have even length, got {} chars",
-                s.len()
+                "hex string must have even length, got {chars} chars"
             ));
         }
-        let mut out = Vec::with_capacity(s.len() / 2);
+        let mut out = Vec::with_capacity(chars / 2);
         let mut value = 0;
-        for (at, digit) in s.bytes().enumerate() {
-            let Some(nibble) = hex_nibble(digit) else {
-                return err_hex(format!(
-                    "invalid hex character at position {at}: {:?}",
-                    digit as char
-                ));
+        for (at, digit) in s.chars().enumerate() {
+            let Some(nibble) = u8::try_from(digit).ok().and_then(hex_nibble) else {
+                return err_hex(format!("invalid hex character at position {at}: {digit:?}"));
             };
             value = (value << 4) | nibble;
             if at % 2 == 1 {
