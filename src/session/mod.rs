@@ -1294,9 +1294,9 @@ impl Session {
         };
         let compiled = match target {
             Entry::Main => compiler.compile_program(&program, self.top_level_def(id, ENTRY_POINT)),
-            Entry::Tests { .. } | Entry::Module => compiler.compile_declarations(&program),
+            Entry::Tests { .. } | Entry::Module => compiler.compile_program(&program, None),
             Entry::Cell if !self.cells.info.contains_key(&id) => {
-                compiler.compile_declarations(&program)
+                compiler.compile_program(&program, None)
             }
             Entry::Cell => {
                 let cell = &self.cells.info[&id];
@@ -1309,7 +1309,7 @@ impl Session {
                 if statements {
                     compiler.compile_program(&program, self.top_level_def(id, &wrapper))
                 } else {
-                    compiler.compile_declarations(&program)
+                    compiler.compile_program(&program, None)
                 }
             }
         };

@@ -17,6 +17,24 @@ use crate::diagnostic::Diagnostic;
 /// [`Compiler::guarded_or_ways`]): each is compiled.
 const MAX_GUARDED_OR_WAYS: usize = 1024;
 
+/// A part of a compound pattern ([`Compiler::parts`]): its pattern, or
+/// the name of a record field written alone (`{ x }`), which binds the
+/// field to that name.
+#[derive(Clone, Copy)]
+enum Part<'p> {
+    Pattern(&'p Pattern),
+    Name(Symbol),
+}
+
+impl Part<'_> {
+    fn binds_any(&self) -> bool {
+        match self {
+            Part::Pattern(pattern) => pattern.binds_any(),
+            Part::Name(_) => true,
+        }
+    }
+}
+
 impl Compiler<'_> {
     /// The declared record type the record pattern `pattern` names, if
     /// it names one (`Pt { x }`).
@@ -31,20 +49,6 @@ impl Compiler<'_> {
             }
             _ => Ok(None),
         }
-    }
-
-    /// Emit the shape test of a tuple pattern with `len` elements for the
-    /// value on TOS and return the failure jump. The pattern `()` has no
-    /// elements and matches the unit value, which is not a tuple at run
-    /// time. Shared by both pattern-test compilers below.
-    fn emit_tuple_shape_test(&mut self, len: usize, span: Span) -> Result<Label, Diagnostic> {
-        if len == 0 {
-            let unit = self.add_constant(Value::Unit, span)?;
-            self.emit(Asm::TestEqual { k: unit }, span)?;
-        } else {
-            self.emit(Asm::TestTupleLen { len }, span)?;
-        }
-        self.jump_if_false(span)
     }
 
     // ── A match on literals ──────────────────────────────────────
@@ -202,71 +206,47 @@ impl Compiler<'_> {
             return Ok(vec![]);
         }
         match &pattern.kind {
-            // ── Simple (leaf) patterns ──────────────────────────
-            // These never push intermediate Destruct values, so the
-            // depth is unchanged from the base.
-            PatternKind::Wildcard | PatternKind::Ident(_) => Ok(vec![]),
+            PatternKind::Wildcard | PatternKind::Ident(_) => return Ok(vec![]),
 
             // The name tests nothing: the inner pattern's test, of the
             // same value.
             PatternKind::As { pattern, .. } => {
-                self.compile_pattern_test_tracked(pattern, span, base_depth)
+                return self.compile_pattern_test_tracked(pattern, span, base_depth);
             }
 
+            // ── Simple (leaf) patterns ──────────────────────────
+            // One test, which pushes no sub-value, and its failure jump
+            // after the match.
             PatternKind::Int(n) => {
-                let idx = self.add_constant(Value::Int(*n), span)?;
-                self.emit(Asm::TestEqual { k: idx }, span)?;
-                let jump = self.jump_if_false(span)?;
-                Ok(vec![(jump, base_depth)])
+                let k = self.add_constant(Value::Int(*n), span)?;
+                self.emit(Asm::TestEqual { k }, span)?;
             }
 
             PatternKind::Float(n) => {
-                let idx = self.float_constant(*n, span)?;
-                self.emit(Asm::TestEqual { k: idx }, span)?;
-                let jump = self.jump_if_false(span)?;
-                Ok(vec![(jump, base_depth)])
+                let k = self.float_constant(*n, span)?;
+                self.emit(Asm::TestEqual { k }, span)?;
             }
 
             PatternKind::Bool(b) => {
-                let idx = self.add_constant(Value::Bool(*b), span)?;
-                self.emit(Asm::TestEqual { k: idx }, span)?;
-                let jump = self.jump_if_false(span)?;
-                Ok(vec![(jump, base_depth)])
+                let k = self.add_constant(Value::Bool(*b), span)?;
+                self.emit(Asm::TestEqual { k }, span)?;
             }
 
             PatternKind::StringLit(s) => {
-                let idx = self.add_constant(Value::string(s.clone()), span)?;
-                self.emit(Asm::TestEqual { k: idx }, span)?;
-                let jump = self.jump_if_false(span)?;
-                Ok(vec![(jump, base_depth)])
+                let k = self.add_constant(Value::string(s.clone()), span)?;
+                self.emit(Asm::TestEqual { k }, span)?;
             }
 
             PatternKind::Range(lo, hi) => {
-                let lo_idx = self.add_constant(Value::Int(*lo), span)?;
-                let hi_idx = self.add_constant(Value::Int(*hi), span)?;
-                self.emit(
-                    Asm::TestIntRange {
-                        lo: lo_idx,
-                        hi: hi_idx,
-                    },
-                    span,
-                )?;
-                let jump = self.jump_if_false(span)?;
-                Ok(vec![(jump, base_depth)])
+                let lo = self.add_constant(Value::Int(*lo), span)?;
+                let hi = self.add_constant(Value::Int(*hi), span)?;
+                self.emit(Asm::TestIntRange { lo, hi }, span)?;
             }
 
             PatternKind::FloatRange(lo, hi) => {
-                let lo_idx = self.float_constant(*lo, span)?;
-                let hi_idx = self.float_constant(*hi, span)?;
-                self.emit(
-                    Asm::TestFloatRange {
-                        lo: lo_idx,
-                        hi: hi_idx,
-                    },
-                    span,
-                )?;
-                let jump = self.jump_if_false(span)?;
-                Ok(vec![(jump, base_depth)])
+                let lo = self.float_constant(*lo, span)?;
+                let hi = self.float_constant(*hi, span)?;
+                self.emit(Asm::TestFloatRange { lo, hi }, span)?;
             }
 
             PatternKind::Pin(name) => {
@@ -284,133 +264,41 @@ impl Compiler<'_> {
                     return Err(name_without_binding(span, *name));
                 }
                 self.emit(Asm::Eq, span)?;
-                let jump = self.jump_if_false(span)?;
-                Ok(vec![(jump, base_depth)])
             }
 
             // ── Compound patterns ──────────────────────────────
-            // These push intermediate Destruct values on the stack.
-            PatternKind::Constructor {
-                name, args: fields, ..
-            } => {
-                let tag = self.pattern_tag(pattern.res, *name, span)?;
-                let idx = self.add_constant(Value::VariantConstructor(tag), span)?;
-                self.emit(Asm::TestTag { tag: idx }, span)?;
-                let tag_jump = self.jump_if_false(span)?;
-                let mut all_jumps = vec![(tag_jump, base_depth)];
-
-                for (i, field_pat) in fields.iter().enumerate() {
-                    if !field_pat.irrefutable {
-                        self.emit(Asm::DestructVariant { index: i }, span)?;
-                        let sub_fails =
-                            self.compile_pattern_test_tracked(field_pat, span, base_depth + 1)?;
+            // The test of the shape, then the test of each part that
+            // is not irrefutable, on the sub-value its Destruct pushes
+            // (popped after). A map pattern has no shape test: each key
+            // is tested before its part.
+            PatternKind::Constructor { .. }
+            | PatternKind::Tuple(_)
+            | PatternKind::List(..)
+            | PatternKind::Record { .. }
+            | PatternKind::Map(_) => {
+                let mut fails = Vec::new();
+                if self.emit_shape_test(pattern, span)? {
+                    fails.push((self.jump_if_false(span)?, base_depth));
+                }
+                for (kind, part) in self.parts(pattern, span)? {
+                    if let BindDestructKind::MapValue(key) = &kind {
+                        let key = self.add_constant(Value::string(key.clone()), span)?;
+                        self.emit(Asm::TestMapHasKey { key }, span)?;
+                        fails.push((self.jump_if_false(span)?, base_depth));
+                    }
+                    if let Part::Pattern(sub) = part
+                        && !sub.irrefutable
+                    {
+                        self.emit_destruct(&kind, span)?;
+                        fails.extend(self.compile_pattern_test_tracked(
+                            sub,
+                            span,
+                            base_depth + 1,
+                        )?);
                         self.emit(Asm::Pop, span)?;
-                        all_jumps.extend(sub_fails);
                     }
                 }
-
-                Ok(all_jumps)
-            }
-
-            PatternKind::Tuple(pats) => {
-                let len_jump = self.emit_tuple_shape_test(pats.len(), span)?;
-                let mut all_jumps = vec![(len_jump, base_depth)];
-
-                for (i, pat) in pats.iter().enumerate() {
-                    if !pat.irrefutable {
-                        self.emit(Asm::DestructTuple { index: i }, span)?;
-                        let sub_fails =
-                            self.compile_pattern_test_tracked(pat, span, base_depth + 1)?;
-                        self.emit(Asm::Pop, span)?;
-                        all_jumps.extend(sub_fails);
-                    }
-                }
-
-                Ok(all_jumps)
-            }
-
-            PatternKind::List(elements, rest) => {
-                let elem_count = elements.len();
-                if rest.is_some() {
-                    self.emit(Asm::TestListMin { len: elem_count }, span)?;
-                } else {
-                    self.emit(Asm::TestListExact { len: elem_count }, span)?;
-                }
-                let len_jump = self.jump_if_false(span)?;
-                let mut all_jumps = vec![(len_jump, base_depth)];
-
-                for (i, pat) in elements.iter().enumerate() {
-                    if !pat.irrefutable {
-                        self.emit(Asm::DestructList { index: i }, span)?;
-                        let sub_fails =
-                            self.compile_pattern_test_tracked(pat, span, base_depth + 1)?;
-                        self.emit(Asm::Pop, span)?;
-                        all_jumps.extend(sub_fails);
-                    }
-                }
-
-                if let Some(rest_pat) = rest
-                    && !rest_pat.irrefutable
-                {
-                    self.emit(Asm::DestructListRest { start: elem_count }, span)?;
-                    let sub_fails =
-                        self.compile_pattern_test_tracked(rest_pat, span, base_depth + 1)?;
-                    self.emit(Asm::Pop, span)?;
-                    all_jumps.extend(sub_fails);
-                }
-
-                Ok(all_jumps)
-            }
-
-            PatternKind::Record { fields, .. } => {
-                let mut all_jumps = Vec::new();
-
-                let ty = self.pattern_record_type(pattern, span)?;
-                if let Some(ty) = &ty {
-                    let idx = self.add_constant(Value::TypeDescriptor(ty.clone()), span)?;
-                    self.emit(Asm::TestRecordTag { ty: idx }, span)?;
-                    let tag_jump = self.jump_if_false(span)?;
-                    all_jumps.push((tag_jump, base_depth));
-                }
-
-                for (field_name, _, sub_pat) in fields {
-                    let sub_pattern = match sub_pat {
-                        Some(p) => p,
-                        None => continue,
-                    };
-                    if !sub_pattern.irrefutable {
-                        let field = Self::field_read(ty.as_deref(), *field_name, span)?;
-                        self.emit_destruct_field(field, span)?;
-                        let sub_fails =
-                            self.compile_pattern_test_tracked(sub_pattern, span, base_depth + 1)?;
-                        self.emit(Asm::Pop, span)?;
-                        all_jumps.extend(sub_fails);
-                    }
-                }
-
-                Ok(all_jumps)
-            }
-
-            PatternKind::Map(entries) => {
-                let mut all_jumps = Vec::new();
-
-                for (key, _, sub_pat) in entries {
-                    let key_idx = self.add_constant(Value::string(key.clone()), span)?;
-                    self.emit(Asm::TestMapHasKey { key: key_idx }, span)?;
-                    let key_jump = self.jump_if_false(span)?;
-                    all_jumps.push((key_jump, base_depth));
-
-                    if !sub_pat.irrefutable {
-                        let key_idx2 = self.add_constant(Value::string(key.clone()), span)?;
-                        self.emit(Asm::DestructMapValue { key: key_idx2 }, span)?;
-                        let sub_fails =
-                            self.compile_pattern_test_tracked(sub_pat, span, base_depth + 1)?;
-                        self.emit(Asm::Pop, span)?;
-                        all_jumps.extend(sub_fails);
-                    }
-                }
-
-                Ok(all_jumps)
+                return Ok(fails);
             }
 
             // Try each alternative; the first that matches jumps to
@@ -471,9 +359,10 @@ impl Compiler<'_> {
                     self.bind(sj, span)?;
                 }
 
-                Ok(fail_jumps)
+                return Ok(fail_jumps);
             }
         }
+        Ok(vec![(self.jump_if_false(span)?, base_depth)])
     }
 
     /// Emit the cleanup trampolines of the failure jumps `fails` of a
@@ -503,65 +392,12 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    // ── Pattern bind in a position without an alternative ───────
-
-    /// Bind `pattern` to the value on TOS where a failed match has
-    /// nowhere to go: `let`, and the parameters of functions, closures
-    /// and trait methods. The typechecker only lets patterns through
-    /// that match every value of their type. Should another pattern
-    /// arrive here, the program stops instead of running with names
-    /// bound to the parts of a value of a different shape: either the
-    /// destructuring itself fails (a list that is too short, a variant
-    /// without the field), or, if it went through, the outcome of the
-    /// pattern's test does.
-    ///
-    /// Same contract as `compile_pattern_bind`.
-    pub(super) fn compile_pattern_bind_checked(
-        &mut self,
-        pattern: &Pattern,
-        span: Span,
-    ) -> Result<(), Diagnostic> {
-        if pattern.irrefutable {
-            return self.compile_pattern_bind(pattern, span);
-        }
-        // The value is the local on top of the frame.
-        let value_slot = self.emitter().height().saturating_sub(1);
-
-        // Test the pattern and keep the outcome as a hidden local.
-        let fail_jumps = self.compile_pattern_test(pattern, span)?;
-        self.emit(Asm::True, span)?;
-        let tested = self.jump(span)?;
-        for fail_jump in fail_jumps {
-            self.bind(fail_jump, span)?;
-        }
-        // A failed test of a nested pattern leaves the sub-values it was
-        // looking at above the value; drop them.
-        self.emit(Asm::GetLocal { slot: value_slot }, span)?;
-        self.emit(Asm::Slide { slot: value_slot }, span)?;
-        self.emit(Asm::False, span)?;
-        self.bind(tested, span)?;
-        let matched_slot = self.add_local(intern("__bind_matched__"), span)?;
-
-        // Bind from a copy of the value, which is on TOS again.
-        self.emit(Asm::GetLocal { slot: value_slot }, span)?;
-        self.compile_pattern_bind(pattern, span)?;
-
-        // The destructuring went through. Stop if the test had failed.
-        self.emit(Asm::GetLocal { slot: matched_slot }, span)?;
-        let matched = self.jump_if_true(span)?;
-        let message = self.add_constant(
-            Value::string("the value does not match the pattern it is bound to"),
-            span,
-        )?;
-        self.emit(Asm::Constant { k: message }, span)?;
-        self.emit(Asm::Panic, span)?;
-        self.bind(matched, span)?;
-        Ok(())
-    }
-
     // ── Recursive pattern bind ───────────────────────────────────
     //
-    // Emit binding opcodes for a pattern after test has succeeded.
+    // Emit binding opcodes for a pattern after test has succeeded. In
+    // a binding position (`let`, parameters) no test comes first: the
+    // checker lets only patterns through there that match every value
+    // of their type.
     //
     // Contract: the value to bind from is on TOS. After this call the
     // value is still in its slot, and every value pushed here stays in
@@ -624,97 +460,14 @@ impl Compiler<'_> {
                 self.compile_pattern_bind_parts(pattern, span)?;
             }
 
-            PatternKind::Constructor { args: fields, .. } => {
-                self.compile_compound_bind(
-                    fields
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, pat)| {
-                            if pat.binds_any() {
-                                Some((BindDestructKind::Variant(i), pat.clone()))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect(),
-                    span,
-                )?;
-            }
-
-            PatternKind::Tuple(pats) => {
-                self.compile_compound_bind(
-                    pats.iter()
-                        .enumerate()
-                        .filter_map(|(i, pat)| {
-                            if pat.binds_any() {
-                                Some((BindDestructKind::Tuple(i), pat.clone()))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect(),
-                    span,
-                )?;
-            }
-
-            PatternKind::List(elements, rest) => {
-                let mut items: Vec<(BindDestructKind, Pattern)> = elements
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, pat)| {
-                        if pat.binds_any() {
-                            Some((BindDestructKind::List(i), pat.clone()))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                if let Some(rest_pat) = rest
-                    && rest_pat.binds_any()
-                {
-                    items.push((
-                        BindDestructKind::ListRest(elements.len()),
-                        (**rest_pat).clone(),
-                    ));
-                }
-                self.compile_compound_bind(items, span)?;
-            }
-
-            PatternKind::Record { fields, .. } => {
-                let ty = self.pattern_record_type(pattern, span)?;
-                let mut items: Vec<(BindDestructKind, Pattern)> = Vec::new();
-                for (field_name, _, sub_pat) in fields {
-                    let field = Self::field_read(ty.as_deref(), *field_name, span)?;
-                    match sub_pat {
-                        Some(pat) => {
-                            if pat.binds_any() {
-                                items.push((BindDestructKind::RecordField(field), pat.clone()));
-                            }
-                        }
-                        None => {
-                            // Shorthand: { name } binds field to local with same name
-                            items.push((
-                                BindDestructKind::RecordField(field),
-                                Pattern::new(PatternKind::Ident(*field_name), pattern.span),
-                            ));
-                        }
-                    }
-                }
-                self.compile_compound_bind(items, span)?;
-            }
-
-            PatternKind::Map(entries) => {
-                let items: Vec<(BindDestructKind, Pattern)> = entries
-                    .iter()
-                    .filter_map(|(key, _, sub_pat)| {
-                        if sub_pat.binds_any() {
-                            Some((BindDestructKind::MapValue(key.clone()), sub_pat.clone()))
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                self.compile_compound_bind(items, span)?;
+            PatternKind::Constructor { .. }
+            | PatternKind::Tuple(_)
+            | PatternKind::List(..)
+            | PatternKind::Record { .. }
+            | PatternKind::Map(_) => {
+                let mut parts = self.parts(pattern, span)?;
+                parts.retain(|(_, part)| part.binds_any());
+                self.compile_compound_bind(parts, span)?;
             }
 
             PatternKind::Or(alternatives) => {
@@ -857,71 +610,148 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    /// Compile bindings for a compound pattern (tuple, constructor, list, record, map).
+    /// Compile bindings for the parts `parts` of a compound pattern
+    /// (tuple, constructor, list, record, map), as [`Compiler::parts`]
+    /// gives them.
     ///
-    /// The parent value is on TOS, and stays in its slot. The part of the
-    /// first sub-pattern that has bindings is taken from it there; for
-    /// each other one we GetLocal the parent from its slot first. Each
-    /// part stays in the frame. A part whose sub-pattern is a name is
-    /// that name's local; for any other the bind recurses.
+    /// The parent value is on TOS, and stays in its slot. The first part
+    /// is taken from it there; for each other one we GetLocal the parent
+    /// from its slot first. Each part stays in the frame. A part that is
+    /// a name is that name's local; for any other the bind recurses.
     ///
     /// Local slot numbers always match actual stack positions.
     fn compile_compound_bind(
         &mut self,
-        items: Vec<(BindDestructKind, Pattern)>,
+        parts: Vec<(BindDestructKind, Part<'_>)>,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        if items.is_empty() {
-            return Ok(());
-        }
-
         // The parent is on TOS, where it stays: its slot is read for
-        // every sub-pattern after the first.
+        // every part after the first.
         let parent_slot = self.emitter().height().saturating_sub(1);
 
-        for (i, (kind, sub_pat)) in items.iter().enumerate() {
+        for (i, (kind, part)) in parts.iter().enumerate() {
             // The parent on top: itself for the first part, then a copy
             // from its slot.
             if i > 0 {
                 self.emit(Asm::GetLocal { slot: parent_slot }, span)?;
             }
-
-            // Destruct to get the sub-value
-            match kind {
-                BindDestructKind::Variant(i) => {
-                    self.emit(Asm::DestructVariant { index: *i }, span)?;
-                }
-                BindDestructKind::Tuple(i) => {
-                    self.emit(Asm::DestructTuple { index: *i }, span)?;
-                }
-                BindDestructKind::List(i) => {
-                    self.emit(Asm::DestructList { index: *i }, span)?;
-                }
-                BindDestructKind::ListRest(start) => {
-                    self.emit(Asm::DestructListRest { start: *start }, span)?;
-                }
-                BindDestructKind::RecordField(field) => {
-                    self.emit_destruct_field(*field, span)?;
-                }
-                BindDestructKind::MapValue(key) => {
-                    let key_idx = self.add_constant(Value::string(key.clone()), span)?;
-                    self.emit(Asm::DestructMapValue { key: key_idx }, span)?;
-                }
-            }
+            self.emit_destruct(kind, span)?;
 
             // Stack: [..., parent (or its copy), sub_value]
             // Both stay in the frame; the sub-value is on TOS, as the
             // nested pattern's bind expects. A name is the sub-value's
             // slot itself.
-            match sub_pat.kind {
-                PatternKind::Ident(name) => {
+            match *part {
+                Part::Name(name)
+                | Part::Pattern(&Pattern {
+                    kind: PatternKind::Ident(name),
+                    ..
+                }) => {
                     self.add_local(name, span)?;
                 }
-                _ => self.compile_pattern_bind(sub_pat, span)?,
+                Part::Pattern(sub) => self.compile_pattern_bind(sub, span)?,
             }
         }
 
         Ok(())
+    }
+
+    /// Emit the test of the shape of the compound pattern `pattern` for
+    /// the value on TOS, if it has one: its variant, the length of a
+    /// tuple or list, its record type. `false` for a map pattern, whose
+    /// keys are tested one by one. The pattern `()` matches the unit
+    /// value, which is not a tuple at run time.
+    fn emit_shape_test(&mut self, pattern: &Pattern, span: Span) -> Result<bool, Diagnostic> {
+        let test = match &pattern.kind {
+            PatternKind::Constructor { name, .. } => {
+                let tag = self.pattern_tag(pattern.res, *name, span)?;
+                let tag = self.add_constant(Value::VariantConstructor(tag), span)?;
+                Asm::TestTag { tag }
+            }
+            PatternKind::Tuple(parts) if parts.is_empty() => {
+                let k = self.add_constant(Value::Unit, span)?;
+                Asm::TestEqual { k }
+            }
+            PatternKind::Tuple(parts) => Asm::TestTupleLen { len: parts.len() },
+            PatternKind::List(elements, None) => Asm::TestListExact {
+                len: elements.len(),
+            },
+            PatternKind::List(elements, Some(_)) => Asm::TestListMin {
+                len: elements.len(),
+            },
+            PatternKind::Record { .. } => match self.pattern_record_type(pattern, span)? {
+                Some(ty) => {
+                    let ty = self.add_constant(Value::TypeDescriptor(ty), span)?;
+                    Asm::TestRecordTag { ty }
+                }
+                None => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        self.emit(test, span)?;
+        Ok(true)
+    }
+
+    /// The parts of the compound pattern `pattern`, in order, each with
+    /// the Destruct that takes it from the value: the arguments of a
+    /// variant, the elements of a tuple or list and the rest of a list,
+    /// the fields of a record, the values of a map. None for any other
+    /// pattern.
+    fn parts<'p>(
+        &self,
+        pattern: &'p Pattern,
+        span: Span,
+    ) -> Result<Vec<(BindDestructKind, Part<'p>)>, Diagnostic> {
+        let at = |kind: fn(usize) -> BindDestructKind, parts: &'p [Pattern]| {
+            (parts.iter().enumerate()).map(move |(i, part)| (kind(i), Part::Pattern(part)))
+        };
+        Ok(match &pattern.kind {
+            PatternKind::Constructor { args, .. } => at(BindDestructKind::Variant, args).collect(),
+            PatternKind::Tuple(parts) => at(BindDestructKind::Tuple, parts).collect(),
+            PatternKind::List(elements, rest) => at(BindDestructKind::List, elements)
+                .chain((rest.as_deref()).map(|rest| {
+                    (
+                        BindDestructKind::ListRest(elements.len()),
+                        Part::Pattern(rest),
+                    )
+                }))
+                .collect(),
+            PatternKind::Record { fields, .. } => {
+                let ty = self.pattern_record_type(pattern, span)?;
+                (fields.iter())
+                    .map(|(name, _, part)| {
+                        let field = Self::field_read(ty.as_deref(), *name, span)?;
+                        let part = part.as_ref().map_or(Part::Name(*name), Part::Pattern);
+                        Ok((BindDestructKind::RecordField(field), part))
+                    })
+                    .collect::<Result<_, _>>()?
+            }
+            PatternKind::Map(entries) => (entries.iter())
+                .map(|(key, _, part)| {
+                    (BindDestructKind::MapValue(key.clone()), Part::Pattern(part))
+                })
+                .collect(),
+            _ => Vec::new(),
+        })
+    }
+
+    /// Push the part `kind` names of the value on TOS.
+    fn emit_destruct(&mut self, kind: &BindDestructKind, span: Span) -> Result<(), Diagnostic> {
+        match kind {
+            BindDestructKind::Variant(index) => {
+                self.emit(Asm::DestructVariant { index: *index }, span)
+            }
+            BindDestructKind::Tuple(index) => self.emit(Asm::DestructTuple { index: *index }, span),
+            BindDestructKind::List(index) => self.emit(Asm::DestructList { index: *index }, span),
+            BindDestructKind::ListRest(start) => {
+                self.emit(Asm::DestructListRest { start: *start }, span)
+            }
+            BindDestructKind::RecordField(field) => self.emit_destruct_field(*field, span),
+            BindDestructKind::MapValue(key) => {
+                let key = self.add_constant(Value::string(key.clone()), span)?;
+                self.emit(Asm::DestructMapValue { key }, span)
+            }
+        }
     }
 
     // ── A guard on an or-pattern ─────────────────────────────────
@@ -959,26 +789,17 @@ impl Compiler<'_> {
 
     /// How many ways [`Compiler::or_ways`] gives for `pattern`.
     fn or_way_count(pattern: &Pattern) -> usize {
-        let product = |parts: &mut dyn Iterator<Item = &Pattern>| {
-            parts.fold(1usize, |ways, part| {
-                ways.saturating_mul(Self::or_way_count(part))
-            })
-        };
         match &pattern.kind {
             PatternKind::Or(alternatives) if !Self::pattern_binding_names(pattern).is_empty() => {
                 (alternatives.iter()).fold(0usize, |ways, alt| {
                     ways.saturating_add(Self::or_way_count(alt))
                 })
             }
-            PatternKind::Constructor { args, .. } => product(&mut args.iter()),
-            PatternKind::Tuple(parts) => product(&mut parts.iter()),
-            PatternKind::List(elems, _) => product(&mut elems.iter()),
-            PatternKind::Record { fields, .. } => {
-                product(&mut fields.iter().filter_map(|(_, _, part)| part.as_ref()))
+            _ => {
+                let mut ways = 1usize;
+                pattern.for_each_child(|part| ways = ways.saturating_mul(Self::or_way_count(part)));
+                ways
             }
-            PatternKind::Map(entries) => product(&mut entries.iter().map(|(_, _, part)| part)),
-            PatternKind::As { pattern, .. } => Self::or_way_count(pattern),
-            _ => 1,
         }
     }
 
