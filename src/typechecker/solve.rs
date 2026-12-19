@@ -1822,7 +1822,7 @@ impl TypeChecker {
             // in full and given to a decoder: the decoder's refusal, as of
             // such a part, is the one error, `Bx(String)` beside an impl
             // for `Bx(Int)`.)
-            let decoder = (self.bound_decoder(asker)).and_then(|decoder| {
+            let decoder = (self.asking_decoder(asker)).and_then(|decoder| {
                 crate::builtins::registry::registry()
                     .named(&resolve(decoder))?
                     .decoding
@@ -1863,23 +1863,31 @@ impl TypeChecker {
                 // `Option(t)`: each use judges the whole at the type it
                 // gives `t`, which is no Option there.)
                 // (Named by the decoder the bound's way leads to where a
-                // function's bound asks it: `f0(s, W(t))` is no decoder.)
-                let decoder_origin = match origin.callee {
+                // function's or a trait method's bound asks it, with the
+                // functions on that way: `f0(s, Option(t))` is no
+                // decoder, `f0` passes it to `json.parse`.)
+                let registry = crate::builtins::registry::registry();
+                let (decoder_origin, passer) = match origin.callee {
                     // (A function that hands it to itself says so, `rot`.)
                     Some(callee)
-                        if crate::builtins::registry::registry()
-                            .named(&resolve(callee))
-                            .is_none()
+                        if registry.named(&resolve(callee)).is_none()
                             && self.current_fn != Some(callee) =>
                     {
-                        Origin {
-                            callee: self.bound_decoder(asker).or(origin.callee),
-                            ..origin
-                        }
+                        let decoder = (self.asking_decoder(asker))
+                            .filter(|decoder| registry.named(&resolve(*decoder)).is_some());
+                        let passer = (asker.and_then(|asker| asker.passer))
+                            .filter(|_| decoder.is_some())
+                            .map(|head| {
+                                let links = self.passed_through_refused(asker, None);
+                                let head = self.passer_at(head, &origin);
+                                super::builtin_checks::join_passer_path(head, &links)
+                            });
+                        let callee = decoder.or(origin.callee);
+                        (Origin { callee, ..origin }, passer)
                     }
-                    _ => origin,
+                    _ => (origin, None),
                 };
-                self.owe_option_around_variables(&resolved, decoder_origin, &owners);
+                self.owe_option_around_variables(&resolved, decoder_origin, passer, &owners);
                 // What a type variable in a decoded list, option, map or
                 // tuple stands for is decoded too. (Not of a type written
                 // alone, `Map`: refused as one.)
