@@ -50,14 +50,7 @@ pub(crate) fn edit_manifest<E: From<String>>(
         format!("invalid manifest {shown}: {reason}")
     })?;
     change(&mut doc)?;
-    // `toml_edit` writes its lines with `\n`: a file whose lines end in
-    // `\r\n` (its first line's) keeps that ending on every line.
-    let edited = match text.split_once('\n') {
-        Some((first, _)) if first.ends_with('\r') => {
-            doc.to_string().replace("\r\n", "\n").replace('\n', "\r\n")
-        }
-        _ => doc.to_string(),
-    };
+    let edited = keep_line_endings(&text, &doc.to_string());
     std::fs::write(&path, edited).map_err(|e| format!("failed to write {shown}: {e}"))?;
     let mut sources = SourceMap::new();
     let Err(failure) = resolve_packages(root, LockPolicy::Update, &mut sources) else {
@@ -82,6 +75,50 @@ pub(crate) fn edit_manifest<E: From<String>>(
         sources,
         diagnostics,
     }))
+}
+
+/// `edited`, what `toml_edit` made of `text` (it ends every line in
+/// `\n`), with the line endings of `text`: the lines before and after
+/// the change keep their bytes as read, and a line of the change ends as
+/// the first line of `text` does.
+fn keep_line_endings(text: &str, edited: &str) -> String {
+    let ending = match text.split_once('\n') {
+        Some((first, _)) if first.ends_with('\r') => "\r\n",
+        _ => "\n",
+    };
+    let content = |line: &str| {
+        line.trim_end_matches('\n')
+            .trim_end_matches('\r')
+            .to_string()
+    };
+    let read: Vec<&str> = text.split_inclusive('\n').collect();
+    let made: Vec<&str> = edited.split_inclusive('\n').collect();
+    let same = |a: &&str, b: &&str| content(a) == content(b);
+    let before = (read.iter().zip(&made))
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let after = (read[before..].iter().rev().zip(made[before..].iter().rev()))
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let mut out = String::with_capacity(edited.len());
+    for (at, line) in made.iter().enumerate() {
+        let kept = match at {
+            _ if at < before => Some(read[at]),
+            _ if at >= made.len() - after => Some(read[read.len() - (made.len() - at)]),
+            _ => None,
+        };
+        out += &content(line);
+        // (A last line read without an ending that is no longer last
+        // gets one.)
+        match kept {
+            Some(read) if read.ends_with('\n') || !line.ends_with('\n') => {
+                out += &read[content(read).len()..];
+            }
+            _ if line.ends_with('\n') => out += ending,
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Walk up from `start` looking for the nearest `silt.toml`. Returns the
@@ -252,5 +289,18 @@ mod tests {
         let reason = (loaded.message.strip_prefix("invalid manifest: ")).unwrap();
         assert_eq!(reason, "a value is missing at the end of the line");
         assert_eq!(edited, Err(format!("invalid manifest {shown}: {reason}")));
+    }
+
+    /// The lines around a change keep their endings, a line of the change
+    /// ends as the first line does, and a last line read without an ending
+    /// gets one when a line is put after it.
+    #[test]
+    fn an_edit_keeps_the_line_endings_of_the_other_lines() {
+        let keep = super::keep_line_endings;
+        assert_eq!(keep("a\r\nb\nc\r\n", "a\nb\nx\nc\n"), "a\r\nb\nx\r\nc\r\n");
+        assert_eq!(keep("a\nb\r\nc\r\n", "a\nc\n"), "a\nc\r\n");
+        assert_eq!(keep("a\r\nb", "a\nb\nx\n"), "a\r\nb\r\nx\r\n");
+        assert_eq!(keep("a\nb", "a\nb"), "a\nb");
+        assert_eq!(keep("", "x\n"), "x\n");
     }
 }
