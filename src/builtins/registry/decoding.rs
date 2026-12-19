@@ -946,7 +946,8 @@ impl Decoded for &FieldType {
 }
 
 impl Family {
-    /// Every family, in the order of their numbers (`family as usize`).
+    /// Every family.
+    #[cfg(test)]
     pub const ALL: [Family; 4] = [Family::Json, Family::Toml, Family::Postgres, Family::Csv];
 
     /// The leaves the family decodes, in the order of [`Leaf::ALL`].
@@ -1304,15 +1305,6 @@ mod tests {
     use crate::builtins::registry::{Row, registry};
     use crate::builtins::typed::Type;
     use crate::typeinfo::{TypeInfo, ty};
-
-    /// A family's number is its place in `Family::ALL`, by which a
-    /// runtime keeps what the family decodes.
-    #[test]
-    fn a_family_s_number_is_its_place() {
-        for (at, family) in Family::ALL.into_iter().enumerate() {
-            assert_eq!(family as usize, at, "{family:?}");
-        }
-    }
 
     /// A type in a decoder's refusal is written in full up to
     /// `FULL_TYPE` characters (`List(List(List(Bytes)))`), a longer one
