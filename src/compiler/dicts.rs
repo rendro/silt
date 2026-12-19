@@ -815,7 +815,7 @@ impl Compiler<'_> {
         }
         self.compile_expr(value)?;
         self.add_local(intern("__let_val__"), span)?;
-        self.compile_pattern_bind_checked(pattern, span)?;
+        self.compile_pattern_bind(pattern, span)?;
         let slot = (self.resolve_local(name))
             .ok_or_else(|| no_dictionary(at, "a name its pattern does not bind"))?;
         self.emit(Asm::GetLocal { slot }, span)?;

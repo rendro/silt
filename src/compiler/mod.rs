@@ -1123,7 +1123,7 @@ impl<'a> Compiler<'a> {
         self.begin_scope_with_top();
         let val_slot = self.add_local(intern("__let_val__"), span)?;
         self.emit(Asm::SetLocal { slot: val_slot }, span)?;
-        self.compile_pattern_bind_checked(pattern, span)?;
+        self.compile_pattern_bind(pattern, span)?;
         for (name, global) in slots {
             let slot = self.resolve_local(*name).ok_or_else(|| {
                 checker_missed(span, &format!("the binder '{name}' of a top-level let"))
@@ -1314,7 +1314,7 @@ impl<'a> Compiler<'a> {
                         // the pattern's names are bound from it.
                         let val_slot = self.add_local(intern("__let_val__"), span)?;
                         self.emit(Asm::SetLocal { slot: val_slot }, span)?;
-                        self.compile_pattern_bind_checked(pattern, span)?;
+                        self.compile_pattern_bind(pattern, span)?;
 
                         if is_last {
                             self.emit(Asm::Unit, span)?;
@@ -3154,7 +3154,7 @@ impl<'a> Compiler<'a> {
             self.emit(Asm::GetLocal { slot }, span)?;
             let copy = self.add_local(intern("__param_copy__"), span)?;
             self.emit(Asm::SetLocal { slot: copy }, span)?;
-            self.compile_pattern_bind_checked(pattern, span)?;
+            self.compile_pattern_bind(pattern, span)?;
         }
         Ok(())
     }

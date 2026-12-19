@@ -503,65 +503,12 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    // ── Pattern bind in a position without an alternative ───────
-
-    /// Bind `pattern` to the value on TOS where a failed match has
-    /// nowhere to go: `let`, and the parameters of functions, closures
-    /// and trait methods. The typechecker only lets patterns through
-    /// that match every value of their type. Should another pattern
-    /// arrive here, the program stops instead of running with names
-    /// bound to the parts of a value of a different shape: either the
-    /// destructuring itself fails (a list that is too short, a variant
-    /// without the field), or, if it went through, the outcome of the
-    /// pattern's test does.
-    ///
-    /// Same contract as `compile_pattern_bind`.
-    pub(super) fn compile_pattern_bind_checked(
-        &mut self,
-        pattern: &Pattern,
-        span: Span,
-    ) -> Result<(), Diagnostic> {
-        if pattern.irrefutable {
-            return self.compile_pattern_bind(pattern, span);
-        }
-        // The value is the local on top of the frame.
-        let value_slot = self.emitter().height().saturating_sub(1);
-
-        // Test the pattern and keep the outcome as a hidden local.
-        let fail_jumps = self.compile_pattern_test(pattern, span)?;
-        self.emit(Asm::True, span)?;
-        let tested = self.jump(span)?;
-        for fail_jump in fail_jumps {
-            self.bind(fail_jump, span)?;
-        }
-        // A failed test of a nested pattern leaves the sub-values it was
-        // looking at above the value; drop them.
-        self.emit(Asm::GetLocal { slot: value_slot }, span)?;
-        self.emit(Asm::Slide { slot: value_slot }, span)?;
-        self.emit(Asm::False, span)?;
-        self.bind(tested, span)?;
-        let matched_slot = self.add_local(intern("__bind_matched__"), span)?;
-
-        // Bind from a copy of the value, which is on TOS again.
-        self.emit(Asm::GetLocal { slot: value_slot }, span)?;
-        self.compile_pattern_bind(pattern, span)?;
-
-        // The destructuring went through. Stop if the test had failed.
-        self.emit(Asm::GetLocal { slot: matched_slot }, span)?;
-        let matched = self.jump_if_true(span)?;
-        let message = self.add_constant(
-            Value::string("the value does not match the pattern it is bound to"),
-            span,
-        )?;
-        self.emit(Asm::Constant { k: message }, span)?;
-        self.emit(Asm::Panic, span)?;
-        self.bind(matched, span)?;
-        Ok(())
-    }
-
     // ── Recursive pattern bind ───────────────────────────────────
     //
-    // Emit binding opcodes for a pattern after test has succeeded.
+    // Emit binding opcodes for a pattern after test has succeeded. In
+    // a binding position (`let`, parameters) no test comes first: the
+    // checker lets only patterns through there that match every value
+    // of their type.
     //
     // Contract: the value to bind from is on TOS. After this call the
     // value is still in its slot, and every value pushed here stays in
