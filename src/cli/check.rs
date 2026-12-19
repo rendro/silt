@@ -12,7 +12,7 @@ use crate::session::{Entry, LockPolicy, Session};
 use crate::cli::help::usage;
 use crate::cli::package::{EntryPointKind, resolve_package_entry_point_in};
 use crate::cli::paths::{
-    CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProgramFiles, STDIN_NAME, but_for_packages,
+    Below, CanonicalFiles, FILE_OR_DIRECTORY, PathArg, ProgramFiles, STDIN_NAME, but_for_packages,
     find_silt_files, open_entry, open_stdin, package_test_files, packages_with_silt_files,
     path_arg, refuse_empty_walk, refuse_path, unicode_path,
 };
@@ -139,7 +139,7 @@ pub(crate) fn refuse_no_path(line: &str) -> ! {
     eprintln!(
         "error: silt check: no file given, and no silt.toml found in this directory or any \
          parent{}",
-        but_for_packages(&packages, line)
+        but_for_packages(&packages, line, Below::Packages)
     );
     eprintln!("Usage: {}", usage("check"));
     process::exit(1);

@@ -106,12 +106,14 @@ fn report_diagnostics(
         }
     }
     if kinds.is_empty() {
-        say(&format!("{path}: failed to compile — errors (see above)\n"));
+        say(&format!(
+            "{path}: failed to compile — errors (shown on stderr)\n"
+        ));
         return true;
     }
     let kinds: Vec<String> = kinds.iter().map(|kind| format!("{kind} errors")).collect();
     say(&format!(
-        "{path}: failed to compile — {} (see above)\n",
+        "{path}: failed to compile — {} (shown on stderr)\n",
         kinds.join(" and ")
     ));
     true
@@ -190,7 +192,11 @@ fn no_test_files(walked: &[String]) -> String {
             }
         }
     }
-    let but = crate::cli::paths::but_for_packages(&packages, "silt test");
+    let but = crate::cli::paths::but_for_packages(
+        &packages,
+        "silt test",
+        crate::cli::paths::Below::TheirFiles,
+    );
     format!("no test files found{but}")
 }
 
@@ -898,14 +904,19 @@ fn indented(text: &str) -> String {
 /// reader takes some of it. The report is whole before the lines of a panic of
 /// silt's own code, or not written at all (`crate::scheduler::report`).
 /// A stdout whose reader has gone ends the process as a print to it
-/// does. (The diagnostics of the files, what the tests write to stderr,
-/// and the errors of the command, which end it before a report, are on
-/// stderr.)
+/// does; a stdout that cannot be written (a full disk) fails the run,
+/// as a print of a program's does: the error on stderr, exit 1. (The
+/// diagnostics of the files, what the tests write to stderr, and the
+/// errors of the command, which end it before a report, are on stderr.)
 fn say(text: &str) {
     crate::vm::drain_process_output(crate::scheduler::LAST_WORDS);
-    crate::scheduler::report(|| {
-        let _ = crate::vm::write_report_on_stdout(text);
-    });
+    let mut written = Ok(());
+    crate::scheduler::report(|| written = crate::vm::write_report_on_stdout(text));
+    if let Err(e) = written {
+        let why = crate::diagnostic::io_error_text(&e);
+        eprintln!("error: silt test: cannot write to stdout: {why}");
+        crate::scheduler::exit_with_status(1);
+    }
 }
 
 /// [`say`] of the report of a run that a stop signal ends: on a thread

@@ -77,7 +77,7 @@ pub(crate) fn refuse_empty_walk(command: &str, line: &str, dir: &Path, shown: &s
     let shown = crate::git::escape_for_display(shown);
     eprintln!(
         "error: silt {command}: no .silt files found in {shown}{}",
-        but_for_packages(&packages, line)
+        but_for_packages(&packages, line, Below::TheirFiles)
     );
     std::process::exit(1);
 }
@@ -93,15 +93,28 @@ pub(crate) fn packages_with_silt_files(dir: &Path) -> Vec<String> {
 /// The most packages [`but_for_packages`] names in a command.
 const MANY_PACKAGES: usize = 8;
 
+/// Of what the packages below a directory are told: the files they hold
+/// (where `silt check`, `fmt` and `test` found nothing of their own),
+/// or the packages themselves (where `silt check` found no package to
+/// take).
+#[derive(Clone, Copy)]
+pub(crate) enum Below {
+    /// ", but for those of the package in a": the files.
+    TheirFiles,
+    /// "; the package below this directory is in a": the packages.
+    Packages,
+}
+
 /// What `silt check`, `fmt` and `test` say when they found nothing of
 /// their own to work on where they looked, of `packages`, the packages
 /// below it (as [`packages_below`] names them), each of which the walk
-/// left to itself: the command that works on them, `line` (the command
-/// as given, with its flags and no path: `silt fmt --check`) followed by
-/// their directories, to paste. Where a name or a flag cannot be pasted
-/// (`source::pasteable`), or there are more than [`MANY_PACKAGES`], it
-/// says what to do in words. Nothing where there is no package.
-pub(crate) fn but_for_packages(packages: &[String], line: &str) -> String {
+/// left to itself (told as `below` says): the command that works on
+/// them, `line` (the command as given, with its flags and no path: `silt
+/// fmt --check`) followed by their directories, to paste. Where a name or
+/// a flag cannot be pasted (`source::pasteable`), or there are more than
+/// [`MANY_PACKAGES`], it says what to do in words. Nothing where there is
+/// no package.
+pub(crate) fn but_for_packages(packages: &[String], line: &str, below: Below) -> String {
     let pasteable = (packages.iter()).all(|package| crate::source::pasteable(package))
         && line.split(' ').all(crate::cli::pasteable_arg);
     let verb = match line.split(' ').nth(1) {
@@ -109,29 +122,37 @@ pub(crate) fn but_for_packages(packages: &[String], line: &str) -> String {
         Some(command) => command,
         None => "",
     };
+    let (one, many, lots) = match below {
+        Below::TheirFiles => (
+            ", but for those of the package in",
+            ", but for those of the packages in",
+            ", but for those of",
+        ),
+        Below::Packages => (
+            "; the package below this directory is in",
+            "; the packages below this directory are in",
+            "; below this directory are",
+        ),
+    };
     // (More than a few would make a command no one pastes.)
     if packages.len() > MANY_PACKAGES {
         return format!(
-            ", but for those of {} packages, such as the one in {}: name a package's \
-             directory to {verb} it",
+            "{lots} {} packages, such as the one in {}: name a package's directory to {verb} it",
             packages.len(),
             packages[0]
         );
     }
     match (packages, pasteable) {
         ([], _) => String::new(),
-        ([one], true) => format!(", but for those of the package in {one}: run `{line} {one}`"),
-        ([one], false) => {
-            format!(", but for those of the package in {one}: name its directory to {verb} it")
-        }
+        ([only], true) => format!("{one} {only}: run `{line} {only}`"),
+        ([only], false) => format!("{one} {only}: name its directory to {verb} it"),
         ([init @ .., last], true) => format!(
-            ", but for those of the packages in {} and {last}: run `{line} {}`",
+            "{many} {} and {last}: run `{line} {}`",
             init.join(", "),
             packages.join(" ")
         ),
         ([init @ .., last], false) => format!(
-            ", but for those of the packages in {} and {last}: name their directories to {verb} \
-             them",
+            "{many} {} and {last}: name their directories to {verb} them",
             init.join(", ")
         ),
     }
