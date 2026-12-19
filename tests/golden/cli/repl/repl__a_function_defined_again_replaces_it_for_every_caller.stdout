@@ -6,7 +6,7 @@ Silt REPL (type :quit to exit, :help for commands)
 101
 2
 10
-int
-<int>
+"int"
+"<int>"
 1
 (#[1, 2], 3)
