@@ -16,7 +16,123 @@ const TT_TYPE: u64 = 1;
 const TT_ENUM: u64 = 2;
 const TT_ENUM_MEMBER: u64 = 3;
 const TT_INTERFACE: u64 = 4;
+const TT_PARAMETER: u64 = 5;
+const TT_VARIABLE: u64 = 6;
+const TT_PROPERTY: u64 = 7;
 const TT_KEYWORD: u64 = 8;
+
+/// The semantic tokens of the open document `uri`, decoded: line,
+/// column, length and type of each.
+fn tokens_of(client: &mut LspClient, uri: &str) -> Vec<(u64, u64, u64, u64)> {
+    let resp = client.request(
+        "textDocument/semanticTokens/full",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    let data = resp
+        .pointer("/result/data")
+        .and_then(|v| v.as_array())
+        .unwrap_or_else(|| panic!("expected /result/data array; got: {resp}"));
+    let (mut line, mut start) = (0u64, 0u64);
+    let mut tokens = Vec::new();
+    for chunk in data.as_chunks::<5>().0 {
+        let dl = chunk[0].as_u64().expect("deltaLine");
+        let ds = chunk[1].as_u64().expect("deltaStart");
+        match dl {
+            0 => start += ds,
+            _ => {
+                line += dl;
+                start = ds;
+            }
+        }
+        let len = chunk[2].as_u64().expect("length");
+        tokens.push((line, start, len, chunk[3].as_u64().expect("tokenType")));
+    }
+    tokens
+}
+
+/// The names references and rename find have tokens: a type in an
+/// annotation, a constructor and a binder in a match arm's pattern, each
+/// by what it means.
+#[test]
+fn semantic_tokens_colour_the_names_references_find() {
+    let mut client = LspClient::spawn();
+    let uri = "file:///tmp/silt_sem_tokens_names.silt";
+    let src = "type Shape { Circle(Int), Dot }
+               
+               fn area(s: Shape) -> Int {
+                   match s {
+                       Circle(r) -> r * r
+                       Dot -> 0
+                   }
+               }
+               
+               fn main() {
+                   let c: Shape = Circle(2)
+                   println(area(c))
+               }
+";
+    client.did_open_and_wait(uri, src);
+    let tokens = tokens_of(&mut client, uri);
+    for (want, what) in [
+        ((2, 8, 1, TT_PARAMETER), "the parameter s"),
+        ((2, 11, 5, TT_ENUM), "Shape in the parameter's type"),
+        ((4, 4, 6, TT_ENUM_MEMBER), "Circle in the arm's pattern"),
+        ((4, 11, 1, TT_VARIABLE), "the arm's binder r"),
+        ((5, 4, 3, TT_ENUM_MEMBER), "Dot in the arm's pattern"),
+        ((10, 9, 5, TT_ENUM), "Shape in the let's type"),
+        ((10, 17, 6, TT_ENUM_MEMBER), "the constructor Circle"),
+    ] {
+        assert!(tokens.contains(&want), "{what}: {tokens:?}");
+    }
+    client.shutdown();
+}
+
+/// A record literal's name that names no type means nothing: no
+/// token, as for any other name that means nothing.
+#[test]
+fn a_record_name_of_nothing_has_no_token() {
+    let mut client = LspClient::spawn();
+    let uri = "file:///tmp/silt_sem_tokens_record_of_nothing.silt";
+    let src = "fn main() {\n  let p = Nope { x: 1 }\n  println(p)\n}\n";
+    client.did_open_and_wait(uri, src);
+    let tokens = tokens_of(&mut client, uri);
+    assert!(
+        !tokens.iter().any(|t| (t.0, t.1) == (1, 10)),
+        "no token on Nope: {tokens:?}"
+    );
+    assert!(tokens.contains(&(1, 6, 1, TT_VARIABLE)), "{tokens:?}");
+    client.shutdown();
+}
+
+/// The binders of a list pattern's rest (`..t`) and of a record
+/// pattern's fields written without a pattern (`Pt {x, y}`) are
+/// VARIABLEs, each on its own name; a field read is a PROPERTY.
+#[test]
+fn semantic_tokens_of_pattern_binders() {
+    let mut client = LspClient::spawn();
+    let uri = "file:///tmp/silt_sem_tokens_binders.silt";
+    let src = "type Pt { x: Int, y: Int }
+               fn main() {
+                   let [h, ..t] = [1, 2, 3]
+                   let Pt {x, y} = Pt { x: 1, y: 2 }
+                   println(h + x + y + Pt { x: 3, y: 4 }.x)
+                   println(t)
+               }
+";
+    client.did_open_and_wait(uri, src);
+    let tokens = tokens_of(&mut client, uri);
+    for (want, what) in [
+        ((0, 10, 1, TT_PROPERTY), "the field x where Pt declares it"),
+        ((2, 7, 1, TT_VARIABLE), "the binder h"),
+        ((2, 12, 1, TT_VARIABLE), "the rest binder t"),
+        ((3, 10, 1, TT_VARIABLE), "the binder x"),
+        ((3, 13, 1, TT_VARIABLE), "the binder y"),
+        ((4, 40, 1, TT_PROPERTY), "the field read .x"),
+    ] {
+        assert!(tokens.contains(&want), "{what}: {tokens:?}");
+    }
+    client.shutdown();
+}
 
 #[test]
 fn semantic_tokens_full_returns_classified_tokens() {

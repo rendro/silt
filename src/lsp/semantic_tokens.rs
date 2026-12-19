@@ -3,23 +3,23 @@
 //! Emits per-identifier semantic token spans (delta-encoded per LSP spec)
 //! so clients can color idents by their semantic role (function name vs
 //! type name vs parameter vs variable etc.) — a layer of precision
-//! beyond what the textmate grammar can deliver. When classification is
-//! uncertain for a given ident we omit it; the grammar still handles
-//! keywords and literals, so a missing token is harmless.
+//! beyond what the textmate grammar can deliver. The names coloured are
+//! the module's own definitions where it declares them and the names
+//! [`Names::of`] lists (the ones references and rename find), each by
+//! what it means. A name that means nothing gets no token; the grammar
+//! still handles keywords and literals, so a missing token is harmless.
 
 use lsp_types::{
     SemanticToken, SemanticTokenType, SemanticTokens, SemanticTokensLegend, SemanticTokensParams,
     SemanticTokensResult,
 };
 
-use crate::ast::*;
-use crate::defs::{DefKind, DefTable, Res};
-use crate::intern::{Symbol, resolve};
+use crate::ast::Decl;
+use crate::defs::{DefId, DefKind, DefTable};
 use crate::source::{SourceFile, Span};
 
 use super::Server;
 use super::local_bindings::nearest_local_binding_for;
-use super::state::LocalBinding;
 
 // ── Token legend ───────────────────────────────────────────────────
 
@@ -58,7 +58,7 @@ pub(super) fn semantic_tokens_legend() -> SemanticTokensLegend {
 // ── Raw token (pre-delta-encoding) ─────────────────────────────────
 
 /// A classified token in absolute line/column (UTF-16) coordinates.
-/// We collect these from the AST, then sort and delta-encode at the end.
+/// We collect these from the names, then sort and delta-encode at the end.
 #[derive(Debug, Clone, Copy)]
 struct RawToken {
     line: u32,
@@ -72,26 +72,66 @@ impl Server {
         &self,
         params: SemanticTokensParams,
     ) -> Option<SemanticTokensResult> {
-        let uri = &params.text_document.uri;
-        let doc = self.documents.get(uri)?;
+        let doc = self.documents.get(&params.text_document.uri)?;
         let program = doc.program.as_ref()?;
-
+        let (names, session, module) = self.names_of(doc)?;
+        let defs = session.defs();
+        let source = &doc.source;
         let mut tokens: Vec<RawToken> = Vec::new();
-        let defs = (doc.module.as_ref())
-            .and_then(|module| self.projects.get(&module.project))
-            .map(|project| project.session.defs());
-        let cx = Meanings {
-            defs,
-            locals: &doc.locals,
-        };
-        collect_tokens(cx, &doc.source, program, &mut tokens);
+        let mut push =
+            |span: Span, token_type: u32| push_token(source, span, token_type, &mut tokens);
+
+        // Where one place has two meanings (a field written without its
+        // pattern or value, `P { x }`, is also a binding or a use), the
+        // first pushed is kept: the definitions and locals before the
+        // fields.
+        for id in defs.of_module(module) {
+            push(defs.get(*id).span, token_type(defs, *id));
+        }
+        // `deep` before `fn` is a keyword there (a name everywhere
+        // else, so the grammar does not know it); a method has no
+        // definition of its own.
+        for decl in &program.decls {
+            let methods = match decl {
+                Decl::Fn(f) => {
+                    if let Some(deep) = f.deep {
+                        push(deep, TT_KEYWORD);
+                    }
+                    continue;
+                }
+                Decl::Trait(t) => &t.methods,
+                Decl::TraitImpl(ti) => &ti.methods,
+                _ => continue,
+            };
+            for method in methods {
+                push(method.name_span, TT_FUNCTION);
+            }
+        }
+        for used in &names.defs {
+            push(used.span, token_type(defs, used.id));
+        }
+        for local in &names.locals {
+            let start = local.span.start as usize;
+            if local.parameter {
+                push(local.span, TT_PARAMETER);
+            } else if local.binder
+                || nearest_local_binding_for(&doc.locals, local.name, start).is_some()
+            {
+                push(local.span, TT_VARIABLE);
+            }
+        }
+        for method in &names.methods {
+            push(method.span, TT_FUNCTION);
+        }
+        for field in &names.fields {
+            push(field.span, TT_PROPERTY);
+        }
 
         // LSP requires tokens to be reported in order (sorted by line, then
         // by starting character). Without this, delta encoding produces
-        // nonsense deltas.
+        // nonsense deltas. (The sort is stable: of two tokens at one
+        // place, the first pushed is kept.)
         tokens.sort_by_key(|t| (t.line, t.col_utf16));
-        // Deduplicate: if two walkers emit a token at the same (line, col)
-        // (can happen for the same ident reached via two paths), keep one.
         tokens.dedup_by_key(|t| (t.line, t.col_utf16));
 
         let data = encode_deltas(&tokens);
@@ -103,7 +143,6 @@ impl Server {
 }
 
 // ── Encoding ───────────────────────────────────────────────────────
-
 /// Convert absolute-positioned tokens into the LSP delta-encoded wire
 /// format: each token's `deltaLine` is relative to the previous token's
 /// line; if they share a line, `deltaStart` is relative to the previous
@@ -133,321 +172,35 @@ fn encode_deltas(tokens: &[RawToken]) -> Vec<SemanticToken> {
     out
 }
 
-// ── Collection ─────────────────────────────────────────────────────
-
-fn collect_tokens(cx: Meanings, source: &SourceFile, program: &Program, out: &mut Vec<RawToken>) {
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => {
-                emit_fn_decl_tokens(f, source, out);
-                if !f.is_signature_only && !f.is_recovery_stub {
-                    emit_expr_tokens(&f.body, source, cx, out);
-                }
-            }
-            Decl::Type(t) => {
-                emit_type_decl_tokens(t, source, out);
-            }
-            Decl::Trait(t) => {
-                emit_trait_decl_tokens(t, source, out);
-                for method in &t.methods {
-                    if !method.is_signature_only && !method.is_recovery_stub {
-                        emit_expr_tokens(&method.body, source, cx, out);
-                    }
-                }
-            }
-            Decl::TraitImpl(ti) => {
-                for method in &ti.methods {
-                    emit_fn_decl_tokens(method, source, out);
-                    if !method.is_signature_only && !method.is_recovery_stub {
-                        emit_expr_tokens(&method.body, source, cx, out);
-                    }
-                }
-            }
-            Decl::Let { pattern, value, .. } => {
-                if let PatternKind::Ident(name) = &pattern.kind {
-                    emit_binding_token(source, &pattern.span, *name, TT_VARIABLE, out);
-                }
-                emit_expr_tokens(value, source, cx, out);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn emit_fn_decl_tokens(f: &FnDecl, source: &SourceFile, out: &mut Vec<RawToken>) {
-    // `deep` of `deep fn` is a keyword there (a name everywhere else,
-    // so the grammar does not know it).
-    if let Some(deep) = f.deep {
-        push_token_at_offset(source, deep.start as usize, "deep", TT_KEYWORD, out);
-    }
-    // Emit FUNCTION on the fn name ident.
-    emit_binding_token(source, &f.name_span, f.name, TT_FUNCTION, out);
-
-    // Fn parameters: PARAMETER on a plain name (its pattern span is at
-    // the ident); the binders of a destructuring pattern are VARIABLEs,
-    // as for a closure parameter.
-    for param in &f.params {
-        match &param.pattern.kind {
-            PatternKind::Ident(name) => {
-                emit_binding_token(source, &param.pattern.span, *name, TT_PARAMETER, out);
-            }
-            _ => emit_pattern_binding_tokens(&param.pattern, source, out),
-        }
-    }
-
-    // Body traversal for ident classification is driven by the caller
-    // (see `collect_tokens`) so both top-level decls and impl methods
-    // reach it via the same path with the session's definitions.
-}
-
-fn emit_type_decl_tokens(t: &TypeDecl, source: &SourceFile, out: &mut Vec<RawToken>) {
-    let token_type = match &t.body {
-        TypeBody::Enum(_) => TT_ENUM,
-        TypeBody::Record(_) => TT_TYPE,
-        // Phase D: alias decls highlight the head identifier as a
-        // regular type — semantic-tokens layer doesn't need a
-        // dedicated category.
-        TypeBody::Alias(_) => TT_TYPE,
+/// A token of type `token_type` on the name written at `span` (none
+/// for `_` or a span outside the text).
+fn push_token(source: &SourceFile, span: Span, token_type: u32, out: &mut Vec<RawToken>) {
+    let Some(name) = (span.is_in_source())
+        .then(|| source.text.get(span.start as usize..span.end as usize))
+        .flatten()
+        .filter(|name| !name.is_empty() && *name != "_")
+    else {
+        return;
     };
-    emit_binding_token(source, &t.name_span, t.name, token_type, out);
-
-    match &t.body {
-        TypeBody::Enum(variants) => {
-            for v in variants {
-                emit_binding_token(source, &v.name_span, v.name, TT_ENUM_MEMBER, out);
-            }
-        }
-        TypeBody::Record(fields) => {
-            // Record field names: emit PROPERTY for each declared field.
-            for field in fields {
-                emit_binding_token(source, &field.name_span, field.name, TT_PROPERTY, out);
-            }
-        }
-        TypeBody::Alias(_) => {
-            // Phase D: the alias target's identifier highlights are
-            // emitted by the regular type-expression walk elsewhere
-            // (the head ident was already pushed above). Nothing
-            // additional to do here.
-        }
-    }
-}
-
-fn emit_trait_decl_tokens(t: &TraitDecl, source: &SourceFile, out: &mut Vec<RawToken>) {
-    emit_binding_token(source, &t.name_span, t.name, TT_INTERFACE, out);
-
-    // Trait method signatures behave like fn decls.
-    for method in &t.methods {
-        emit_fn_decl_tokens(method, source, out);
-    }
-}
-
-/// Emit a single token at a precomputed pattern/decl span for a bound
-/// identifier — no scanning needed, the span already points at the ident.
-fn emit_binding_token(
-    source: &SourceFile,
-    span: &crate::source::Span,
-    name: Symbol,
-    token_type: u32,
-    out: &mut Vec<RawToken>,
-) {
-    if resolve(name) == "_" {
-        return;
-    }
-    let name_str = resolve(name);
-    push_token_at_offset(source, span.start as usize, &name_str, token_type, out);
-}
-
-/// Convert a (byte-offset, ident-string) pair into a RawToken using
-/// UTF-16-correct line/column math.
-fn push_token_at_offset(
-    source: &SourceFile,
-    offset: usize,
-    name: &str,
-    token_type: u32,
-    out: &mut Vec<RawToken>,
-) {
-    if offset > source.text.len() {
-        return;
-    }
-    let pos = source.lsp_position(offset as u32);
-    let length_utf16 = name.encode_utf16().count() as u32;
+    let pos = source.lsp_position(span.start);
     out.push(RawToken {
         line: pos.line,
         col_utf16: pos.character,
-        length_utf16,
+        length_utf16: name.encode_utf16().count() as u32,
         token_type,
     });
 }
 
-// ── Expression-body walker ─────────────────────────────────────────
-
-fn emit_expr_tokens(expr: &Expr, source: &SourceFile, cx: Meanings, out: &mut Vec<RawToken>) {
-    match &expr.kind {
-        ExprKind::Ident(name) => {
-            if let Some(tt) = classify_ident(expr.res, *name, expr.span.start as usize, cx) {
-                let name_str = resolve(*name);
-                push_token_at_offset(source, expr.span.start as usize, &name_str, tt, out);
-            }
-        }
-        ExprKind::RecordCreate {
-            name,
-            name_span,
-            fields,
-            ..
-        } => {
-            // Record constructor: the name is a TYPE.
-            let name_str = resolve(*name);
-            push_token_at_offset(source, name_span.start as usize, &name_str, TT_TYPE, out);
-            for (_, v) in fields {
-                emit_expr_tokens(v, source, cx, out);
-            }
-        }
-        // A method named through its trait (`Greet.greet`): the trait
-        // an INTERFACE, the method a FUNCTION.
-        ExprKind::FieldAccess(receiver, field, field_span)
-            if receiver.ty.is_none()
-                && matches!(
-                    expr.sel,
-                    Some(
-                        crate::ast::Selection::Impl { .. }
-                            | crate::ast::Selection::Native { .. }
-                            | crate::ast::Selection::Dynamic { .. }
-                    )
-                ) =>
-        {
-            match &receiver.kind {
-                ExprKind::Ident(name) => {
-                    let start = receiver.span.start as usize;
-                    push_token_at_offset(source, start, &resolve(*name), TT_INTERFACE, out);
-                }
-                // `m.Tr.f`: the module as any module, the trait an
-                // INTERFACE.
-                ExprKind::FieldAccess(module, name, name_span) => {
-                    emit_expr_tokens(module, source, cx, out);
-                    let start = name_span.start as usize;
-                    push_token_at_offset(source, start, &resolve(*name), TT_INTERFACE, out);
-                }
-                _ => emit_expr_tokens(receiver, source, cx, out),
-            }
-            let start = field_span.start as usize;
-            push_token_at_offset(source, start, &resolve(*field), TT_FUNCTION, out);
-        }
-        ExprKind::Block(stmts) => {
-            for stmt in stmts {
-                emit_stmt_tokens(stmt, source, cx, out);
-            }
-        }
-        ExprKind::Lambda { params, body } => {
-            // Closure parameters: PARAMETER on a plain name, like a fn
-            // param; the binders of a destructuring pattern are
-            // VARIABLEs, like a `let` pattern's.
-            for param in params {
-                match &param.pattern.kind {
-                    PatternKind::Ident(name) => {
-                        emit_binding_token(source, &param.pattern.span, *name, TT_PARAMETER, out);
-                    }
-                    _ => emit_pattern_binding_tokens(&param.pattern, source, out),
-                }
-            }
-            emit_expr_tokens(body, source, cx, out);
-        }
-        _ => {
-            expr.for_each_child(|child| {
-                emit_expr_tokens(child, source, cx, out);
-            });
-        }
-    }
-}
-
-fn emit_stmt_tokens(stmt: &Stmt, source: &SourceFile, cx: Meanings, out: &mut Vec<RawToken>) {
-    match stmt {
-        Stmt::Let { pattern, value, .. } => {
-            emit_pattern_binding_tokens(pattern, source, out);
-            emit_expr_tokens(value, source, cx, out);
-        }
-        Stmt::When {
-            pattern,
-            expr,
-            else_body,
-        } => {
-            emit_pattern_binding_tokens(pattern, source, out);
-            emit_expr_tokens(expr, source, cx, out);
-            emit_expr_tokens(else_body, source, cx, out);
-        }
-        Stmt::WhenBool {
-            condition,
-            else_body,
-        } => {
-            emit_expr_tokens(condition, source, cx, out);
-            emit_expr_tokens(else_body, source, cx, out);
-        }
-        Stmt::Expr(e) => {
-            emit_expr_tokens(e, source, cx, out);
-        }
-    }
-}
-
-/// Emit VARIABLE tokens for every ident introduced by a `let` pattern.
-fn emit_pattern_binding_tokens(pattern: &Pattern, source: &SourceFile, out: &mut Vec<RawToken>) {
-    match &pattern.kind {
-        PatternKind::Ident(name) if resolve(*name) != "_" => {
-            emit_binding_token(source, &pattern.span, *name, TT_VARIABLE, out);
-        }
-        PatternKind::Record { fields, .. } => {
-            emit_shorthand_field_tokens(fields, source, out);
-        }
-        // (Every alternative of an or-pattern; the rest of a list
-        // pattern, `[h, ..t]`, binds `t` at its own span.)
-        _ => pattern.for_each_child(|p| emit_pattern_binding_tokens(p, source, out)),
-    }
-}
-
-/// Emit VARIABLE tokens for the shorthand field binders of a record
-/// pattern (`P { x, y }` binds `x` and `y` as locals), recursing
-/// into explicit sub-patterns (`{ x: sub }`).
-fn emit_shorthand_field_tokens(
-    fields: &[(Symbol, Span, Option<Pattern>)],
-    source: &SourceFile,
-    out: &mut Vec<RawToken>,
-) {
-    for (fname, fspan, sub) in fields {
-        if let Some(p) = sub {
-            emit_pattern_binding_tokens(p, source, out);
-        } else {
-            emit_binding_token(source, fspan, *fname, TT_VARIABLE, out);
-        }
-    }
-}
-
-/// What the names of a document mean: the definitions of its session
-/// and its local bindings.
-#[derive(Clone, Copy)]
-struct Meanings<'a> {
-    defs: Option<&'a DefTable>,
-    locals: &'a [LocalBinding],
-}
-
-/// The token of the name `name` at byte `at` by what the resolver says
-/// it means (`res`): a local binding a VARIABLE (a type variable, also
-/// local, none), a definition by its kind. A name that means nothing
-/// (or a document no session checked) gets no token; the textmate
-/// grammar still covers it.
-fn classify_ident(res: Option<Res>, name: Symbol, at: usize, cx: Meanings) -> Option<u32> {
-    match res? {
-        Res::Local => nearest_local_binding_for(cx.locals, name, at).map(|_| TT_VARIABLE),
-        Res::Def(id) => {
-            let defs = cx.defs?;
-            Some(match defs.get(id).kind {
-                DefKind::Fn | DefKind::Host => TT_FUNCTION,
-                DefKind::Let => TT_VARIABLE,
-                DefKind::TypeAlias => TT_TYPE,
-                DefKind::Type(_) if defs.variants(id).is_empty() => TT_TYPE,
-                DefKind::Type(_) => TT_ENUM,
-                DefKind::Variant { .. } => TT_ENUM_MEMBER,
-                DefKind::Trait(_) => TT_INTERFACE,
-            })
-        }
-        Res::Module(_) | Res::Error => None,
+/// The token of a name that means the definition `id`, by its kind.
+fn token_type(defs: &DefTable, id: DefId) -> u32 {
+    match defs.get(id).kind {
+        DefKind::Fn | DefKind::Host => TT_FUNCTION,
+        DefKind::Let => TT_VARIABLE,
+        DefKind::TypeAlias => TT_TYPE,
+        DefKind::Type(_) if defs.variants(id).is_empty() => TT_TYPE,
+        DefKind::Type(_) => TT_ENUM,
+        DefKind::Variant { .. } => TT_ENUM_MEMBER,
+        DefKind::Trait(_) => TT_INTERFACE,
     }
 }
 
@@ -517,42 +270,6 @@ mod tests {
         assert_eq!(encoded[1].delta_start, 4);
     }
 
-    fn file(source: &str) -> SourceFile {
-        SourceFile::new(crate::source::SourceName::Builtin, source.into())
-    }
-
-    /// Parse `source` and return the pattern of the first `let` stmt in
-    /// the first fn's body block.
-    fn first_let_pattern(source: &str) -> Pattern {
-        let program = crate::lsp::testing::parsed(source);
-        let Some(Decl::Fn(f)) = program.decls.first() else {
-            panic!("fixture must start with a fn decl");
-        };
-        let ExprKind::Block(stmts) = &f.body.kind else {
-            panic!("fn body must be a block");
-        };
-        let Some(Stmt::Let { pattern, .. }) = stmts.first() else {
-            panic!("first stmt must be a let");
-        };
-        pattern.clone()
-    }
-
-    #[test]
-    fn pattern_binding_tokens_cover_list_rest_binder() {
-        // `let [h, ..t] = ...` must emit a VARIABLE
-        // token for the rest binder `t`. Pre-fix, the List arm matched
-        // `List(pats, _)` and discarded the rest sub-pattern.
-        let source = "fn main() {\n  let [h, ..t] = [1, 2, 3]\n  t\n}";
-        let pattern = first_let_pattern(source);
-        let mut out = Vec::new();
-        emit_pattern_binding_tokens(&pattern, &file(source), &mut out);
-        assert_eq!(
-            out.len(),
-            2,
-            "expected VARIABLE tokens for BOTH `h` and `...t`: {out:?}"
-        );
-    }
-
     #[test]
     fn legend_has_expected_entries() {
         let legend = semantic_tokens_legend();
@@ -560,46 +277,5 @@ mod tests {
         assert!(legend.token_types.contains(&SemanticTokenType::FUNCTION));
         assert!(legend.token_types.contains(&SemanticTokenType::INTERFACE));
         assert!(legend.token_modifiers.is_empty());
-    }
-
-    // ── pattern binding tokens: shorthand / rest binder anchoring ──
-
-    /// Shorthand binder tokens of a record pattern, `Pt {x, y}`, sit on
-    /// `x` / `y`, not on `Pt` (the pattern head span).
-    #[test]
-    fn pattern_binding_tokens_anchor_nominal_record_shorthand_binders() {
-        let source = "fn main(p) {\n  let Pt {x, y} = p\n  x\n}";
-        // Line 1 (0-based): `  let Pt {x, y} = p`
-        //   `Pt` at col 6, `{` at col 9, `x` at col 10, `y` at col 13.
-        let pattern = first_let_pattern(source);
-        assert!(
-            matches!(&pattern.kind, PatternKind::Record { .. }),
-            "expected a nominal record pattern, got {:?}",
-            pattern.kind
-        );
-        let mut out = Vec::new();
-        emit_pattern_binding_tokens(&pattern, &file(source), &mut out);
-        out.sort_by_key(|t| (t.line, t.col_utf16));
-        assert_eq!(out.len(), 2, "one token for `x`, one for `y`: {out:?}");
-        assert_eq!(
-            (
-                out[0].line,
-                out[0].col_utf16,
-                out[0].length_utf16,
-                out[0].token_type
-            ),
-            (1, 10, 1, TT_VARIABLE),
-            "`x` binder token must sit on the `x` ident, not on `Pt`: {out:?}"
-        );
-        assert_eq!(
-            (
-                out[1].line,
-                out[1].col_utf16,
-                out[1].length_utf16,
-                out[1].token_type
-            ),
-            (1, 13, 1, TT_VARIABLE),
-            "`y` binder token must sit on the `y` ident: {out:?}"
-        );
     }
 }
