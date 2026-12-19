@@ -1,4 +1,4 @@
-Err(impl M(B(b)) at p)
-Err(impl M(B(b)) at p)
-Err(impl M(B(b)))
-Err(impl M(B(b)) at [0])
+Err(json error at line 1, column 7: impl M(B(b)) at p)
+Err(toml error at line 1, column 5: impl M(B(b)) at p)
+Err(json error at line 1, column 1: impl M(B(b)))
+Err(json error at line 1, column 2: impl M(B(b)) at [0])

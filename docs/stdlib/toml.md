@@ -54,12 +54,13 @@ value starts; for a `MissingField`, where the header of the table it is
 missing from starts, the `{` of an inline table, or the top of the text
 (line 1, column 1) for the top level; for a table written by dotted keys
 (`server.port = 1`), the key; for an `UnknownField`, the key. Every error
-but an `Other` shows its line and column (`toml type mismatch at line 2,
-column 8: expected List, got integer at tags`), and an `UnknownField`
-the keys its table takes (`toml unknown field at line 10, column 1:
-rules[0].macth, expected match or account`); an `Other` shows its message
-alone. The byte is for a program that cuts the text. `toml.stringify` and
-`toml.pretty` read no text: their errors' offset, line and column are 0.
+shows its line and column (`toml type mismatch at line 2, column 8:
+expected List, got integer at tags`; an `Other`, `toml error at line 2,
+column 8: <its message>`), and an `UnknownField` the keys its table takes
+(`toml unknown field at line 10, column 1: rules[0].macth, expected match
+or account`). The byte is for a program that cuts the text.
+`toml.stringify` and `toml.pretty` read no text: their errors' offset,
+line and column are 0, and an `Other` of theirs shows its message alone.
 A `json.Decode` impl's error is placed at the part the impl was given,
 whatever place the impl wrote (write `0, 0, 0`).
 
@@ -206,9 +207,16 @@ has (a `Set`). An `Option` around it stays structural (a key left out is
 variant, with the path of its part appended as to the decoder's own
 errors: `Other("bad tags", ..)` at `posts[1].tags` is `Other("bad tags at
 posts[1].tags", ..)`, `MissingField("name", ..)` there is
-`MissingField("posts[1].tags.name", ..)`; a message is the impl's text with
-the path appended as it is (`TypeMismatch("Int", "string at k at
-posts[1].tags", ..)` for one the impl got from `json.decode`). A `Syntax` error (an impl that
+`MissingField("posts[1].tags.name", ..)`; the path of an error the impl got
+from `json.decode` and returns as it is, which is a path from the value the
+impl handed to `json.decode`, is joined to the part's
+(`TypeMismatch("Int", "string at posts[1].tags.k", ..)`), while a text the
+impl wrote itself gets the path appended, whatever it ends with (see
+[json.Decode](json.md#jsondecode)). A
+`TypeMismatch` whose `actual` the impl left `""` says the kind of the
+part in TOML's words: `integer`, `float`, `string`, `boolean`,
+`datetime`, `array`, `table` (`toml type mismatch at line 1, column 13:
+expected amount string, got integer at min_order`). A `Syntax` error (an impl that
 parses a JSON text of its own) is an `Other` of json's message of it,
 `Other("json syntax error at line 1, column 4: ... at posts[1].tags", ..)`, since its
 place is in that text and not in the TOML document. The first error

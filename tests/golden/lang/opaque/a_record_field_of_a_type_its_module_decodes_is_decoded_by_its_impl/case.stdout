@@ -1,4 +1,4 @@
 ["a@x"]
 b@x
 ["c@x", "d@x"]
-an address is a string at b
+json error at line 1, column 7: an address is a string at b

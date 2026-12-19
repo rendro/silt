@@ -1,3 +1,3 @@
 Ok(Post { title: "t", tags: Tags { s: #["x"] } })
 Ok(Post { title: "t", tags: Tags { s: #["Int(1)", "Int(2)"] } })
-Err(no tags at tags)
+Err(toml error at line 2, column 8: no tags at tags)

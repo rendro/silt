@@ -35,14 +35,14 @@ postgres type mismatch on column `doc`: expected Map(String, Inner), got jsonb: 
 postgres type mismatch on column `doc`: expected Option(Inner), got jsonb: json type mismatch at line 1, column 43: expected Int, got a number out of Int's range at n
 postgres type mismatch on column `docs`: expected Inner, got jsonb[]: json type mismatch at line 1, column 43: expected Int, got a number out of Int's range at n
 == {"n": 1e3, "f": 1, "st": "Paused", "m": {}, "t": [1, true], "d": "1979-05-27", "s": null}
-postgres type mismatch on column `doc`: expected Inner, got jsonb: variant `Paused` of `Status` has 1 field, got 0 at st
-postgres type mismatch on column `doc`: expected Inner, got json: variant `Paused` of `Status` has 1 field, got 0 at st
+postgres type mismatch on column `doc`: expected Inner, got jsonb: json error at line 1, column 82: variant `Paused` of `Status` has 1 field, got 0 at st
+postgres type mismatch on column `doc`: expected Inner, got json: json error at line 1, column 26: variant `Paused` of `Status` has 1 field, got 0 at st
 postgres type mismatch on column `doc`: expected List(Int), got jsonb: json type mismatch at line 1, column 1: expected List, got object
 [RowV { doc: Object(#{ "d": String("1979-05-27"), "f": Int(1), "m": Object(#{}), "n": Int(1000), "s": Null, "st": String("Paused"), "t": Array([Int(1), Bool(true)]) }) }]
 [RowV { doc: Object(#{ "d": String("1979-05-27"), "f": Int(1), "m": Object(#{}), "n": Int(1000), "s": Null, "st": String("Paused"), "t": Array([Int(1), Bool(true)]) }) }]
-postgres type mismatch on column `doc`: expected Map(String, Inner), got jsonb: variant `Paused` of `Status` has 1 field, got 0 at k.st
-postgres type mismatch on column `doc`: expected Option(Inner), got jsonb: variant `Paused` of `Status` has 1 field, got 0 at st
-postgres type mismatch on column `docs`: expected Inner, got jsonb[]: variant `Paused` of `Status` has 1 field, got 0 at st
+postgres type mismatch on column `doc`: expected Map(String, Inner), got jsonb: json error at line 1, column 88: variant `Paused` of `Status` has 1 field, got 0 at k.st
+postgres type mismatch on column `doc`: expected Option(Inner), got jsonb: json error at line 1, column 82: variant `Paused` of `Status` has 1 field, got 0 at st
+postgres type mismatch on column `docs`: expected Inner, got jsonb[]: json error at line 1, column 82: variant `Paused` of `Status` has 1 field, got 0 at st
 == {"n": 1, "f": 1, "st": {"variant": "Nope"}, "m": {}, "t": [1, true], "d": "1979-05-27", "s": 3}
 postgres type mismatch on column `doc`: expected Inner, got jsonb: json type mismatch at line 1, column 51: expected String, got number at s
 postgres type mismatch on column `doc`: expected Inner, got json: json type mismatch at line 1, column 94: expected String, got number at s

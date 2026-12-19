@@ -778,10 +778,12 @@ impl<'s> Seed<'s> {
         self.cx.r.written(*id, &args)
     }
 
-    /// The part of a type with a written impl the reading meets: its
-    /// number to find it by, or what the impl gave for it, as the
-    /// format's error with the part's path where it gave an `Err`.
-    fn met(&self) -> Met {
+    /// The part of a type with a written impl the reading meets, a
+    /// `kind` (as the format calls it in a type mismatch): its number to
+    /// find it by, or what the impl gave for it, as the format's error
+    /// with the part's path where it gave an `Err` (and the part's kind
+    /// where that is a `TypeMismatch` whose `actual` the impl left empty).
+    fn met(&self, kind: &str) -> Met {
         let parts = self.cx.parts;
         let number = parts.met.get();
         parts.met.set(number + 1);
@@ -791,7 +793,7 @@ impl<'s> Seed<'s> {
         Met::Given(match given.get(number).cloned().flatten() {
             Some(Ok(value)) => Ok(value),
             Some(Err(error)) => Err(Error::Given(
-                (self.cx.rules.from_impl)(&error, &self.at.to_string()),
+                (self.cx.rules.from_impl)(&super::of_kind(error, kind), &self.at.to_string()),
                 Where::of(self.at),
             )),
             None => Ok(Value::Unit),
@@ -908,7 +910,7 @@ impl<'s> Seed<'s> {
         }
         let written = self.written();
         if let Impl::Slot(slot) = written {
-            return Ok(match self.met() {
+            return Ok(match self.met(self.cx.rules.kind(scalar)) {
                 Met::Find(number) => self.found(number, slot, self.json().scalar(scalar)),
                 Met::Given(outcome) => outcome,
             });
@@ -1083,7 +1085,7 @@ impl<'s> Seed<'s> {
     fn array<'de, A: SeqAccess<'de>>(self, mut seq: A) -> Result<Outcome, A::Error> {
         let written = self.written();
         if let Impl::Slot(slot) = written {
-            return Ok(match self.met() {
+            return Ok(match self.met("array") {
                 Met::Find(number) => self.found(number, slot, self.json().array(seq)?),
                 Met::Given(outcome) => {
                     while seq.next_element_seed(self.skip())?.is_some() {}
@@ -1191,7 +1193,7 @@ impl<'s> Seed<'s> {
     fn table<'de, A: MapAccess<'de>>(self, entries: Entries<'de, A>) -> Result<Outcome, A::Error> {
         let written = self.written();
         if let Impl::Slot(slot) = written {
-            return Ok(match self.met() {
+            return Ok(match self.met(self.cx.rules.table) {
                 Met::Find(number) => self.found(number, slot, self.json().table(entries)?),
                 Met::Given(outcome) => {
                     entries.skip(self.skip())?;

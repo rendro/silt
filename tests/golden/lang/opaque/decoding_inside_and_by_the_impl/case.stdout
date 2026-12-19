@@ -1,4 +1,4 @@
 Ok(Email("a@x.io"))
-Err(not an address)
+Err(json error at line 1, column 1: not an address)
 ann
 bo

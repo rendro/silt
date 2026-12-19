@@ -207,7 +207,9 @@ fn main() {
 Errors are values: `Result(a, e)` and `Option(a)`. `e?` gives the `Ok` or
 `Some` value, or returns the `Err` or `None` from the function, whose
 error type must be the same (`?` converts nothing). A `?` at the end of
-a pipeline applies to all of it. An error is shown as any value is: the
+a pipeline applies to all of it: `io.read_file(p) |> result.map_err(Unreadable)?`
+wraps an `io.IoError` in a variant of the function's own error type (a
+variant is a function of its fields). An error is shown as any value is: the
 error enums of the standard library as their message (`"{e}"`), a type
 of the program by its structure or its `Display` impl. `panic(msg)` stops the
 program. A function declared `-> Never` (the one place `Never` is
