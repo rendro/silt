@@ -233,8 +233,9 @@ fn a_file_given_under_two_spellings_is_shown_once() {
 }
 
 /// A directory whose `.silt` files are all in packages below it: the walk
-/// leaves them to their packages, and the error names one. FAILS on the
-/// base: "no .silt files found in outer", though there are some.
+/// leaves them to their packages, and the error names them, with the
+/// command that does the work there. FAILS on the base: "no .silt files
+/// found in outer", though there are some.
 #[test]
 fn a_directory_whose_files_are_in_a_package_below_names_the_package() {
     let dir = workspace("nested");
@@ -247,14 +248,14 @@ fn a_directory_whose_files_are_in_a_package_below_names_the_package() {
         "[package]\nname = \"bare\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
-    for (command, verb) in [("check", "check"), ("fmt", "format")] {
+    for command in ["check", "fmt"] {
         let out = silt(&dir, &[command, "outer"]);
         assert_eq!(out.status.code(), Some(1), "{command}: {out:?}");
         assert_eq!(
             stderr(&out),
             format!(
                 "error: silt {command}: no .silt files found in outer, but for those of the \
-                 package in outer/pk: name its directory to {verb} it\n"
+                 package in outer/pk: run `silt {command} outer/pk`\n"
             ),
             "{command}"
         );
@@ -264,7 +265,7 @@ fn a_directory_whose_files_are_in_a_package_below_names_the_package() {
     assert_eq!(
         stderr(&out),
         "error: silt fmt: no .silt files found in current directory, but for those of the \
-         package in pk: name its directory to format it\n"
+         package in pk: run `silt fmt pk`\n"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -356,6 +357,108 @@ fn silt_test_names_the_packages_below_that_hold_the_test_files() {
         stderr(&out),
         "no test files found, but for those of the package in outer/my pkg: name its \
          directory to test it\n"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// In a folder of packages (no package itself), `silt test`, `silt check`
+/// and `silt fmt` given no path each end in the command that does the
+/// work there, with the flags given; a name that cannot be pasted is said
+/// in words, and so are many packages. FAILS on the base: `check` printed
+/// its usage alone, `fmt` said to name a package's directory, and only
+/// `test` gave a command (round 14 F16).
+#[test]
+fn in_a_folder_of_packages_each_command_ends_in_the_command_to_paste() {
+    let dir = workspace("folder");
+    let root = dir.join("folder");
+    fs::create_dir_all(&root).unwrap();
+    for name in ["app", "lib"] {
+        fs::create_dir_all(root.join(name).join("src")).unwrap();
+        fs::write(
+            root.join(name).join("silt.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+        )
+        .unwrap();
+        fs::write(
+            root.join(name).join("src/main.silt"),
+            "fn main() {\n  ()\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join(name).join("src/a_test.silt"),
+            "import test\n\nfn test_one() {\n  test.assert_eq(1, 1)\n}\n",
+        )
+        .unwrap();
+    }
+    let but = "but for those of the packages in app and lib: run";
+    let out = silt(&root, &["test"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        stderr(&out),
+        format!("no test files found, {but} `silt test app lib`\n")
+    );
+    let out = silt(&root, &["check", "--deny-warnings"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        stderr(&out).starts_with(&format!(
+            "error: silt check: no file given, and no silt.toml found in this directory or any \
+             parent, {but} `silt check --deny-warnings app lib`\nUsage: silt check "
+        )),
+        "{out:?}"
+    );
+    for (args, line) in [
+        (&["fmt"][..], "silt fmt"),
+        (&["fmt", "--check"], "silt fmt --check"),
+    ] {
+        let out = silt(&root, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "error: silt fmt: no .silt files found in current directory, {but} \
+                 `{line} app lib`\n"
+            ),
+            "{args:?}"
+        );
+    }
+    // The paths walked are named from where the command was given.
+    let out = silt(&dir, &["check", "folder"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        stderr(&out),
+        "error: silt check: no .silt files found in folder, but for those of the packages in \
+         folder/app and folder/lib: run `silt check folder/app folder/lib`\n"
+    );
+    // A name that cannot be pasted: in words.
+    fs::rename(root.join("lib"), root.join("my lib")).unwrap();
+    let out = silt(&root, &["check"]);
+    assert!(
+        stderr(&out).contains(
+            "but for those of the packages in app and my lib: name their directories to check \
+             them\n"
+        ),
+        "{out:?}"
+    );
+    // More than a few: one is named, and what to do is said in words.
+    for n in 0..8 {
+        let name = format!("p{n}");
+        fs::create_dir_all(root.join(&name).join("src")).unwrap();
+        fs::write(
+            root.join(&name).join("silt.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
+        )
+        .unwrap();
+        fs::write(
+            root.join(&name).join("src/main.silt"),
+            "fn main() {\n  ()\n}\n",
+        )
+        .unwrap();
+    }
+    let out = silt(&root, &["fmt"]);
+    assert_eq!(
+        stderr(&out),
+        "error: silt fmt: no .silt files found in current directory, but for those of 10 \
+         packages, such as the one in app: name a package's directory to format it\n"
     );
     let _ = fs::remove_dir_all(&dir);
 }

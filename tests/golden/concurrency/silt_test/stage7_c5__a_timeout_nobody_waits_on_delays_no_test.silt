@@ -1,9 +1,9 @@
 -- cmd: test
 -- timeout: 10
--- stderr-contains: PASS stage7_c5__a_timeout_nobody_waits_on_delays_no_test.silt::test_a_leaves_a_parked_task
--- stderr-contains: PASS stage7_c5__a_timeout_nobody_waits_on_delays_no_test.silt::test_b_loses_no_time_to_its_own_timeout
--- stderr-contains: PASS stage7_c5__a_timeout_nobody_waits_on_delays_no_test.silt::test_c_runs
--- stderr-contains: 3 tests: 3 passed, 0 failed
+-- stdout-contains: PASS stage7_c5__a_timeout_nobody_waits_on_delays_no_test.silt::test_a_leaves_a_parked_task
+-- stdout-contains: PASS stage7_c5__a_timeout_nobody_waits_on_delays_no_test.silt::test_b_loses_no_time_to_its_own_timeout
+-- stdout-contains: PASS stage7_c5__a_timeout_nobody_waits_on_delays_no_test.silt::test_c_runs
+-- stdout-contains: 3 tests: 3 passed, 0 failed
 -- The file's top-level code makes a timeout channel of a minute. The
 -- first test leaves a helper parked (stopped when its body returns);
 -- the second has a `select` whose own timeout of a minute lost its

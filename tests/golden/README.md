@@ -37,6 +37,7 @@ byte-order mark and before any code, each `-- key: value`:
 | `-- stdout-contains: TEXT` | stdout must contain TEXT (repeatable) | — |
 | `-- stderr-contains: TEXT` | stderr must contain TEXT (repeatable) | — |
 | `-- stderr-not-contains: TEXT` | stderr must not contain TEXT (repeatable) | — |
+| `-- stdout-not-contains: TEXT` | stdout must not contain TEXT (repeatable) | — |
 | `-- stdin: TEXT` | text fed on stdin (`\n` for a newline, `\r` for a carriage return, `\t` for a tab) | empty |
 | `-- repeat: N` | run N times, every run must pass (timing-sensitive cases) | 1 |
 | `-- requires-feature: NAME` | skip the case unless the cargo feature is enabled (repeatable). `debug-build` is accepted as a name too: the case needs a debug build of `silt` (see "Format cases") | — |
@@ -59,8 +60,8 @@ Comparison:
   comparison, so one expected file serves every platform: write
   `deps/x/silt.toml`, which Windows prints as `deps\x\silt.toml`.
 - The time that `silt test` shows on the result line of a test that
-  took over a second (`  PASS a_test.silt::test_x (1.3 s)`) is taken off
-  before the comparison: it depends on the machine and its load.
+  took over a second (`  PASS a_test.silt::test_x (1.3 s)`, on stdout) is
+  taken off before the comparison: it depends on the machine and its load.
 - A case with no expectation beyond the exit status is allowed only when
   the exit status itself is the point (say `-- exit: 0` for "this compiles
   and runs").

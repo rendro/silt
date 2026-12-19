@@ -69,28 +69,72 @@ pub(crate) const FILE_OR_DIRECTORY: &str = "a .silt file or a directory";
 /// The usage error of `silt <command>` (`check` or `fmt`) when the walk
 /// of `dir` (`shown`: how it is named) found no `.silt` file: exit 1.
 /// Where the files under it are those of packages below it, which the
-/// walk leaves to their packages, the message names one (a package that
-/// holds no `.silt` file either is not named).
-pub(crate) fn refuse_empty_walk(command: &str, dir: &Path, shown: &str) -> ! {
-    let enter = |path: &Path| !crate::file_discovery::should_skip_dir(path);
-    let packages = packages_below(dir, &|package| {
-        !files_under(package, &enter, &is_silt_file).is_empty()
-    });
-    let verb = if command == "fmt" { "format" } else { command };
+/// walk leaves to their packages, the message ends in the command that
+/// does the work there ([`but_for_packages`]); `line` is the command as
+/// given, with its flags and no path (`silt fmt --check`).
+pub(crate) fn refuse_empty_walk(command: &str, line: &str, dir: &Path, shown: &str) -> ! {
+    let packages = packages_with_silt_files(dir);
     let shown = crate::git::escape_for_display(shown);
-    match packages.as_slice() {
-        [] => eprintln!("error: silt {command}: no .silt files found in {shown}"),
-        [one] => eprintln!(
-            "error: silt {command}: no .silt files found in {shown}, but for those of the \
-             package in {one}: name its directory to {verb} it"
+    eprintln!(
+        "error: silt {command}: no .silt files found in {shown}{}",
+        but_for_packages(&packages, line)
+    );
+    std::process::exit(1);
+}
+
+/// The packages below `dir` that hold a `.silt` file ([`packages_below`]).
+pub(crate) fn packages_with_silt_files(dir: &Path) -> Vec<String> {
+    let enter = |path: &Path| !crate::file_discovery::should_skip_dir(path);
+    packages_below(dir, &|package| {
+        !files_under(package, &enter, &is_silt_file).is_empty()
+    })
+}
+
+/// The most packages [`but_for_packages`] names in a command.
+const MANY_PACKAGES: usize = 8;
+
+/// What `silt check`, `fmt` and `test` say when they found nothing of
+/// their own to work on where they looked, of `packages`, the packages
+/// below it (as [`packages_below`] names them), each of which the walk
+/// left to itself: the command that works on them, `line` (the command
+/// as given, with its flags and no path: `silt fmt --check`) followed by
+/// their directories, to paste. Where a name or a flag cannot be pasted
+/// (`source::pasteable`), or there are more than [`MANY_PACKAGES`], it
+/// says what to do in words. Nothing where there is no package.
+pub(crate) fn but_for_packages(packages: &[String], line: &str) -> String {
+    let pasteable = (packages.iter()).all(|package| crate::source::pasteable(package))
+        && line.split(' ').all(crate::cli::pasteable_arg);
+    let verb = match line.split(' ').nth(1) {
+        Some("fmt") => "format",
+        Some(command) => command,
+        None => "",
+    };
+    // (More than a few would make a command no one pastes.)
+    if packages.len() > MANY_PACKAGES {
+        return format!(
+            ", but for those of {} packages, such as the one in {}: name a package's \
+             directory to {verb} it",
+            packages.len(),
+            packages[0]
+        );
+    }
+    match (packages, pasteable) {
+        ([], _) => String::new(),
+        ([one], true) => format!(", but for those of the package in {one}: run `{line} {one}`"),
+        ([one], false) => {
+            format!(", but for those of the package in {one}: name its directory to {verb} it")
+        }
+        ([init @ .., last], true) => format!(
+            ", but for those of the packages in {} and {last}: run `{line} {}`",
+            init.join(", "),
+            packages.join(" ")
         ),
-        [first, ..] => eprintln!(
-            "error: silt {command}: no .silt files found in {shown}, but for those of {} \
-             packages, such as the one in {first}: name a package's directory to {verb} it",
-            packages.len()
+        ([init @ .., last], false) => format!(
+            ", but for those of the packages in {} and {last}: name their directories to {verb} \
+             them",
+            init.join(", ")
         ),
     }
-    std::process::exit(1);
 }
 
 /// The packages below `dir` (a directory under it that holds a

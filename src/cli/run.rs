@@ -114,8 +114,15 @@ pub(crate) fn arguments(args: &[String]) -> (Option<String>, Vec<String>, Option
             // Everything past the separator is verbatim program args.
             program_args.extend(args[i..].iter().cloned());
             break;
-        } else if arg.starts_with('-') {
+        } else if arg.starts_with('-') && crate::cli::meant_flag(arg, &[]).is_some() {
             crate::cli::usage_error("run", &crate::cli::unknown_flag(arg, &[]));
+        } else if arg.starts_with('-') {
+            // `silt run` has no flag but `--watch` and `--help`: one
+            // that is not a misspelling of them is most likely the
+            // program's.
+            let shown = crate::git::escape_for_display(arg);
+            eprintln!("error: silt run: unknown flag '{shown}'");
+            for_the_program(arg, args);
         } else if file.is_none() {
             file = Some(arg.clone());
         } else {
@@ -130,17 +137,61 @@ pub(crate) fn arguments(args: &[String]) -> (Option<String>, Vec<String>, Option
             // `--` as a separator (`silt run a.silt -- foo bar`).
             let shown = crate::git::escape_for_display(arg);
             eprintln!("error: silt run: unexpected extra argument '{shown}'");
-            match crate::source::pasteable(arg) {
-                true => eprintln!(
-                    "If '{shown}' is meant for the program, separate it with '--' (e.g. 'silt run <file>.silt -- {arg}')."
-                ),
-                false => eprintln!("If '{shown}' is meant for the program, separate it with '--'."),
-            }
-            eprintln!("Run 'silt run --help' for usage.");
-            process::exit(1);
+            for_the_program(arg, args);
         }
     }
     (file, program_args, watch)
+}
+
+/// The rest of the usage error of `silt run <args>` at `arg`, an
+/// argument that is no file to run and no flag of silt's: that it is
+/// most likely the program's, and the command that gives it to the
+/// program, which keeps `--watch` and the program to run in front of
+/// `--` and puts every other argument behind it, in its place. Without
+/// a program to run, the package's is run (`silt run -- <args>`), or,
+/// outside a package, a file has to be named. Exit 1.
+fn for_the_program(arg: &str, args: &[String]) -> ! {
+    let mut silt: Vec<&str> = vec!["silt", "run"];
+    let mut program: Vec<&str> = Vec::new();
+    let mut entry = false;
+    let mut rest = args[2..].iter().map(String::as_str);
+    for given in rest.by_ref() {
+        if given == "--" {
+            break;
+        }
+        // (A word that names nothing is the program's here, not a
+        // file to run.)
+        let runs = || given.ends_with(".silt") || matches!(path_arg(given), PathArg::Package(_));
+        if crate::cli::is_watch_flag(given) {
+            silt.push(given);
+        } else if !entry && runs() {
+            entry = true;
+            silt.push(given);
+        } else {
+            program.push(given);
+        }
+    }
+    program.extend(rest);
+    let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+    if !entry && !matches!(find_project_root(&cwd), Ok(Some(_))) {
+        silt.push("<file>.silt");
+    }
+    let shown = crate::git::escape_for_display(arg);
+    let command = silt
+        .into_iter()
+        .chain(["--"])
+        .chain(program.iter().copied());
+    let command: Vec<&str> = command.collect();
+    let words = command.iter().filter(|word| **word != "<file>.silt");
+    match words.copied().all(crate::cli::pasteable_arg) {
+        true => eprintln!(
+            "If '{shown}' is meant for the program, write it after '--': '{}'",
+            command.join(" ")
+        ),
+        false => eprintln!("If '{shown}' is meant for the program, write it after '--'."),
+    }
+    eprintln!("Run 'silt run --help' for usage.");
+    process::exit(1);
 }
 
 /// Run a file using the bytecode VM (default path): the session analyses

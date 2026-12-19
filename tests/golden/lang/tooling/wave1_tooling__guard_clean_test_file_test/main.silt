@@ -2,10 +2,10 @@
 -- exit: 1
 -- stderr-not-contains: error[type]
 -- stderr-not-contains: warning[
--- stderr-contains: PASS main.silt::test_passes
--- stderr-contains: FAIL main.silt::test_fails
--- stderr-contains: SKIP main.silt::skip_test_later
--- stderr-contains: 3 tests: 1 passed, 1 failed, 1 skipped
+-- stdout-contains: PASS main.silt::test_passes
+-- stdout-contains: FAIL main.silt::test_fails
+-- stdout-contains: SKIP main.silt::skip_test_later
+-- stdout-contains: 3 tests: 1 passed, 1 failed, 1 skipped
 import test
 import helper
 fn test_passes() {

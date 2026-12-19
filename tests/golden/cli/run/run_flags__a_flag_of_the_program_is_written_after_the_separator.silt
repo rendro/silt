@@ -1,0 +1,9 @@
+-- cmd: run --jobs 2
+-- exit: 1
+-- An unknown flag of `silt run` is most likely the program's: the
+-- error ends in the command that gives it to the program, behind `--`
+-- with what followed it. (Round 14 F17: a bare "unknown flag".)
+
+fn main() {
+  println("not run")
+}

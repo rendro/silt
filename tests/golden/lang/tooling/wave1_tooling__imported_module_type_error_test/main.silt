@@ -2,8 +2,8 @@
 -- exit: 1
 -- stderr-contains: error[type]: type mismatch: expected Int, got String
 -- stderr-contains: helper.silt:2:26
--- stderr-not-contains: PASS
--- stderr-contains: 1 file failed to compile
+-- stdout-not-contains: PASS
+-- stdout-contains: 1 file failed to compile
 import test
 import helper
 fn test_double() {

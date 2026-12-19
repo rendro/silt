@@ -37,14 +37,16 @@ fn an_error_of_a_module_three_test_files_import_is_shown_once() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
+    // (The lines that say so are the run's report, on stdout.)
+    let stdout = String::from_utf8_lossy(&out.stdout);
     let _ = fs::remove_dir_all(&dir);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     let headlines = (stderr.lines()).filter(|line| line.starts_with("error[type]: type mismatch"));
     assert_eq!(headlines.count(), 1, "{stderr}");
     assert_eq!(stderr.matches("--> shared.silt:2:3").count(), 1, "{stderr}");
     assert_eq!(
-        stderr.matches(": failed to compile —").count(),
+        stdout.matches(": failed to compile —").count(),
         3,
-        "{stderr}"
+        "{stdout}"
     );
 }

@@ -5,7 +5,7 @@
 -- and stay on top.
 
 import float as f
-import int.{ to_string, parse }
+import int.{ parse, to_string }
 import list -- for map
 -- about option
 -- (a second paragraph)

@@ -1,11 +1,12 @@
 -- cmd: test
 -- exit: 1
 -- frame-budget: 1
--- stderr-contains: stack overflow: call frames take more than 1 MiB
+-- stdout-contains: stack overflow: call frames take more than 1 MiB
 -- stderr-not-contains: overflowed its stack
--- stderr-contains: 2 tests: 1 passed, 1 failed, 0 skipped
--- stderr-contains: FAIL wave1_vm__v2_a_test_run_continues_after_the_overflow.silt::test_a_recursion_far_beyond_the_budget
--- stderr-contains: PASS wave1_vm__v2_a_test_run_continues_after_the_overflow.silt::test_b_moderate_recursion_afterwards
+-- stdout-not-contains: overflowed its stack
+-- stdout-contains: 2 tests: 1 passed, 1 failed, 0 skipped
+-- stdout-contains: FAIL wave1_vm__v2_a_test_run_continues_after_the_overflow.silt::test_a_recursion_far_beyond_the_budget
+-- stdout-contains: PASS wave1_vm__v2_a_test_run_continues_after_the_overflow.silt::test_b_moderate_recursion_afterwards
 import test
 
 trait Deep { fn go(self) -> Int }

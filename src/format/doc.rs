@@ -56,7 +56,8 @@ pub(crate) enum Doc {
     /// What stands behind a mark (an arm's body behind its `->`): behind
     /// it after a space, laid out as it lays itself out; but on the next
     /// line, one level deeper, when it does not fit behind the mark on
-    /// one line and does fit there.
+    /// one line and does fit there. A group in front of it is measured
+    /// up to it: the body moves before that group breaks.
     Hang(Box<Doc>),
 }
 
@@ -385,6 +386,11 @@ impl Renderer {
                     stack.push(Step::Doc((indent, mode, inner)));
                 }
                 Doc::Nest(inner) => stack.push(Step::Doc((indent, mode, inner))),
+                // Behind `next`, a body that may go to the next line
+                // ends the measure there, as a line break does: what is in
+                // front of its mark (an arm's pattern) stays on one line
+                // when it fits up to the mark, and the body moves instead.
+                Doc::Hang(_) if depth < 0 && mode == Mode::Break => return true,
                 // (As it is laid out behind its mark.)
                 Doc::Hang(inner) => {
                     left -= 1;
@@ -662,6 +668,37 @@ mod tests {
         let doc = Doc::concat(vec![list("[", vec![t("a"), t("b")], "]"), t(" +")]);
         assert_eq!(render(&doc, 8), "[a, b] +\n");
         assert_eq!(render(&doc, 7), "[\n  a,\n  b,\n] +\n");
+    }
+
+    #[test]
+    fn a_group_in_front_of_a_hang_is_measured_up_to_it() {
+        // `P(a, b) -> body`: the body moves to the next line before the
+        // pattern breaks; the pattern breaks only where it alone, with
+        // its mark, is too long.
+        let doc = Doc::concat(vec![
+            list("P(", vec![t("a"), t("b")], ")"),
+            t(" ->"),
+            Doc::hang(t("long body")),
+        ]);
+        assert_eq!(
+            render(&doc, 80),
+            "P(a, b) -> long body
+"
+        );
+        assert_eq!(
+            render(&doc, 12),
+            "P(a, b) ->
+  long body
+"
+        );
+        assert_eq!(
+            render(&doc, 9),
+            "P(
+  a,
+  b,
+) -> long body
+"
+        );
     }
 
     #[test]

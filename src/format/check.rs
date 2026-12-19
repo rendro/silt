@@ -17,7 +17,8 @@
 //!   * imports are moved to the top and sorted, so imports are compared
 //!     as a set, each with its comments, apart from the other
 //!     declarations (a top-level name is bound only once, so their order
-//!     never decides what a name means);
+//!     never decides what a name means); so are the names between the
+//!     braces of an import, which are compared sorted;
 //!   * the comments above the last empty line in front of the first
 //!     declaration are the file's header: they stay at the top, whichever
 //!     declaration comes first;
@@ -620,6 +621,10 @@ fn normalise(decl: &mut Decl) {
             t.methods.iter_mut().for_each(|m| normalise_fn(m, false));
         }
         Decl::TraitImpl(t) => t.methods.iter_mut().for_each(|m| normalise_fn(m, false)),
+        // (The names between the braces are sorted.)
+        Decl::Import(ImportTarget::Items(_, items), _) => {
+            items.sort_by_key(|(name, _)| resolve(*name));
+        }
         Decl::Import(..) => {}
         Decl::Let {
             pattern,

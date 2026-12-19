@@ -1,7 +1,7 @@
 -- cmd: test
 -- exit: 1
--- stderr-contains: test_gives_up returned Err: [code 50, code 25]
--- stderr-contains: 1 test: 0 passed, 1 failed, 0 skipped
+-- stdout-contains: test_gives_up returned Err: [code 50, code 25]
+-- stdout-contains: 1 test: 0 passed, 1 failed, 0 skipped
 -- The `Err` a test returns is shown as `println` would show it, at any
 -- depth.
 import test

@@ -55,6 +55,7 @@ struct Directives {
     stdout_contains: Vec<String>,
     stderr_contains: Vec<String>,
     stderr_not_contains: Vec<String>,
+    stdout_not_contains: Vec<String>,
     stdin: String,
     repeat: usize,
     timeout: Duration,
@@ -158,6 +159,7 @@ fn parse_directives(source: &str) -> Result<Directives, String> {
             "stdout-contains" => d.stdout_contains.push(value),
             "stderr-contains" => d.stderr_contains.push(value),
             "stderr-not-contains" => d.stderr_not_contains.push(value),
+            "stdout-not-contains" => d.stdout_not_contains.push(value),
             "stdin" => {
                 d.stdin = value
                     .replace("\\n", "\n")
@@ -505,8 +507,8 @@ fn without_test_times(text: &str) -> String {
 fn judge(case: &Case, out: &Output, bless: bool) -> Vec<String> {
     let out = &Output {
         code: out.code,
-        stdout: portable_paths(&out.stdout),
-        stderr: without_test_times(&portable_paths(&out.stderr)),
+        stdout: without_test_times(&portable_paths(&out.stdout)),
+        stderr: portable_paths(&out.stderr),
         timed_out: out.timed_out,
         harness_error: out.harness_error.clone(),
     };
@@ -552,6 +554,11 @@ fn judge(case: &Case, out: &Output, bless: bool) -> Vec<String> {
     for needle in &d.stderr_not_contains {
         if out.stderr.contains(needle.as_str()) {
             problems.push(format!("stderr contains {needle:?}"));
+        }
+    }
+    for needle in &d.stdout_not_contains {
+        if out.stdout.contains(needle.as_str()) {
+            problems.push(format!("stdout contains {needle:?}"));
         }
     }
     problems.extend(unlocated_errors(&out.stderr));

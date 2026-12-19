@@ -972,18 +972,18 @@ fn test_c_loses_a_worker() {
     }
     .ended();
     assert_eq!(status, Some(101), "stdout: {stdout}\nstderr: {stderr}");
-    assert_eq!(stdout, "b\nwaits\n", "stderr: {stderr}");
+    // (The run's report is on stdout, between what the tests print.)
     assert!(
-        stderr.contains("  FAIL caught_test.silt::test_a_builtin_panics"),
-        "{stderr}"
+        stdout.starts_with("  FAIL caught_test.silt::test_a_builtin_panics\n"),
+        "{stdout}"
     );
     assert!(
-        stderr.contains("builtin module 'println' panicked: a panic made for a test: Builtin"),
-        "{stderr}"
+        stdout.contains("builtin module 'println' panicked: a panic made for a test: Builtin"),
+        "{stdout}"
     );
     assert!(
-        stderr.contains("  PASS caught_test.silt::test_b_passes"),
-        "{stderr}"
+        stdout.ends_with("\nb\n  PASS caught_test.silt::test_b_passes\nwaits\n"),
+        "{stdout}"
     );
     let line = internal_error_line("a panic made for a test: Task(0)");
     assert_eq!(stderr.lines().last(), Some(line.as_str()), "{stderr}");
@@ -1007,9 +1007,9 @@ fn a_panic_of_a_worker_ends_a_test_run() {
     }
     .ended();
     assert_eq!(status, Some(101), "{stderr}");
-    assert_eq!(stdout, "the first test runs\nmain waits\n", "{stderr}");
-    assert!(
-        stderr.contains("PASS lost_test.silt::test_a_passes"),
+    // (The run's report is on stdout.)
+    assert_eq!(
+        stdout, "the first test runs\n  PASS lost_test.silt::test_a_passes\nmain waits\n",
         "{stderr}"
     );
     assert!(
@@ -1102,8 +1102,13 @@ fn test_b_goes_on() {
     // The test may stop its reader now, and end.
     fs::write(run.dir().join("go"), "").expect("the file is made");
     // The first file's VM is gone when the second file's test runs.
+    // (The first file's result comes first: the run's report is on
+    // stdout.)
     let mut stdout = BufReader::new(child.stdout.take().expect("the child's stdout"));
     let mut line = String::new();
+    stdout.read_line(&mut line).expect("a line of the child");
+    assert_eq!(line, "  PASS ./a_test.silt::test_a_leaves_a_read_behind\n");
+    line.clear();
     stdout.read_line(&mut line).expect("a line of the child");
     assert_eq!(line, "the second file runs\n");
     // The read that was left behind returns, and its thread panics.
@@ -1113,10 +1118,6 @@ fn test_b_goes_on() {
     let _ = fs::remove_dir_all(run.dir());
     assert_eq!(status, Some(101), "{stderr}");
     assert!(stderr.contains("thread 'silt-io' "), "{stderr}");
-    assert!(
-        stderr.contains("PASS ./a_test.silt::test_a_leaves_a_read_behind"),
-        "{stderr}"
-    );
     let line = internal_error_line("a panic made for a test: Io");
     assert_eq!(stderr.lines().last(), Some(line.as_str()));
 }

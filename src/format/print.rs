@@ -844,8 +844,20 @@ impl Printer<'_> {
             }
         }
         // The imports in their one order, which is also the order the
-        // modules are initialised in (`ast::import_order`).
-        let order = crate::ast::import_order(imports.iter().map(|(target, _, _)| *target));
+        // modules are initialised in (`ast::import_order`), each as it
+        // is written: with the names between its braces sorted
+        // (`import_names`).
+        let written: Vec<ImportTarget> = (imports.iter())
+            .map(|(target, _, _)| match target {
+                ImportTarget::Items(module, items) => {
+                    let mut items = items.clone();
+                    items.sort_by_key(|(name, _)| intern::resolve(*name));
+                    ImportTarget::Items(*module, items)
+                }
+                target => (*target).clone(),
+            })
+            .collect();
+        let order = crate::ast::import_order(written.iter());
         let mut imports: Vec<Option<(usize, Doc)>> = imports
             .into_iter()
             .map(|(_, index, doc)| Some((index, doc)))
@@ -909,7 +921,7 @@ impl Printer<'_> {
             Decl::Type(t) => self.type_decl(t),
             Decl::Trait(t) => self.trait_decl(t),
             Decl::TraitImpl(t) => self.trait_impl(t),
-            Decl::Import(target, _) => self.import(target),
+            Decl::Import(target, span) => self.import(target, *span),
             Decl::Let {
                 pattern,
                 ty,
@@ -1348,7 +1360,7 @@ impl Printer<'_> {
         Doc::concat(docs)
     }
 
-    fn import(&mut self, target: &ImportTarget) -> Doc {
+    fn import(&mut self, target: &ImportTarget, span: crate::source::Span) -> Doc {
         // Imports are sorted and stand without empty lines; their
         // comments go with them.
         let mut docs = vec![
@@ -1361,9 +1373,7 @@ impl Printer<'_> {
             ImportTarget::Module(_) => {}
             ImportTarget::Items(_, items) => {
                 docs.push(self.tok(Token::Dot));
-                docs.push(
-                    self.delimited(Token::LBrace, Token::RBrace, SPACED, items, |p, _| p.name()),
-                );
+                docs.push(self.import_names(items, span));
             }
             ImportTarget::Alias(..) => {
                 docs.push(space());
@@ -1373,6 +1383,40 @@ impl Printer<'_> {
             }
         }
         Doc::concat(docs)
+    }
+
+    /// `{ a, b }` of an import that ends at `span`'s end: the names in
+    /// the order the import lines are in, by their text, byte by byte
+    /// (`ast::import_order`), so a list has one spelling. A comment
+    /// between the braces keeps them where they are.
+    fn import_names(
+        &mut self,
+        items: &[(intern::Symbol, crate::source::Span)],
+        span: crate::source::Span,
+    ) -> Doc {
+        if self.cur.comments_between(self.cur.offset(), span.end) {
+            return self.delimited(Token::LBrace, Token::RBrace, SPACED, items, |p, _| p.name());
+        }
+        let open = self.tok(Token::LBrace);
+        let mut names: Vec<(String, Doc)> = Vec::new();
+        let mut commas: Vec<Doc> = Vec::new();
+        for (i, (name, _)) in items.iter().enumerate() {
+            names.push((intern::resolve(*name).to_string(), self.name()));
+            commas.push(match i + 1 < items.len() {
+                true => self.tok(Token::Comma),
+                false => self.last_comma(SPACED, false),
+            });
+        }
+        // (Stable: a name written twice keeps its two places.)
+        names.sort_by(|a, b| a.0.cmp(&b.0));
+        let items = (names.into_iter().zip(commas))
+            .map(|((_, name), comma)| Item {
+                blank_before: false,
+                doc: Doc::concat(vec![name, comma]),
+            })
+            .collect();
+        let close = self.tok(Token::RBrace);
+        list_layout(open, items, Doc::Nil, close, SPACED)
     }
 
     // ── Statements ───────────────────────────────────────────────────
@@ -2209,7 +2253,15 @@ impl Printer<'_> {
                 .cur
                 .comments_between(callee.span.end, args[0].span.start)
                 || self.cur.comments_between(args[0].span.end, call.span.end));
-        let hug = inside == 1 && is_closure(&args[0]) && !in_the_way && !beside;
+        // So does a record, list or map literal: `Ok(Entry {` and `})`.
+        let literal = |arg: &Expr| {
+            matches!(
+                arg.kind,
+                ExprKind::RecordCreate { .. } | ExprKind::List(_) | ExprKind::Map(_)
+            )
+        };
+        let hug =
+            inside == 1 && (is_closure(&args[0]) || literal(&args[0])) && !in_the_way && !beside;
         let mut items = Vec::new();
         for (i, arg) in args[..inside].iter().enumerate() {
             // The source closes its parentheses in front of a closure

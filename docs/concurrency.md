@@ -203,18 +203,16 @@ fn counter(inbox: Channel(Msg)) -> Int {
 fn main() {
   let inbox = channel.new(10)
   let reply = channel.new(1)
-  task.join(
-    [
-      { -> println("ended at {counter(inbox)}") },
-      { ->
-        channel.send(inbox, Add(2))
-        channel.send(inbox, Add(3))
-        channel.send(inbox, Get(reply))
-        println("count is {channel.receive(reply)}")
-        channel.send(inbox, Stop)
-      },
-    ],
-  )
+  task.join([
+    { -> println("ended at {counter(inbox)}") },
+    { ->
+      channel.send(inbox, Add(2))
+      channel.send(inbox, Add(3))
+      channel.send(inbox, Get(reply))
+      println("count is {channel.receive(reply)}")
+      channel.send(inbox, Stop)
+    },
+  ])
 }
 -- prints:
 --   count is Some(5)
@@ -247,18 +245,16 @@ only while a sender is.
 ```silt
 let ch = channel.new(0) -- capacity 0, true rendezvous
 
-task.join(
-  [
-    { -> channel.send(ch, "hello") },
-    { ->
-      -- this receive and the send of the other piece meet
-      when let Some(msg) = channel.receive(ch) else {
-        return
-      }
-      println(msg) -- hello
-    },
-  ],
-)
+task.join([
+  { -> channel.send(ch, "hello") },
+  { ->
+    -- this receive and the send of the other piece meet
+    when let Some(msg) = channel.receive(ch) else {
+      return
+    }
+    println(msg) -- hello
+  },
+])
 ```
 
 ### Waiting with a time limit
@@ -306,17 +302,15 @@ import task
 
 fn main() {
   let ch = channel.new(10)
-  task.join(
-    [
-      { ->
-        channel.send(ch, "hello")
-        channel.send(ch, "from")
-        channel.send(ch, "silt")
-        channel.close(ch)
-      },
-      { -> channel.each(ch) { msg -> println(msg) } },
-    ],
-  )
+  task.join([
+    { ->
+      channel.send(ch, "hello")
+      channel.send(ch, "from")
+      channel.send(ch, "silt")
+      channel.close(ch)
+    },
+    { -> channel.each(ch) { msg -> println(msg) } },
+  ])
 }
 -- prints:
 --   hello
@@ -1048,15 +1042,13 @@ import task
 fn main() {
   let jobs = channel.new(4)
   let results = channel.new(16)
-  task.join(
-    [
-      { ->
-        list.each(1..10) { n -> channel.send(jobs, n) }
-        channel.close(jobs)
-      },
-      { -> task.each(jobs, 3) { n -> channel.send(results, n * n) } },
-    ],
-  )
+  task.join([
+    { ->
+      list.each(1..10) { n -> channel.send(jobs, n) }
+      channel.close(jobs)
+    },
+    { -> task.each(jobs, 3) { n -> channel.send(results, n * n) } },
+  ])
   channel.close(results)
   println(stream.fold(results, 0) { sum, n -> sum + n }) -- 385
 }
@@ -1130,21 +1122,19 @@ import task
 
 fn main() {
   let work = channel.new(10)
-  task.join(
-    [
-      { ->
-        channel.each(work) { item -> println("processing: {item}") }
-        -- channel.each returned: the work channel is closed and empty
-        println("shutdown complete")
-      },
-      { ->
-        channel.send(work, "task-a")
-        channel.send(work, "task-b")
-        channel.send(work, "task-c")
-        channel.close(work)
-      },
-    ],
-  )
+  task.join([
+    { ->
+      channel.each(work) { item -> println("processing: {item}") }
+      -- channel.each returned: the work channel is closed and empty
+      println("shutdown complete")
+    },
+    { ->
+      channel.send(work, "task-a")
+      channel.send(work, "task-b")
+      channel.send(work, "task-c")
+      channel.close(work)
+    },
+  ])
 }
 -- prints:
 --   processing: task-a
@@ -1169,37 +1159,35 @@ import task
 fn main() {
   let alerts = channel.new(5)
   let logs = channel.new(5)
-  task.join(
-    [
-      { ->
-        channel.send(logs, "background task done")
-        channel.send(logs, "log rotation complete")
-        channel.close(logs)
-      },
-      { ->
-        channel.send(alerts, "disk full!")
-        channel.close(alerts)
-      },
-      { ->
-        -- Merge both inputs into one handler, until one of them closes.
-        let merge = { ->
-          match channel.select([channel.Recv(alerts), channel.Recv(logs)]) {
-            channel.Received(^alerts, Some(msg)) -> {
-              println("alert: {msg}")
-              merge()
-            }
-            channel.Received(^logs, Some(msg)) -> {
-              println("log: {msg}")
-              merge()
-            }
-            channel.Received(_, None) -> return println("a channel closed")
-            _ -> merge()
+  task.join([
+    { ->
+      channel.send(logs, "background task done")
+      channel.send(logs, "log rotation complete")
+      channel.close(logs)
+    },
+    { ->
+      channel.send(alerts, "disk full!")
+      channel.close(alerts)
+    },
+    { ->
+      -- Merge both inputs into one handler, until one of them closes.
+      let merge = { ->
+        match channel.select([channel.Recv(alerts), channel.Recv(logs)]) {
+          channel.Received(^alerts, Some(msg)) -> {
+            println("alert: {msg}")
+            merge()
           }
+          channel.Received(^logs, Some(msg)) -> {
+            println("log: {msg}")
+            merge()
+          }
+          channel.Received(_, None) -> return println("a channel closed")
+          _ -> merge()
         }
-        merge()
-      },
-    ],
-  )
+      }
+      merge()
+    },
+  ])
 }
 ```
 

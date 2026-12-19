@@ -140,15 +140,59 @@ fn test_a_slow_test_shows_its_time() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let lines: Vec<&str> = stderr.lines().collect();
-    assert_eq!(lines[0], "  PASS slow_test.silt::test_quick", "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[0], "  PASS slow_test.silt::test_quick", "{stdout}");
     let slow = lines[1]
         .strip_prefix("  PASS slow_test.silt::test_slow (")
         .and_then(|rest| rest.strip_suffix(" s)"))
-        .unwrap_or_else(|| panic!("no time on the slow test's line: {stderr}"));
-    let seconds: f64 = slow.parse().unwrap_or_else(|_| panic!("{stderr}"));
-    assert!(seconds >= 1.1, "{stderr}");
-    assert_eq!(slow.split('.').nth(1).map(str::len), Some(1), "{stderr}");
+        .unwrap_or_else(|| panic!("no time on the slow test's line: {stdout}"));
+    let seconds: f64 = slow.parse().unwrap_or_else(|_| panic!("{stdout}"));
+    assert!(seconds >= 1.1, "{stdout}");
+    assert_eq!(slow.split('.').nth(1).map(str::len), Some(1), "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ── a report whose reader has gone ──────────────────────────────────
+
+/// `silt test | head -1`: once the reader of stdout has gone, the
+/// next line of the report ends the run as a print to a closed pipe
+/// does, with 141 (or by SIGPIPE), and no panic. (Round 14 M12: the
+/// report moved to stdout.)
+#[cfg(unix)]
+#[test]
+fn test_a_report_whose_reader_has_gone_ends_the_run_quietly() {
+    use std::io::BufRead;
+    use std::os::unix::process::ExitStatusExt;
+    let dir = std::env::temp_dir().join(format!("silt_head_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("h_test.silt"),
+        "import time\n\nfn test_a() {\n  ()\n}\n\nfn test_b() {\n  \
+         time.sleep(time.ms(300))\n}\n\nfn test_c() {\n  ()\n}\n",
+    )
+    .unwrap();
+    let mut child = silt_cmd()
+        .args(["test", "h_test.silt"])
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut first = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut first)
+        .unwrap();
+    // (The reader is dropped here: test_b still sleeps.)
+    assert_eq!(first, "  PASS h_test.silt::test_a\n");
+    let out = child.wait_with_output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.code() == Some(141) || out.status.signal() == Some(libc::SIGPIPE),
+        "{:?} {stderr}",
+        out.status
+    );
+    assert!(!stderr.contains("panicked"), "{stderr}");
 }

@@ -274,9 +274,9 @@ fn test_takes_several_paths() {
 
     let out = silt(&dir, &["test", "a", "b_test.silt"], "");
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    // (The results are written to stderr, each file as the system writes
+    // (The results are written to stdout, each file as the system writes
     // its path: `a\x_test.silt` on Windows.)
-    let results = text(&out.stderr).replace('\\', "/");
+    let results = text(&out.stdout).replace('\\', "/");
     assert!(results.contains("PASS a/x_test.silt::test_one"), "{out:?}");
     assert!(results.contains("PASS b_test.silt::test_two"), "{out:?}");
     assert!(results.contains("2 tests: 2 passed"), "{out:?}");
@@ -284,7 +284,7 @@ fn test_takes_several_paths() {
     // One file, two spellings: run once.
     let out = silt(&dir, &["test", "b_test.silt", "./b_test.silt"], "");
     assert_eq!(out.status.code(), Some(0), "{out:?}");
-    assert!(text(&out.stderr).contains("1 test: 1 passed"), "{out:?}");
+    assert!(text(&out.stdout).contains("1 test: 1 passed"), "{out:?}");
 
     // A path that is no .silt file and no directory: nothing runs.
     let out = silt(&dir, &["test", "a", "prog.txt"], "");
@@ -293,7 +293,7 @@ fn test_takes_several_paths() {
         text(&out.stderr).contains("silt test: prog.txt is not a .silt file or a directory"),
         "{out:?}"
     );
-    assert!(!text(&out.stderr).contains("PASS"), "{out:?}");
+    assert!(!text(&out.stdout).contains("PASS"), "{out:?}");
 
     // A path that names nothing (a misspelled file or directory): refused
     // before any test runs, as `silt check` reports it.

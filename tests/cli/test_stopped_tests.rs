@@ -22,10 +22,12 @@ use std::time::{Duration, Instant};
 const LIMIT: Duration = Duration::from_secs(20);
 
 /// A `silt test` of one test file, the lines of its stdout (what the
-/// tests print) as they come, and its stderr (the runner's lines).
+/// tests print, and the run's report) as they come, those read so far,
+/// and its stderr.
 struct Run {
     child: Child,
     stdout: Receiver<String>,
+    seen: Vec<String>,
     stderr: Receiver<String>,
     dir: PathBuf,
 }
@@ -70,6 +72,7 @@ fn start_with(tag: &str, source: &str, args: &[&str]) -> Run {
     Run {
         child,
         stdout,
+        seen: Vec::new(),
         stderr,
         dir,
     }
@@ -79,13 +82,14 @@ impl Run {
     /// Wait until a test has printed the line `want`.
     fn wait_for(&mut self, want: &str) {
         let end = Instant::now() + LIMIT;
-        let mut seen = Vec::new();
-        while !seen.iter().any(|line| line == want) {
+        let from = self.seen.len();
+        while !self.seen[from..].iter().any(|line| line == want) {
             let left = end.saturating_duration_since(Instant::now());
             match self.stdout.recv_timeout(left) {
-                Ok(line) => seen.push(line),
+                Ok(line) => self.seen.push(line),
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
                     let _ = self.child.kill();
+                    let seen = &self.seen[from..];
                     panic!("the tests never printed {want:?}; they printed {seen:?}");
                 }
             }
@@ -107,7 +111,8 @@ impl Run {
         assert_eq!(unsafe { libc::kill(-pid, signal) }, 0, "kill");
     }
 
-    /// How the run ended, and every line of its stderr.
+    /// How the run ended, and every line of its stdout: what the tests
+    /// printed, and the run's report.
     fn finish(&mut self) -> (ExitStatus, Vec<String>) {
         let end = Instant::now() + LIMIT;
         let status = loop {
@@ -120,11 +125,16 @@ impl Run {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        let mut lines = Vec::new();
-        while let Ok(line) = self.stderr.recv_timeout(LIMIT) {
+        let mut lines = std::mem::take(&mut self.seen);
+        while let Ok(line) = self.stdout.recv_timeout(LIMIT) {
             lines.push(line);
         }
         (status, lines)
+    }
+
+    /// Every line of the run's stderr, once it has ended.
+    fn stderr_lines(&mut self) -> Vec<String> {
+        std::iter::from_fn(|| self.stderr.recv_timeout(LIMIT).ok()).collect()
     }
 }
 
@@ -307,8 +317,10 @@ fn test_takes_then_is_stuck() {
     }
 }
 
-/// The STOPPED line starts a line of its own where what the test wrote
-/// left one open. FAILS on the base: `partial  STOPPED ...` on one line.
+/// The STOPPED line, on stdout with the rest of the report, is a line of
+/// its own where what the test wrote to stderr left one open, and that
+/// text stays on stderr. (Before the report moved to stdout it FAILED:
+/// `partial  STOPPED ...` on one line of stderr.)
 #[test]
 fn the_stopped_line_starts_a_line_of_its_own() {
     let source = "import io
@@ -326,8 +338,8 @@ fn test_partial() {
     run.signal(libc::SIGTERM);
     let (status, lines) = run.finish();
     assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?} {lines:?}");
-    assert_eq!(lines[0], "partial", "{lines:?}");
     assert!(stopped_line(&lines, "test_partial").is_some(), "{lines:?}");
+    assert_eq!(run.stderr_lines(), ["partial"]);
 }
 
 #[test]
@@ -357,8 +369,10 @@ fn test_spins() {
     run.signal(libc::SIGINT);
     let (status, lines) = run.finish();
     assert_eq!(status.signal(), Some(libc::SIGINT), "{status:?} {lines:?}");
+    // (Behind what the test printed first.)
     assert_eq!(
-        lines[0], "  PASS h_test.silt::test_waits_for_a_stop",
+        lines[..2],
+        ["ready", "  PASS h_test.silt::test_waits_for_a_stop"],
         "{lines:?}"
     );
     assert!(stopped_line(&lines, "test_spins").is_some(), "{lines:?}");
@@ -392,7 +406,9 @@ fn a_ctrl_c_under_watch_still_names_the_test() {
 
 /// A run stopped while its stdout is stuck (a pipe nobody reads) waits
 /// for it once, no longer than the bound of the last words (1 s), before
-/// it reports. FAILS before the review fix: two such waits, 2 s.
+/// it ends; its report, on the stdout that nobody reads, is lost with
+/// what the test printed. FAILS before the review fix: two such waits,
+/// 2 s.
 #[test]
 fn a_run_stopped_with_a_stuck_stdout_waits_for_it_once() {
     let source = "import io
@@ -455,6 +471,6 @@ fn test_floods() {
     let lines: Vec<String> = std::iter::from_fn(|| stderr.recv_timeout(LIMIT).ok()).collect();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(status.signal(), Some(libc::SIGTERM), "{status:?} {lines:?}");
-    assert!(stopped_line(&lines, "test_floods").is_some(), "{lines:?}");
+    assert!(lines.is_empty(), "{lines:?}");
     assert!(took < Duration::from_millis(1900), "{took:?} {lines:?}");
 }

@@ -1,0 +1,23 @@
+-- cmd: fmt
+-- A call whose only argument is a record, list or map literal that
+-- does not fit on its line keeps the literal's opening bracket behind
+-- the parenthesis and closes both on one line: `Ok(Entry {` ... `})`.
+-- (Round 14 M11.)
+
+type Entry {
+  service: String,
+  path: String,
+  status: Int,
+  latency: Int,
+}
+
+fn entry(r: Entry) -> Result(Entry, String) {
+  Ok(Entry { service: r.service, path: r.path, status: r.status + 1, latency: r.latency * 1000 + 1 })
+}
+
+fn main() {
+  println(entry(Entry { service: "api", path: "/", status: 200, latency: 3 }))
+  println(["a long string of a first item", "a long string of a second one", "and a third one, longer"])
+  println(#{ "first": "a long value of a first key", "second": "a long value of a second key, longer" })
+  println(["a short list"])
+}

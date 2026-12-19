@@ -1,0 +1,19 @@
+-- cmd: fmt
+-- The names between the braces of an import are sorted as the import
+-- lines are, by their text; a comment between the braces keeps them
+-- where they stand. (Round 14 M11.)
+
+import string.{ trim, split }
+import list.{ map, filter, fold }
+import option.{
+  unwrap_or, -- stays first: a comment stands between the braces
+  is_some,
+}
+
+fn main() {
+  let xs = [1, 2, 3] |> map { x -> x + 1 } |> filter { x -> x > 2 }
+  println(fold(xs, 0) { a, x -> a + x })
+  println(split(trim(" a b "), " "))
+  println(unwrap_or(None, 0))
+  println(is_some(Some(1)))
+}

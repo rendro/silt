@@ -29,6 +29,12 @@ silt test a_test.silt tests/   -- run a file and search a directory
 With several paths the tests of each run, with one summary at the end;
 a file named twice (or found in a directory also named) runs once.
 
+The run's report (each test's `PASS`, `FAIL` or `SKIP` line, what stands
+under a failed one, and the summary) is written to stdout, after what the
+tests themselves print there: `silt test | tail -1` is the summary. What a
+test writes to stderr (`io.eprintln`) stays on stderr, and so do the
+diagnostics of a file that does not compile.
+
 A test file is a module of its own, which imports the module it tests.
 So it cannot write an impl for a type of that module (an impl goes in
 the module of its trait or of its type, see

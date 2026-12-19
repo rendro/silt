@@ -1,9 +1,10 @@
 -- cmd: test
 -- exit: 1
--- stderr-contains: the file's top-level code failed:
--- stderr-contains: -->
--- stderr-contains: crasher.silt
+-- stdout-contains: the file's top-level code failed:
+-- stdout-contains: -->
+-- stdout-contains: crasher.silt
 -- stderr-not-contains: --> /
+-- stdout-not-contains: --> /
 import crasher
 import test
 fn test_never_runs() {
