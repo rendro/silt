@@ -1604,6 +1604,41 @@ impl<'de> DeserializeSeed<'de> for FieldsSeed<'_> {
     }
 }
 
+/// The visits of a parser's scalars, each read as the decoders read it
+/// and handed to the visitor's `$take`: a JSON integer moves the cursor
+/// of the document's digits past it ([`Digits::integer`]), a float is
+/// read from its digits ([`Digits::float`]), a string by the format's
+/// marks ([`Cx::string`]), a unit is null. `$cx`: the visitor's `Cx`.
+macro_rules! scalar_visits {
+    ($take:ident, $($cx:ident).+) => {
+        fn visit_bool<E: de::Error>(self, b: bool) -> Result<Self::Value, E> {
+            self.$take(Scalar::Bool(b))
+        }
+
+        fn visit_i64<E: de::Error>(self, n: i64) -> Result<Self::Value, E> {
+            self.$($cx).+.digits.integer();
+            self.$take(Scalar::Int(n))
+        }
+
+        fn visit_u64<E: de::Error>(self, n: u64) -> Result<Self::Value, E> {
+            self.$($cx).+.digits.integer();
+            self.$take(Scalar::unsigned(n))
+        }
+
+        fn visit_f64<E: de::Error>(self, f: f64) -> Result<Self::Value, E> {
+            self.$take(self.$($cx).+.digits.float(f))
+        }
+
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
+            self.$take(self.$($cx).+.string(s))
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            self.$take(Scalar::Null)
+        }
+    };
+}
+
 impl<'de> Visitor<'de> for FieldsSeed<'_> {
     type Value = Outcome;
 
@@ -1611,31 +1646,7 @@ impl<'de> Visitor<'de> for FieldsSeed<'_> {
         f.write_str("a variant's fields")
     }
 
-    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Outcome, E> {
-        self.scalar(Scalar::Bool(b))
-    }
-
-    fn visit_i64<E: de::Error>(self, n: i64) -> Result<Outcome, E> {
-        self.seed.cx.digits.integer();
-        self.scalar(Scalar::Int(n))
-    }
-
-    fn visit_u64<E: de::Error>(self, n: u64) -> Result<Outcome, E> {
-        self.seed.cx.digits.integer();
-        self.scalar(Scalar::unsigned(n))
-    }
-
-    fn visit_f64<E: de::Error>(self, f: f64) -> Result<Outcome, E> {
-        self.scalar(self.seed.cx.digits.float(f))
-    }
-
-    fn visit_str<E: de::Error>(self, s: &str) -> Result<Outcome, E> {
-        self.scalar(self.seed.cx.string(s))
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Outcome, E> {
-        self.scalar(Scalar::Null)
-    }
+    scalar_visits!(scalar, seed.cx);
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Outcome, A::Error> {
         let declared = &self.tag.ty().variants()[self.tag.ordinal() as usize].fields;
@@ -1749,31 +1760,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
         f.write_str("a document")
     }
 
-    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Outcome, E> {
-        self.scalar(Scalar::Bool(b))
-    }
-
-    fn visit_i64<E: de::Error>(self, n: i64) -> Result<Outcome, E> {
-        self.cx.digits.integer();
-        self.scalar(Scalar::Int(n))
-    }
-
-    fn visit_u64<E: de::Error>(self, n: u64) -> Result<Outcome, E> {
-        self.cx.digits.integer();
-        self.scalar(Scalar::unsigned(n))
-    }
-
-    fn visit_f64<E: de::Error>(self, f: f64) -> Result<Outcome, E> {
-        self.scalar(self.cx.digits.float(f))
-    }
-
-    fn visit_str<E: de::Error>(self, s: &str) -> Result<Outcome, E> {
-        self.scalar(self.cx.string(s))
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Outcome, E> {
-        self.scalar(Scalar::Null)
-    }
+    scalar_visits!(scalar, cx);
 
     fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Outcome, A::Error> {
         self.array(seq)
@@ -1883,21 +1870,7 @@ impl<'de> Visitor<'de> for Only<'_> {
         f.write_str("an array or a table")
     }
 
-    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Outcome, E> {
-        self.scalar(Scalar::Bool(b))
-    }
-
-    fn visit_i64<E: de::Error>(self, n: i64) -> Result<Outcome, E> {
-        self.scalar(Scalar::Int(n))
-    }
-
-    fn visit_f64<E: de::Error>(self, f: f64) -> Result<Outcome, E> {
-        self.scalar(Scalar::Float(f))
-    }
-
-    fn visit_str<E: de::Error>(self, s: &str) -> Result<Outcome, E> {
-        self.scalar(self.seed.cx.string(s))
-    }
+    scalar_visits!(scalar, seed.cx);
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Outcome, A::Error> {
         if !self.table {
@@ -2278,6 +2251,11 @@ fn none_literal(scalar: Scalar, at: &At) -> Option<Error> {
 }
 
 impl JsonSeed<'_> {
+    /// [`JsonSeed::scalar`], as a visit gives it.
+    fn scalar_ok<E>(&self, scalar: Scalar) -> Result<Outcome, E> {
+        Ok(self.scalar(scalar))
+    }
+
     /// The `json.Value` of `scalar`.
     fn scalar(&self, scalar: Scalar) -> Outcome {
         if let Some(none) = none_literal(scalar, self.at) {
@@ -2372,31 +2350,7 @@ impl<'de> Visitor<'de> for JsonSeed<'_> {
         f.write_str("a JSON value")
     }
 
-    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Outcome, E> {
-        Ok(self.scalar(Scalar::Bool(b)))
-    }
-
-    fn visit_i64<E: de::Error>(self, n: i64) -> Result<Outcome, E> {
-        self.cx.digits.integer();
-        Ok(self.scalar(Scalar::Int(n)))
-    }
-
-    fn visit_u64<E: de::Error>(self, n: u64) -> Result<Outcome, E> {
-        self.cx.digits.integer();
-        Ok(self.scalar(Scalar::unsigned(n)))
-    }
-
-    fn visit_f64<E: de::Error>(self, f: f64) -> Result<Outcome, E> {
-        Ok(self.scalar(self.cx.digits.float(f)))
-    }
-
-    fn visit_str<E: de::Error>(self, s: &str) -> Result<Outcome, E> {
-        Ok(self.scalar(self.cx.string(s)))
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Outcome, E> {
-        Ok(self.scalar(Scalar::Null))
-    }
+    scalar_visits!(scalar_ok, cx);
 
     fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Outcome, A::Error> {
         self.array(seq)
