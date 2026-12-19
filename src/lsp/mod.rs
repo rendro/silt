@@ -1011,11 +1011,13 @@ mod tests {
             labels.contains(&"my_func"),
             "completions should include user-defined `my_func`"
         );
-        // Keyword
+        // A keyword of a statement, in a body; not one of a declaration
+        // (round 14 F19).
         assert!(
-            labels.contains(&"fn"),
-            "completions should include keyword `fn`"
+            labels.contains(&"match"),
+            "completions should include keyword `match`"
         );
+        assert!(!labels.contains(&"fn"), "no `fn` in a body: {labels:?}");
     }
 
     #[test]

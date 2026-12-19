@@ -16,6 +16,7 @@ mod lsp_clean_shutdown_tests;
 mod lsp_closure_params_tests;
 mod lsp_code_action_from_diagnostic_tests;
 mod lsp_code_action_tests;
+mod lsp_completion_context_tests;
 mod lsp_destructured_binding_tests;
 mod lsp_diagnostics_completion_symbols_tests;
 mod lsp_diagnostics_user_import_filter_tests;
