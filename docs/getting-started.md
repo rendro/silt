@@ -245,16 +245,14 @@ import task
 fn main() {
   let ch = channel.new(10)
 
-  task.join(
-    [
-      { -> channel.each(ch) { msg -> println("got: {msg}") } },
-      { ->
-        channel.send(ch, "hello")
-        channel.send(ch, "world")
-        channel.close(ch)
-      },
-    ],
-  )
+  task.join([
+    { -> channel.each(ch) { msg -> println("got: {msg}") } },
+    { ->
+      channel.send(ch, "hello")
+      channel.send(ch, "world")
+      channel.close(ch)
+    },
+  ])
 }
 ```
 

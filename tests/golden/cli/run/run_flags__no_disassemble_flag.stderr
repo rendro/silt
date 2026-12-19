@@ -1,2 +1,3 @@
 error: silt run: unknown flag '--disassemble'
+If '--disassemble' is meant for the program, write it after '--': 'silt run run_flags__no_disassemble_flag.silt -- --disassemble'
 Run 'silt run --help' for usage.

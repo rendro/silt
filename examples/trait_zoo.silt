@@ -28,11 +28,8 @@ trait Display for Shape {
     match self {
       Circle(r) -> "Circle(r={float.format(r, 2)})"
       Rect(w, h) -> "Rect({float.format(w, 2)} x {float.format(h, 2)})"
-      Triangle(
-        a,
-        b,
-        c,
-      ) -> "Triangle({float.format(a, 2)}, {float.format(b, 2)}, {float.format(c, 2)})"
+      Triangle(a, b, c) ->
+        "Triangle({float.format(a, 2)}, {float.format(b, 2)}, {float.format(c, 2)})"
     }
   }
 }

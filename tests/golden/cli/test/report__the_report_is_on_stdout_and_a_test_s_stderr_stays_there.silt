@@ -1,0 +1,22 @@
+-- cmd: test
+-- exit: 1
+-- The run's report (each result line with what stands under it, and
+-- the summary) is on stdout, after what the tests print there, so
+-- `silt test | tail -1` is the summary; what a test writes to stderr
+-- stays on stderr. (Round 14 M12: the report was on stderr.)
+
+import io
+import test
+
+fn test_passes() {
+  println("printed by the test")
+  io.eprintln("written to stderr by the test")
+}
+
+fn test_fails() {
+  test.assert_eq(1 + 1, 3)
+}
+
+fn skip_test_later() {
+  test.assert(false)
+}

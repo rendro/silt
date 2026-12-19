@@ -21,6 +21,8 @@ pub(crate) use decode::Source;
 pub use error::VmError;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use io::SystemClock;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use io::write_report_on_stdout;
 pub use io::{Buffer, Clock, HostIo, Output};
 pub(crate) use io::{NO_PANIC_TEXT, panic_message, write_stderr};
 pub(crate) use io::{

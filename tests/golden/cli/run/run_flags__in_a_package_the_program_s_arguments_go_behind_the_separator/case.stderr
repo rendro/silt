@@ -1,0 +1,3 @@
+error: silt run: unknown flag '--jobs'
+If '--jobs' is meant for the program, write it after '--': 'silt run -- small.log --jobs 2'
+Run 'silt run --help' for usage.

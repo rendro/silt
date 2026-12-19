@@ -1,10 +1,10 @@
 -- cmd: test
 -- timeout: 10
 -- requires-feature: tcp
--- stderr-contains: PASS stage7_c5__a_cancelled_accept_does_not_keep_its_test_test.silt::test_a_stops_its_acceptor
--- stderr-contains: PASS stage7_c5__a_cancelled_accept_does_not_keep_its_test_test.silt::test_b_bounds_its_accept
--- stderr-contains: PASS stage7_c5__a_cancelled_accept_does_not_keep_its_test_test.silt::test_c_runs
--- stderr-contains: 3 tests: 3 passed, 0 failed
+-- stdout-contains: PASS stage7_c5__a_cancelled_accept_does_not_keep_its_test_test.silt::test_a_stops_its_acceptor
+-- stdout-contains: PASS stage7_c5__a_cancelled_accept_does_not_keep_its_test_test.silt::test_b_bounds_its_accept
+-- stdout-contains: PASS stage7_c5__a_cancelled_accept_does_not_keep_its_test_test.silt::test_c_runs
+-- stdout-contains: 3 tests: 3 passed, 0 failed
 -- The first test stops a helper that waits in `tcp.accept` (its body
 -- returns); the second waits in an accept that a `task.deadline`
 -- bounds. The first ends at once, the second when its deadline has

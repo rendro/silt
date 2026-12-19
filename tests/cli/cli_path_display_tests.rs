@@ -177,7 +177,7 @@ fn a_suggested_command_holds_a_name_only_when_it_can_be_pasted() {
             ("my notes.txt", "x"),
         ],
     );
-    let offered: [(&[&str], &str); 4] = [
+    let offered: [(&[&str], &str); 6] = [
         (
             &["init", "my_app"],
             "run: mkdir my_app && cd my_app && silt init",
@@ -188,9 +188,19 @@ fn a_suggested_command_holds_a_name_only_when_it_can_be_pasted() {
         ),
         (
             &["run", "main.silt", "extra"],
-            "(e.g. 'silt run <file>.silt -- extra')",
+            "write it after '--': 'silt run main.silt -- extra'",
         ),
         (&["run", "notes.txt"], "`silt run <file>.silt -- notes.txt`"),
+        // (Round 14: `--` and a flag of the program are pasted as they
+        // stand.)
+        (
+            &["-w", "run", "main.silt", "--", "arg"],
+            "Did you mean 'silt run -w main.silt -- arg'?",
+        ),
+        (
+            &["run", "--jobs", "2"],
+            "write it after '--': 'silt run <file>.silt -- --jobs 2'",
+        ),
     ];
     for (args, expected) in offered {
         let text = silt(&dir, args);
@@ -214,8 +224,8 @@ fn a_suggested_command_holds_a_name_only_when_it_can_be_pasted() {
         ),
         (
             &["run", "main.silt", "a b"],
-            "If 'a b' is meant for the program, separate it with '--'.",
-            "e.g.",
+            "If 'a b' is meant for the program, write it after '--'.",
+            "silt run main.silt --",
         ),
         (
             &["run", "my notes.txt"],

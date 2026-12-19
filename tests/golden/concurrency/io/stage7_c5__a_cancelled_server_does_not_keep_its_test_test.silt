@@ -1,9 +1,9 @@
 -- cmd: test
 -- timeout: 10
 -- requires-feature: http
--- stderr-contains: PASS stage7_c5__a_cancelled_server_does_not_keep_its_test_test.silt::test_a_uses_a_server
--- stderr-contains: PASS stage7_c5__a_cancelled_server_does_not_keep_its_test_test.silt::test_b_runs
--- stderr-contains: 2 tests: 2 passed, 0 failed
+-- stdout-contains: PASS stage7_c5__a_cancelled_server_does_not_keep_its_test_test.silt::test_a_uses_a_server
+-- stdout-contains: PASS stage7_c5__a_cancelled_server_does_not_keep_its_test_test.silt::test_b_runs
+-- stdout-contains: 2 tests: 2 passed, 0 failed
 -- A test runs a server as a helper of `task.background`, stopped when
 -- the body (the test's last line) returns: the test ends, and the next
 -- one runs.

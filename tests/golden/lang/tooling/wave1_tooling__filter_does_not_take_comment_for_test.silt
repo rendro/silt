@@ -1,7 +1,7 @@
 -- cmd: test --filter commented
 -- exit: 1
 -- stderr-contains: no test matches --filter 'commented'
--- stderr-not-contains: 0 tests
+-- stdout-not-contains: 0 tests
 import test
 {-
 fn test_commented() { 1 }

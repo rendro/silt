@@ -1,0 +1,8 @@
+partial
+  PASS report__a_result_after_a_print_with_no_line_end_starts_a_line.silt::test_a_partial
+whole
+  PASS report__a_result_after_a_print_with_no_line_end_starts_a_line.silt::test_b_whole
+again
+  PASS report__a_result_after_a_print_with_no_line_end_starts_a_line.silt::test_c_partial_again
+
+3 tests: 3 passed, 0 failed, 0 skipped

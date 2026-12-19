@@ -43,6 +43,13 @@ pub(crate) fn watch(sub: &str, args: &[String], at: usize, all: Vec<String>) {
     // runs the tests found in the working directory.)
     let cwd = env::current_dir().unwrap_or_else(|_| ".".into());
     if sub != "test" && all.is_empty() && !matches!(find_project_root(&cwd), Ok(Some(_))) {
+        // (The arguments are the command and its flags: there is no path.)
+        if sub == "check" {
+            let line: Vec<&str> = std::iter::once("silt")
+                .chain(args[1..].iter().map(String::as_str))
+                .collect();
+            crate::cli::check::refuse_no_path(&line.join(" "));
+        }
         crate::cli::no_file(sub);
         eprintln!("Usage: {}", crate::cli::help::usage(sub));
         process::exit(1);

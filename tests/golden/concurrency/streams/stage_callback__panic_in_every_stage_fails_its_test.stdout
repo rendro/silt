@@ -1,0 +1,68 @@
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_unfold_through_receive
+    error[runtime]: panic: unfold failed on 1
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:44:38
+        |
+     44 |   receive_of(stream.unfold(1) { x -> panic("unfold failed on {x}") })
+        |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: unfold failed on 1
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_map_through_receive
+    error[runtime]: panic: map failed on 2
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:48:55
+        |
+     48 |   receive_of(stream.map(stream.from_list([2])) { x -> panic("map failed on {x}") })
+        |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: map failed on 2
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_map_through_try_receive
+    error[runtime]: panic: map failed on 2
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:52:59
+        |
+     52 |   try_receive_of(stream.map(stream.from_list([2])) { x -> panic("map failed on {x}") })
+        |                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: map failed on 2
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_map_through_receive_timeout
+    error[runtime]: panic: map failed on 2
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:56:63
+        |
+     56 |   receive_timeout_of(stream.map(stream.from_list([2])) { x -> panic("map failed on {x}") })
+        |                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: map failed on 2
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_map_through_select
+    error[runtime]: panic: map failed on 2
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:60:54
+        |
+     60 |   select_of(stream.map(stream.from_list([2])) { x -> panic("map failed on {x}") })
+        |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: map failed on 2
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_filter_through_receive
+    error[runtime]: panic: filter failed on 4
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:64:58
+        |
+     64 |   receive_of(stream.filter(stream.from_list([4])) { x -> panic("filter failed on {x}") })
+        |                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: filter failed on 4
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_flat_map_through_receive
+    error[runtime]: panic: flat_map failed on 6
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:68:60
+        |
+     68 |   receive_of(stream.flat_map(stream.from_list([6])) { x -> panic("flat_map failed on {x}") })
+        |                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: flat_map failed on 6
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_take_while_through_receive
+    error[runtime]: panic: take_while failed on 7
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:72:62
+        |
+     72 |   receive_of(stream.take_while(stream.from_list([7])) { x -> panic("take_while failed on {x}") })
+        |                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: take_while failed on 7
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_drop_while_through_receive
+    error[runtime]: panic: drop_while failed on 8
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:76:62
+        |
+     76 |   receive_of(stream.drop_while(stream.from_list([8])) { x -> panic("drop_while failed on {x}") })
+        |                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: drop_while failed on 8
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_scan_through_receive
+    error[runtime]: panic: scan failed on 9
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:80:64
+        |
+     80 |   receive_of(stream.scan(stream.from_list([9]), 0) { acc, x -> panic("scan failed on {x}") })
+        |                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^ panic: scan failed on 9
+  FAIL stage_callback__panic_in_every_stage_fails_its_test.silt::test_from_fn_through_receive
+    error[runtime]: panic: from_fn failed
+     --> stage_callback__panic_in_every_stage_fails_its_test.silt:84:37
+        |
+     84 |   receive_of(stream.from_fn { ch -> panic("from_fn failed") })
+        |                                     ^^^^^^^^^^^^^^^^^^^^^^^ panic: from_fn failed
+
+11 tests: 0 passed, 11 failed, 0 skipped

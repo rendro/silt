@@ -160,7 +160,7 @@ Three forms:
 ```silt
 import geometry -- qualified:  geometry.add(1, 2)
 import geometry as g -- aliased:    g.add(1, 2)
-import geometry.{ add, Point } -- direct:     add(1, 2)
+import geometry.{ Point, add } -- direct:     add(1, 2)
 ```
 
 An alias is the module's name in the file, and starts with a lower-case

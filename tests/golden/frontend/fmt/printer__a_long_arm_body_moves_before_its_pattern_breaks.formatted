@@ -1,0 +1,30 @@
+-- cmd: fmt
+-- A match arm too long for its line moves its body to the next line
+-- under the pattern; the pattern breaks only when it alone, with its
+-- arrow, is too long. (Round 14 F15: the pattern broke first.)
+
+type E {
+  NotFound(Int),
+  BadTransition(String, String),
+}
+
+fn text(e: E) -> String {
+  match e {
+    NotFound(id) -> "no order {id}"
+    BadTransition(from, to) ->
+      "an order that is {from} cannot become {to}, which is a rather long message"
+  }
+}
+
+fn guarded(e: E) -> String {
+  match e {
+    BadTransition(from, to) when from != to ->
+      "an order that is {from} cannot become {to}: a long text"
+    _ -> ""
+  }
+}
+
+fn main() {
+  println(text(BadTransition("a", "b")))
+  println(guarded(NotFound(1)))
+}

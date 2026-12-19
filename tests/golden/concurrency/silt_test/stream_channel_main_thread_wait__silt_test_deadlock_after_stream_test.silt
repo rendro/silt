@@ -1,9 +1,9 @@
 -- cmd: test
 -- exit: 1
 -- repeat: 3
--- stderr-contains: deadlock on main thread
--- stderr-contains: FAIL stream_channel_main_thread_wait__silt_test_deadlock_after_stream_test.silt::test_b_real_deadlock
--- stderr-contains: 3 tests: 2 passed, 1 failed
+-- stdout-contains: deadlock on main thread
+-- stdout-contains: FAIL stream_channel_main_thread_wait__silt_test_deadlock_after_stream_test.silt::test_b_real_deadlock
+-- stdout-contains: 3 tests: 2 passed, 1 failed
 -- One file: a stream test, then a test that deadlocks on a fresh
 -- channel, then a trivial test. All run in the same VM, so the stage
 -- threads of the first test are alive during the second; the deadlock

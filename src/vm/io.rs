@@ -97,6 +97,32 @@ pub(crate) fn output_ends_a_line() -> bool {
     AT_LINE_START.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// Whether what was written last to the process's stdout ended with a
+/// line end (or nothing was written): see [`write_report_on_stdout`].
+static STDOUT_AT_LINE_START: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// Write `text`, a report of the command's that ends its own lines
+/// (`silt test`'s), to the process's stdout behind what the program
+/// wrote there, starting a line of its own where that left one open: on
+/// stdout alone, or where stdout and stderr are one place, on what the
+/// two wrote last. A closed pipe (`silt test | head -1`) ends the
+/// process with 141, as a print does.
+pub(crate) fn write_report_on_stdout(text: &str) -> io::Result<()> {
+    let open = if stdout_and_stderr_are_one() {
+        !output_ends_a_line()
+    } else {
+        !STDOUT_AT_LINE_START.load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let text = if open && !text.is_empty() {
+        std::borrow::Cow::Owned(format!("\n{text}"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
+    ProcessStdout.write(&text)?;
+    ProcessStdout::flush()
+}
+
 /// Whether what the program wrote last to the process's stderr ended
 /// with a line end (or nothing was written): see [`stderr_ends_a_line`].
 static STDERR_AT_LINE_START: std::sync::atomic::AtomicBool =
@@ -200,7 +226,9 @@ impl Output for ProcessStdout {
     fn write(&self, text: &str) -> io::Result<()> {
         use std::io::Write;
         if !text.is_empty() {
-            AT_LINE_START.store(text.ends_with('\n'), std::sync::atomic::Ordering::SeqCst);
+            let ends = text.ends_with('\n');
+            AT_LINE_START.store(ends, std::sync::atomic::Ordering::SeqCst);
+            STDOUT_AT_LINE_START.store(ends, std::sync::atomic::Ordering::SeqCst);
         }
         match io::stdout().lock().write_all(text.as_bytes()) {
             Err(e)

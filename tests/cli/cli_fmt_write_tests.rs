@@ -176,7 +176,7 @@ fn silt_test_does_not_follow_a_link_back_to_the_dot() {
         "stdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert!(
-        stdout.matches("ran").count() == 1 && stderr.contains("1 test: 1 passed"),
+        stdout.matches("ran").count() == 1 && stdout.contains("1 test: 1 passed"),
         "stdout:\n{stdout}\nstderr:\n{stderr}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -212,7 +212,7 @@ fn silt_test_runs_a_linked_test_file_once() {
         stdout.matches("ran").count() == 1
             && stdout.matches("zed").count() == 1
             && !stdout.contains("b_test")
-            && stderr.contains("2 tests: 2 passed"),
+            && stdout.contains("2 tests: 2 passed"),
         "stdout:\n{stdout}\nstderr:\n{stderr}"
     );
     let _ = fs::remove_dir_all(&dir);

@@ -25,7 +25,9 @@ that says what failed, with both values and the place of the call.
 test.assert(condition: Bool) -> ()
 ```
 
-Panics if `condition` is `false`.
+Panics if `condition` is `false`. The failure shows the call's source
+line, not the values the condition compared: to see both values of an
+equality, write `test.assert_eq(left, right)`.
 
 ```silt
 import test

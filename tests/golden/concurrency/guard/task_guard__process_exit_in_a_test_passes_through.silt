@@ -1,7 +1,8 @@
 -- cmd: test
 -- exit: 1
--- stderr-contains: process.exit(2) was called in a test
+-- stdout-contains: process.exit(2) was called in a test
 -- stderr-not-contains: the guard returned
+-- stdout-not-contains: the guard returned
 -- A process.exit in a test fails the test, inside a guard too.
 import process
 import task

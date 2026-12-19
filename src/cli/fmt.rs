@@ -81,6 +81,11 @@ pub(crate) fn dispatch(args: &[String]) {
     // needs a project anchor (silt.toml), and the recursion is always
     // announced. A `.` beside other positionals is a directory like any
     // other.
+    // The command as given, without its paths.
+    let line = match check_mode {
+        true => "silt fmt --check",
+        false => "silt fmt",
+    };
     let is_dot = |f: &String| f == "." || f == "./";
     let explicit_dot = files.iter().any(is_dot);
     if files.iter().all(is_dot) {
@@ -99,7 +104,7 @@ pub(crate) fn dispatch(args: &[String]) {
                 PathArg::Package(dir) | PathArg::Dir(dir) => {
                     let found = find_silt_files(Path::new(&dir));
                     if found.is_empty() {
-                        refuse_empty_walk("fmt", Path::new(&dir), &dir);
+                        refuse_empty_walk("fmt", line, Path::new(&dir), &dir);
                     }
                     walked = true;
                     expanded.extend(found);
@@ -125,7 +130,7 @@ pub(crate) fn dispatch(args: &[String]) {
         // (A file reached twice, through a link, is handled once.)
         files = once_each(find_silt_files(Path::new(".")));
         if files.is_empty() {
-            refuse_empty_walk("fmt", Path::new("."), "current directory");
+            refuse_empty_walk("fmt", line, Path::new("."), "current directory");
         }
         if !has_anchor && !explicit_dot {
             eprintln!(

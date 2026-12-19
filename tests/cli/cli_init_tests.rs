@@ -380,10 +380,10 @@ fn test_init_writes_a_first_test_that_passes() {
             "src/{test} was not created"
         );
 
-        // (The results are written to stderr; Windows names the file
+        // (The results are written to stdout; Windows names the file
         // `.\src\...`.)
         let out = silt_cmd().arg("test").current_dir(&dir).output().unwrap();
-        let said = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+        let said = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
         assert!(out.status.success(), "{said}");
         assert_eq!(
             said,

@@ -9,7 +9,9 @@
 -- stderr-contains: error[compile]: the test function 'test_user_variant' must return () or Result((), e), but it returns Outcome
 -- stderr-contains: error[compile]: the test function 'skip_test_later' must return () or Result((), e), but it returns Int
 -- stderr-not-contains: test_unit
+-- stdout-not-contains: test_unit
 -- stderr-not-contains: test_nothing_ok
+-- stdout-not-contains: test_nothing_ok
 -- A test function returns () or Result((), e): a value it returned
 -- would go nowhere, and a test that returned None would pass without
 -- a word. Each one that returns a value is an error before any test
