@@ -12,6 +12,7 @@
 //! only when its reader asks for a value.
 
 use parking_lot::Mutex;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
@@ -150,6 +151,9 @@ pub(super) struct State {
     /// How many waiters whose wait has ended were left on the queues
     /// since they were last swept ([`Channel::forget`]).
     stale: usize,
+    /// The channel itself, for the list of a thread that holds its
+    /// feeders back ([`State::hold`]).
+    me: Weak<Channel>,
 }
 
 impl Drop for State {
@@ -207,7 +211,12 @@ impl State {
             match self.take_from_sender(wakes) {
                 Some(value) => self.buf.push_back(value),
                 // Otherwise there is room now, which a feeder may use.
-                None if self.demand().is_some() => self.wake_feeders(wakes),
+                None if self.demand().is_some()
+                    && !self.demandq.is_empty()
+                    && (self.refills() || !self.hold()) =>
+                {
+                    self.wake_feeders(wakes)
+                }
                 None => {}
             }
             return Some(TryReceive::Value(value));
@@ -250,11 +259,41 @@ impl State {
         if let Some(close) = &self.closed {
             return Some(Outcome::Closed(close.clone()));
         }
-        let room = match self.drainers {
+        (self.asked || self.buf.len() < self.room()).then_some(Outcome::Asked)
+    }
+
+    /// How many values a feeder may hold in the buffer unasked.
+    fn room(&self) -> usize {
+        match self.drainers {
             0 => self.ahead,
             _ => self.capacity,
-        };
-        (self.asked || self.buf.len() < room).then_some(Outcome::Asked)
+        }
+    }
+
+    /// Whether a value taken from the buffer wakes the feeders that
+    /// wait for room at once: when the buffer is down to half its room
+    /// (or a reader asks). Above that, the thread that took the value
+    /// holds them back ([`State::hold`]), so that a feeder fills half
+    /// the buffer in one go and not a value each time a value is taken:
+    /// each wake hands a task from one thread to another, which costs
+    /// more than a value.
+    fn refills(&self) -> bool {
+        self.asked || self.buf.len() <= self.room() / 2
+    }
+
+    /// Hold back the feeders that wait for room, until the slice of the
+    /// thread that took a value ends (see [`Holding`]). `false` where no
+    /// slice runs on the thread: they are woken at once then.
+    fn hold(&self) -> bool {
+        HELD.with(|held| match &mut *held.borrow_mut() {
+            Some(channels) => {
+                if !channels.iter().any(|held| held.ptr_eq(&self.me)) {
+                    channels.push(self.me.clone());
+                }
+                true
+            }
+            None => false,
+        })
     }
 
     /// A reader asks, or room came free: every feeder that waits for
@@ -310,6 +349,99 @@ impl State {
         }
         self.closed = Some(close);
         true
+    }
+}
+
+thread_local! {
+    /// The channels whose feeders a take on this thread holds back
+    /// ([`State::hold`]) while it runs a slice: `None` where no slice
+    /// runs ([`Holding`]).
+    static HELD: RefCell<Option<Vec<Weak<Channel>>>> = const { RefCell::new(None) };
+}
+
+/// A slice of silt code runs on this thread: a take from a buffer may
+/// hold back the feeders that wait for room in it, until
+/// [`Holding::end`] or [`let_go_held`]. Whoever runs a slice lets go
+/// of them before the thread waits, and before its task waits or ends:
+/// a feeder is never held back while its reader waits, so it is never
+/// what a deadlock waits for. (Its reader may wait for something that
+/// the feeder does on its next value, not for the next value itself.)
+pub(crate) struct Holding {
+    outer: Option<Vec<Weak<Channel>>>,
+    ended: bool,
+}
+
+impl Holding {
+    pub(crate) fn begin() -> Holding {
+        let outer = HELD.with(|held| held.replace(Some(Vec::new())));
+        Holding {
+            outer,
+            ended: false,
+        }
+    }
+
+    /// Until the value is dropped, no take on this thread holds a feeder
+    /// back, whatever list a slice around it keeps.
+    fn suspend() -> Holding {
+        let outer = HELD.with(|held| held.replace(None));
+        Holding {
+            outer,
+            ended: false,
+        }
+    }
+
+    /// The slice has ended: the feeders it held back are woken, where
+    /// they still wait for room their channel has.
+    pub(crate) fn end(mut self, wake: &dyn Wake) {
+        self.ended = true;
+        let held = HELD.with(|held| held.replace(self.outer.take()));
+        let_go(held.unwrap_or_default(), wake);
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        // What a suspend kept is back. (A slice that a panic unwinds ends
+        // the run of every task, `Inner::fail`: what it held back is
+        // dropped.)
+        if !self.ended {
+            let _ = HELD.try_with(|held| held.replace(self.outer.take()));
+        }
+    }
+}
+
+/// One slice of a task, `slice`: its takes hold feeders back until it
+/// returns, and then they are woken. What follows the slice until the
+/// guard it gives is dropped (the task's park, its end) holds nothing
+/// back: a take there wakes at once, as where no slice runs. It does
+/// not go on the list of a thread around it either, such as the thread
+/// that waits and runs the tasks itself where no worker does (the
+/// playground): that thread counts as waiting, and nobody would let go
+/// of what its list held while it waits.
+pub(crate) fn task_slice<R>(wake: &dyn Wake, slice: impl FnOnce() -> R) -> (R, Holding) {
+    let outside = Holding::suspend();
+    let holding = Holding::begin();
+    let result = slice();
+    holding.end(wake);
+    (result, outside)
+}
+
+/// Wake the feeders that the slice running on this thread has held back
+/// so far, as at its end: the thread is about to wait.
+pub(crate) fn let_go_held(wake: &dyn Wake) {
+    let held = HELD.with(|held| held.borrow_mut().as_mut().map(std::mem::take));
+    let_go(held.unwrap_or_default(), wake);
+}
+
+/// How many channels the slice running on this thread holds back.
+#[cfg(test)]
+pub(crate) fn held_count() -> usize {
+    HELD.with(|held| held.borrow().as_ref().map_or(0, Vec::len))
+}
+
+fn let_go(held: Vec<Weak<Channel>>, wake: &dyn Wake) {
+    for channel in held.iter().filter_map(Weak::upgrade) {
+        channel.wake_held(wake);
     }
 }
 
@@ -493,7 +625,7 @@ impl Channel {
     /// feeder may hold `ahead` without being asked for them (see
     /// [`Arm::Demand`](super::Arm)) unless its reader drains it.
     pub fn fed(id: usize, capacity: usize, ahead: usize) -> Arc<Channel> {
-        Arc::new(Channel {
+        Arc::new_cyclic(|me| Channel {
             id,
             capacity,
             on_abandon: OnceLock::new(),
@@ -514,8 +646,22 @@ impl Channel {
                 drainers: 0,
                 ahead,
                 stale: 0,
+                me: me.clone(),
             }),
         })
+    }
+
+    /// A thread's slice that held back the feeders of the channel has
+    /// ended: those that still wait for room it has are woken.
+    fn wake_held(&self, wake: &dyn Wake) {
+        let mut wakes = Wakes::default();
+        {
+            let mut state = self.state.lock();
+            if state.demand().is_some() {
+                state.wake_feeders(&mut wakes);
+            }
+        }
+        wakes.send(wake);
     }
 
     pub fn id(&self) -> usize {

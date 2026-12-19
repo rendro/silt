@@ -1,0 +1,86 @@
+-- A stream's source works ahead of its reader. Here the reader takes one
+-- value and then waits for what the source does as it makes a later
+-- value (a send to another channel). The source must go on and make it,
+-- whichever way the value was taken, on the program's thread or in a task.
+import channel
+import list
+import option
+import stream
+import task
+import time
+
+-- A stream of 1, 2, 3, ... whose function sends each number to `log` as
+-- it makes it.
+fn counting(log: Channel(Int)) -> Channel(Int) {
+  stream.unfold(1) { n ->
+    channel.send(log, n)
+    Some((n, n + 1))
+  }
+}
+
+-- The 17 numbers the source makes before it waits for room (16 in its
+-- buffer, one in hand).
+fn made_ahead(log: Channel(Int)) {
+  list.each(1..17) { _ -> let _ = channel.receive(log) }
+  time.sleep(time.ms(20))
+}
+
+fn read_one(name: String, take: Fn(Channel(Int)) -> Int) {
+  let log = channel.new(100)
+  let s = counting(log)
+  made_ahead(log)
+  let first = take(s)
+  -- Made only once the source goes on.
+  let next = channel.receive(log) |> option.unwrap_or(0)
+  println("{name}: took {first}, then the source made {next}")
+}
+
+-- A sink that reads to the end: by its second value the stage has filled
+-- its output and waits for room; the function then waits for the value
+-- the stage makes next.
+fn fold_waits(name: String) {
+  let log = channel.new(100)
+  let s = stream.from_range(1, 40) |> stream.map { i ->
+    channel.send(log, i)
+    i
+  }
+  let seen = stream.fold(s, 0) { acc, v ->
+    match v {
+      1 -> {
+        made_ahead(log)
+        acc
+      }
+      2 -> channel.receive(log) |> option.unwrap_or(0)
+      _ -> acc
+    }
+  }
+  println("{name}: the stage went on to {seen}")
+}
+
+fn all(on: String) {
+  read_one("{on} receive") { s -> channel.receive(s) |> option.unwrap_or(0) }
+  read_one("{on} select") { s ->
+    match channel.select([channel.Recv(s)]) {
+      channel.Received(_, Some(v)) -> v
+      _ -> 0
+    }
+  }
+  read_one("{on} try_receive") { s ->
+    match channel.try_receive(s) {
+      channel.Message(v) -> v
+      _ -> 0
+    }
+  }
+  read_one("{on} receive_timeout") { s ->
+    match channel.receive_timeout(s, time.seconds(5)) {
+      channel.Message(v) -> v
+      _ -> 0
+    }
+  }
+  fold_waits("{on} fold")
+}
+
+fn main() {
+  all("thread")
+  task.join([{ -> all("task") }])
+}

@@ -1,0 +1,10 @@
+thread receive: took 1, then the source made 18
+thread select: took 1, then the source made 18
+thread try_receive: took 1, then the source made 18
+thread receive_timeout: took 1, then the source made 18
+thread fold: the stage went on to 18
+task receive: took 1, then the source made 18
+task select: took 1, then the source made 18
+task try_receive: took 1, then the source made 18
+task receive_timeout: took 1, then the source made 18
+task fold: the stage went on to 18

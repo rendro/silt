@@ -333,5 +333,64 @@ fn main() {
   assert.equal(ran.ok, true);
 });
 
+await test('a task that takes from a full stream, then waits for what its source does next', (mod) => {
+  // One thread: the program's thread runs the tasks while it waits. A
+  // task's take at its park must not hold the source back on that
+  // thread's list, which nobody lets go of while it waits.
+  const ran = run(mod, `import channel
+import list
+import option
+import stream
+import task
+import time
+
+fn counting(log: Channel(Int)) -> Channel(Int) {
+  stream.unfold(1) { n ->
+    channel.send(log, n)
+    Some((n, n + 1))
+  }
+}
+
+-- The 17 numbers the source makes before it waits for room.
+fn made_ahead(log: Channel(Int)) {
+  list.each(1..17) { _ -> let _ = channel.receive(log) }
+}
+
+fn select_one(s: Channel(Int)) -> Int {
+  match channel.select([channel.Recv(s)]) {
+    channel.Received(_, Some(v)) -> v
+    _ -> 0
+  }
+}
+
+fn read_one(name: String) -> String {
+  let log = channel.new(100)
+  let s = counting(log)
+  made_ahead(log)
+  let first = select_one(s)
+  let next = channel.receive(log) |> option.unwrap_or(0)
+  "{name}: took {first}, then the source made {next}"
+}
+
+fn main() {
+  task.join([{ -> println(read_one("join")) }])
+  match task.first_ok([{ -> Ok(read_one("first_ok")) }, { -> Err("no") }]) {
+    Ok(line) -> println(line)
+    Err(e) -> println(e)
+  }
+  match task.deadline(time.seconds(5)) { -> read_one("deadline") } {
+    Some(line) -> println(line)
+    None -> println("deadline: None")
+  }
+}
+`);
+  assert.equal(ran.error, '');
+  assert.equal(
+    ran.output,
+    'join: took 1, then the source made 18\nfirst_ok: took 1, then the source made 18\ndeadline: took 1, then the source made 18\n',
+  );
+  assert.equal(ran.ok, true);
+});
+
 console.log(failed === 0 ? '\nall passed' : `\n${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
