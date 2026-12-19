@@ -2140,9 +2140,11 @@ impl TypeChecker {
             method_ty: substitute_vars(declared, &mapping),
         };
         // (While the bodies are checked: what a call `T.decode(value)`
-        // here owes, the impl's method's own `Pred::Given`s at the types
-        // `T` gives its parameters, which a scope's end may make general,
-        // passed on to its uses.)
+        // here owes, what the impl's method asks beside its `where`
+        // clause, which the walk judged, at the types `T` gives its
+        // parameters: of an impl of this module its own `Pred::Given`s,
+        // which a scope's end may make general, passed on to its uses; of
+        // one of another module, the needs its module decided.)
         if !self.settling {
             let Some(entry) = (self.reached_method(tr, ty, method, &need.method_ty))
                 .filter(|entry| !entry.structural)
@@ -2154,7 +2156,7 @@ impl TypeChecker {
             let mut mapping: HashMap<TyVar, Type> = HashMap::new();
             match_type(&scheme.ty, &need.method_ty, &scheme.vars, &mut mapping);
             for pred in &scheme.preds {
-                if let Pred::Given { .. } = pred {
+                if !matches!(pred, Pred::Trait { .. }) {
                     self.want(pred.substitute(&mapping), origin);
                 }
             }
