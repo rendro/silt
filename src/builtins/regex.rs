@@ -13,18 +13,6 @@ use crate::typeinfo::bv;
 use crate::value::{Compiled, Value};
 use crate::vm::{Step, VmError, iterate, next};
 
-/// How `RegexError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("InvalidPattern", [Value::String(m, _), Value::Int(pos)]) => {
-            format!("invalid regex pattern at position {pos}: {m}")
-        }
-        ("TooBig", []) => "compiled regex exceeds size budget".to_string(),
-        _ => return None,
-    })
-}
-
 // ── The functions ───────────────────────────────────────────────────
 
 fn string(s: &str) -> Value {

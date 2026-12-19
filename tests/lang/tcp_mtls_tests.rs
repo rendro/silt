@@ -232,6 +232,22 @@ fn hex_char(n: u8) -> char {
 
 // ── Tests ──────────────────────────────────────────────────────────────
 
+/// Silt's TLS offers X25519 first, as v0.59.0 did and as common clients
+/// do: a client of silt (`tcp.connect_tls`, the http client) sends its
+/// key share for the first group, so a server that takes X25519 needs no
+/// second round trip. (A rustls server picks by its own ranking whatever
+/// the order: P-384 over X25519.)
+#[test]
+fn silt_offers_x25519_first() {
+    let groups: Vec<_> = silt::testing::builtins::tls_provider()
+        .kx_groups
+        .iter()
+        .map(|group| group.name())
+        .collect();
+    use rustls::NamedGroup::{X25519, secp256r1, secp384r1};
+    assert_eq!(groups, [X25519, secp256r1, secp384r1]);
+}
+
 // Quarantine lifted (round 92). The d17ff85 quarantine blamed
 // "rustls 0.23's stricter client-auth defaults", but the fixtures and
 // the product mTLS path were both fine. The real bug was a startup

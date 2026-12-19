@@ -17,5 +17,14 @@ fn main() {
     Ok(_) -> println("wrong: should error")
     Err(e) -> println("{e}")
   }
+  -- a text that is no ASCII is counted and named by its characters
+  match bytes.from_hex("aé") {
+    Ok(_) -> println("wrong: should error")
+    Err(e) -> println("{e}")
+  }
+  match bytes.from_hex("é") {
+    Ok(_) -> println("wrong: should error")
+    Err(e) -> println("{e}")
+  }
   println("[{bytes.to_hex(bytes.empty())}]")
 }

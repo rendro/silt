@@ -1,0 +1,24 @@
+-- An at_once above the 100,000 tasks that can run at once is refused at
+-- the call, before any worker starts, by task.each and by task.map with
+-- more items than that; task.map with fewer items runs one worker for
+-- each item, whatever at_once asks.
+import channel
+import list
+import task
+
+fn main() {
+  let ch: Channel(Int) = channel.new(0)
+  let tries = [
+    { -> task.each(ch, 100001) { _ -> () } },
+    { ->
+      let _ = task.map(1..100001, 100001) { x -> x }
+    },
+    { -> println(task.map([1, 2, 3], 150000) { x -> x * 2 }) },
+  ]
+  list.each(tries) { work ->
+    match task.guard(work) {
+      Ok(_) -> println("no error")
+      Err(e) -> println("{e.message} ({e.location})")
+    }
+  }
+}

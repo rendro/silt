@@ -83,39 +83,6 @@ fn classify_float_parse_error(s: &str) -> Value {
     Value::variant(bv::FLOAT_INVALID_DIGIT, [Value::Int(offset)])
 }
 
-/// What a variant of `IntError` or of `FloatError` reads as: the two
-/// enums have the same variants.
-fn parse_error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("Empty", []) => "no digits".to_string(),
-        ("InvalidDigit", [Value::Int(offset)]) => {
-            format!("invalid digit at byte {offset}")
-        }
-        ("Overflow", []) => "number too large".to_string(),
-        ("Underflow", []) => "number too small".to_string(),
-        _ => return None,
-    })
-}
-
-/// How `IntError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn int_error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    parse_error_text(tag, fields)
-}
-
-/// How `FloatError` shows the variant `tag` with
-/// `fields`: `None` if they are no variant of it. It has the variants
-/// of `IntError` and `NotFinite`; a literal out of range is said by the
-/// `Float` bound it passes.
-pub(crate) fn float_error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    match (tag, fields) {
-        ("NotFinite", []) => Some("not a finite number".to_string()),
-        ("Overflow", []) => Some("number out of range: above float.max_value".to_string()),
-        ("Underflow", []) => Some("number out of range: below float.min_value".to_string()),
-        _ => parse_error_text(tag, fields),
-    }
-}
-
 /// Build a `Float` from the result of a float operation, raising the
 /// error `msg` names when the result is NaN or infinite: a `Float` is
 /// always finite, so an operation with no finite result fails the way
