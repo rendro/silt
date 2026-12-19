@@ -1,0 +1,45 @@
+-- cmd: check
+-- exit: 1
+-- What the body of a `json.Decode` impl of another module gives a
+-- decoder is judged at the type each route to the impl gives its
+-- variable, as for an impl of the same module: at the top, in a list, in
+-- a field (of json and of toml), through json.decode, a generic function
+-- and a trait bound; a toml or csv decoder in the body too.
+import json
+import toml
+import time
+import w
+
+type R { f: w.W(Option(Int)) }
+
+type Tm { f: w.W(Option(Int)) }
+
+fn get(s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+  json.parse(s, t)
+}
+
+trait Rd {
+  fn rd(self, s: String, type t) -> Result(t, json.JsonError) where t: json.Decode
+}
+
+type K {
+  k: Int,
+}
+
+trait Rd for K {
+  fn rd(self, s: String, type t) -> Result(t, json.JsonError) where t: json.Decode {
+    json.parse(s, t)
+  }
+}
+
+fn main() {
+  println(json.parse("1", w.W(Option(Int))))
+  println(json.parse("[1]", List(w.W(Option(Int)))))
+  println(json.parse("""{"f": 1}""", R))
+  println(toml.parse("f = 1", Tm))
+  println(json.decode(json.Null, w.W(Option(Int))))
+  println(get("1", w.W(Option(Int))))
+  println(Rd.rd(K { k: 1 }, "1", w.W(Option(Int))))
+  println(json.parse("1", w.T(time.Date)))
+  println(json.parse("1", w.C(Int)))
+}

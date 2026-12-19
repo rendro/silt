@@ -2108,6 +2108,35 @@ impl TypeChecker {
         self.placing_vias = placing;
     }
 
+    /// The method `decode` of the written `json.Decode` impl that
+    /// decodes `ty`, and the type a call `T.decode(value)` gives it
+    /// there.
+    fn decode_method_at(&self, ty: &Type) -> Option<(Type, &MethodEntry)> {
+        let tr = TraitKey::builtin("Decode");
+        let method = intern("decode");
+        let info = self.tables.traits.get(&tr)?;
+        let (_, declared) = info.methods.iter().find(|(name, _)| *name == method)?;
+        let method_ty = substitute_vars(declared, &HashMap::from([(info.self_var, ty.clone())]));
+        let entry =
+            (self.reached_method(tr, ty, method, &method_ty)).filter(|entry| !entry.structural)?;
+        Some((method_ty, entry))
+    }
+
+    /// What that method (`decode_method_at`) asks, those of its
+    /// predicates `keep` keeps, at the types `ty` gives its variables.
+    fn decode_method_preds(&self, ty: &Type, keep: impl Fn(&Pred) -> bool) -> Option<Vec<Pred>> {
+        let (method_ty, entry) = self.decode_method_at(ty)?;
+        let scheme = self.method_scheme(entry);
+        let mut mapping: HashMap<TyVar, Type> = HashMap::new();
+        match_type(&scheme.ty, &method_ty, &scheme.vars, &mut mapping);
+        Some(
+            (scheme.preds.iter())
+                .filter(|pred| keep(pred))
+                .map(|pred| pred.substitute(&mapping))
+                .collect(),
+        )
+    }
+
     /// Owe, at `origin`, what the method `decode` of the written
     /// `json.Decode` impl that decodes `ty` asks of the types the impl
     /// is at, as a call `T.decode(value)` there owes it (`via_owed`):
@@ -2124,39 +2153,16 @@ impl TypeChecker {
         if self.settling && !self.decode_impl_asks_more(ty) {
             return;
         }
-        let tr = TraitKey::builtin("Decode");
-        let method = intern("decode");
-        let Some(info) = self.tables.traits.get(&tr) else {
-            return;
-        };
-        let Some((_, declared)) = info.methods.iter().find(|(name, _)| *name == method) else {
-            return;
-        };
-        let mapping = HashMap::from([(info.self_var, ty.clone())]);
-        let need = ViaNeed {
-            tr,
-            method,
-            receiver: ty.clone(),
-            method_ty: substitute_vars(declared, &mapping),
-        };
         // (While the bodies are checked: what a call `T.decode(value)`
-        // here owes, the impl's method's own `Pred::Given`s at the types
-        // `T` gives its parameters, which a scope's end may make general,
-        // passed on to its uses.)
+        // here owes, what the impl's method asks beside its `where`
+        // clause, which the walk judged, at the types `T` gives its
+        // parameters: of an impl of this module its own `Pred::Given`s,
+        // which a scope's end may make general, passed on to its uses; of
+        // one of another module, the needs its module decided.)
         if !self.settling {
-            let Some(entry) = (self.reached_method(tr, ty, method, &need.method_ty))
-                .filter(|entry| !entry.structural)
-                .cloned()
-            else {
-                return;
-            };
-            let scheme = self.method_scheme(&entry);
-            let mut mapping: HashMap<TyVar, Type> = HashMap::new();
-            match_type(&scheme.ty, &need.method_ty, &scheme.vars, &mut mapping);
-            for pred in &scheme.preds {
-                if let Pred::Given { .. } = pred {
-                    self.want(pred.substitute(&mapping), origin);
-                }
+            let preds = self.decode_method_preds(ty, |pred| !matches!(pred, Pred::Trait { .. }));
+            for pred in preds.into_iter().flatten() {
+                self.want(pred, origin);
             }
             return;
         }
@@ -2165,6 +2171,16 @@ impl TypeChecker {
         if !free_vars_in(ty).is_empty() || !super::inference::rigid_vars(ty).is_empty() {
             return;
         }
+        let Some((method_ty, _)) = self.decode_method_at(ty) else {
+            return;
+        };
+        let method = intern("decode");
+        let need = ViaNeed {
+            tr: TraitKey::builtin("Decode"),
+            method,
+            receiver: ty.clone(),
+            method_ty,
+        };
         // (The note names the impl's method, `W.decode`, after the
         // function that passes the type on, if one does.)
         let link = (self.type_name_for_impl(ty)).map(|head| intern(&format!("{head}.{method}")));
@@ -2180,30 +2196,13 @@ impl TypeChecker {
     /// impl's `where` clause asks of its parts, and what its method asks
     /// (`owe_decode_body`).
     fn owe_decode_clause(&mut self, ty: &Type, origin: Origin, passer: Option<Symbol>) {
-        let tr = TraitKey::builtin("Decode");
-        let method = intern("decode");
-        let Some(info) = self.tables.traits.get(&tr) else {
+        let other_traits =
+            |pred: &Pred| matches!(pred, Pred::Trait { tr, .. } if !Self::is_decode(*tr));
+        let Some(preds) = self.decode_method_preds(ty, other_traits) else {
             return;
         };
-        let Some((_, declared)) = info.methods.iter().find(|(name, _)| *name == method) else {
-            return;
-        };
-        let method_ty = substitute_vars(declared, &HashMap::from([(info.self_var, ty.clone())]));
-        let Some(entry) = (self.reached_method(tr, ty, method, &method_ty))
-            .filter(|entry| !entry.structural)
-            .cloned()
-        else {
-            return;
-        };
-        let scheme = self.method_scheme(&entry);
-        let mut mapping: HashMap<TyVar, Type> = HashMap::new();
-        match_type(&scheme.ty, &method_ty, &scheme.vars, &mut mapping);
-        for pred in &scheme.preds {
-            if let Pred::Trait { tr: bound, .. } = pred
-                && !Self::is_decode(*bound)
-            {
-                self.want(pred.substitute(&mapping), origin);
-            }
+        for pred in preds {
+            self.want(pred, origin);
         }
         self.owe_decode_body(ty, origin, passer);
     }
@@ -2217,18 +2216,22 @@ impl TypeChecker {
         })
     }
 
+    /// Whether `check` is a json decoder's of a type as it is, not in an
+    /// Option: what a `json.Decode` bound of the type asks too.
+    fn decodes_as_json_bound(check: &BuiltinCheck) -> bool {
+        matches!(check, BuiltinCheck::Decodes { decoding, .. }
+            if decoding.family == crate::builtins::registry::decoding::Family::Json
+                && !decoding.in_option)
+    }
+
     /// Whether `check`, which the body `body` gives one of its variables
     /// as it is, asks only what the variable's `json.Decode` does: a json
     /// decoder's, not in an Option, in the method of a `json.Decode`
     /// impl, whose `where` clause asks that of the variable wherever the
     /// impl is used.
     pub(super) fn decoded_as_its_clause(&self, body: Option<Symbol>, check: &BuiltinCheck) -> bool {
-        Self::decode_impl_body(body)
-            && matches!(check, BuiltinCheck::Decodes { decoding, .. }
-                if decoding.family == crate::builtins::registry::decoding::Family::Json
-                    && !decoding.in_option)
+        Self::decode_impl_body(body) && Self::decodes_as_json_bound(check)
     }
-
     /// Whether a written `json.Decode` impl has a `where` clause: only
     /// the method of one asks anything of the types its impl is at.
     pub(super) fn decode_impls_ask(&self) -> bool {
@@ -2246,32 +2249,15 @@ impl TypeChecker {
     /// method that only decodes its variables as json, `a.decode(value)`
     /// or `json.decode(value, List(a))`, asks what the clause does.
     fn decode_impl_asks_more(&self, ty: &Type) -> bool {
-        let tr = TraitKey::builtin("Decode");
+        let Some((_, entry)) = self.decode_method_at(ty) else {
+            return false;
+        };
         let method = intern("decode");
-        let Some(info) = self.tables.traits.get(&tr) else {
-            return false;
-        };
-        let Some((_, declared)) = info.methods.iter().find(|(name, _)| *name == method) else {
-            return false;
-        };
-        let method_ty = substitute_vars(declared, &HashMap::from([(info.self_var, ty.clone())]));
-        let Some(entry) =
-            (self.reached_method(tr, ty, method, &method_ty)).filter(|entry| !entry.structural)
-        else {
-            return false;
-        };
-        // (A json decoder's of a type as it is, which a `json.Decode`
-        // bound of the type asks too.)
-        let plain = |check: &BuiltinCheck| {
-            matches!(check, BuiltinCheck::Decodes { decoding, .. }
-                if decoding.family == crate::builtins::registry::decoding::Family::Json
-                    && !decoding.in_option)
-        };
         (entry.preds.iter()).any(|pred| match pred {
             Pred::Trait { tr: bound, .. } => !Self::is_decode(*bound),
             Pred::Given { given, body, .. } => {
                 let key = (self.rigid_rep_var(*given), *body);
-                !self.builtin_needs_of(*given, *body).iter().all(plain)
+                !(self.builtin_needs_of(*given, *body).iter()).all(Self::decodes_as_json_bound)
                     || self.tables.held_needs.contains_key(given)
                     || (self.via_needs.get(&key).into_iter().flatten())
                         .any(|need| !Self::is_decode(need.tr) || need.method != method)

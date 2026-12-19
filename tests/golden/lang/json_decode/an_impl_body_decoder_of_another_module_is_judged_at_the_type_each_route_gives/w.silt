@@ -1,0 +1,42 @@
+import json
+import toml
+import csv
+
+pub type W(a) {
+  n: Int,
+}
+
+trait json.Decode for W(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, Option(a)) {
+      Ok(_) -> Ok(W { n: 1 })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+pub type T(a) {
+  n: Int,
+}
+
+trait json.Decode for T(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match toml.parse("x = 1", a) {
+      Ok(_) -> Ok(T { n: 1 })
+      Err(e) -> Err(json.Other("{e}", 0, 0, 0))
+    }
+  }
+}
+
+pub type C(a) {
+  n: Int,
+}
+
+trait json.Decode for C(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match csv.parse("x\n1\n", a) {
+      Ok(_) -> Ok(C { n: 1 })
+      Err(e) -> Err(json.Other("{e}", 0, 0, 0))
+    }
+  }
+}

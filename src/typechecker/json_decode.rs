@@ -181,11 +181,13 @@ impl TypeChecker {
     /// Owe, of each type variable directly in an `Option` in `ty`, a type
     /// the decode at `origin` gives `json.Decode`, or in a field of a type
     /// in it (`x: Option(a)` of `R(t)`), that it is no `Option` there:
-    /// `t` given `Option(Int)` makes an Option in an Option.
+    /// `t` given `Option(Int)` makes an Option in an Option. (`passer`
+    /// and the functions after it hand the type on to the decoder.)
     pub(super) fn owe_option_around_variables(
         &mut self,
         ty: &Type,
         origin: Origin,
+        passer: Option<Symbol>,
         owners: &[crate::defs::ModuleId],
     ) {
         let under = self.vars_under_options(ty);
@@ -199,7 +201,7 @@ impl TypeChecker {
         for var in under {
             if !owed.contains(&var) {
                 owed.push(var.clone());
-                self.owe_for_variable(check, var, ty, None, owners, origin);
+                self.owe_for_variable(check, var, ty, passer, owners, origin);
             }
         }
     }
@@ -891,7 +893,7 @@ impl TypeChecker {
     /// far as each is known. On each variable, a route by which the
     /// opaque type of the module `refused` is refused, where there is
     /// one: the route the error is about.
-    fn passed_through_refused(
+    pub(super) fn passed_through_refused(
         &self,
         asker: Option<Asker>,
         refused: Option<crate::defs::ModuleId>,
