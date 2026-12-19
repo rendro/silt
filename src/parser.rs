@@ -1392,7 +1392,8 @@ impl<'src> Parser<'src> {
     /// of a name missing behind a `.` that ends a line: a field name may
     /// be a keyword (`e.type`), so `list.` then `let rows = ...` reads
     /// `list.let`, and the error comes on the keyword's line (at
-    /// `rows`). An error on another line keeps its own message.
+    /// `rows`, the token behind the keyword). An error at another token
+    /// keeps its own message.
     fn dangling_dot(&self, item: std::ops::Range<usize>, error: Diagnostic) -> Diagnostic {
         let tokens = &self.tokens[item.start..item.end.min(self.tokens.len())];
         let keyword = tokens
@@ -1414,35 +1415,45 @@ impl<'src> Parser<'src> {
                     | Token::Trait => tok.kind.keyword()?,
                     _ => return None,
                 };
-                let between = self
-                    .source
-                    .get(tok.span.start_offset()..error.span.start_offset())?;
+                // (Read as a field name, the keyword fails at the token
+                // behind it; an error further on is of the line's own.)
+                let behind = self.tokens.get(item.start + i + 1)?.span;
                 (tokens[i - 1].kind == Token::Dot
                     && self.starts_line[item.start + i]
-                    && tok.span.file == error.span.file
-                    && !between.contains('\n'))
-                .then_some((i, keyword))
+                    && behind.file == error.span.file
+                    && behind.start == error.span.start)
+                    .then_some((i, keyword))
             });
-        let Some((i, keyword)) = keyword else {
-            return error;
-        };
-        let dot = tokens[i - 1].span;
-        let left = match i.checked_sub(2).map(|at| &tokens[at]) {
+        match keyword {
+            Some((i, keyword)) => self.name_missing_after_dot(item.start + i - 1, Some(keyword)),
+            None => error,
+        }
+    }
+
+    /// The error of a name missing behind the `.` at token `dot`, which
+    /// ends its line; `keyword` is the keyword of the next line that was
+    /// read as the field name, if one was.
+    fn name_missing_after_dot(&self, dot: usize, keyword: Option<&str>) -> Diagnostic {
+        let at = self.tokens[dot].span;
+        let left = match dot.checked_sub(1).map(|before| &self.tokens[before]) {
             Some(Tok {
                 kind: Token::Ident(name),
                 span,
                 ..
-            }) if span.end == dot.start => format!("{}.", intern::resolve(*name)),
+            }) if span.end == at.start => format!("{}.", intern::resolve(*name)),
             _ => ".".to_string(),
+        };
+        let read = match keyword {
+            Some(keyword) => format!(", so `{keyword}` on the next line was read as a field name"),
+            None => String::new(),
         };
         Diagnostic::error(
             Code::ExpectedIdentifier,
-            dot,
+            at,
             format!("expected a name after `{left}`"),
         )
         .with_help(format!(
-            "the `.` ends its line, so `{keyword}` on the next line was read as a field \
-             name: write the name behind the `.`, or remove the `.`"
+            "the `.` ends its line{read}: write the name behind the `.`, or remove the `.`"
         ))
     }
 
@@ -4826,6 +4837,12 @@ impl<'src> Parser<'src> {
                         )
                         .with_help(TUPLE_INDEX_HELP));
                     } else {
+                        if self.peek().keyword().is_none()
+                            && !matches!(self.peek(), Token::Ident(_))
+                            && (self.nl_before() || self.at(&Token::Eof))
+                        {
+                            return Err(self.name_missing_after_dot(self.pos - 1, None));
+                        }
                         let (field, field_span) = self.expect_field_name()?;
                         // Qualified record construction —
                         // `util.Pt { x: 1, y: 2 }` builds the same value as

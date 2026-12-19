@@ -1,4 +1,4 @@
-13:1 error expected identifier, found }
+12:7 error expected a name after `mail.`
 > hover 10:18
 ```silt
 pub opaque type Email
