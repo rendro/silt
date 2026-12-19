@@ -2629,7 +2629,8 @@ fn test_scheduler_list_fold_with_yielding_callback_string_acc() {
 // `list.fold` and the other builtins of `vm::iterate` call their
 // function for each element in the frame of the last call
 // (`Native::again`): a fold over ten thousand elements makes no frame
-// for each.
+// for each. (One may be made where a slice ends, 2000 steps: a few
+// dozen here.)
 
 /// A function `add_score` with a bound, as a fold's function.
 const BOUND_ADD: &str = "trait Score {\n  fn score(self) -> Int\n}\n\
@@ -2673,14 +2674,14 @@ fn a_builtin_calls_its_function_again_in_the_frame_of_the_last_call() {
     ] {
         let (given, made) = frames_made(decls, call);
         assert_eq!(given, value, "{call}");
-        assert!(made < 10, "{call} made {made} frames");
+        assert!(made < 100, "{call} made {made} frames");
     }
     // A function with a bound, whose dictionary comes with each call:
     // the frames are those of its calls of `Score.score`, one a round.
     let (given, made) = frames_made(BOUND_ADD, "list.fold(1..10000, 0, add_score)");
     assert_eq!(given, sum);
     assert!(
-        made < 10_010,
+        made < 10_100,
         "a fold of a function with a bound made {made} frames"
     );
     // (Frames are counted: a recursion makes one for each call.)
