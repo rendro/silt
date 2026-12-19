@@ -25,6 +25,7 @@ mod lsp_fetches_nothing_tests;
 mod lsp_fixed_order_tests;
 mod lsp_fn_decl_rename_and_handlers_tests;
 mod lsp_fn_destructured_params_tests;
+mod lsp_folding_bodies_tests;
 mod lsp_folding_comment_string_skip_tests;
 mod lsp_folding_no_dups_tests;
 mod lsp_hover_callee_signature_tests;
