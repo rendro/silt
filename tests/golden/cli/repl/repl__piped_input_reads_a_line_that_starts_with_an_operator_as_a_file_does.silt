@@ -4,5 +4,5 @@
 -- that starts with |> goes on with the entry above it, so `text` is the
 -- joined string (it was `rows`, and the next two lines were errors). A
 -- line that starts with + starts a statement, as in a file. An entry
--- that starts with |> has nothing above it: its error says what to do
--- (round 14, M8).
+-- that starts with |> has nothing above it: an error, as in a file (the
+-- help on what to do is given at the prompt only, R16 RP-2).
