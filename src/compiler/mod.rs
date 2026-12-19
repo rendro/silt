@@ -306,9 +306,8 @@ pub(crate) struct ModuleUnit {
 }
 
 /// The modules of a program, indexed by the session's module ids, and
-/// which of them is the entry: the one compiled by `compile_program` or
-/// `compile_declarations`. The others are compiled where they are first
-/// imported.
+/// which of them is the entry: the one compiled by `compile_program`.
+/// The others are compiled where they are first imported.
 pub(crate) struct ProgramUnits<'a> {
     pub modules: Vec<ModuleUnit>,
     pub entry: usize,
@@ -679,11 +678,13 @@ impl<'a> Compiler<'a> {
     /// Compile a full program, returning all functions.
     ///
     /// The first function in the returned `Vec` is the top-level
-    /// `<script>`, which ends by calling `entry`, the definition the entry
-    /// module's `main` names (for a REPL entry of statements, the function
-    /// that holds them, whose name no program can write): `GetGlobal
-    /// main ; Call 0 ; Return`. A program without an entry point is never
-    /// run: the session reports that it has no `main`.
+    /// `<script>`, which installs the globals and ends by calling `entry`,
+    /// the definition the entry module's `main` names (for a REPL entry
+    /// of statements, the function that holds them, whose name no program
+    /// can write): `GetGlobal main ; Call 0 ; Return`. With no entry (tests,
+    /// a module, a REPL entry of declarations) it returns Unit. A program
+    /// run without an entry point is never run: the session reports that
+    /// it has no `main`.
     pub(crate) fn compile_program(
         &mut self,
         program: &Program,
@@ -740,34 +741,6 @@ impl<'a> Compiler<'a> {
         let (script, _) = self.end_function(Span::BUILTIN)?;
 
         // Build the result: script first, then all compiled functions.
-        let mut result = vec![script];
-        result.append(&mut self.functions);
-        Ok(result)
-    }
-
-    /// Compile all declarations without calling `main()`.
-    ///
-    /// Returns all compiled functions. The first is a `<script>` that
-    /// installs the globals and returns Unit.  Useful for test runners and
-    /// the REPL where `main()` is not the entry-point.
-    pub(crate) fn compile_declarations(
-        &mut self,
-        program: &Program,
-    ) -> Result<Vec<Function>, Diagnostic> {
-        self.begin_function("<script>".into(), 0, Span::BUILTIN)?;
-        self.fill_late_dicts(program)?;
-
-        let order = self.units.modules[self.units.entry].let_order.clone();
-        for decl in Self::decls_in_init_order(&program.decls, &order) {
-            self.compile_decl(decl)?;
-        }
-
-        // Return Unit instead of calling main: code silt adds itself.
-        let span = Span::BUILTIN;
-        self.emit(Asm::Unit, span)?;
-        self.emit(Asm::Return, span)?;
-
-        let (script, _) = self.end_function(Span::BUILTIN)?;
         let mut result = vec![script];
         result.append(&mut self.functions);
         Ok(result)
@@ -4191,7 +4164,7 @@ fn main() {
         assert!(!has_op(field.chunk(), Op::CallMethod));
     }
 
-    // ── compile_program vs compile_declarations ────────────────────
+    // ── compile_program with and without an entry ──────────────────
 
     #[test]
     fn test_compile_program_calls_main() {
@@ -4205,10 +4178,10 @@ fn main() {
     }
 
     #[test]
-    fn test_compile_declarations_returns_unit() {
+    fn test_compile_program_without_an_entry_returns_unit() {
         let fns = compile("fn main() { let _ = 42 }");
         let script = &fns[0];
-        // compile_declarations emits Unit, Return (no main call)
+        // With no entry the script emits Unit, Return (no main call)
         assert!(has_op(script.chunk(), Op::Unit));
         assert!(has_op(script.chunk(), Op::Return));
     }
