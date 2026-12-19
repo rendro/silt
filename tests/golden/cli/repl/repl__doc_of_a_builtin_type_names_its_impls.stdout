@@ -1,0 +1,4 @@
+Silt REPL (type :quit to exit, :help for commands)
+type Int  -- builtin
+impls: Sh (<repl:2>:1)
+Functions for parsing, converting, and comparing integers, for powers, for the bits of an integer, and the limits of `Int`.

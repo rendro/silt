@@ -217,3 +217,60 @@ fn a_dependent_with_an_open_file_is_renamed_whole() {
     client.shutdown();
     let _ = fs::remove_dir_all(&base);
 }
+
+/// From `app` (the open folder), which depends by path on `geo` and on
+/// `mid`, itself a dependent of `geo`: a rename of `geo.twice` edits
+/// `mid` too, which the server reads whole as a path dependency of the
+/// package it analyses. FAILS on the base: refused, `mid` "would keep
+/// the old name" unless a document of it was open (audit R16, RP-3).
+#[test]
+fn a_dependent_the_open_package_depends_on_is_renamed_whole() {
+    let n = crate::support::next_id();
+    let base =
+        std::env::temp_dir().join(format!("silt_lsp_path_dep_mid_{}_{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let write = |path: &str, text: &str| {
+        let path = base.join(path);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        fs::write(path, text).expect("write");
+    };
+    let manifest = |name: &str, deps: &[&str]| {
+        let mut text = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+        if !deps.is_empty() {
+            text.push_str("\n[dependencies]\n");
+            for dep in deps {
+                text.push_str(&format!("{dep} = {{ path = \"../{dep}\" }}\n"));
+            }
+        }
+        text
+    };
+    write("geo/silt.toml", &manifest("geo", &[]));
+    write(
+        "geo/src/lib.silt",
+        "pub fn twice(n: Int) -> Int {\n  n * 2\n}\n",
+    );
+    write("mid/silt.toml", &manifest("mid", &["geo"]));
+    write(
+        "mid/src/lib.silt",
+        "import geo\n\npub fn four() -> Int {\n  geo.twice(2)\n}\n",
+    );
+    write("app/silt.toml", &manifest("app", &["geo", "mid"]));
+    let main = "import geo\nimport mid\n\nfn main() {\n  println(geo.twice(mid.four()))\n}\n";
+    write("app/src/main.silt", main);
+    let base = silt::testing::source::canonical_path(&base);
+    let main_uri = uri(&base.join("app/src/main.silt"));
+    let mut client = LspClient::spawn_with_root(Some(&uri(&base.join("app"))));
+    client.did_open_and_wait(&main_uri, main);
+    // `twice` in `geo.twice(mid.four())`.
+    let edit = client.request_result(
+        "textDocument/rename",
+        json!({ "textDocument": { "uri": main_uri }, "position": { "line": 4, "character": 14 }, "newName": "double" }),
+    );
+    assert_eq!(
+        files_of(&base, &edit),
+        set(&["app/src/main.silt", "geo/src/lib.silt", "mid/src/lib.silt"]),
+        "{edit}"
+    );
+    client.shutdown();
+    let _ = fs::remove_dir_all(&base);
+}

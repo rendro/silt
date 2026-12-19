@@ -27,7 +27,7 @@ use crate::ast::{Decl, FnDecl, ImportTarget, Program, Selection, TypeBody, TypeD
 use crate::defs::{DefId, DefKind, ModuleId, Res};
 use crate::intern::{Symbol, resolve as resolve_sym};
 use crate::session::Session;
-use crate::source::{SourceFile, Span};
+use crate::source::{SourceFile, SourceName, Span};
 use crate::types::Type;
 
 use super::Server;
@@ -87,8 +87,13 @@ fn imports_a_file(program: &Program) -> bool {
     })
 }
 
+/// Whether `program` writes an impl.
+pub(super) fn writes_an_impl(program: &Program) -> bool {
+    (program.decls.iter()).any(|decl| matches!(decl, Decl::TraitImpl(_)))
+}
+
 /// The session-independent name of the definition `id` of `session`.
-fn def_key(session: &Session, id: DefId) -> DefKey {
+pub(super) fn def_key(session: &Session, id: DefId) -> DefKey {
     let def = session.defs().get(id);
     if def.module.is_builtin() || !def.span.is_in_source() {
         return DefKey::Builtin(id);
@@ -1018,7 +1023,7 @@ impl Server {
     /// say (a file of the package, a dependency's library), so every
     /// such file is checked; the query then finds what it looks for by
     /// what the names resolve to.
-    fn check_unopened(&mut self, wanted: fn(&Program) -> bool) {
+    pub(super) fn check_unopened(&mut self, wanted: fn(&Program) -> bool) {
         let paths: Vec<PathBuf> = self
             .documents
             .values()
@@ -1042,68 +1047,41 @@ impl Server {
         }
     }
 
-    /// The impls of the trait among `keys` in the checked modules of
-    /// every session, in the order of their files. The first such query
-    /// after an analysis checks the workspace files with an impl and
-    /// keeps every impl it finds.
+    /// The impls of the trait among `keys` that the checked modules of
+    /// every session write, in the order of their files. The workspace
+    /// files with an impl are checked first.
     pub(super) fn impls_of(&mut self, keys: &[DefKey]) -> Vec<Location> {
-        if self.impls.is_none() {
-            self.check_unopened(|program| {
-                (program.decls.iter()).any(|decl| matches!(decl, Decl::TraitImpl(_)))
-            });
-            self.impls = Some(self.walk_impls());
+        self.check_unopened(writes_an_impl);
+        let uris = self.file_uris();
+        let mut locations: Vec<Location> = Vec::new();
+        for project in self.projects.values() {
+            let session = &project.session;
+            let traits: HashSet<DefId> = (keys.iter())
+                .filter_map(|key| def_of_key(session, key))
+                .collect();
+            for (_, _, span) in session
+                .written_impls()
+                .filter(|(tr, ..)| traits.contains(&tr.0))
+            {
+                let Some(source) = session.sources().get(span.file) else {
+                    continue;
+                };
+                let (SourceName::Path(path) | SourceName::Overlay(path)) = &source.path else {
+                    continue;
+                };
+                let uri = (uris.get(&path_key(path)).map(|uri| (*uri).clone()))
+                    .or_else(|| super::path_to_file_uri(path));
+                if let Some(uri) = uri {
+                    locations.push(Location::new(uri, span_to_range(&span, source)));
+                }
+            }
         }
-        let traits: HashMap<&PathBuf, HashSet<DefId>> = (self.projects.iter())
-            .map(|(dir, project)| {
-                let session = &project.session;
-                (
-                    dir,
-                    keys.iter()
-                        .filter_map(|key| def_of_key(session, key))
-                        .collect(),
-                )
-            })
-            .collect();
-        let mut locations: Vec<Location> = (self.impls.iter().flatten())
-            .filter(|(dir, tr, _)| traits.get(dir).is_some_and(|ids| ids.contains(tr)))
-            .map(|(_, _, location)| location.clone())
-            .collect();
         locations.sort_by_key(|l| {
             let start = l.range.start;
             (l.uri.as_str().to_string(), start.line, start.character)
         });
         locations.dedup();
         locations
-    }
-
-    /// Every impl of a trait in the checked modules of every session: the
-    /// project's directory, the trait, where the impl is.
-    fn walk_impls(&self) -> Vec<(PathBuf, DefId, Location)> {
-        let uris = self.file_uris();
-        let mut impls = Vec::new();
-        for (dir, project) in &self.projects {
-            let session = &project.session;
-            for module in session.graph().modules() {
-                let Some(analysis) = session.module_analysis(module.id) else {
-                    continue;
-                };
-                let source = module.file.and_then(|file| session.sources().get(file));
-                let uri = (uris.get(&path_key(&module.path)).map(|uri| (*uri).clone()))
-                    .or_else(|| super::path_to_file_uri(&module.path));
-                let (Some(uri), Some(source)) = (uri, source) else {
-                    continue;
-                };
-                for decl in &analysis.ast.decls {
-                    if let Decl::TraitImpl(ti) = decl
-                        && let Some(Res::Def(tr)) = ti.trait_res
-                    {
-                        let location = Location::new(uri.clone(), span_to_range(&ti.span, source));
-                        impls.push((dir.clone(), tr, location));
-                    }
-                }
-            }
-        }
-        impls
     }
 
     /// The URI of each file the server has, an open document's first.

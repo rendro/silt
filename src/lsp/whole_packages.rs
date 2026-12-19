@@ -9,10 +9,13 @@
 //! files that import a module are checked as for the folder's own.
 //!
 //! A package that depends on the definition's package by path and is
-//! outside the folder is read whole too when a document of it is open.
-//! One with none open would keep the old name: a rename of a name it
-//! can see is refused rather than made half. The packages looked at are those in the
-//! folder that holds the definition's package, two levels down.
+//! outside the folder is read whole too when a document of it is open,
+//! or when a package the server analyses depends on it by path (itself
+//! or through another package). One with neither would keep the old
+//! name: a rename of a name it can see is refused rather than made
+//! half. The packages looked at are those in the folder that holds the
+//! definition's package, two levels down; they are looked for once, and
+//! again after a manifest changed.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -51,27 +54,29 @@ impl Server {
     /// Index every `.silt` file of the package of each definition
     /// `target` is named after, when that package is not under the
     /// workspace folder (whose files are indexed already), and of each
-    /// package beside it that depends on it by path and has a document
-    /// open in the editor, but is not under the folder either: the
-    /// server has that document and what it imports, not the package's
-    /// other files (its tests). Once per package between two analyses.
-    /// What a query learned is dropped when a file was new or changed.
+    /// package beside it that depends on it by path, is not under the
+    /// folder either, and that the server reaches: a document of it is
+    /// open in the editor, or an analysed package depends on it by path.
+    /// The server has that package's library, not its other files (its
+    /// tests). Once per package between two analyses. What a query
+    /// learned is dropped when a file was new or changed.
     pub(super) fn load_home_packages(&mut self, target: &Target) {
-        let under_root = |server: &Server, dir: &Path| {
-            server
-                .root
-                .as_ref()
-                .is_some_and(|root| dir.starts_with(root))
-        };
         let mut wanted: Vec<PathBuf> = Vec::new();
+        let mut reached: Option<HashSet<PathBuf>> = None;
         for home in keys_of(target).iter().filter_map(home_package) {
-            if !under_root(self, &home) {
+            if !self.under_root(&home) {
                 wanted.push(home.clone());
             }
-            for (dir, _) in dependents_of(&home) {
+            for (dir, _) in self.dependents_of(&home) {
+                if self.under_root(&dir) {
+                    continue;
+                }
                 let open =
                     (self.documents.values()).any(|doc| doc.open && doc.key.starts_with(&dir));
-                if open && !under_root(self, &dir) {
+                if open
+                    || (reached.get_or_insert_with(|| self.path_dependencies_reached()))
+                        .contains(&dir)
+                {
                     wanted.push(dir);
                 }
             }
@@ -98,7 +103,6 @@ impl Server {
         });
         if changed {
             self.def_uses = None;
-            self.impls = None;
         }
     }
 
@@ -130,7 +134,7 @@ impl Server {
                 continue;
             }
             let home_name = package_name(&home).unwrap_or_default();
-            for (dir, name) in dependents_of(&home) {
+            for (dir, name) in self.dependents_of(&home) {
                 if self.has_files_of(&dir) {
                     continue;
                 }
@@ -148,25 +152,51 @@ impl Server {
     /// Whether the server has every file of the package at `dir`: it is
     /// under the workspace folder, or it was read whole for a query.
     fn has_files_of(&self, dir: &Path) -> bool {
-        self.root.as_ref().is_some_and(|root| dir.starts_with(root))
-            || self.whole_packages.contains(dir)
+        self.under_root(dir) || self.whole_packages.contains(dir)
     }
-}
 
-/// The packages beside the one at `home` (in the folder that holds it,
-/// two levels down) that depend on it by path: each one's directory and
-/// name.
-fn dependents_of(home: &Path) -> Vec<(PathBuf, String)> {
-    let Some(above) = home.parent() else {
-        return Vec::new();
-    };
-    (packages_under(above, 2).into_iter())
-        .filter(|dir| dir != home)
-        .filter_map(|dir| {
-            let (name, deps) = path_dependencies(&dir)?;
-            deps.contains(home).then_some((dir, name))
-        })
-        .collect()
+    /// Whether `dir` is under the workspace folder.
+    fn under_root(&self, dir: &Path) -> bool {
+        self.root.as_ref().is_some_and(|root| dir.starts_with(root))
+    }
+
+    /// The packages beside the one at `home` (in the folder that holds
+    /// it, two levels down) that depend on it by path: each one's
+    /// directory and name. Looked for once, and again after a manifest
+    /// changed.
+    fn dependents_of(&mut self, home: &Path) -> Vec<(PathBuf, String)> {
+        if let Some(found) = self.dependents.get(home) {
+            return found.clone();
+        }
+        let found: Vec<(PathBuf, String)> = (home.parent().into_iter())
+            .flat_map(|above| packages_under(above, 2))
+            .filter(|dir| dir != home)
+            .filter_map(|dir| {
+                let (name, deps) = path_dependencies(&dir)?;
+                deps.contains(home).then_some((dir, name))
+            })
+            .collect();
+        self.dependents.insert(home.to_path_buf(), found.clone());
+        found
+    }
+
+    /// The packages that the analysed packages depend on by path, each
+    /// itself or through another package.
+    fn path_dependencies_reached(&self) -> HashSet<PathBuf> {
+        let mut reached = HashSet::new();
+        let mut left: Vec<PathBuf> = self.projects.keys().cloned().collect();
+        while let Some(dir) = left.pop() {
+            for dep in path_dependencies(&dir)
+                .map(|(_, deps)| deps)
+                .unwrap_or_default()
+            {
+                if reached.insert(dep.clone()) {
+                    left.push(dep);
+                }
+            }
+        }
+        reached
+    }
 }
 
 /// The package directories (those with a `silt.toml`) in `dir` and

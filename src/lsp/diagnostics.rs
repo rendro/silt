@@ -346,8 +346,10 @@ impl Server {
         }
         // What the last queries learned was true of the texts before.
         self.def_uses = None;
-        self.impls = None;
         self.whole_packages.clear();
+        if (self.disk_events.iter()).any(|path| path.ends_with("silt.toml")) {
+            self.dependents.clear();
+        }
         let pending = std::mem::take(&mut self.pending);
         let outcome =
             crate::scheduler::catch_as_error(AssertUnwindSafe(|| analyse(self, &pending)));
