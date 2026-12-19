@@ -951,7 +951,7 @@ impl TypeChecker {
                         let base = self.apply(&base);
                         if !matches!(base, Type::Var(_)) {
                             self.wanted[i].solved = true;
-                            self.update_field(&base, field, &value, origin.span);
+                            self.update_field(&base, field, &value, origin.span, origin.span);
                         }
                     }
                 }
@@ -1203,9 +1203,16 @@ impl TypeChecker {
         Diagnostic::error(Code::TypeMismatch, span, message).with_help(help)
     }
 
-    /// Check `base.{ field: value }` now that the type of `base` is
-    /// known.
-    fn update_field(&mut self, base: &Type, field: Symbol, value: &Type, span: Span) {
+    /// Check `base.{ field: value }` (the value at `at`, the update at
+    /// `span`) now that the type of `base` is known.
+    pub(super) fn update_field(
+        &mut self,
+        base: &Type,
+        field: Symbol,
+        value: &Type,
+        at: Span,
+        span: Span,
+    ) {
         let declared: Vec<(Symbol, Type)> = match base {
             Type::Error | Type::Never => return,
             Type::Generic(name, args) if self.tables.records.contains_key(name) => {
@@ -1218,15 +1225,8 @@ impl TypeChecker {
             }
         };
         match declared.iter().find(|(n, _)| *n == field) {
-            Some((_, declared_ty)) => self.unify(value, declared_ty, span),
-            None => {
-                let base = format!("unknown field '{field}' in {}", self.show_type(base));
-                self.error_help(
-                    Code::UnknownField,
-                    format_record_field_suggestion(base, field, &declared),
-                    span,
-                );
-            }
+            Some((_, declared_ty)) => self.unify_field(field, value, declared_ty, at),
+            None => self.unknown_field(base, field, &declared, span),
         }
     }
 

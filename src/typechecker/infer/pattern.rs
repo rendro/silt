@@ -722,10 +722,10 @@ impl TypeChecker {
                         if self.errors.len() > reported {
                             self.misread_pattern(expected, &given, reported, pattern_span);
                         }
-                        (rec_ref, fields)
+                        (rec_ref, fields, given)
                     },
                 );
-                if let Some((rec_ref, _)) = &declared
+                if let Some((rec_ref, ..)) = &declared
                     && let Some(module) = self.opaque_outside(*rec_ref)
                 {
                     let message = format!(
@@ -739,19 +739,14 @@ impl TypeChecker {
                 let mut subs: Vec<(Symbol, Pat)> = Vec::with_capacity(fields.len());
                 for (field_name, field_span, sub_pat) in fields.iter_mut() {
                     let field_ty = match &declared {
-                        Some((rec_ref, declared_fields)) => {
+                        Some((_, declared_fields, given)) => {
                             match declared_fields.iter().find(|(n, _)| n == field_name) {
                                 Some((_, ft)) => ft.clone(),
                                 None => {
-                                    let base =
-                                        format!("record '{rec_ref}' has no field '{field_name}'");
-                                    self.error_help(
-                                        Code::NoSuchField,
-                                        format_record_field_suggestion(
-                                            base,
-                                            *field_name,
-                                            declared_fields,
-                                        ),
+                                    self.unknown_field(
+                                        given,
+                                        *field_name,
+                                        declared_fields,
                                         *field_span,
                                     );
                                     self.fresh_var()
@@ -777,7 +772,7 @@ impl TypeChecker {
                 // covers nothing.
                 let fits = match self.apply(expected) {
                     Type::Generic(n, _) => match &declared {
-                        Some((rec_ref, _)) => n == *rec_ref,
+                        Some((rec_ref, ..)) => n == *rec_ref,
                         None => self.tables.records.contains_key(&n),
                     },
                     Type::Error | Type::Var(_) | Type::Never => true,
