@@ -411,6 +411,17 @@ impl TypeChecker {
         self.remember_constructor_labels(applied, &param_map);
 
         let fn_type = Type::Fun(param_types.clone(), Box::new(ret_type.clone()));
+        // A written signature is held to the limit of a type as a whole,
+        // where it is written (a use holds each part alone, `apply`).
+        use crate::types::canonical::{EXPANSION_LIMIT, size_within};
+        if !fn_type.holds_error() && size_within(&fn_type, &HashMap::new()) > EXPANSION_LIMIT {
+            let message = super::typeexpr::too_large_text();
+            (self.errors).push(Diagnostic::error(
+                Code::InvalidTypeAnnotation,
+                f.name_span,
+                message,
+            ));
+        }
         let mut bounds: Vec<Pred> = Vec::new();
 
         // Each where clause is a predicate of the scheme. Its type
