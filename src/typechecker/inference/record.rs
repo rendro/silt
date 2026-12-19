@@ -18,26 +18,14 @@ impl TypeChecker {
         ControlFlow::Continue({
             let name = *name;
             // A field written twice in a record literal
-            // (e.g. `User { name: "a", name: "b" }`) is an error:
-            // downstream processing goes through a HashSet that would
-            // silently dedupe them. Mirror the record type
-            // declaration's duplicate-field check: walk once and
-            // emit a diagnostic per duplicate.
-            {
-                let mut seen: std::collections::HashSet<Symbol> = std::collections::HashSet::new();
-                for (field_name, _) in fields.iter() {
-                    if !seen.insert(*field_name) {
-                        self.error(
-                            Code::DuplicateRecordField,
-                            format!(
-                                "duplicate field '{}' in record literal for '{}'",
-                                field_name, name
-                            ),
-                            span,
-                        );
-                    }
-                }
-            }
+            // (`User { name: "a", name: "b" }`) is an error, at its value
+            // (a field's name has no place of its own).
+            self.refuse_repeats(
+                fields.iter().map(|(field, value)| (*field, value.span)),
+                Code::DuplicateRecordField,
+                "first written here",
+                |field| format!("duplicate field '{field}' in record literal for '{name}'"),
+            );
             // The type identity is the bare name: `util.Pt { x: 1 }`
             // builds a `Pt`.
             let looked = self.named_record(expr.res, name, span, false);
@@ -162,22 +150,14 @@ impl TypeChecker {
                 expr.ty = Some(Type::Error);
                 return ControlFlow::Break(Type::Error);
             }
-            // A field written twice in a record-update
-            // expression (e.g. `r.{ age: 1, age: 2 }`) would be
-            // silently deduped downstream. Emit a diagnostic per
-            // duplicate so the typo is surfaced at compile time.
-            {
-                let mut seen: std::collections::HashSet<Symbol> = std::collections::HashSet::new();
-                for (field_name, _) in fields.iter() {
-                    if !seen.insert(*field_name) {
-                        self.error(
-                            Code::DuplicateRecordField,
-                            format!("duplicate field '{}' in record update", field_name),
-                            span,
-                        );
-                    }
-                }
-            }
+            // A field written twice in a record update
+            // (`r.{ age: 1, age: 2 }`) is an error, at its value.
+            self.refuse_repeats(
+                fields.iter().map(|(field, value)| (*field, value.span)),
+                Code::DuplicateRecordField,
+                "first written here",
+                |field| format!("duplicate field '{field}' in record update"),
+            );
             // A declared record's fields are checked now (`update_field`); a
             // base whose type is unknown has each field wait for it
             // (`Goal::Update`); any other base is no record.

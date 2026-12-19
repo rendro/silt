@@ -1440,18 +1440,12 @@ impl TypeChecker {
         // error, one per duplicate: the two would otherwise disagree
         // (the first wins a method lookup, the second the HashMap-based
         // bookkeeping like `default_method_bodies`).
-        {
-            let mut seen: std::collections::HashSet<Symbol> = std::collections::HashSet::new();
-            for m in &t.methods {
-                if !seen.insert(m.name) {
-                    self.error(
-                        Code::DuplicateDeclaration,
-                        format!("duplicate method '{}' in trait '{}'", m.name, t.name),
-                        m.span,
-                    );
-                }
-            }
-        }
+        self.refuse_repeats(
+            t.methods.iter().map(|m| (m.name, m.name_span)),
+            Code::DuplicateDeclaration,
+            "first declared here",
+            |name| format!("duplicate method '{name}' in trait '{}'", t.name),
+        );
 
         let private_to = (!t.is_pub).then_some((self.module, self.module_name));
 
@@ -2876,21 +2870,14 @@ impl TypeChecker {
             .traits
             .get(&trait_key)
             .map(|info| info.methods.iter().map(|(n, _)| *n).collect());
-        let mut seen_impl_methods: std::collections::HashSet<Symbol> =
-            std::collections::HashSet::new();
+        let named = format!("{} for {}", self.impl_trait_name(ti), ti.target_type);
+        self.refuse_repeats(
+            ti.methods.iter().map(|m| (m.name, m.name_span)),
+            Code::DuplicateDeclaration,
+            "first declared here",
+            |name| format!("duplicate method '{name}' in trait impl '{named}'"),
+        );
         for method in &ti.methods {
-            if !seen_impl_methods.insert(method.name) {
-                self.error(
-                    Code::DuplicateDeclaration,
-                    format!(
-                        "duplicate method '{}' in trait impl '{} for {}'",
-                        method.name,
-                        self.impl_trait_name(ti),
-                        ti.target_type
-                    ),
-                    method.span,
-                );
-            }
             if let Some(names) = &trait_method_names
                 && !names.contains(&method.name)
             {
