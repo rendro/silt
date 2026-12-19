@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: expected a name after `list.`
+-- stderr-contains: so `match` on the next line was read as a field name
+-- stderr-not-contains: expected a newline before
+import list
+
+fn main() {
+  let x = list.
+  match x {
+    _ -> println("a")
+  }
+}

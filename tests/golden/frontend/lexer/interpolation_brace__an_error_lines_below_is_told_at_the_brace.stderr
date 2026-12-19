@@ -1,0 +1,9 @@
+error[lex]: this `{` opens an interpolation that runs on to line 12: write `\{` for a literal brace, or use a raw string `"""..."""`
+ --> interpolation_brace__an_error_lines_below_is_told_at_the_brace.silt:6:32
+   |
+ 6 |   match string.starts_with(t, "{") {
+   |                                ^ this `{` opens an interpolation that runs on to line 12: write `\{` for a literal brace, or use a raw string `"""..."""`
+ ::: interpolation_brace__an_error_lines_below_is_told_at_the_brace.silt:12:13
+    |
+ 12 | -- "2026-12-01T00:00:00Z WARN [db] query took 12ms"
+    |             -- a number has no leading zero: write `1`

@@ -162,6 +162,7 @@ line names the fix, which is the one way to silence it.
 | `W0202` | An import that nothing in the file uses. |
 | `W0203` | A `let` name or a pattern name that nothing reads. |
 | `W0204` | A private function that nothing in its module calls: not `main`, a test, a `pub` function, an impl's or a trait's method, a top-level `let`, nor a function they call (one that only calls itself counts as unused). |
+| `W0205` | An interpolation whose code is a string literal alone: two strings of one brace each on a line, `"{"` and `"}"`, read as one string whose interpolation holds the text between them. Write `\{` for a literal brace. |
 | `W0301` | A `deep fn` the recursion check would accept without `deep`. |
 | `W0302` | A `let`-bound `_name` in scope at a tail call that ends its block: the call lets it go before it runs. |
 | `W0303` | An arm of a `match`, or an alternative of an arm's or-pattern, that never matches: the arms before it take every value it would. In a `match` without a scrutinee, an arm after one that always matches (`_`, or the condition `true`). |

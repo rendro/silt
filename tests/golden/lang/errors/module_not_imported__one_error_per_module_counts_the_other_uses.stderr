@@ -1,0 +1,21 @@
+error[type]: module 'option' is not imported
+ --> module_not_imported__one_error_per_module_counts_the_other_uses.silt:4:3
+   |
+ 4 |   option.unwrap_or(x, 0)
+   |   ^^^^^^^^^^^^^^^^ module 'option' is not imported
+  = note: the module is used without its import in 2 more places
+  = help: add `import option` at the top of the file
+
+error[type]: module 'int' is not imported
+ --> module_not_imported__one_error_per_module_counts_the_other_uses.silt:8:53
+   |
+ 8 |   option.unwrap_or(x, 1) + option.unwrap_or(x, 2) + int.abs(math.floor(1.5))
+   |                                                     ^^^^^^^ module 'int' is not imported
+  = help: add `import int` at the top of the file
+
+error[type]: module 'math' is not imported
+ --> module_not_imported__one_error_per_module_counts_the_other_uses.silt:8:61
+   |
+ 8 |   option.unwrap_or(x, 1) + option.unwrap_or(x, 2) + int.abs(math.floor(1.5))
+   |                                                             ^^^^^^^^^^ module 'math' is not imported
+  = help: add `import math` at the top of the file

@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected '}' to close function body, found fn
+-- stderr-contains: this `{` is closed by the `}` on line 9
+fn label(x: Int) -> String {
+  match x {
+    1 -> "one"
+    _ -> "many"
+}
+
+fn main() {
+  println(label(1))
+}

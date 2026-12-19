@@ -1,0 +1,28 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: no method 'decode' on type variable `a`: it has no bounds
+-- stderr-contains: help: add the bound: `where a: json.Decode`
+-- stderr-not-contains: '?' operator requires
+import json
+import list
+
+pub type Page(a) {
+  items: List(a),
+  total: Int,
+}
+
+trait json.Decode for Page(a) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match value {
+      json.Object(_) -> {
+        let items = list.traverse([]) { v -> a.decode(v) }?
+        Ok(Page { items, total: 0 })
+      }
+      _ -> Err(json.Other("no", 0, 0, 0))
+    }
+  }
+}
+
+fn main() {
+  println(json.parse("""{}""", Page(Int)))
+}

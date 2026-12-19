@@ -577,7 +577,8 @@ pub(crate) fn resolve_module(
         resolver.unused_functions(program);
     }
     let own_aliases = std::mem::take(&mut resolver.own_aliases);
-    let diagnostics = resolver.diagnostics;
+    let mut diagnostics = resolver.diagnostics;
+    one_error_per_module(&mut diagnostics);
     let hidden_modules = resolver.hidden_modules;
     let guesser = resolver.guesser.into_inner();
     let hidden_items = resolver.hidden_items;
@@ -591,6 +592,32 @@ pub(crate) fn resolve_module(
         guesser,
         hidden_items,
     }
+}
+
+/// Keep, of the errors of a module not imported, the first of each
+/// module: one import mends every use, which the note counts.
+fn one_error_per_module(diagnostics: &mut Vec<Diagnostic>) {
+    let mut first: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut keep = Vec::with_capacity(diagnostics.len());
+    for d in std::mem::take(diagnostics) {
+        if d.code == Code::ModuleNotImported {
+            if let Some((_, more)) = first.get_mut(&d.message) {
+                *more += 1;
+                continue;
+            }
+            first.insert(d.message.clone(), (keep.len(), 0));
+        }
+        keep.push(d);
+    }
+    for (_, (at, more)) in first {
+        if more > 0 {
+            let places = if more == 1 { "place" } else { "places" };
+            keep[at].notes.push(format!(
+                "the module is used without its import in {more} more {places}"
+            ));
+        }
+    }
+    *diagnostics = keep;
 }
 
 /// A type has at most 65,536 variants: an ordinal is a `u16`.
@@ -3556,6 +3583,32 @@ impl Resolver<'_> {
                         });
                         self.expr(e);
                         let done = std::mem::replace(&mut self.interpolation, outer);
+                        // (`"{" || c == "}"`: two strings of one brace
+                        // each, read as one whose interpolation holds the
+                        // text between them, its quotes against the braces.
+                        // No program means that.)
+                        let braced = |at: u32, brace: &str| {
+                            self.text.get(at as usize..at as usize + 1) == Some(brace)
+                        };
+                        if let ExprKind::StringLit(text) = &e.kind
+                            && e.span.start > 0
+                            && braced(e.span.start - 1, "{")
+                            && braced(e.span.end, "}")
+                            && !text.contains('\n')
+                        {
+                            self.diagnostics.push(
+                                Diagnostic::warning(
+                                    Code::InterpolatedText,
+                                    e.span,
+                                    format!(
+                                        "this interpolation holds only the text {:?}: a `{{` in a \
+                                         string always opens one",
+                                        text
+                                    ),
+                                )
+                                .with_help("write `\\{` for a literal brace"),
+                            );
+                        }
                         // (A name that resolves in a string inside the
                         // code resolves in the code: `"{nope + "{n}"}"`.)
                         if let (Some(outer), Some(Interpolation { resolved: true, .. })) =

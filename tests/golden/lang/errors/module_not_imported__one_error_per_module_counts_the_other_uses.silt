@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+fn a(x: Option(Int)) -> Int {
+  option.unwrap_or(x, 0)
+}
+
+fn b(x: Option(Int)) -> Int {
+  option.unwrap_or(x, 1) + option.unwrap_or(x, 2) + int.abs(math.floor(1.5))
+}
+
+fn main() {
+  println(a(None) + b(None))
+}

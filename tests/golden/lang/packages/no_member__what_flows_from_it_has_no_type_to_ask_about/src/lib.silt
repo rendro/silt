@@ -1,0 +1,7 @@
+pub type Todo {
+  line: Int,
+}
+
+pub fn open_tasks(n: Int) -> List(Todo) {
+  [Todo { line: n }]
+}
