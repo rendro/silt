@@ -141,6 +141,20 @@ impl Token {
         })
     }
 
+    /// Whether the token opens a bracket of code: `(`, `[`, `{`, `#{` or
+    /// `#[`.
+    pub(crate) fn opens_bracket(&self) -> bool {
+        matches!(
+            self,
+            Token::LParen | Token::LBracket | Token::LBrace | Token::HashBrace | Token::HashBracket
+        )
+    }
+
+    /// Whether the token closes a bracket of code: `)`, `]` or `}`.
+    pub(crate) fn closes_bracket(&self) -> bool {
+        matches!(self, Token::RParen | Token::RBracket | Token::RBrace)
+    }
+
     /// The keyword the token is, as it is written (one of `KEYWORDS`);
     /// `None` for any other token.
     pub fn keyword(&self) -> Option<&'static str> {
@@ -313,13 +327,9 @@ impl Lexed {
         let mut open = Vec::new();
         for tok in &self.tokens {
             match tok.kind {
-                Token::LParen
-                | Token::LBracket
-                | Token::LBrace
-                | Token::HashBrace
-                | Token::HashBracket => open.push(Open::Code),
+                ref kind if kind.opens_bracket() => open.push(Open::Code),
                 Token::StringStart(_) => open.push(Open::Interpolation),
-                Token::RParen | Token::RBracket | Token::RBrace => {
+                ref kind if kind.closes_bracket() => {
                     if open.last() == Some(&Open::Code) {
                         open.pop();
                     }

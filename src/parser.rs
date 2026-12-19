@@ -455,21 +455,13 @@ fn delimiter_depths(tokens: &[Tok]) -> Vec<i32> {
     let mut depths = Vec::with_capacity(tokens.len());
     let mut depth: i32 = 0;
     for tok in tokens {
+        depths.push(depth);
         match tok.kind {
-            Token::LParen
-            | Token::LBracket
-            | Token::LBrace
-            | Token::HashBrace
-            | Token::HashBracket
-            | Token::StringStart(_) => {
-                depths.push(depth);
-                depth += 1;
-            }
-            Token::RParen | Token::RBracket | Token::RBrace | Token::StringEnd(_) => {
-                depths.push(depth);
-                depth -= 1;
-            }
-            _ => depths.push(depth),
+            Token::StringStart(_) => depth += 1,
+            Token::StringEnd(_) => depth -= 1,
+            ref kind if kind.opens_bracket() => depth += 1,
+            ref kind if kind.closes_bracket() => depth -= 1,
+            _ => {}
         }
     }
     depths
@@ -948,15 +940,10 @@ impl<'src> Parser<'src> {
                         break;
                     }
                     _ if depth == 0 && !empty && tok.newlines_before > 0 => break,
-                    Token::LParen
-                    | Token::LBracket
-                    | Token::LBrace
-                    | Token::HashBrace
-                    | Token::HashBracket
-                    | Token::StringStart(_) => depth += 1,
-                    Token::RParen | Token::RBracket | Token::RBrace | Token::StringEnd(_) => {
-                        depth = depth.saturating_sub(1)
-                    }
+                    Token::StringStart(_) => depth += 1,
+                    Token::StringEnd(_) => depth = depth.saturating_sub(1),
+                    kind if kind.opens_bracket() => depth += 1,
+                    kind if kind.closes_bracket() => depth = depth.saturating_sub(1),
                     Token::Ident(used_name) => used.push(*used_name),
                     _ => {}
                 }
@@ -1813,34 +1800,15 @@ impl<'src> Parser<'src> {
                     Token::Fn | Token::Ident(_) if self.fn_decl_at(self.pos) => {
                         let parsed = self.parse_top_fn_decl();
                         // The function, or the stub that stands in for
-                        // it, is public and starts at its `pub`. If
-                        // pub's line carries a doc, that takes
-                        // precedence over a doc found adjacent to `fn`
-                        // (which won't happen in practice — pub and fn
-                        // are on the same line — but be explicit).
-                        let publish = |f: &mut FnDecl| {
-                            f.is_pub = true;
-                            f.span = span.to(f.span);
-                            if pub_doc.is_some() {
-                                f.doc = pub_doc.clone();
-                            }
-                        };
-                        if let Some(stub) = &mut self.fn_stub {
-                            publish(stub);
+                        // it, is public and starts at its `pub`.
+                        if let Some(stub) = self.fn_stub.take()
+                            && let Decl::Fn(stub) = Decl::Fn(stub).published(span, pub_doc.clone())
+                        {
+                            self.fn_stub = Some(stub);
                         }
-                        let mut f = parsed?;
-                        publish(&mut f);
-                        Ok(Decl::Fn(f))
+                        Ok(Decl::Fn(parsed?).published(span, pub_doc))
                     }
-                    Token::Type => {
-                        let mut t = self.parse_type_decl()?;
-                        t.is_pub = true;
-                        t.span = span.to(t.span);
-                        if pub_doc.is_some() {
-                            t.doc = pub_doc;
-                        }
-                        Ok(Decl::Type(t))
-                    }
+                    Token::Type => Ok(Decl::Type(self.parse_type_decl()?).published(span, pub_doc)),
                     Token::Opaque => {
                         let opaque = self.advance().span;
                         if !self.at(&Token::Type) {
@@ -1873,45 +1841,12 @@ impl<'src> Parser<'src> {
                                 ),
                             ));
                         }
-                        t.is_pub = true;
                         t.is_opaque = true;
-                        t.span = span.to(t.span);
-                        if pub_doc.is_some() {
-                            t.doc = pub_doc;
-                        }
-                        Ok(Decl::Type(t))
+                        Ok(Decl::Type(t).published(span, pub_doc))
                     }
-                    Token::Let => {
-                        let decl = self.parse_let_decl()?;
-                        match decl {
-                            Decl::Let {
-                                pattern,
-                                ty,
-                                value,
-                                doc,
-                                name_span,
-                                ..
-                            } => Ok(Decl::Let {
-                                pattern,
-                                ty,
-                                value,
-                                is_pub: true,
-                                span: self.close(span),
-                                name_span,
-                                doc: pub_doc.or(doc),
-                            }),
-                            _ => unreachable!("parse_let_decl always returns Decl::Let"),
-                        }
-                    }
+                    Token::Let => Ok(self.parse_let_decl()?.published(span, pub_doc)),
                     Token::Trait => match self.parse_trait_or_impl()? {
-                        Decl::Trait(mut t) => {
-                            t.is_pub = true;
-                            t.span = span.to(t.span);
-                            if pub_doc.is_some() {
-                                t.doc = pub_doc;
-                            }
-                            Ok(Decl::Trait(t))
-                        }
+                        t @ Decl::Trait(_) => Ok(t.published(span, pub_doc)),
                         _ => Err(Diagnostic::error(
                             Code::ExpectedDeclaration,
                             span,
@@ -2459,25 +2394,14 @@ impl<'src> Parser<'src> {
     /// parameters.
     fn header_names(&self) -> HashSet<Symbol> {
         let tokens = &self.tokens;
-        let opens = |kind: &Token| {
-            matches!(
-                kind,
-                Token::LParen
-                    | Token::LBrace
-                    | Token::LBracket
-                    | Token::HashBrace
-                    | Token::HashBracket
-            )
-        };
-        let closes = |kind: &Token| matches!(kind, Token::RParen | Token::RBrace | Token::RBracket);
         let mut depth = 0usize;
         let mut start = self.pos.min(tokens.len().saturating_sub(1));
         while start > 0 {
             start -= 1;
             let kind = &tokens[start].kind;
-            if closes(kind) {
+            if kind.closes_bracket() {
                 depth += 1;
-            } else if opens(kind) {
+            } else if kind.opens_bracket() {
                 if depth == 0 {
                     break;
                 }
@@ -2497,8 +2421,8 @@ impl<'src> Parser<'src> {
                 Token::Ident(name) if !is_constructor(*name) => {
                     names.insert(*name);
                 }
-                _ if opens(kind) => depth += 1,
-                _ if closes(kind) => match depth.checked_sub(1) {
+                _ if kind.opens_bracket() => depth += 1,
+                _ if kind.closes_bracket() => match depth.checked_sub(1) {
                     Some(less) => depth = less,
                     None if closure => break,
                     None => params_closed = true,
@@ -3882,11 +3806,7 @@ impl<'src> Parser<'src> {
                 return false;
             }
             match tok.kind {
-                Token::LParen
-                | Token::LBrace
-                | Token::LBracket
-                | Token::HashBrace
-                | Token::HashBracket => depth += 1,
+                ref kind if kind.opens_bracket() => depth += 1,
                 Token::RParen | Token::RBracket => depth = depth.saturating_sub(1),
                 Token::RBrace if depth == 0 => return false,
                 Token::RBrace => depth -= 1,
@@ -4363,12 +4283,8 @@ impl<'src> Parser<'src> {
                 return false;
             }
             match tok.kind {
-                Token::LParen
-                | Token::LBrace
-                | Token::LBracket
-                | Token::HashBrace
-                | Token::HashBracket => depth += 1,
-                Token::RParen | Token::RBrace | Token::RBracket => match depth.checked_sub(1) {
+                ref kind if kind.opens_bracket() => depth += 1,
+                ref kind if kind.closes_bracket() => match depth.checked_sub(1) {
                     Some(d) => depth = d,
                     None => return false,
                 },
@@ -4528,7 +4444,8 @@ impl<'src> Parser<'src> {
         }
     }
 
-    fn parse_let_stmt(&mut self) -> Result<Stmt> {
+    /// A `let`: its pattern, the type written, and its value.
+    fn parse_let(&mut self) -> Result<(Pattern, Option<TypeExpr>, Expr)> {
         self.expect(&Token::Let)?;
         let pattern = self.parse_pattern()?;
         self.bound_simply(&pattern);
@@ -4540,34 +4457,25 @@ impl<'src> Parser<'src> {
             None
         };
         self.expect(&Token::Eq)?;
-        let value = self.parse_expr()?;
+        Ok((pattern, ty, self.parse_expr()?))
+    }
+
+    fn parse_let_stmt(&mut self) -> Result<Stmt> {
+        let (pattern, ty, value) = self.parse_let()?;
         Ok(Stmt::Let { pattern, ty, value })
     }
 
     fn parse_let_decl(&mut self) -> Result<Decl> {
         let span = self.span();
         let doc = self.doc_for_span(span);
-        self.expect(&Token::Let)?;
-        let pattern = self.parse_pattern()?;
-        self.bound_simply(&pattern);
-        // Capture the binding's name-identifier span when the pattern is a
-        // bare `Ident` — needed by LSP rename / references / definition
-        // (without it, the `let` keyword span would be the edit range and
-        // the rename would clobber `let` / `pub`).
-        // Destructuring patterns get `None`; rename through them bails.
+        let (pattern, ty, value) = self.parse_let()?;
+        // The binding's name, for LSP rename / references / definition
+        // (else the `let` keyword's span would be the edit range); a
+        // destructuring pattern has none, and rename through it bails.
         let name_span = match &pattern.kind {
             PatternKind::Ident(_) => Some(pattern.span),
             _ => None,
         };
-        let ty = if self.peek() == &Token::Colon {
-            self.advance();
-            Some(self.parse_type_expr()?)
-        } else {
-            self.record_as_type_helps(&pattern, true, None);
-            None
-        };
-        self.expect(&Token::Eq)?;
-        let value = self.parse_expr()?;
         Ok(Decl::Let {
             pattern,
             ty,
@@ -5241,16 +5149,6 @@ impl<'src> Parser<'src> {
         // The innermost bracket still open, when it is not the body's
         // own `{` (a closure's, a call's), is where the `}` most likely
         // is missing.
-        let opener = |tok: &Tok| {
-            matches!(
-                tok.kind,
-                Token::LBrace
-                    | Token::LParen
-                    | Token::LBracket
-                    | Token::HashBrace
-                    | Token::HashBracket
-            )
-        };
         let written = |span: Span| &self.source[span.start_offset()..span.end_offset()];
         let line = |span: Span| self.source[..span.start_offset()].matches('\n').count() + 1;
         // The innermost bracket still open, when it is not the body's
@@ -5266,18 +5164,18 @@ impl<'src> Parser<'src> {
         let closed = || {
             let at = self.pos.checked_sub(1)?;
             let to = &self.tokens[at];
-            if !matches!(to.kind, Token::RBrace | Token::RParen | Token::RBracket) {
+            if !to.kind.closes_bracket() {
                 return None;
             }
             let from = (0..at)
                 .rev()
                 .find(|&i| self.delim_depth[i] < self.delim_depth[at])?;
             let from = &self.tokens[from];
-            (opener(from) && from.span != open && line(from.span) < line(to.span))
+            (from.kind.opens_bracket() && from.span != open && line(from.span) < line(to.span))
                 .then_some((from, to))
         };
         let d = match inner {
-            Some(tok) if opener(tok) => d.with_label(
+            Some(tok) if tok.kind.opens_bracket() => d.with_label(
                 tok.span,
                 format!("this `{}` is still open", written(tok.span)),
             ),
@@ -5329,8 +5227,8 @@ impl<'src> Parser<'src> {
                 let mut depth = 0usize;
                 let close = self.tokens[at + 2..].iter().find(|tok| {
                     match tok.kind {
-                        Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
-                        Token::RParen | Token::RBracket | Token::RBrace => depth -= 1,
+                        ref kind if kind.opens_bracket() => depth += 1,
+                        ref kind if kind.closes_bracket() => depth -= 1,
                         Token::Eof => return true,
                         _ => {}
                     }

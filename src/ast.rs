@@ -969,6 +969,29 @@ impl Decl {
             Decl::Import(_, span) | Decl::Let { span, .. } => *span,
         }
     }
+
+    /// The declaration made public by the `pub` at `start`, whose line's
+    /// doc comment, if it has one, is the declaration's.
+    pub(crate) fn published(mut self, start: Span, doc: Option<String>) -> Decl {
+        let (is_pub, span, own_doc) = match &mut self {
+            Decl::Fn(f) => (&mut f.is_pub, &mut f.span, &mut f.doc),
+            Decl::Type(t) => (&mut t.is_pub, &mut t.span, &mut t.doc),
+            Decl::Trait(t) => (&mut t.is_pub, &mut t.span, &mut t.doc),
+            Decl::Let {
+                is_pub,
+                span,
+                doc: own,
+                ..
+            } => (is_pub, span, own),
+            Decl::TraitImpl(_) | Decl::Import(..) => return self,
+        };
+        *is_pub = true;
+        *span = start.to(*span);
+        if doc.is_some() {
+            *own_doc = doc;
+        }
+        self
+    }
 }
 
 // ── Program ──────────────────────────────────────────────────────────
