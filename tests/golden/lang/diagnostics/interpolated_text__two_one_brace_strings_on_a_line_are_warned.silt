@@ -1,0 +1,14 @@
+-- cmd: check
+-- stderr-contains: warning[type]: this interpolation holds only the text " || c == ": a `{` in a string always opens one
+-- stderr-contains: .silt:7:22
+-- stderr-contains: help: write `\{` for a literal brace
+-- stderr-not-contains: .silt:11
+fn ok(c: String) -> Bool {
+  c == "." || c == "{" || c == "}"
+}
+
+fn main() {
+  let name = "x"
+  println("{name} and {"{name}!"}")
+  println(ok("\{"))
+}

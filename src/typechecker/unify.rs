@@ -821,7 +821,18 @@ impl TypeChecker {
             (Type::Var(v), Type::Never) | (Type::Never, Type::Var(v)) => {
                 self.met_never.insert(*v);
             }
-            (Type::Error, _) | (_, Type::Error) | (Type::Never, _) | (_, Type::Never) => {}
+            // A type that meets what has no type: so do its parts, and
+            // a type still unknown in them has none either (`List(a)` of
+            // `list.map` given what an unknown name gave, `m(b)` of
+            // `traverse` given what a failed method call gave): no read
+            // of a field of an `a`, no `?` on an `m(..)` is reported.
+            (Type::Error, other) | (other, Type::Error) => {
+                other.map_parts(|part| {
+                    self.unify_into(part, &Type::Error, out);
+                    Type::Error
+                });
+            }
+            (Type::Never, _) | (_, Type::Never) => {}
             (Type::Int, Type::Int)
             | (Type::Float, Type::Float)
             | (Type::Bool, Type::Bool)

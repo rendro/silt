@@ -19,5 +19,6 @@ error[type]: `GI.decode` cannot decode `R(Int)`: field `g` has type `Option(GI(R
     |
  34 |   match get("1", GI(R(Int))) {
     |                  ^^^^^^^^^^ `GI.decode` cannot decode `R(Int)`: field `g` has type `Option(GI(R(L(a))))`, which grows with every level
+  = note: the impl of 'json.Decode' for 'GI(a)' asks `a: json.Decode`
   = note: `get` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

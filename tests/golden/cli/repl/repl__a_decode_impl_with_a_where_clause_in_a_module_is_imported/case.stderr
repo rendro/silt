@@ -3,4 +3,5 @@ error[type]: `json.parse` cannot decode `Set(Int)`: its type argument must be In
    |
  1 | println(json.parse("1", Ph(Set(Int))))
    |                         ^^^^^^^^^^^^ here
+  = note: the impl of 'json.Decode' for 'Ph(a)' asks `a: json.Decode`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

@@ -3,6 +3,7 @@ error[type]: `json.parse` cannot decode `shapes.Box(Set(Int))`: field `v` has ty
     |
  11 |   let bad: Fn(String) -> Result(shapes.Box(Set(Int)), json.JsonError) = shapes.Box(Set(Int)).mk
     |                                                                         ^^^^^^^^^^^^^^^^^^^^^^^ `json.parse` cannot decode `shapes.Box(Set(Int))`: field `v` has type `Set(Int)`, which has no decoder
+  = note: the impl of 'shapes.Mk' for 'shapes.Box(a)' asks `a: json.Decode`
   = note: `Box.mk` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
@@ -11,5 +12,6 @@ error[type]: `json.parse` cannot decode `shapes.Box(Set(Int))`: field `v` has ty
     |
  13 |   println(shapes.Mk.again(shapes.Box { v: set.from_list([1]) }, "1"))
     |           ^^^^^^^^^^^^^^^ `json.parse` cannot decode `shapes.Box(Set(Int))`: field `v` has type `Set(Int)`, which has no decoder
+  = note: the impl of 'shapes.Mk' for 'shapes.Box(a)' asks `a: json.Decode`
   = note: `Box.again` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

@@ -1,0 +1,11 @@
+-- cmd: check
+-- exit: 1
+fn label(n: Int) -> String {
+  let k = "abc
+  "n = {n}"
+}
+
+fn main() {
+  println(label(1))
+  println("done")
+}

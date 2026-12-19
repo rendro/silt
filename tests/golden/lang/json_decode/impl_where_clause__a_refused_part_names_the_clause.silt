@@ -1,0 +1,26 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: cannot decode `Set(Int)`
+-- stderr-contains: note: the impl of 'json.Decode' for 'Page(a)' asks `a: json.Decode`
+import json
+
+pub type Page(a) {
+  items: List(a),
+  total: Int,
+}
+
+type Raw(a) {
+  data: List(a),
+  total: Int,
+}
+
+trait json.Decode for Page(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    let raw = json.decode(value, Raw(a))?
+    Ok(Page { items: raw.data, total: raw.total })
+  }
+}
+
+fn main() {
+  println(json.parse("""{"data": [1], "total": 2}""", Page(Set(Int))))
+}

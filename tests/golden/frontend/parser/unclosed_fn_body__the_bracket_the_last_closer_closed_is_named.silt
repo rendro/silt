@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+import list
+
+fn titles(xs: List(Int)) -> List(String) {
+  let k = xs |> list.map { n -> "{n}"
+  k
+}
+
+fn main() {
+  println(titles([1]))
+}

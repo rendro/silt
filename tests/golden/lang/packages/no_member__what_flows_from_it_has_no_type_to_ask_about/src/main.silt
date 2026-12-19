@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: module 'lib' has no member 'open_todos'
+-- stderr-contains: did you mean `open_tasks`?
+-- stderr-not-contains: cannot infer the record type
+import lib
+import list
+
+fn main() {
+  let xs = lib.open_todos(1) |> list.map { t -> t.line }
+  println(xs)
+}

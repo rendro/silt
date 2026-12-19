@@ -243,6 +243,9 @@ pub(crate) const NO_IF: &str =
 /// value.
 const LINE_START_PLUS: &str =
     "a line cannot start with `+`; to add to the line above, end that line with the `+`";
+/// The error of a `++`, an operator of other languages.
+const NO_PLUS_PLUS: &str = "silt has no `++`: write `x + 1`, `list.concat(xs, ys)` for two lists and \
+     `\"{a}{b}\"` for two strings";
 
 /// The hint for `while` or `for`, a loop of another language.
 pub(crate) const NO_WHILE_FOR: &str = "silt has no `while` or `for`: `list.each` and `list.fold` go over a \
@@ -862,6 +865,7 @@ impl<'src> Parser<'src> {
             Token::Question => {
                 d.with_help("`?` does not cross a line break; put it at the end of the line above")
             }
+            Token::Plus if self.plus_plus_here().is_some() => self.line_start_plus(d),
             op @ (Token::Plus | Token::Minus) => d.with_help(format!(
                 "`+` and `-` continue an expression only at the end of a line; end the line \
                  above with the `{op}`"
@@ -1366,6 +1370,7 @@ impl<'src> Parser<'src> {
         if self.cut_short {
             return;
         }
+        let error = self.dangling_dot(item.clone(), error);
         let tokens = &self.tokens[item];
         if tokens.iter().any(|tok| tok.kind == Token::Error) {
             return;
@@ -1381,6 +1386,64 @@ impl<'src> Parser<'src> {
             Some(lex) if lex.span.start < read.end => {}
             _ => self.keep_or_count(error),
         }
+    }
+
+    /// `error`, raised in the item whose tokens are `item`, or the error
+    /// of a name missing behind a `.` that ends a line: a field name may
+    /// be a keyword (`e.type`), so `list.` then `let rows = ...` reads
+    /// `list.let`, and the error comes on the keyword's line (at
+    /// `rows`). An error on another line keeps its own message.
+    fn dangling_dot(&self, item: std::ops::Range<usize>, error: Diagnostic) -> Diagnostic {
+        let tokens = &self.tokens[item.start..item.end.min(self.tokens.len())];
+        let keyword = tokens
+            .iter()
+            .enumerate()
+            .skip(1)
+            .rev()
+            .find_map(|(i, tok)| {
+                // (Only a keyword that starts a statement: `type`, a
+                // common field name, read so is most likely meant.)
+                let keyword = match tok.kind {
+                    Token::Let
+                    | Token::Match
+                    | Token::When
+                    | Token::Return
+                    | Token::Fn
+                    | Token::Pub
+                    | Token::Import
+                    | Token::Trait => tok.kind.keyword()?,
+                    _ => return None,
+                };
+                let between = self
+                    .source
+                    .get(tok.span.start_offset()..error.span.start_offset())?;
+                (tokens[i - 1].kind == Token::Dot
+                    && self.starts_line[item.start + i]
+                    && tok.span.file == error.span.file
+                    && !between.contains('\n'))
+                .then_some((i, keyword))
+            });
+        let Some((i, keyword)) = keyword else {
+            return error;
+        };
+        let dot = tokens[i - 1].span;
+        let left = match i.checked_sub(2).map(|at| &tokens[at]) {
+            Some(Tok {
+                kind: Token::Ident(name),
+                span,
+                ..
+            }) if span.end == dot.start => format!("{}.", intern::resolve(*name)),
+            _ => ".".to_string(),
+        };
+        Diagnostic::error(
+            Code::ExpectedIdentifier,
+            dot,
+            format!("expected a name after `{left}`"),
+        )
+        .with_help(format!(
+            "the `.` ends its line, so `{keyword}` on the next line was read as a field \
+             name: write the name behind the `.`, or remove the `.`"
+        ))
     }
 
     /// Keep `error` if it is among the parser's first
@@ -3957,11 +4020,7 @@ impl<'src> Parser<'src> {
                 ));
             }
             Token::Plus if after(Token::Plus) => {
-                return operator(
-                    "silt has no `++`: write `x + 1`, `list.concat(xs, ys)` for two lists and \
-                     `\"{a}{b}\"` for two strings"
-                        .into(),
-                );
+                return operator(NO_PLUS_PLUS.into());
             }
             Token::Star if after(Token::Star) => {
                 return operator(
@@ -5135,11 +5194,36 @@ impl<'src> Parser<'src> {
                 // A `+` that starts a statement: it was meant to go on
                 // with the line above, outside any bracket.
                 if self.at(&Token::Plus) && self.nl_before() && self.prev_ends_value() {
-                    return Err(d.with_help(LINE_START_PLUS));
+                    return Err(self.line_start_plus(d));
                 }
                 Err(self.with_line_start_help(d))
             }
         }
+    }
+
+    /// The error `d` of the `+` at the cursor, which starts a line
+    /// behind a value, with the help to end the line above with it; of a
+    /// `++` there, the error that silt has none (the `+` help would lead
+    /// two strings into a type error).
+    fn line_start_plus(&self, d: Diagnostic) -> Diagnostic {
+        match self.plus_plus_here() {
+            Some(plus_plus) => plus_plus,
+            None => d.with_help(LINE_START_PLUS),
+        }
+    }
+
+    /// The error of a `++` at the cursor (two glued `+`), if one is there.
+    fn plus_plus_here(&self) -> Option<Diagnostic> {
+        let cur = self.tokens.get(self.pos)?;
+        let next = self.tokens.get(self.pos + 1)?;
+        (cur.kind == Token::Plus && next.kind == Token::Plus && cur.span.end == next.span.start)
+            .then(|| {
+                Diagnostic::error(
+                    Code::UnsupportedSyntax,
+                    cur.span.to(next.span),
+                    NO_PLUS_PLUS,
+                )
+            })
     }
 
     /// The error `d` for a `fn` where an expression is expected, in the
@@ -5162,10 +5246,67 @@ impl<'src> Parser<'src> {
         let Some(Token::Ident(name)) = self.tokens.get(at + 1).map(|tok| &tok.kind) else {
             return d;
         };
-        self.delim_unclosed_err_no_comma("function body", '}', open)
-            .with_help(format!(
-                "if `{name}` is a function of its own, a `}}` is missing above it"
-            ))
+        let d = self.delim_unclosed_err_no_comma("function body", '}', open);
+        // The innermost bracket still open, when it is not the body's
+        // own `{` (a closure's, a call's), is where the `}` most likely
+        // is missing.
+        let opener = |tok: &Tok| {
+            matches!(
+                tok.kind,
+                Token::LBrace
+                    | Token::LParen
+                    | Token::LBracket
+                    | Token::HashBrace
+                    | Token::HashBracket
+            )
+        };
+        let written = |span: Span| &self.source[span.start_offset()..span.end_offset()];
+        let line = |span: Span| self.source[..span.start_offset()].matches('\n').count() + 1;
+        // The innermost bracket still open, when it is not the body's
+        // own `{` (a closure's, a call's): its closer is missing.
+        let inner = (0..self.pos)
+            .rev()
+            .find(|&i| self.delim_depth[i] < depth)
+            .map(|i| &self.tokens[i])
+            .filter(|tok| tok.span != open);
+        // Else the bracket of an earlier line that the last closer before
+        // here closed: a closure's `}` missing makes the `}` meant for
+        // the body close it.
+        let closed = || {
+            let at = self.pos.checked_sub(1)?;
+            let to = &self.tokens[at];
+            if !matches!(to.kind, Token::RBrace | Token::RParen | Token::RBracket) {
+                return None;
+            }
+            let from = (0..at)
+                .rev()
+                .find(|&i| self.delim_depth[i] < self.delim_depth[at])?;
+            let from = &self.tokens[from];
+            (opener(from) && from.span != open && line(from.span) < line(to.span))
+                .then_some((from, to))
+        };
+        let d = match inner {
+            Some(tok) if opener(tok) => d.with_label(
+                tok.span,
+                format!("this `{}` is still open", written(tok.span)),
+            ),
+            Some(_) => d,
+            None => match closed() {
+                Some((from, to)) => d.with_label(
+                    from.span,
+                    format!(
+                        "this `{}` is closed by the `{}` on line {}",
+                        written(from.span),
+                        written(to.span),
+                        line(to.span)
+                    ),
+                ),
+                None => d,
+            },
+        };
+        d.with_help(format!(
+            "if `{name}` is a function of its own, a `}}` is missing above it"
+        ))
     }
 
     /// The help for a `fn name(...)` (or `pub fn name(...)`) where an
@@ -5268,7 +5409,7 @@ impl<'src> Parser<'src> {
                     );
                     return Err(
                         match self.at(&Token::Plus) && self.nl_before() && self.prev_ends_value() {
-                            true => d.with_help(LINE_START_PLUS),
+                            true => self.line_start_plus(d),
                             false => self.with_line_start_help(d),
                         },
                     );

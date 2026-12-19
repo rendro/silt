@@ -3,6 +3,7 @@ error[type]: type 'mail.Email' cannot be decoded outside module 'mail': it is op
     |
  19 |   println(json.parse("""[{"addr": "x"}]""", mail.Box(mail.Email)))
     |                                             ^^^^^^^^^^^^^^^^^^^^ type 'mail.Email' cannot be decoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Decode' impl for it
+  = note: the impl of 'json.Decode' for 'mail.Box(a)' asks `a: json.Decode`
   = help: decode it inside module 'mail', or write `trait json.Decode for Email` there
 
 error[type]: type 'mail.Email' cannot be decoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Decode' impl for it
@@ -17,6 +18,7 @@ error[type]: type 'mail.Email' cannot be decoded outside module 'mail': it is op
     |
  21 |   println(go("""[{"addr": "x"}]""", mail.Box(mail.Email)))
     |                                     ^^^^^^^^^^^^^^^^^^^^ type 'mail.Email' cannot be decoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Decode' impl for it
+  = note: the impl of 'json.Decode' for 'mail.Box(a)' asks `a: json.Decode`
   = note: `go` passes it to `json.parse`
   = help: decode it inside module 'mail', or write `trait json.Decode for Email` there
 
@@ -25,6 +27,7 @@ error[type]: `json.parse` cannot decode `Set(Int)`: its type argument must be In
     |
  22 |   println(json.parse("""[[1]]""", mail.Box(Set(Int))))
     |                                   ^^^^^^^^^^^^^^^^^^ here
+  = note: the impl of 'json.Decode' for 'mail.Box(a)' asks `a: json.Decode`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
 error[type]: `json.parse` cannot decode `S`: field `s` has type `Set(Int)`, which has no decoder
@@ -32,4 +35,5 @@ error[type]: `json.parse` cannot decode `S`: field `s` has type `Set(Int)`, whic
     |
  23 |   println(json.parse("""[{"s": [1]}]""", mail.Box(S)))
     |                                          ^^^^^^^^^^^ `json.parse` cannot decode `S`: field `s` has type `Set(Int)`, which has no decoder
+  = note: the impl of 'json.Decode' for 'mail.Box(a)' asks `a: json.Decode`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

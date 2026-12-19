@@ -10,4 +10,5 @@ error[type]: `Pair.decode` cannot decode `B(Set(Int))`: field `v` has type `Set(
     |
  31 |   println(json.parse("""{"v": []}""", Pair(B(Set(Int)))))
     |                                       ^^^^^^^^^^^^^^^^^ `Pair.decode` cannot decode `B(Set(Int))`: field `v` has type `Set(Int)`, which has no decoder
+  = note: the impl of 'json.Decode' for 'Pair(a)' asks `a: json.Decode`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

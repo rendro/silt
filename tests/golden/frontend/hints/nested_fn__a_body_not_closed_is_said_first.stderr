@@ -7,5 +7,9 @@ error[parse]: expected '}' to close function body, found fn
    |
  6 | fn a() -> Int {
    |               - the function body starts here
+ ::: nested_fn__a_body_not_closed_is_said_first.silt:8:11
+   |
+ 8 |   match x {
+   |           - this `{` is closed by the `}` on line 12
   = help: if `b` is a function of its own, a `}` is missing above it
   = help: a function cannot be declared inside another; bind a closure: `let b = { -> ... }`
