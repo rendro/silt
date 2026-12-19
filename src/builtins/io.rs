@@ -343,25 +343,6 @@ pub(crate) fn io_result_err_unknown<S: Into<Arc<str>>>(msg: S) -> Value {
     io_err(Value::variant(bv::IO_OTHER, [Value::string(msg)]))
 }
 
-/// How `IoError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("NotFound", [Value::String(p, _)]) => format!("file not found: {p}"),
-        ("FolderNotFound", [Value::String(f, _)]) => format!("folder not found: {f}"),
-        ("PermissionDenied", [Value::String(p, _)]) => {
-            format!("permission denied: {p}")
-        }
-        ("AlreadyExists", [Value::String(p, _)]) => format!("already exists: {p}"),
-        ("InvalidInput", [Value::String(m, _)]) => format!("invalid input: {m}"),
-        ("Interrupted", []) => "operation interrupted".to_string(),
-        ("UnexpectedEof", []) => "unexpected end of file".to_string(),
-        ("WriteZero", []) => "zero-byte write".to_string(),
-        ("Other", [Value::String(m, _)]) => m.to_string(),
-        _ => return None,
-    })
-}
-
 /// The bytes stdin has to its end.
 fn read_all_stdin() -> std::io::Result<Vec<u8>> {
     use std::io::Read;

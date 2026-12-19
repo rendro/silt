@@ -19,24 +19,6 @@ use crate::typeinfo::bv;
 use crate::value::Value;
 use crate::vm::VmError;
 
-/// How `BytesError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("InvalidUtf8", [Value::Int(offset)]) => {
-            format!("invalid UTF-8 at byte {offset}")
-        }
-        ("InvalidHex", [Value::String(m, _)]) => format!("invalid hex: {m}"),
-        ("InvalidBase64", [Value::String(m, _)]) => {
-            format!("invalid base64: {m}")
-        }
-        ("ByteOutOfRange", [Value::Int(v)]) => {
-            format!("byte value out of range (expected 0..=255): {v}")
-        }
-        _ => return None,
-    })
-}
-
 // ── Helpers ────────────────────────────────────────────────────────────
 
 fn bytes_err(variant: Value) -> Value {

@@ -40,20 +40,6 @@ pub(crate) fn tcp_timeout_err(failure: crate::vm::IoFailure<'_>) -> Value {
     Value::variant(bv::ERR, [error])
 }
 
-/// How `TcpError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("Connect", [Value::String(m, _)]) => format!("tcp connect failed: {m}"),
-        ("Bind", [Value::String(m, _)]) => format!("tcp listen failed: {m}"),
-        ("Tls", [Value::String(m, _)]) => format!("tcp TLS error: {m}"),
-        ("Closed", []) => "tcp connection or listener closed".to_string(),
-        ("Timeout", []) => "tcp operation timed out".to_string(),
-        ("Other", [Value::String(m, _)]) => m.to_string(),
-        _ => return None,
-    })
-}
-
 #[cfg(feature = "tcp-tls")]
 pub(crate) use tls::{connect_tls, tls_server, tls_server_mtls};
 
