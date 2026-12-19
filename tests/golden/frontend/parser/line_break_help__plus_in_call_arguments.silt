@@ -1,7 +1,8 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: expected ')' or ',' to continue function call argument list, found +
--- stderr-contains: help: `+` and `-` continue an expression only at the end of a line; end the line above with the `+`
+-- stderr-contains: help: a line cannot start with `+`; to add to the line above, end that line with the `+`
+-- A `+` at a line start has one help, in brackets as in a statement.
 fn main() {
   let a = 10
   println(

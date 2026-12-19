@@ -1,0 +1,16 @@
+-- cmd: check
+-- exit: 1
+-- `when` on the next line is the field: the error is the `)` behind
+-- the `+`, not the `.`.
+-- stderr-contains: error[parse]: expected expression, found )
+-- stderr-not-contains: expected a name after
+type R {
+  when: Int,
+}
+
+fn main() {
+  let p = R { when: 1 }
+  let a = p.
+    when + )
+  println(a)
+}

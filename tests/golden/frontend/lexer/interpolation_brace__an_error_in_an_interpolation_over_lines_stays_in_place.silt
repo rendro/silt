@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- An interpolation written over lines on purpose: the error in its code
+-- is told where it is, with the `{` as a label.
+import list
+
+fn main() {
+  let xs = [1, 2]
+  let s = "total: {
+    list.fold(xs, 0) { acc, x ->
+      acc + x $ 1
+    }
+  }"
+  println(s)
+}

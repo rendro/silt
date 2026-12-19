@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: expected a name after `list.`
+-- stderr-contains: .silt:10:13
+import list
+
+fn main() {
+  println("x")
+}
+let y = list.

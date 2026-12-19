@@ -1,0 +1,9 @@
+error[lex]: unexpected character: '$'
+ --> interpolation_brace__an_error_in_an_interpolation_over_lines_stays_in_place.silt:11:15
+    |
+ 11 |       acc + x $ 1
+    |               ^ unexpected character: '$'
+ ::: interpolation_brace__an_error_in_an_interpolation_over_lines_stays_in_place.silt:9:19
+   |
+ 9 |   let s = "total: {
+   |                   - this `{` opens an interpolation: write `\{` for a literal brace, or use a raw string `"""..."""`

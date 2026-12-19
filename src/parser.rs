@@ -455,21 +455,13 @@ fn delimiter_depths(tokens: &[Tok]) -> Vec<i32> {
     let mut depths = Vec::with_capacity(tokens.len());
     let mut depth: i32 = 0;
     for tok in tokens {
+        depths.push(depth);
         match tok.kind {
-            Token::LParen
-            | Token::LBracket
-            | Token::LBrace
-            | Token::HashBrace
-            | Token::HashBracket
-            | Token::StringStart(_) => {
-                depths.push(depth);
-                depth += 1;
-            }
-            Token::RParen | Token::RBracket | Token::RBrace | Token::StringEnd(_) => {
-                depths.push(depth);
-                depth -= 1;
-            }
-            _ => depths.push(depth),
+            Token::StringStart(_) => depth += 1,
+            Token::StringEnd(_) => depth -= 1,
+            ref kind if kind.opens_bracket() => depth += 1,
+            ref kind if kind.closes_bracket() => depth -= 1,
+            _ => {}
         }
     }
     depths
@@ -865,11 +857,11 @@ impl<'src> Parser<'src> {
             Token::Question => {
                 d.with_help("`?` does not cross a line break; put it at the end of the line above")
             }
-            Token::Plus if self.plus_plus_here().is_some() => self.line_start_plus(d),
-            op @ (Token::Plus | Token::Minus) => d.with_help(format!(
+            Token::Plus => self.line_start_plus(d),
+            Token::Minus => d.with_help(
                 "`+` and `-` continue an expression only at the end of a line; end the line \
-                 above with the `{op}`"
-            )),
+                 above with the `-`",
+            ),
             _ => d,
         }
     }
@@ -948,15 +940,10 @@ impl<'src> Parser<'src> {
                         break;
                     }
                     _ if depth == 0 && !empty && tok.newlines_before > 0 => break,
-                    Token::LParen
-                    | Token::LBracket
-                    | Token::LBrace
-                    | Token::HashBrace
-                    | Token::HashBracket
-                    | Token::StringStart(_) => depth += 1,
-                    Token::RParen | Token::RBracket | Token::RBrace | Token::StringEnd(_) => {
-                        depth = depth.saturating_sub(1)
-                    }
+                    Token::StringStart(_) => depth += 1,
+                    Token::StringEnd(_) => depth = depth.saturating_sub(1),
+                    kind if kind.opens_bracket() => depth += 1,
+                    kind if kind.closes_bracket() => depth = depth.saturating_sub(1),
                     Token::Ident(used_name) => used.push(*used_name),
                     _ => {}
                 }
@@ -1097,27 +1084,22 @@ impl<'src> Parser<'src> {
     // construct isn't closed. Rather than the generic
     //     expected expression, found }
     // they report
-    //     expected ']' or ',' to continue list literal starting at line N, found }
-    // pointing at the current token. `construct` names the enclosing form
-    // (e.g. "list literal") and `closer` is the expected closing delimiter.
+    //     expected ']' or ',' to continue list literal, found }
+    // pointing at the current token, with a label at the opener.
 
-    /// Build an "unclosed delimiter" error for a construct that does not
-    /// use commas internally (block expressions).
-    fn delim_unclosed_err_no_comma(
-        &self,
-        construct: &str,
-        closer: char,
-        opener_span: Span,
-    ) -> Diagnostic {
+    /// The error for the `what` opened at `open` (a block, a body, a
+    /// parenthesized expression: no commas in it) whose `closer` is
+    /// missing at the current token.
+    fn unclosed_err(&self, what: &str, closer: char, open: Span) -> Diagnostic {
         Diagnostic::error(
             Code::UnclosedDelimiter,
             self.found_span(),
             format!(
-                "expected '{closer}' to close {construct}, found {}",
+                "expected '{closer}' to close the {what}, found {}",
                 self.found()
             ),
         )
-        .with_label(opener_span, format!("the {construct} starts here"))
+        .with_label(open, format!("the {what} starts here"))
     }
 
     /// True if the current token is a closing delimiter that is NOT the
@@ -1189,18 +1171,6 @@ impl<'src> Parser<'src> {
         let (from, to) = (prev.span.end, self.span().start);
         let at = self.semicolons.partition_point(|s| *s < from);
         self.semicolons.get(at).is_some_and(|s| *s < to)
-    }
-
-    /// The error for the body of a trait or an impl (`what`), opened by
-    /// the `{` at `open`, that the text ends in: its `}` is missing (the
-    /// next `fn` was read as one of its methods).
-    fn unclosed_body_err(&self, what: &str, open: Span) -> Diagnostic {
-        Diagnostic::error(
-            Code::UnclosedDelimiter,
-            self.span(),
-            format!("expected `}}` to close the {what}, found {}", self.found()),
-        )
-        .with_label(open, format!("the {what} starts here"))
     }
 
     /// The error for a comma-separated list that is not closed; see
@@ -1392,7 +1362,8 @@ impl<'src> Parser<'src> {
     /// of a name missing behind a `.` that ends a line: a field name may
     /// be a keyword (`e.type`), so `list.` then `let rows = ...` reads
     /// `list.let`, and the error comes on the keyword's line (at
-    /// `rows`). An error on another line keeps its own message.
+    /// `rows`, the token behind the keyword). An error at another token
+    /// keeps its own message.
     fn dangling_dot(&self, item: std::ops::Range<usize>, error: Diagnostic) -> Diagnostic {
         let tokens = &self.tokens[item.start..item.end.min(self.tokens.len())];
         let keyword = tokens
@@ -1414,35 +1385,45 @@ impl<'src> Parser<'src> {
                     | Token::Trait => tok.kind.keyword()?,
                     _ => return None,
                 };
-                let between = self
-                    .source
-                    .get(tok.span.start_offset()..error.span.start_offset())?;
+                // (Read as a field name, the keyword fails at the token
+                // behind it; an error further on is of the line's own.)
+                let behind = self.tokens.get(item.start + i + 1)?.span;
                 (tokens[i - 1].kind == Token::Dot
                     && self.starts_line[item.start + i]
-                    && tok.span.file == error.span.file
-                    && !between.contains('\n'))
-                .then_some((i, keyword))
+                    && behind.file == error.span.file
+                    && behind.start == error.span.start)
+                    .then_some((i, keyword))
             });
-        let Some((i, keyword)) = keyword else {
-            return error;
-        };
-        let dot = tokens[i - 1].span;
-        let left = match i.checked_sub(2).map(|at| &tokens[at]) {
+        match keyword {
+            Some((i, keyword)) => self.name_missing_after_dot(item.start + i - 1, Some(keyword)),
+            None => error,
+        }
+    }
+
+    /// The error of a name missing behind the `.` at token `dot`, which
+    /// ends its line; `keyword` is the keyword of the next line that was
+    /// read as the field name, if one was.
+    fn name_missing_after_dot(&self, dot: usize, keyword: Option<&str>) -> Diagnostic {
+        let at = self.tokens[dot].span;
+        let left = match dot.checked_sub(1).map(|before| &self.tokens[before]) {
             Some(Tok {
                 kind: Token::Ident(name),
                 span,
                 ..
-            }) if span.end == dot.start => format!("{}.", intern::resolve(*name)),
+            }) if span.end == at.start => format!("{}.", intern::resolve(*name)),
             _ => ".".to_string(),
+        };
+        let read = match keyword {
+            Some(keyword) => format!(", so `{keyword}` on the next line was read as a field name"),
+            None => String::new(),
         };
         Diagnostic::error(
             Code::ExpectedIdentifier,
-            dot,
+            at,
             format!("expected a name after `{left}`"),
         )
         .with_help(format!(
-            "the `.` ends its line, so `{keyword}` on the next line was read as a field \
-             name: write the name behind the `.`, or remove the `.`"
+            "the `.` ends its line{read}: write the name behind the `.`, or remove the `.`"
         ))
     }
 
@@ -1729,7 +1710,7 @@ impl<'src> Parser<'src> {
             if let Some(open) = open
                 && self.at(&Token::Eof)
             {
-                return Err(self.unclosed_body_err(what, open));
+                return Err(self.unclosed_err(what, '}', open));
             }
             if !self.parse_method(&mut methods, body)? {
                 break;
@@ -1819,34 +1800,15 @@ impl<'src> Parser<'src> {
                     Token::Fn | Token::Ident(_) if self.fn_decl_at(self.pos) => {
                         let parsed = self.parse_top_fn_decl();
                         // The function, or the stub that stands in for
-                        // it, is public and starts at its `pub`. If
-                        // pub's line carries a doc, that takes
-                        // precedence over a doc found adjacent to `fn`
-                        // (which won't happen in practice — pub and fn
-                        // are on the same line — but be explicit).
-                        let publish = |f: &mut FnDecl| {
-                            f.is_pub = true;
-                            f.span = span.to(f.span);
-                            if pub_doc.is_some() {
-                                f.doc = pub_doc.clone();
-                            }
-                        };
-                        if let Some(stub) = &mut self.fn_stub {
-                            publish(stub);
+                        // it, is public and starts at its `pub`.
+                        if let Some(stub) = self.fn_stub.take()
+                            && let Decl::Fn(stub) = Decl::Fn(stub).published(span, pub_doc.clone())
+                        {
+                            self.fn_stub = Some(stub);
                         }
-                        let mut f = parsed?;
-                        publish(&mut f);
-                        Ok(Decl::Fn(f))
+                        Ok(Decl::Fn(parsed?).published(span, pub_doc))
                     }
-                    Token::Type => {
-                        let mut t = self.parse_type_decl()?;
-                        t.is_pub = true;
-                        t.span = span.to(t.span);
-                        if pub_doc.is_some() {
-                            t.doc = pub_doc;
-                        }
-                        Ok(Decl::Type(t))
-                    }
+                    Token::Type => Ok(Decl::Type(self.parse_type_decl()?).published(span, pub_doc)),
                     Token::Opaque => {
                         let opaque = self.advance().span;
                         if !self.at(&Token::Type) {
@@ -1879,45 +1841,12 @@ impl<'src> Parser<'src> {
                                 ),
                             ));
                         }
-                        t.is_pub = true;
                         t.is_opaque = true;
-                        t.span = span.to(t.span);
-                        if pub_doc.is_some() {
-                            t.doc = pub_doc;
-                        }
-                        Ok(Decl::Type(t))
+                        Ok(Decl::Type(t).published(span, pub_doc))
                     }
-                    Token::Let => {
-                        let decl = self.parse_let_decl()?;
-                        match decl {
-                            Decl::Let {
-                                pattern,
-                                ty,
-                                value,
-                                doc,
-                                name_span,
-                                ..
-                            } => Ok(Decl::Let {
-                                pattern,
-                                ty,
-                                value,
-                                is_pub: true,
-                                span: self.close(span),
-                                name_span,
-                                doc: pub_doc.or(doc),
-                            }),
-                            _ => unreachable!("parse_let_decl always returns Decl::Let"),
-                        }
-                    }
+                    Token::Let => Ok(self.parse_let_decl()?.published(span, pub_doc)),
                     Token::Trait => match self.parse_trait_or_impl()? {
-                        Decl::Trait(mut t) => {
-                            t.is_pub = true;
-                            t.span = span.to(t.span);
-                            if pub_doc.is_some() {
-                                t.doc = pub_doc;
-                            }
-                            Ok(Decl::Trait(t))
-                        }
+                        t @ Decl::Trait(_) => Ok(t.published(span, pub_doc)),
                         _ => Err(Diagnostic::error(
                             Code::ExpectedDeclaration,
                             span,
@@ -2465,25 +2394,14 @@ impl<'src> Parser<'src> {
     /// parameters.
     fn header_names(&self) -> HashSet<Symbol> {
         let tokens = &self.tokens;
-        let opens = |kind: &Token| {
-            matches!(
-                kind,
-                Token::LParen
-                    | Token::LBrace
-                    | Token::LBracket
-                    | Token::HashBrace
-                    | Token::HashBracket
-            )
-        };
-        let closes = |kind: &Token| matches!(kind, Token::RParen | Token::RBrace | Token::RBracket);
         let mut depth = 0usize;
         let mut start = self.pos.min(tokens.len().saturating_sub(1));
         while start > 0 {
             start -= 1;
             let kind = &tokens[start].kind;
-            if closes(kind) {
+            if kind.closes_bracket() {
                 depth += 1;
-            } else if opens(kind) {
+            } else if kind.opens_bracket() {
                 if depth == 0 {
                     break;
                 }
@@ -2503,8 +2421,8 @@ impl<'src> Parser<'src> {
                 Token::Ident(name) if !is_constructor(*name) => {
                     names.insert(*name);
                 }
-                _ if opens(kind) => depth += 1,
-                _ if closes(kind) => match depth.checked_sub(1) {
+                _ if kind.opens_bracket() => depth += 1,
+                _ if kind.closes_bracket() => match depth.checked_sub(1) {
                     Some(less) => depth = less,
                     None if closure => break,
                     None => params_closed = true,
@@ -3675,7 +3593,7 @@ impl<'src> Parser<'src> {
         self.expect(&Token::LBrace)?;
         let stmts = self.parse_stmt_list(&Token::RBrace)?;
         if self.at(&Token::Eof) {
-            return Err(self.delim_unclosed_err_no_comma("block", '}', opener));
+            return Err(self.unclosed_err("block", '}', opener));
         }
         self.expect(&Token::RBrace)?;
         Ok(self.mk_expr(ExprKind::Block(stmts), span))
@@ -3888,11 +3806,7 @@ impl<'src> Parser<'src> {
                 return false;
             }
             match tok.kind {
-                Token::LParen
-                | Token::LBrace
-                | Token::LBracket
-                | Token::HashBrace
-                | Token::HashBracket => depth += 1,
+                ref kind if kind.opens_bracket() => depth += 1,
                 Token::RParen | Token::RBracket => depth = depth.saturating_sub(1),
                 Token::RBrace if depth == 0 => return false,
                 Token::RBrace => depth -= 1,
@@ -4369,12 +4283,8 @@ impl<'src> Parser<'src> {
                 return false;
             }
             match tok.kind {
-                Token::LParen
-                | Token::LBrace
-                | Token::LBracket
-                | Token::HashBrace
-                | Token::HashBracket => depth += 1,
-                Token::RParen | Token::RBrace | Token::RBracket => match depth.checked_sub(1) {
+                ref kind if kind.opens_bracket() => depth += 1,
+                ref kind if kind.closes_bracket() => match depth.checked_sub(1) {
                     Some(d) => depth = d,
                     None => return false,
                 },
@@ -4534,7 +4444,8 @@ impl<'src> Parser<'src> {
         }
     }
 
-    fn parse_let_stmt(&mut self) -> Result<Stmt> {
+    /// A `let`: its pattern, the type written, and its value.
+    fn parse_let(&mut self) -> Result<(Pattern, Option<TypeExpr>, Expr)> {
         self.expect(&Token::Let)?;
         let pattern = self.parse_pattern()?;
         self.bound_simply(&pattern);
@@ -4546,41 +4457,24 @@ impl<'src> Parser<'src> {
             None
         };
         self.expect(&Token::Eq)?;
-        let value = self.parse_expr()?;
+        Ok((pattern, ty, self.parse_expr()?))
+    }
+
+    fn parse_let_stmt(&mut self) -> Result<Stmt> {
+        let (pattern, ty, value) = self.parse_let()?;
         Ok(Stmt::Let { pattern, ty, value })
     }
 
     fn parse_let_decl(&mut self) -> Result<Decl> {
         let span = self.span();
         let doc = self.doc_for_span(span);
-        self.expect(&Token::Let)?;
-        let pattern = self.parse_pattern()?;
-        self.bound_simply(&pattern);
-        // Capture the binding's name-identifier span when the pattern is a
-        // bare `Ident` — needed by LSP rename / references / definition
-        // (without it, the `let` keyword span would be the edit range and
-        // the rename would clobber `let` / `pub`).
-        // Destructuring patterns get `None`; rename through them bails.
-        let name_span = match &pattern.kind {
-            PatternKind::Ident(_) => Some(pattern.span),
-            _ => None,
-        };
-        let ty = if self.peek() == &Token::Colon {
-            self.advance();
-            Some(self.parse_type_expr()?)
-        } else {
-            self.record_as_type_helps(&pattern, true, None);
-            None
-        };
-        self.expect(&Token::Eq)?;
-        let value = self.parse_expr()?;
+        let (pattern, ty, value) = self.parse_let()?;
         Ok(Decl::Let {
             pattern,
             ty,
             value,
             is_pub: false,
             span: self.close(span),
-            name_span,
             doc,
         })
     }
@@ -4826,6 +4720,12 @@ impl<'src> Parser<'src> {
                         )
                         .with_help(TUPLE_INDEX_HELP));
                     } else {
+                        if self.peek().keyword().is_none()
+                            && !matches!(self.peek(), Token::Ident(_))
+                            && (self.nl_before() || self.at(&Token::Eof))
+                        {
+                            return Err(self.name_missing_after_dot(self.pos - 1, None));
+                        }
                         let (field, field_span) = self.expect_field_name()?;
                         // Qualified record construction —
                         // `util.Pt { x: 1, y: 2 }` builds the same value as
@@ -5055,11 +4955,7 @@ impl<'src> Parser<'src> {
                     p.at(&Token::Eof) || p.at_foreign_closer(&Token::RParen) || p.at_fn_decl()
                 };
                 if unclosed(self) {
-                    return Err(self.delim_unclosed_err_no_comma(
-                        "parenthesized expression",
-                        ')',
-                        span,
-                    ));
+                    return Err(self.unclosed_err("parenthesized expression", ')', span));
                 }
                 let first = self.parse_expr()?;
                 if self.at(&Token::Comma) {
@@ -5074,7 +4970,7 @@ impl<'src> Parser<'src> {
                     )?);
                     Ok(self.mk_expr(ExprKind::Tuple(elems), span))
                 } else if unclosed(self) {
-                    Err(self.delim_unclosed_err_no_comma("parenthesized expression", ')', span))
+                    Err(self.unclosed_err("parenthesized expression", ')', span))
                 } else {
                     // Parenthesized expression
                     self.expect(&Token::RParen)?;
@@ -5191,11 +5087,6 @@ impl<'src> Parser<'src> {
                 if let Some(help) = self.nested_fn_help() {
                     return Err(self.unclosed_fn_body(d).with_help(help));
                 }
-                // A `+` that starts a statement: it was meant to go on
-                // with the line above, outside any bracket.
-                if self.at(&Token::Plus) && self.nl_before() && self.prev_ends_value() {
-                    return Err(self.line_start_plus(d));
-                }
                 Err(self.with_line_start_help(d))
             }
         }
@@ -5246,20 +5137,10 @@ impl<'src> Parser<'src> {
         let Some(Token::Ident(name)) = self.tokens.get(at + 1).map(|tok| &tok.kind) else {
             return d;
         };
-        let d = self.delim_unclosed_err_no_comma("function body", '}', open);
+        let d = self.unclosed_err("function body", '}', open);
         // The innermost bracket still open, when it is not the body's
         // own `{` (a closure's, a call's), is where the `}` most likely
         // is missing.
-        let opener = |tok: &Tok| {
-            matches!(
-                tok.kind,
-                Token::LBrace
-                    | Token::LParen
-                    | Token::LBracket
-                    | Token::HashBrace
-                    | Token::HashBracket
-            )
-        };
         let written = |span: Span| &self.source[span.start_offset()..span.end_offset()];
         let line = |span: Span| self.source[..span.start_offset()].matches('\n').count() + 1;
         // The innermost bracket still open, when it is not the body's
@@ -5275,18 +5156,18 @@ impl<'src> Parser<'src> {
         let closed = || {
             let at = self.pos.checked_sub(1)?;
             let to = &self.tokens[at];
-            if !matches!(to.kind, Token::RBrace | Token::RParen | Token::RBracket) {
+            if !to.kind.closes_bracket() {
                 return None;
             }
             let from = (0..at)
                 .rev()
                 .find(|&i| self.delim_depth[i] < self.delim_depth[at])?;
             let from = &self.tokens[from];
-            (opener(from) && from.span != open && line(from.span) < line(to.span))
+            (from.kind.opens_bracket() && from.span != open && line(from.span) < line(to.span))
                 .then_some((from, to))
         };
         let d = match inner {
-            Some(tok) if opener(tok) => d.with_label(
+            Some(tok) if tok.kind.opens_bracket() => d.with_label(
                 tok.span,
                 format!("this `{}` is still open", written(tok.span)),
             ),
@@ -5338,8 +5219,8 @@ impl<'src> Parser<'src> {
                 let mut depth = 0usize;
                 let close = self.tokens[at + 2..].iter().find(|tok| {
                     match tok.kind {
-                        Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
-                        Token::RParen | Token::RBracket | Token::RBrace => depth -= 1,
+                        ref kind if kind.opens_bracket() => depth += 1,
+                        ref kind if kind.closes_bracket() => depth -= 1,
                         Token::Eof => return true,
                         _ => {}
                     }
@@ -5407,12 +5288,7 @@ impl<'src> Parser<'src> {
                         self.span(),
                         "invalid expression in string interpolation; use \\{ for a literal brace",
                     );
-                    return Err(
-                        match self.at(&Token::Plus) && self.nl_before() && self.prev_ends_value() {
-                            true => self.line_start_plus(d),
-                            false => self.with_line_start_help(d),
-                        },
-                    );
+                    return Err(self.with_line_start_help(d));
                 }
             }
         }
