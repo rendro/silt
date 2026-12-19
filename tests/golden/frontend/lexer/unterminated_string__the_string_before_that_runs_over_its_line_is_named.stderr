@@ -1,0 +1,10 @@
+error[lex]: unterminated string
+ --> unterminated_string__the_string_before_that_runs_over_its_line_is_named.silt:5:11
+   |
+ 5 |   "n = {n}"
+   |           ^ unterminated string
+ ::: unterminated_string__the_string_before_that_runs_over_its_line_is_named.silt:4:11
+   |
+ 4 |   let k = "abc
+   |           - this string runs over the end of its line: is its closing quote missing?
+  = note: the string goes on behind the `{` at 8:11, which starts an interpolation: write `\{` for a literal brace

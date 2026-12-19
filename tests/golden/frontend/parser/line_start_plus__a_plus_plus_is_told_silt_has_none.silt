@@ -1,0 +1,11 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: silt has no `++`
+-- stderr-contains: `"{a}{b}"` for two strings
+-- stderr-not-contains: end that line with the `+`
+fn main() {
+  let a = "x"
+  let s = "lines"
+  ++ a
+  println(s)
+}

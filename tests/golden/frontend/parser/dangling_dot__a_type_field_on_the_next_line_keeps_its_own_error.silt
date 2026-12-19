@@ -1,0 +1,14 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected a newline before '5'
+-- stderr-not-contains: expected a name after
+type Event {
+  type: Int,
+}
+
+fn main() {
+  let e = Event { type: 1 }
+  let t = e.
+    type 5
+  println(t)
+}

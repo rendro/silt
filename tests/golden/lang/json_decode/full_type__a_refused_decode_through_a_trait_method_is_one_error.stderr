@@ -3,6 +3,7 @@ error[type]: `json.parse` cannot decode `Box(Set(Int))`: field `v` has type `Set
     |
  34 |   println(Dec.again(b, "1"))
     |           ^^^^^^^^^ `json.parse` cannot decode `Box(Set(Int))`: field `v` has type `Set(Int)`, which has no decoder
+  = note: the impl of 'Dec' for 'Box(a)' asks `a: json.Decode`
   = note: `Box.again` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these
 
@@ -39,5 +40,6 @@ error[type]: `json.parse` cannot decode `Box(Set(Int))`: field `v` has type `Set
     |
  45 |   let r: Result(Box(Set(Int)), json.JsonError) = Box(Set(Int)).mk("1")
     |                                                  ^^^^^^^^^^^^^^^^ `json.parse` cannot decode `Box(Set(Int))`: field `v` has type `Set(Int)`, which has no decoder
+  = note: the impl of 'Dec' for 'Box(a)' asks `a: json.Decode`
   = note: `Box.mk` passes it to `json.parse`
   = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these

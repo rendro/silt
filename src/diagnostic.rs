@@ -318,6 +318,10 @@ codes! {
     UnusedName = "W0203", Resolve;
     /// A private top-level function that nothing in its module reaches.
     UnusedFunction = "W0204", Resolve;
+    /// An interpolation whose code is a string literal alone
+    /// (`"{" || c == "}"`): two one-brace strings on a line read as one
+    /// string with an interpolation between them.
+    InterpolatedText = "W0205", Resolve;
     /// A `deep fn` whose calls the recursion check would accept without
     /// it.
     NeedlessDeep = "W0301", Type;

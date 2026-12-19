@@ -1186,6 +1186,12 @@ impl TypeChecker {
             if !self.refused.insert(key) {
                 continue;
             }
+            // (A part the `where` clause of an impl asks: the note names
+            // the clause, `Set(Int)` of `json.parse(s, Page(Set(Int)))`
+            // by `a: json.Decode`, not the decoder's call in its body.)
+            if let Some(note) = (gap.origin.header).and_then(|header| self.header_note(header)) {
+                diagnostic = diagnostic.with_note(note);
+            }
             // (A part a written impl asks of a type a function hands on:
             // the route's note, `get` passes it to `json.parse`.)
             let route = (gap.origin.header.filter(|_| passer.is_none()))

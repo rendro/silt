@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: expected a name after `list.`
+-- stderr-contains: .silt:10:15
+-- stderr-contains: so `let` on the next line was read as a field name
+-- stderr-not-contains: expected a newline before
+import list
+
+fn main() {
+  let x = list.
+  let rows = [1, 2]
+  println(rows)
+}

@@ -1642,7 +1642,7 @@ impl TypeChecker {
 
     /// The note of the bound `index` of the header of the impl `key`:
     /// `the impl of 'Functor' for 'Tagged(_, t)' asks `t: Display``.
-    fn header_note(&self, (key, index): (ImplKey, usize)) -> Option<String> {
+    pub(super) fn header_note(&self, (key, index): (ImplKey, usize)) -> Option<String> {
         let Pred::Trait {
             tr, args, subject, ..
         } = self.tables.impl_preds.get(&key)?.get(index)?

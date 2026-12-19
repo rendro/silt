@@ -456,6 +456,10 @@ pub struct Lexer {
     /// The `{` of every interpolation read, with its string's opening
     /// quote (byte offsets), for the note of a string not closed.
     interpolations: Vec<(u32, u32)>,
+    /// The opening and the closing quote of each string closed (byte
+    /// offsets), in the order they close, for the label of a string not
+    /// closed.
+    closed_strings: Vec<(u32, u32)>,
     brace_depth: usize,
     /// Every comment read so far, in source order.
     comments: Vec<Comment>,
@@ -490,6 +494,7 @@ impl Lexer {
             byte_offset: 0,
             interp_stack: Vec::new(),
             interpolations: Vec::new(),
+            closed_strings: Vec::new(),
             brace_depth: 0,
             comments: Vec::new(),
             gap_newlines: 0,
@@ -613,13 +618,36 @@ impl Lexer {
     /// literal brace makes the code behind it an interpolation's, and
     /// the error raised there is far from the mistake. An error at that
     /// `{` itself has no label.
-    fn in_interpolation(&self, error: Diagnostic) -> Diagnostic {
-        match self.interp_stack.last() {
-            Some(&(_, _, brace)) if error.span != brace => {
-                error.with_label(brace, LITERAL_BRACE_LABEL)
-            }
-            _ => error,
+    ///
+    /// An error on a later line than that `{` is told at the `{`, with
+    /// the line the interpolation runs on to: the error there is of code
+    /// that most likely is no code (a comment, text).
+    fn in_interpolation(&self, mut error: Diagnostic) -> Diagnostic {
+        let Some(&(_, _, brace)) = self.interp_stack.last() else {
+            return error;
+        };
+        if error.span == brace {
+            return error;
         }
+        let brace_line = self.line_col(brace.start as usize).0;
+        let error_line = self.line_col(error.span.start as usize).0;
+        if error_line <= brace_line {
+            return error.with_label(brace, LITERAL_BRACE_LABEL);
+        }
+        let message = std::mem::replace(
+            &mut error.message,
+            format!(
+                "this `{{` opens an interpolation that runs on to line {error_line}: write \
+                 `\\{{` for a literal brace, or use a raw string `\"\"\"...\"\"\"`"
+            ),
+        );
+        let at = std::mem::replace(&mut error.span, brace);
+        // (What the error's help and quick fixes say is of the text
+        // there, read as code.)
+        error.help.clear();
+        error.fixes.clear();
+        error.labels.insert(0, (at, message));
+        error
     }
 
     /// Record the error of a mistake that is one error however often it
@@ -830,12 +858,37 @@ impl Lexer {
                                  starts an interpolation: write `\\{{` for a literal brace"
                             )
                         });
+                    // The string closed just before, when it runs over
+                    // the end of its line and closes on the line where
+                    // this one opens, most likely lacks its closing
+                    // quote: this one's opening quote is that one's.
+                    let before =
+                        (self.closed_strings).partition_point(|&(_, close)| close < opened.start);
+                    let missing = (before.checked_sub(1))
+                        .map(|at| self.closed_strings[at])
+                        .filter(|&(open, close)| {
+                            let close_line = self.line_col(close as usize).0;
+                            self.line_col(open as usize).0 < close_line && close_line == quote_line
+                        })
+                        .map(|(open, _)| Span {
+                            start: open,
+                            end: open + 1,
+                            ..opened
+                        });
                     self.error(|| {
                         let d = Diagnostic::error(
                             Code::UnterminatedString,
                             opened,
                             "unterminated string",
                         );
+                        let d = match missing {
+                            Some(quote) => d.with_label(
+                                quote,
+                                "this string runs over the end of its line: is its closing \
+                                 quote missing?",
+                            ),
+                            None => d,
+                        };
                         match note {
                             Some(note) => d.with_note(note),
                             None => d,
@@ -908,6 +961,7 @@ impl Lexer {
                     return (tok, start);
                 }
                 Some('"') => {
+                    (self.closed_strings).push((opened.start, self.byte_offset as u32));
                     self.advance_char(); // consume closing `"`
                     let tok = if is_continuation {
                         Token::StringEnd(text)

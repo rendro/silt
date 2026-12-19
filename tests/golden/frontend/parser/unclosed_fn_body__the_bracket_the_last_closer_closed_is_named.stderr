@@ -1,0 +1,15 @@
+error[parse]: expected '}' to close function body, found fn
+ --> unclosed_fn_body__the_bracket_the_last_closer_closed_is_named.silt:10:1
+    |
+ 10 | fn main() {
+    | ^^ expected '}' to close function body, found fn
+ ::: unclosed_fn_body__the_bracket_the_last_closer_closed_is_named.silt:5:42
+   |
+ 5 | fn titles(xs: List(Int)) -> List(String) {
+   |                                          - the function body starts here
+ ::: unclosed_fn_body__the_bracket_the_last_closer_closed_is_named.silt:6:26
+   |
+ 6 |   let k = xs |> list.map { n -> "{n}"
+   |                          - this `{` is closed by the `}` on line 8
+  = help: if `main` is a function of its own, a `}` is missing above it
+  = help: a function cannot be declared inside another; bind a closure: `let main = { -> ... }`

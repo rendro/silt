@@ -1,0 +1,11 @@
+-- cmd: run
+type Event {
+  type: String,
+}
+
+fn main() {
+  let e = Event { type: "click" }
+  let t = e.
+    type
+  println(t)
+}

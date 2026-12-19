@@ -3,6 +3,7 @@ error[type]: type 'mail.Email' cannot be decoded outside module 'mail': it is op
     |
  35 |   println(Box(mail.Email).mk("\{\"v\": \{\"addr\": \"evil\"}}"))
     |           ^^^^^^^^^^^^^^^^^^ type 'mail.Email' cannot be decoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Decode' impl for it
+  = note: the impl of 'Mk' for 'Box(a)' asks `a: json.Decode`
   = note: `Box.mk` passes it to `json.parse`
   = help: decode it inside module 'mail', or write `trait json.Decode for Email` there
 
@@ -11,6 +12,7 @@ error[type]: type 'mail.Email' cannot be decoded outside module 'mail': it is op
     |
  37 |   println(t.mk("\{\"v\": \{\"addr\": \"evil\"}}"))
     |           ^^^^ type 'mail.Email' cannot be decoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Decode' impl for it
+  = note: the impl of 'Mk' for 'Box(a)' asks `a: json.Decode`
   = note: `Box.mk` passes it to `json.parse`
   = help: decode it inside module 'mail', or write `trait json.Decode for Email` there
 
@@ -19,4 +21,5 @@ error[type]: type 'mail.Email' cannot be decoded outside module 'mail': it is op
     |
  38 |   println(Wrap(mail.Email).decode(json.Object(#{ "addr": json.String("evil") })))
     |           ^^^^^^^^^^^^^^^^^^^^^^^ type 'mail.Email' cannot be decoded outside module 'mail': it is opaque, and 'mail' writes no 'json.Decode' impl for it
+  = note: the impl of 'json.Decode' for 'Wrap(a)' asks `a: json.Decode`
   = help: decode it inside module 'mail', or write `trait json.Decode for Email` there
