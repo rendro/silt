@@ -1,0 +1,22 @@
+-- cmd: check
+-- requires-feature: postgres
+-- exit: 1
+-- stderr-contains: error[type]: `postgres.PgPool` takes no type arguments: write `postgres.PgPool`
+-- stderr-contains: error[type]: `postgres.PgCursor` takes 1 type argument here: write `postgres.PgCursor(a)`
+-- stderr-not-contains: is not a declared type
+-- The header of an impl for an opaque type of a builtin module gives it
+-- the number of type arguments its registry entry says, as an annotation
+-- does: `PgPool` none, `PgCursor` one.
+import postgres
+trait Greet {
+  fn greet(self) -> String
+}
+trait Greet for postgres.PgPool(a) {
+  fn greet(self) -> String { "pool" }
+}
+trait Greet for postgres.PgCursor {
+  fn greet(self) -> String { "cursor" }
+}
+fn main() {
+  println("ok")
+}

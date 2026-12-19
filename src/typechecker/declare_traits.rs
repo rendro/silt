@@ -2180,12 +2180,8 @@ impl TypeChecker {
         // one of the same name, and n modules with an impl each took time
         // n squared.)
         let head = resolve(ti.target_type);
-        let arity = self.type_arity(written).or_else(|| {
-            builtin_type_name(written)
-                .and_then(crate::types::builtins::lookup)
-                .and_then(|b| b.arity)
-                .map(|a| a as usize)
-        });
+        let arity = (self.type_arity(written))
+            .or_else(|| builtin_type_name(written).and_then(builtin_arity));
         // (A type of no type arguments is no constructor, whatever the
         // trait: `trait Greet for Int(_)` as `trait Functor for Int(_)`.)
         let constructor = self.is_constructor_trait(tr);
@@ -4215,8 +4211,8 @@ impl TypeChecker {
             let name_str = resolve(written.name);
             let known = match builtin_type_name(written) {
                 Some(builtin) => {
-                    crate::types::builtins::is_primitive(builtin)
-                        || crate::types::builtins::is_container(builtin)
+                    crate::types::builtins::lookup(builtin).is_some()
+                        || crate::defs::opaque_type_arity(builtin).is_some()
                         || self.tables.enums.contains_key(&written)
                         || self.tables.records.contains_key(&written)
                 }
@@ -4316,10 +4312,7 @@ impl TypeChecker {
             // the table (`regex.Regex`, `Bytes`) from the registry, as
             // a type expression does. `Tuple` and `Fn` carry `arity: None`
             // and do not take part in this trait-impl arity check.
-            let builtin_arity: Option<usize> = builtin_type_name(written).and_then(|name| {
-                let entry = crate::types::builtins::lookup(name)?;
-                (entry.arity.map(|a| a as usize)).or_else(|| crate::defs::opaque_type_arity(name))
-            });
+            let builtin_arity: Option<usize> = builtin_type_name(written).and_then(builtin_arity);
             // User-declared type aliases are in the arity table too:
             // `trait Show for Pair(a)` where `type Pair(a) = (a, a)` is
             // checked for its arity, and does not fall through to the
@@ -4854,6 +4847,15 @@ impl TypeChecker {
 
 /// Whether the impl header argument `arg` is `_`, the argument an impl
 /// of a trait of type constructors maps over.
+/// The number of type arguments of the builtin type `name` where it is
+/// fixed: one of the table's (`List`, `Int`) or an opaque type of a
+/// builtin module (`postgres.PgCursor`). `None` of `Tuple` and `Fn`.
+fn builtin_arity(name: &str) -> Option<usize> {
+    (crate::types::builtins::lookup(name).and_then(|b| b.arity))
+        .map(|a| a as usize)
+        .or_else(|| crate::defs::opaque_type_arity(name))
+}
+
 fn is_hole(arg: &TypeExpr) -> bool {
     matches!(&arg.kind, TypeExprKind::Named { module: None, name, .. } if resolve(*name) == "_")
 }
