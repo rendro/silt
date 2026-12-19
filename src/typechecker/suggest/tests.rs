@@ -431,3 +431,111 @@ fn main() {
         ],
     );
 }
+
+#[test]
+fn a_guess_among_the_locals_is_under_the_one_cap() {
+    let mut source = String::from("fn main() {\n");
+    for i in 0..GUESSES + 10 {
+        source.push_str(&format!("  let value_{i} = {i}\n"));
+    }
+    for i in 0..GUESSES + 10 {
+        source.push_str(&format!("  println(valeu_{i})\n"));
+    }
+    source.push_str("}\n");
+    let found = guesses(&source, "undefined variable");
+    assert_eq!(found.len(), GUESSES + 10, "{found:?}");
+    assert_eq!(found.iter().filter(|g| **g).count(), GUESSES, "{found:?}");
+}
+
+#[test]
+fn a_misspelt_name_before_a_member_is_told_what_has_the_member() {
+    // A module has `length`; the type `String` has no method `length`.
+    let module = "import string\nfn main() { let _ = Strng.length(\"a\") }\n";
+    applies(module, "Strng", "did you mean `string`?", "string", "");
+    assert_eq!(
+        guesses(
+            "fn main() { let _ = Lst.length([1]) }\n",
+            "undefined variable"
+        ),
+        vec![false]
+    );
+    // A type that has the method or the variant is offered.
+    let template = "type Pt { x: Int }
+type Color { Red, Green }
+trait Mk { fn mk() -> Self }
+trait Mk for Pt { fn mk() -> Self { Pt { x: 1 } } }
+fn main() {
+  let _ = @0.mk()
+  let _ = @1.Red
+}
+";
+    each_applies(
+        template,
+        &[
+            ("Pr", "Pt", "did you mean `Pt`?"),
+            ("Colr", "Color", "did you mean `Color`?"),
+        ],
+    );
+    let other = "type Pt { x: Int }\ntype Color { Red }\nfn main() { let _ = Colr.mk() }\n";
+    assert_eq!(guesses(other, "undefined variable"), vec![false]);
+}
+
+#[test]
+fn a_misspelt_constructor_is_offered_a_variant_of_as_many_fields() {
+    let pattern = "fn f(t: Option(Int)) -> Int {
+  match t {
+    Node(l, v, r) -> v + l + r
+    _ -> 0
+  }
+}
+fn main() { let _ = f(None) }
+";
+    assert_eq!(guesses(pattern, "undefined constructor"), vec![false]);
+    let call = "fn main() { let _ = Nne(1, 2, 3) }\n";
+    assert_eq!(guesses(call, "undefined variable"), vec![false]);
+    let template = "type Tree { Leaf, Node(Tree, Int, Tree) }
+fn f(t: Tree) -> Int {
+  match t {
+    @0(_, v, _) -> v
+    Leaf -> 0
+  }
+}
+fn main() { let _ = f(@1(Leaf, 1, Leaf)) }
+";
+    each_applies(
+        template,
+        &[
+            ("Ndoe", "Node", "did you mean `Node`?"),
+            ("Nde", "Node", "did you mean `Node`?"),
+        ],
+    );
+}
+
+#[test]
+fn a_top_level_let_is_not_offered_in_its_own_value() {
+    let source = "type User { name: String, age: Int }
+let alice2 = alice.{ age: 31 }
+fn main() { }
+";
+    assert_eq!(guesses(source, "undefined variable 'alice'"), vec![false]);
+    // (Another top-level `let` is.)
+    let other = "let alice = 1\nlet bob = alcie + 1\nfn main() { let _ = bob }\n";
+    applies(other, "alcie", "did you mean `alice`?", "alice", "");
+}
+
+#[test]
+fn a_lower_case_name_is_offered_a_capitalised_one_only_but_for_case() {
+    assert_eq!(
+        guesses("fn main() { let _ = mk() }\n", "undefined variable"),
+        vec![false]
+    );
+    assert_eq!(suggest_similar("mk", ["Ok", "Err"].iter()), None);
+    applies(
+        "fn main() { let _ = ok(1) }\n",
+        "ok",
+        "did you mean `Ok`?",
+        "Ok",
+        "",
+    );
+}
+
