@@ -934,7 +934,14 @@ impl Repl {
     /// declaration, as of a declared type.
     fn builtin_doc(&self, name: &str) -> Option<String> {
         let text = doc_text(name)?;
-        let impls = crate::defs::builtin_type_id(name).and_then(|ty| self.impls_line(ty.0));
+        // (A type of a builtin module by its module, `json.Value`.)
+        let def = match name.rsplit_once('.') {
+            Some((module, ty)) => (crate::defs::builtin_types().iter())
+                .position(|(known, of)| *known == ty && *of == Some(module))
+                .map(|k| crate::defs::DefId(k as u32)),
+            None => crate::defs::builtin_type_id(name).map(|ty| ty.0),
+        };
+        let impls = def.and_then(|def| self.impls_line(def));
         let Some(impls) = impls else {
             return Some(text);
         };

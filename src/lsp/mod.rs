@@ -127,8 +127,8 @@ struct Server {
     /// whole for a query since the last analysis (see `whole_packages.rs`).
     whole_packages: BTreeSet<PathBuf>,
     /// The packages beside a package that depend on it by path, per
-    /// package (see `whole_packages.rs`), until a manifest changes.
-    dependents: BTreeMap<PathBuf, Vec<(PathBuf, String)>>,
+    /// package (see `whole_packages.rs`).
+    dependents: BTreeMap<PathBuf, whole_packages::Dependents>,
     /// The walk of the workspace while it goes on: what it finds is
     /// indexed between the editor's requests.
     preload: Option<preload::Preload>,

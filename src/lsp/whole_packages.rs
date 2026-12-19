@@ -14,8 +14,8 @@
 //! or through another package). One with neither would keep the old
 //! name: a rename of a name it can see is refused rather than made
 //! half. The packages looked at are those in the folder that holds the
-//! definition's package, two levels down; they are looked for once, and
-//! again after a manifest changed.
+//! definition's package, two levels down; they are looked for again
+//! when a directory that scan listed or a manifest it read has changed.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ use crate::file_discovery::{Found, should_skip_dir, walk_files};
 use crate::manifest::{Dependency, Manifest};
 
 use super::Server;
-use super::project::path_key;
+use super::project::{Stamp, path_key, stamp_of};
 use super::workspace::{DefKey, Target, def_of_key};
 
 /// The definitions a target is named after: none for a local or an
@@ -162,21 +162,28 @@ impl Server {
 
     /// The packages beside the one at `home` (in the folder that holds
     /// it, two levels down) that depend on it by path: each one's
-    /// directory and name. Looked for once, and again after a manifest
-    /// changed.
+    /// directory and name. Looked for again only when a directory the
+    /// last look listed or a manifest it read has changed since.
     fn dependents_of(&mut self, home: &Path) -> Vec<(PathBuf, String)> {
-        if let Some(found) = self.dependents.get(home) {
-            return found.clone();
+        let known = (self.dependents.get(home))
+            .filter(|known| (known.read.iter()).all(|(path, stamp)| stamp_of(path) == *stamp));
+        if let Some(known) = known {
+            return known.found.clone();
         }
+        let mut read = Vec::new();
         let found: Vec<(PathBuf, String)> = (home.parent().into_iter())
-            .flat_map(|above| packages_under(above, 2))
+            .flat_map(|above| packages_under(above, 2, &mut read))
             .filter(|dir| dir != home)
             .filter_map(|dir| {
                 let (name, deps) = path_dependencies(&dir)?;
                 deps.contains(home).then_some((dir, name))
             })
             .collect();
-        self.dependents.insert(home.to_path_buf(), found.clone());
+        let dependents = Dependents {
+            found: found.clone(),
+            read,
+        };
+        self.dependents.insert(home.to_path_buf(), dependents);
         found
     }
 
@@ -199,10 +206,20 @@ impl Server {
     }
 }
 
+/// What [`Server::dependents_of`] found for a package, and the stamp of
+/// each directory it listed and each manifest it read.
+pub(super) struct Dependents {
+    found: Vec<(PathBuf, String)>,
+    read: Vec<(PathBuf, Stamp)>,
+}
+
 /// The package directories (those with a `silt.toml`) in `dir` and
 /// below it, `depth` levels down; not those the walks of silt skip.
-fn packages_under(dir: &Path, depth: usize) -> Vec<PathBuf> {
+/// Each directory listed and each manifest found goes to `read` with
+/// its stamp.
+fn packages_under(dir: &Path, depth: usize, read: &mut Vec<(PathBuf, Stamp)>) -> Vec<PathBuf> {
     let mut found = Vec::new();
+    read.push((dir.to_path_buf(), stamp_of(dir)));
     let Ok(entries) = std::fs::read_dir(dir) else {
         return found;
     };
@@ -212,11 +229,13 @@ fn packages_under(dir: &Path, depth: usize) -> Vec<PathBuf> {
         .collect();
     dirs.sort();
     for sub in dirs {
-        if sub.join("silt.toml").is_file() {
+        let manifest = sub.join("silt.toml");
+        if manifest.is_file() {
+            read.push((manifest.clone(), stamp_of(&manifest)));
             found.push(path_key(&sub));
         }
         if depth > 1 {
-            found.extend(packages_under(&sub, depth - 1));
+            found.extend(packages_under(&sub, depth - 1, read));
         }
     }
     found
