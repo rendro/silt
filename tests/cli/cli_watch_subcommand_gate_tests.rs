@@ -311,3 +311,59 @@ fn watch_before_its_command_names_the_command_to_write() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `--watch` before its command, where the command line it would write
+/// is refused by the command itself: the command's own error is told,
+/// and no command is suggested. `silt help --watch` is refused as of
+/// `silt help`. FAILS on the base (R16 TL-9, TL-11): "Did you mean 'silt
+/// run -w --jobs x.silt'?", a command that says "unknown flag '--jobs'",
+/// and "silt --help: does not support --watch".
+#[cfg(feature = "watch")]
+#[test]
+fn watch_before_its_command_suggests_only_a_command_that_is_taken() {
+    let dir = std::env::temp_dir().join(format!("silt_watch_taken_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("x.silt"), "fn main() {\n  ()\n}\n").unwrap();
+    for (args, said) in [
+        (
+            &["-w", "run", "--jobs", "x.silt"][..],
+            "error: silt run: unknown flag '--jobs'\n",
+        ),
+        (
+            &["-w", "check", "--format"],
+            "error: silt check: --format requires 'json'\n",
+        ),
+        (
+            &["-w", "test", "--bogus"],
+            "error: silt test: unknown flag '--bogus'\n",
+        ),
+        (
+            &["-w", "disasm", "a.silt", "b.silt"],
+            "error: silt disasm: unexpected extra argument 'b.silt'\n",
+        ),
+    ] {
+        let (code, _, stderr, timed_out) = run_in(&dir, args, Duration::from_secs(5));
+        assert!(!timed_out, "{args:?}: {stderr}");
+        assert_eq!(code, Some(1), "{args:?}: {stderr}");
+        assert!(stderr.starts_with(said), "{args:?}: {stderr}");
+        assert!(
+            !stderr.contains("--watch is a flag of"),
+            "{args:?}: {stderr}"
+        );
+    }
+    for args in [
+        &["help", "--watch"][..],
+        &["help", "-w"],
+        &["help", "-w", "run"],
+    ] {
+        let (code, _, stderr, _) = run_with_timeout(args, Duration::from_secs(5));
+        assert_eq!(code, Some(1), "{args:?}: {stderr}");
+        assert_eq!(
+            stderr,
+            "error: silt help: does not support --watch (only run, check, test, disasm do)\n",
+            "{args:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

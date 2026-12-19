@@ -14,8 +14,8 @@ use crate::vm::{Exit, Vm};
 
 use crate::cli::help::usage;
 use crate::cli::paths::{
-    FILE_OR_DIRECTORY, HeldProgramFiles, PathArg, ProgramFiles, open_entry, package_test_files,
-    path_arg, refuse_path,
+    CanonicalFiles, FILE_OR_DIRECTORY, HeldProgramFiles, PathArg, ProblemKey, ProgramFiles,
+    cannot_read, open_entry, package_test_files, path_arg, problem_key, refuse_path,
 };
 use crate::cli::run::render_runtime_error;
 
@@ -106,12 +106,14 @@ fn report_diagnostics(
         }
     }
     if kinds.is_empty() {
-        say(&format!("{path}: failed to compile — errors (see above)\n"));
+        say(&format!(
+            "{path}: failed to compile — errors (shown on stderr)\n"
+        ));
         return true;
     }
     let kinds: Vec<String> = kinds.iter().map(|kind| format!("{kind} errors")).collect();
     say(&format!(
-        "{path}: failed to compile — {} (see above)\n",
+        "{path}: failed to compile — {} (shown on stderr)\n",
         kinds.join(" and ")
     ));
     true
@@ -135,11 +137,7 @@ fn check_package_first(dir: &Path) {
     let checked = match crate::cli::check::check_package(&files.entry, &files.modules, &[]) {
         Ok(checked) => checked,
         Err(e) => {
-            eprintln!(
-                "error reading {}: {}",
-                files.entry,
-                crate::diagnostic::io_error_text(&e)
-            );
+            eprintln!("{}", cannot_read(&files.entry, &e));
             process::exit(1);
         }
     };
@@ -151,11 +149,7 @@ fn check_package_first(dir: &Path) {
         .cloned()
         .collect();
     for (path, e) in &checked.unreadable {
-        eprintln!(
-            "error reading {}: {}",
-            crate::source::shown_path(path),
-            crate::diagnostic::io_error_text(e)
-        );
+        eprintln!("{}", cannot_read(path, e));
     }
     let files = ProgramFiles::new(&files.entry, checked.session.sources());
     crate::diagnostic::eprint_all(&files, &errors);
@@ -190,7 +184,11 @@ fn no_test_files(walked: &[String]) -> String {
             }
         }
     }
-    let but = crate::cli::paths::but_for_packages(&packages, "silt test");
+    let but = crate::cli::paths::but_for_packages(
+        &packages,
+        "silt test",
+        crate::cli::paths::Below::TheirFiles,
+    );
     format!("no test files found{but}")
 }
 
@@ -207,11 +205,7 @@ fn run_tests(given: &[String], filter: Option<String>) {
             PathArg::NotSilt(f) => refuse_path("test", f, FILE_OR_DIRECTORY),
             PathArg::File(f) => {
                 if let Err(e) = std::fs::metadata(f) {
-                    eprintln!(
-                        "error reading {}: {}",
-                        crate::source::shown_path(f),
-                        crate::diagnostic::io_error_text(&e)
-                    );
+                    eprintln!("{}", cannot_read(f, &e));
                     process::exit(1);
                 }
             }
@@ -292,10 +286,10 @@ fn run_tests(given: &[String], filter: Option<String>) {
     let mut skipped = 0;
     let mut counts = Counts::default();
     let mut owners = TaskOwners::default();
-    // The diagnostics shown so far, as rendered: the errors and the
-    // warnings of a module that several test files import are shown
+    // The diagnostics shown so far, each by its problem: the errors and
+    // the warnings of a module that several test files import are shown
     // once.
-    let mut shown_before: HashSet<String> = HashSet::new();
+    let mut shown_before: HashSet<ProblemKey> = HashSet::new();
 
     for path in &paths {
         // (Its result lines write the path by the display rule.)
@@ -352,9 +346,9 @@ fn run_tests(given: &[String], filter: Option<String>) {
             },
         );
         let diagnostics = session.door_diagnostics(file, &compiled);
-        let files = ProgramFiles::new(shown, session.sources());
+        let files = CanonicalFiles(session.sources());
         let new: Vec<Diagnostic> = (diagnostics.iter())
-            .filter(|d| shown_before.insert(render_human(&files, d)))
+            .filter(|d| shown_before.insert(problem_key(&files, d)))
             .cloned()
             .collect();
         let failed_to_compile = report_diagnostics(
@@ -898,14 +892,19 @@ fn indented(text: &str) -> String {
 /// reader takes some of it. The report is whole before the lines of a panic of
 /// silt's own code, or not written at all (`crate::scheduler::report`).
 /// A stdout whose reader has gone ends the process as a print to it
-/// does. (The diagnostics of the files, what the tests write to stderr,
-/// and the errors of the command, which end it before a report, are on
-/// stderr.)
+/// does; a stdout that cannot be written (a full disk) fails the run,
+/// as a print of a program's does: the error on stderr, exit 1. (The
+/// diagnostics of the files, what the tests write to stderr, and the
+/// errors of the command, which end it before a report, are on stderr.)
 fn say(text: &str) {
     crate::vm::drain_process_output(crate::scheduler::LAST_WORDS);
-    crate::scheduler::report(|| {
-        let _ = crate::vm::write_report_on_stdout(text);
-    });
+    let mut written = Ok(());
+    crate::scheduler::report(|| written = crate::vm::write_report_on_stdout(text));
+    if let Err(e) = written {
+        let why = crate::diagnostic::io_error_text(&e);
+        eprintln!("error: silt test: cannot write to stdout: {why}");
+        crate::scheduler::exit_with_status(1);
+    }
 }
 
 /// [`say`] of the report of a run that a stop signal ends: on a thread

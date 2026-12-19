@@ -1,0 +1,8 @@
+-- cmd: run --jobs=2 -
+-- exit: 1
+-- A flag of the program given with its value (`--jobs=2`), and `-`,
+-- can be pasted as they stand: the error ends in the command that gives
+-- them to the program. (R16 TL-10: no command for either.)
+fn main() {
+  println("never run")
+}

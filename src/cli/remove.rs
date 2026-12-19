@@ -6,9 +6,7 @@ use std::process;
 use crate::git::escape_for_display;
 use crate::intern;
 
-use crate::cli::package::{
-    PackageFailure, die_on_manifest_error, edit_manifest, find_project_root,
-};
+use crate::cli::package::{PackageFailure, die_on_manifest_error, edit_manifest};
 
 /// Why `silt remove` failed.
 enum RemoveError {
@@ -21,12 +19,6 @@ enum RemoveError {
 impl From<String> for RemoveError {
     fn from(message: String) -> Self {
         RemoveError::Message(message)
-    }
-}
-
-impl From<PackageFailure> for RemoveError {
-    fn from(failure: PackageFailure) -> Self {
-        RemoveError::Package(failure)
     }
 }
 
@@ -61,7 +53,11 @@ pub(crate) fn dispatch(args: &[String]) {
 /// which the package graph rewrites. If the graph does not resolve
 /// without it, silt.toml gets its old text back.
 fn remove(args: &[String]) -> Result<(), RemoveError> {
-    // `silt remove` takes no flag but `--help` (read before this).
+    // `silt remove` takes no flag but `--help` (read before this), and
+    // runs no program to take what `--` would pass.
+    if args.iter().any(|arg| arg == "--") {
+        crate::cli::usage_error("remove", "unexpected extra argument '--'");
+    }
     if let Some(flag) = args.iter().find(|arg| arg.starts_with('-')) {
         crate::cli::usage_error("remove", &crate::cli::unknown_flag(flag, &[]));
     }
@@ -74,13 +70,7 @@ fn remove(args: &[String]) -> Result<(), RemoveError> {
         ),
     };
 
-    let cwd = std::env::current_dir().map_err(|e| format!("failed to determine cwd: {e}"))?;
-    let (root, manifest) = match find_project_root(&cwd)? {
-        Some(pair) => pair,
-        None => {
-            return Err("must be run inside a silt package".to_string().into());
-        }
-    };
+    let (root, manifest) = crate::cli::package::this_package("remove");
     if !manifest
         .dependencies
         .keys()

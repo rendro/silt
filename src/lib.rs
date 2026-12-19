@@ -63,14 +63,6 @@ mod defs;
 mod diagnostic;
 mod disassemble;
 mod evidence;
-// What the command prints for a subcommand whose feature is not built.
-#[cfg(any(
-    not(feature = "lsp"),
-    not(feature = "repl"),
-    test,
-    feature = "test-hooks"
-))]
-mod feature_stub;
 mod file_discovery;
 mod format;
 #[cfg(any(test, feature = "test-hooks"))]
@@ -150,8 +142,8 @@ pub mod testing {
     pub mod disassemble {
         pub use crate::disassemble::*;
     }
-    pub mod feature_stub {
-        pub use crate::feature_stub::*;
+    pub mod cli {
+        pub use crate::cli::feature_gate;
     }
     pub mod format {
         pub use crate::format::*;

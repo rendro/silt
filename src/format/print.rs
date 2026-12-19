@@ -2253,11 +2253,16 @@ impl Printer<'_> {
                 .cur
                 .comments_between(callee.span.end, args[0].span.start)
                 || self.cur.comments_between(args[0].span.end, call.span.end));
-        // So does a record, list or map literal: `Ok(Entry {` and `})`.
+        // So does a bracketed collection literal (a record, a record
+        // update, a list, a map or a set): `Ok(Entry {` and `})`.
         let literal = |arg: &Expr| {
             matches!(
                 arg.kind,
-                ExprKind::RecordCreate { .. } | ExprKind::List(_) | ExprKind::Map(_)
+                ExprKind::RecordCreate { .. }
+                    | ExprKind::RecordUpdate { .. }
+                    | ExprKind::List(_)
+                    | ExprKind::Map(_)
+                    | ExprKind::SetLit(_)
             )
         };
         let hug =

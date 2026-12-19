@@ -1,16 +1,7 @@
 //! `silt lsp` — thin wrapper around `crate::lsp::run`.
 
-use std::process;
-
-/// Single source of truth for the `silt lsp --help` usage banner.
-///
-/// Both the feature-on path (which actually starts the LSP server)
-/// and the feature-off stub render from this so they can't drift
-/// apart. `silt lsp --help` MUST print this banner
-/// and exit 0 even when the `lsp` feature was compiled out, instead
-/// of the pre-fix "feature not enabled" rebuild hint that blocked
-/// users discovering the usage shape via the top-level `silt --help`
-/// advertisement (`silt lsp  [feature: lsp]`).
+/// The usage of `silt lsp`: its `--help`, also in a build without the
+/// `lsp` feature (`silt --help` lists the command in every build).
 pub(crate) fn usage_text() -> String {
     let mut s = String::new();
     s.push_str(&format!("Usage: {}\n", crate::cli::help::usage("lsp")));
@@ -21,50 +12,13 @@ pub(crate) fn usage_text() -> String {
     s
 }
 
-#[cfg(feature = "lsp")]
+/// Dispatch `silt lsp`.
 pub(crate) fn dispatch(args: &[String]) {
-    if args[2..].iter().any(|arg| arg == "--help" || arg == "-h") {
-        print!("{}", usage_text());
-        process::exit(0);
-    }
-    // Reject unknown flags before starting the server.
-    for arg in &args[2..] {
-        if arg.starts_with('-') && arg != "--help" && arg != "-h" {
-            crate::cli::usage_error("lsp", &crate::cli::unknown_flag(arg, &[]));
-        }
-    }
-    // Reject positional arguments — the LSP server reads/writes
-    // entirely over stdio and takes no positionals. Pre-fix the
-    // dispatcher silently accepted them, which made `silt lsp foo`
-    // look like it had worked. Mirror the rejection pattern used by
-    // `silt fmt`, `silt run`, `silt update`, and `silt add`.
-    for arg in &args[2..] {
-        if !arg.starts_with('-') {
-            let shown = crate::git::escape_for_display(arg);
-            crate::cli::usage_error("lsp", &format!("unexpected argument '{shown}'"));
-        }
-    }
+    crate::cli::feature_command(args, "lsp", cfg!(feature = "lsp"), &usage_text());
     // (The protocol has a server end with 1 when the editor ended the
     // session without asking for a shutdown.)
+    #[cfg(feature = "lsp")]
     if !crate::lsp::run() {
-        process::exit(1);
+        std::process::exit(1);
     }
-}
-
-#[cfg(not(feature = "lsp"))]
-pub(crate) fn dispatch(args: &[String]) {
-    // Route through the shared pure helper so the `--help`/`-h` path
-    // prints the usage banner (and exits 0) BEFORE the rebuild hint.
-    // The disabled-feature regression suite at
-    // tests/lang/disabled_feature_help_tests.rs exercises the
-    // helper directly so this branch is covered regardless of which
-    // features the test binary was compiled with.
-    let tail: &[String] = if args.len() > 2 { &args[2..] } else { &[] };
-    let (code, msg) = crate::feature_stub::disabled_feature_response(tail, "lsp", &usage_text());
-    if code == 0 {
-        print!("{msg}");
-    } else {
-        eprintln!("{msg}");
-    }
-    process::exit(code);
 }

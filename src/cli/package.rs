@@ -50,20 +50,17 @@ pub(crate) fn edit_manifest<E: From<String>>(
         format!("invalid manifest {shown}: {reason}")
     })?;
     change(&mut doc)?;
-    // `toml_edit` writes its lines with `\n`: a file whose lines end in
-    // `\r\n` (its first line's) keeps that ending on every line.
-    let edited = match text.split_once('\n') {
-        Some((first, _)) if first.ends_with('\r') => {
-            doc.to_string().replace("\r\n", "\n").replace('\n', "\r\n")
-        }
-        _ => doc.to_string(),
+    let edited = keep_line_endings(&text, &doc.to_string());
+    let cannot = |what: &str, e: std::io::Error| {
+        let why = crate::diagnostic::io_error_text(&e);
+        format!("failed to {what} {shown}: {why}")
     };
-    std::fs::write(&path, edited).map_err(|e| format!("failed to write {shown}: {e}"))?;
+    std::fs::write(&path, edited).map_err(|e| cannot("write", e))?;
     let mut sources = SourceMap::new();
     let Err(failure) = resolve_packages(root, LockPolicy::Update, &mut sources) else {
         return Ok(());
     };
-    std::fs::write(&path, &text).map_err(|e| format!("failed to restore {shown}: {e}"))?;
+    std::fs::write(&path, &text).map_err(|e| cannot("restore", e))?;
     // (The graph failed with the change; without it, it fails too, or
     // the first report is all there is.)
     let mut restored = SourceMap::new();
@@ -82,6 +79,68 @@ pub(crate) fn edit_manifest<E: From<String>>(
         sources,
         diagnostics,
     }))
+}
+
+/// `edited`, what `toml_edit` made of `text` (it ends every line in
+/// `\n`), with the line endings of `text`: the lines before and after
+/// the change keep their bytes as read, and a line of the change ends as
+/// the first line of `text` does.
+fn keep_line_endings(text: &str, edited: &str) -> String {
+    let ending = match text.split_once('\n') {
+        Some((first, _)) if first.ends_with('\r') => "\r\n",
+        _ => "\n",
+    };
+    let content = |line: &str| {
+        line.trim_end_matches('\n')
+            .trim_end_matches('\r')
+            .to_string()
+    };
+    let read: Vec<&str> = text.split_inclusive('\n').collect();
+    let made: Vec<&str> = edited.split_inclusive('\n').collect();
+    let same = |a: &&str, b: &&str| content(a) == content(b);
+    let before = (read.iter().zip(&made))
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let after = (read[before..].iter().rev().zip(made[before..].iter().rev()))
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let mut out = String::with_capacity(edited.len());
+    for (at, line) in made.iter().enumerate() {
+        let kept = match at {
+            _ if at < before => Some(read[at]),
+            _ if at >= made.len() - after => Some(read[read.len() - (made.len() - at)]),
+            _ => None,
+        };
+        out += &content(line);
+        // (A last line read without an ending that is no longer last
+        // gets one.)
+        match kept {
+            Some(read) if read.ends_with('\n') || !line.ends_with('\n') => {
+                out += &read[content(read).len()..];
+            }
+            _ if line.ends_with('\n') => out += ending,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The package `silt <command>` (`add`, `remove`, `update`) edits: the
+/// one of the working directory, with its manifest. Outside a package, or
+/// where its manifest does not load, the error ends the process (exit 1).
+pub(crate) fn this_package(command: &str) -> (PathBuf, Manifest) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match find_project_root(&cwd) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => {
+            eprintln!(
+                "error: silt {command}: must be run inside a silt package (no silt.toml found in \
+                 this directory or any parent)"
+            );
+            process::exit(1);
+        }
+        Err(failure) => die_on_manifest_error(failure),
+    }
 }
 
 /// Walk up from `start` looking for the nearest `silt.toml`. Returns the
@@ -161,18 +220,10 @@ pub(crate) enum EntryPointKind {
     AllowLib,
 }
 
-/// Resolve the package entry point (`<root>/src/main.silt`) for the current
-/// directory, requiring a runnable `main.silt`. Thin wrapper over
-/// [`resolve_package_entry_point_for`] kept so run/disasm call sites read
-/// as they did before lib-only packages.
-pub(crate) fn resolve_package_entry_point() -> Result<Option<PathBuf>, ()> {
-    resolve_package_entry_point_for(EntryPointKind::RequireMain)
-}
-
-/// Resolve the package entry point for the current directory.
+/// Resolve the package entry point of the package of the directory `dir`.
 ///
 /// Returns:
-/// - `Ok(Some(path))` — we are inside a package and a suitable entry
+/// - `Ok(Some(path))` — `dir` is in a package and a suitable entry
 ///   point exists (`src/main.silt`, or `src/lib.silt` under
 ///   [`EntryPointKind::AllowLib`]).
 /// - `Ok(None)` — there is no enclosing package (no `silt.toml` in any parent).
@@ -183,13 +234,6 @@ pub(crate) fn resolve_package_entry_point() -> Result<Option<PathBuf>, ()> {
 /// diagnostic names both ways out (`silt check` works on library-only
 /// packages; add a `main.silt` to run). Lock:
 /// tests/lang/lib_package_check_tests.rs.
-pub(crate) fn resolve_package_entry_point_for(kind: EntryPointKind) -> Result<Option<PathBuf>, ()> {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    resolve_package_entry_point_in(&cwd, kind)
-}
-
-/// [`resolve_package_entry_point_for`] for the package of the directory
-/// `dir`, not of the current one.
 pub(crate) fn resolve_package_entry_point_in(
     dir: &Path,
     kind: EntryPointKind,
@@ -252,5 +296,18 @@ mod tests {
         let reason = (loaded.message.strip_prefix("invalid manifest: ")).unwrap();
         assert_eq!(reason, "a value is missing at the end of the line");
         assert_eq!(edited, Err(format!("invalid manifest {shown}: {reason}")));
+    }
+
+    /// The lines around a change keep their endings, a line of the change
+    /// ends as the first line does, and a last line read without an ending
+    /// gets one when a line is put after it.
+    #[test]
+    fn an_edit_keeps_the_line_endings_of_the_other_lines() {
+        let keep = super::keep_line_endings;
+        assert_eq!(keep("a\r\nb\nc\r\n", "a\nb\nx\nc\n"), "a\r\nb\nx\r\nc\r\n");
+        assert_eq!(keep("a\nb\r\nc\r\n", "a\nc\n"), "a\nc\r\n");
+        assert_eq!(keep("a\r\nb", "a\nb\nx\n"), "a\r\nb\r\nx\r\n");
+        assert_eq!(keep("a\nb", "a\nb"), "a\nb");
+        assert_eq!(keep("", "x\n"), "x\n");
     }
 }

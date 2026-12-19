@@ -55,3 +55,37 @@ fn a_failed_print_at_the_end_of_main_is_the_programs_failure() {
         "{err}"
     );
 }
+
+/// `silt test` with its report on a full disk fails as `silt run` does:
+/// the error on stderr, exit 1. FAILS on the base (R16 TL-O1): nothing
+/// was said and the run passed.
+#[test]
+fn a_report_that_cannot_be_written_fails_the_test_run() {
+    let dir = std::env::temp_dir().join(format!("silt_stdout_failure_{}_test", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("p_test.silt");
+    std::fs::write(
+        &file,
+        "import test\n\nfn test_one() {\n  test.assert_eq(1, 1)\n}\n",
+    )
+    .unwrap();
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let output = Command::new(env!("CARGO_BIN_EXE_silt"))
+        .arg("test")
+        .arg(&file)
+        .stdin(Stdio::null())
+        .stdout(full)
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(
+        err.starts_with("error: silt test: cannot write to stdout: "),
+        "{err}"
+    );
+}

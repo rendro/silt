@@ -260,8 +260,9 @@ fn init_project(lib: bool) {
     // Create src/ first so a failure there doesn't leave a stray manifest.
     if let Err(e) = fs::create_dir_all(entry_path.parent().unwrap()) {
         eprintln!(
-            "error: silt init: failed to create directory {}: {e}",
-            crate::source::shown_path(entry_path.parent().unwrap())
+            "error: silt init: failed to create directory {}: {}",
+            crate::source::shown_path(entry_path.parent().unwrap()),
+            crate::diagnostic::io_error_text(&e)
         );
         process::exit(1);
     }
@@ -274,7 +275,7 @@ fn init_project(lib: bool) {
     ];
     for (i, (path, contents)) in written.iter().enumerate() {
         if let Err(e) = fs::write(path, contents) {
-            eprintln!("error writing {}: {e}", crate::source::shown_path(path));
+            eprintln!("{}", crate::cli::paths::cannot_write(path, &e));
             for (earlier, _) in &written[..i] {
                 let _ = fs::remove_file(earlier);
             }
