@@ -2151,7 +2151,7 @@ impl TypeChecker {
             ..ti.header_span
         };
         if matches!(expanded, Type::Fun(..)) {
-            let message = "trait impl target must be a named type (e.g. `Box` or `Box(a)`)";
+            let message = crate::ast::IMPL_TARGET_NOT_NAMED;
             return Some(Diagnostic::error(Code::InvalidTraitImpl, span, message).with_note(note));
         }
         let mut count: HashMap<TyVar, usize> = HashMap::new();
@@ -2161,9 +2161,7 @@ impl TypeChecker {
             }
         });
         let (_, twice) = (named.iter()).find(|(var, _)| count.get(var).is_some_and(|n| *n > 1))?;
-        let message = format!(
-            "duplicate type variable '{twice}' in impl target; each binder must be distinct"
-        );
+        let message = crate::ast::binder_written_twice(*twice);
         Some(Diagnostic::error(Code::InvalidTraitImpl, span, message).with_note(note))
     }
 
@@ -2506,6 +2504,20 @@ impl TypeChecker {
             impl_param_map.insert(param_name, self.fresh_var());
         }
         let self_type = self.impl_self_type(ti, written, target_type, &mut impl_param_map);
+        // A variable the header writes that the type an alias in it stands
+        // for drops (`a` of `Ph(a)`, `type Ph(a) = List(Int)`) is no
+        // variable of the impl's type, as of `trait Sz for List(Int)`: a
+        // `where` clause on it is not in its header.
+        if self.tables.resolver.lookup_alias(written).is_some() && self_type != Type::Error {
+            let held = free_vars_in(&self.apply(&self_type));
+            let dropped: Vec<Symbol> = (impl_param_map.iter())
+                .filter(|(_, ty)| !matches!(self.apply(ty), Type::Var(v) if held.contains(&v)))
+                .map(|(name, _)| *name)
+                .collect();
+            for name in dropped {
+                impl_param_map.remove(&name);
+            }
+        }
         // A decoder numbers the header's type variables (each one a name
         // the header writes) with a `u16`: an impl of more is refused,
         // and not entered.
@@ -3183,6 +3195,16 @@ impl TypeChecker {
                 );
                 let help = format!("remove the bound `{type_param}: {}`", wc.trait_name);
                 self.where_not_written(*type_param, (&shown, "its header"), help, ti.span);
+                // (Written in the header, and dropped by the alias it names.)
+                if ti.target_param_names.contains(type_param)
+                    && let Some(error) = self.errors.last_mut()
+                {
+                    let note = format!(
+                        "'{}' is an alias of a type that does not write '{type_param}'",
+                        impl_target_written(ti)
+                    );
+                    error.notes.push(note);
+                }
             }
         }
     }

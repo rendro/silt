@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: duplicate type variable 'a' in impl target; each binder must be distinct
+-- stderr-not-contains: does not implement
+-- A `Tuple(..)` header refused for a variable written twice is the one
+-- error: a use the impl would be for owes none of its own, as of a named
+-- type's header (`trait T for Box(a, a)`). (Each use was told that type
+-- 'Tuple' does not implement the trait.)
+trait T {
+  fn t(self) -> Int
+}
+trait T for Tuple(List(a), Option(a)) {
+  fn t(self) -> Int { 1 }
+}
+fn main() {
+  println(T.t(([1], Some(1))))
+}

@@ -1,0 +1,15 @@
+type Hidden { v: Int }
+pub trait Pub {
+  fn p(self) -> Int
+}
+pub trait Conv(t) {
+  fn conv(self) -> t
+}
+pub type K(a) { k: a }
+trait Pub for K(Hidden) {
+  fn p(self) -> Int { 2 }
+}
+trait Conv(Hidden) for K(Int) {
+  fn conv(self) -> Hidden { Hidden { v: 1 } }
+}
+pub fn mk() -> Int { 1 }

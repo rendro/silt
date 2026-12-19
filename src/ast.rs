@@ -471,6 +471,17 @@ impl TypeExpr {
     }
 }
 
+/// The refusal of an impl's target that is no named type (a tuple, a
+/// function type), written or through an alias.
+pub(crate) const IMPL_TARGET_NOT_NAMED: &str =
+    "trait impl target must be a named type (e.g. `Box` or `Box(a)`)";
+
+/// The refusal of an impl's target that writes the type variable `name`
+/// twice, written or through an alias.
+pub(crate) fn binder_written_twice(name: Symbol) -> String {
+    format!("duplicate type variable '{name}' in impl target; each binder must be distinct")
+}
+
 /// An impl refused at its header for a trait name in lower case
 /// (`Program::refused_impls`): the trait as it would be named, and the
 /// type the impl is for as written.

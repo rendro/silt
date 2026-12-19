@@ -1141,6 +1141,9 @@ impl TypeChecker {
                     if !public(ti.trait_res) || !public(ti.target_res) {
                         continue;
                     }
+                    // (A private type in its header too: `K(Hidden)`.)
+                    (ti.trait_args.iter().chain(&ti.target_type_args))
+                        .for_each(|a| names(a, &mut written));
                     bounds(&ti.where_clauses, &mut written);
                     let header = format!(
                         "{} for {}",
