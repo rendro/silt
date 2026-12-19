@@ -1086,13 +1086,11 @@ pub(crate) fn at_part(error: &Value, at: &str) -> Value {
     }
     let ended = |text: &Value| match text {
         Value::String(s, _) => {
-            let head = match path_start(s) {
-                Some(start) if start >= AT.len() => &s[..start - AT.len()],
-                _ => s,
-            };
-            let path = match path_start(s) {
-                Some(start) if start >= AT.len() => joined(at, &s[start..]),
-                _ => at.to_string(),
+            let (head, path) = match path_start(text) {
+                Some(start) if start >= AT.len() => {
+                    (&s[..start - AT.len()], joined(at, &s[start..]))
+                }
+                _ => (&**s, at.to_string()),
             };
             made(format!("{head}{AT}{path}"), head.len() + AT.len())
         }
@@ -1101,7 +1099,7 @@ pub(crate) fn at_part(error: &Value, at: &str) -> Value {
     let mut fields = variant.fields().to_vec();
     if variant.is(bv::JSON_MISSING_FIELD) {
         if let Some(Value::String(field, _)) = fields.first() {
-            let path = match path_start(field) {
+            let path = match path_start(&fields[0]) {
                 Some(0) => joined(at, field),
                 _ => key_path(at, field),
             };
@@ -1121,62 +1119,63 @@ pub(crate) fn at_part(error: &Value, at: &str) -> Value {
 /// What a message says before the path it ends with.
 const AT: &str = " at ";
 
-/// The texts of errors a decoder made that end with a path (or, of a
-/// `MissingField`, are one), by the address of the text: the text, and
-/// the byte its path starts at. A text is known by its allocation, which
-/// a value passed on as it is keeps, not by what it says: a text an impl
-/// writes is a new one, whatever it says. An entry whose text is gone is
-/// dropped when the table grows.
-static MADE: std::sync::Mutex<Made> = std::sync::Mutex::new(Made {
-    texts: None,
-    prune_at: 64,
-});
-
-struct Made {
-    /// By the address of the text.
-    texts: Option<std::collections::HashMap<usize, (std::sync::Weak<str>, usize)>>,
-    /// The number of entries at which the texts that are gone are
-    /// dropped.
-    prune_at: usize,
-}
-
-/// The string `text`, a decoder's, whose path starts at the byte
-/// `start`.
+/// The text `text`, a decoder's, whose path starts at the byte
+/// `start` (after a ` at `, or at 0 where the text is a path). The
+/// text is known as a decoder's by the mark of its string
+/// ([`crate::value::Ascii::mark`]), which a value passed on as it is
+/// keeps, not by what it says: a text an impl writes is a new one,
+/// whatever it says. The mark counts the ` at `s from the end of the
+/// text to the one its path starts after, and one more than the text
+/// has where it is a path; a text with more than a mark counts is no
+/// decoder's.
 fn made(text: std::string::String, start: usize) -> Value {
-    let text: Arc<str> = text.into();
-    let mut table = MADE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let prune_at = table.prune_at;
-    let texts = table.texts.get_or_insert_with(Default::default);
-    if texts.len() >= prune_at {
-        texts.retain(|_, (text, _)| text.strong_count() > 0);
-        let left = texts.len();
-        table.prune_at = (left * 2).max(64);
+    let ats = ats(&text).take_while(|at| at + AT.len() >= start).count();
+    let ascii = crate::value::Ascii::of(&text);
+    match u8::try_from(ats + usize::from(start == 0)) {
+        Ok(mark) if mark < REFUSAL => Value::String(text.into(), ascii.marked(mark)),
+        _ => Value::String(text.into(), ascii),
     }
-    let texts = table.texts.get_or_insert_with(Default::default);
-    // (A text at the address of one that is gone takes its entry.)
-    texts.insert(address(&text), (Arc::downgrade(&text), start));
-    Value::string(text)
 }
 
 /// The byte the path of `text` starts at, where `text` is a decoder's
 /// ([`made`]).
-fn path_start(text: &Arc<str>) -> Option<usize> {
-    let table = MADE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (made, start) = table.texts.as_ref()?.get(&address(text))?;
-    // (A text that is gone left its entry to one an impl wrote since at
-    // its address, which is no decoder's.)
-    let alive = made.upgrade()?;
-    Arc::ptr_eq(&alive, text).then_some(*start)
+fn path_start(text: &Value) -> Option<usize> {
+    let Value::String(text, ascii) = text else {
+        return None;
+    };
+    let before = match ascii.mark() {
+        0 | REFUSAL => return None,
+        mark => usize::from(mark - 1),
+    };
+    Some(ats(text).nth(before).map_or(0, |at| at + AT.len()))
 }
 
-/// The address of the text `text`, which no other text has while it
-/// lives.
-fn address(text: &Arc<str>) -> usize {
-    Arc::as_ptr(text).cast::<u8>() as usize
+/// The mark of the text of a decoder's refusal of a type
+/// ([`Error::Refused`]); a mark below it is one of a text with a path
+/// ([`made`]).
+const REFUSAL: u8 = crate::value::Ascii::MARK_MOST;
+
+/// The message of `error`, where it is a decoder's refusal of a type
+/// ([`Error::Refused`]) that an impl gave back.
+pub(crate) fn refused_message(error: &Value) -> Option<&str> {
+    let Value::Variant(variant) = error else {
+        return None;
+    };
+    match variant.fields().first() {
+        Some(Value::String(text, ascii)) if ascii.mark() == REFUSAL => Some(&**text),
+        _ => None,
+    }
+}
+
+/// Where each ` at ` of `text` starts, from its end (one may start at
+/// the last space of the one after it).
+fn ats(text: &str) -> impl Iterator<Item = usize> + '_ {
+    let mut end = text.len();
+    std::iter::from_fn(move || {
+        let at = text[..end].rfind(AT)?;
+        end = at + 1;
+        Some(at)
+    })
 }
 
 /// The text `text` of a decoder's error of a value at `at`: where it
@@ -1991,7 +1990,7 @@ pub(crate) fn refused(rt: &Reader, rules: &Rules, target: &Target) -> Option<Val
 /// The error a decoder of the format of `rules` gives for a type it
 /// refuses with `message`.
 pub(crate) fn refused_by(rules: &Rules, message: std::string::String) -> Value {
-    result(rules, Err(Error::Other(message, Where::default())))
+    result(rules, Err(Error::Refused(message)))
 }
 
 /// Whether a decoder of `family` decodes a value of `field_type`, in the
@@ -2081,6 +2080,11 @@ pub(crate) enum Error {
     /// The error a written `json.Decode` impl gave for a part, as the
     /// format's error variant; where is the part.
     Given(Value, Where),
+    /// `Other(message)` of a decoder's refusal of the type it is given,
+    /// before it reads anything ([`refused_by`]): about the type, so of
+    /// no place in the document, also where an impl gives it back for a
+    /// part.
+    Refused(std::string::String),
 }
 
 impl From<VmError> for Error {
@@ -2108,7 +2112,7 @@ impl Error {
             | Error::Other(_, at)
             | Error::UnknownField(_, _, at)
             | Error::Given(_, at) => Some(at),
-            Error::Unsupported(_) => None,
+            Error::Unsupported(_) | Error::Refused(_) => None,
         }
     }
 
@@ -2184,6 +2188,11 @@ impl Error {
                     fields(vec![string(format!("unknown field {path}"))], &at),
                 ),
             },
+            Error::Refused(message) => {
+                let ascii = crate::value::Ascii::of(&message);
+                let message = Value::String(message.into(), ascii.marked(REFUSAL));
+                Value::variant(other, fields(vec![message], &Where::default()))
+            }
             // An impl's error is placed at its part: what offset, line
             // and column the impl gave, it read no text.
             Error::Given(error, at) => match &error {
@@ -2540,6 +2549,7 @@ mod tests {
             Err(Error::UnknownField(at, _, _)) => format!("UnknownField {at}"),
             Err(Error::Unsupported(declared)) => format!("Unsupported {declared}"),
             Err(Error::Given(error, _)) => format!("Given {error}"),
+            Err(Error::Refused(message)) => format!("Refused {message}"),
         }
     }
 
@@ -2970,8 +2980,20 @@ mod tests {
             ),
             (Error::other("bad", &k).variant(rules), "bad at p[1].k"),
             (
+                Error::other("seen at", &k).variant(rules),
+                "seen at at p[1].k",
+            ),
+            (
+                Error::other("seen at at", &m).variant(rules),
+                r#"seen at at at p[1].m["a at b"]"#,
+            ),
+            (
                 Error::MissingField("a.b".into(), Where::default()).variant(rules),
                 "missing field: p[1].a.b",
+            ),
+            (
+                Error::MissingField(r#"m["a at b"]"#.into(), Where::default()).variant(rules),
+                r#"missing field: p[1].m["a at b"]"#,
             ),
         ];
         for (error, ends) in made {
@@ -3020,6 +3042,28 @@ mod tests {
             shown(&at_part(&mismatch("string at k"), "")),
             "json type mismatch: expected Int, got string at k"
         );
+    }
+
+    /// A decoder's text is known as one by the mark of its string, not
+    /// by a table: nothing but the error holds it, so it goes with the
+    /// error.
+    #[test]
+    fn a_decoder_s_text_is_held_by_its_error_alone() {
+        let rules = &crate::builtins::json::RULES;
+        let at = At::Top.key("k");
+        for error in [
+            Error::other("bad", &at).variant(rules),
+            Error::MissingField("a.b".into(), Where::default()).variant(rules),
+        ] {
+            let Value::Variant(variant) = &error else {
+                panic!("no variant: {error}")
+            };
+            let Some(Value::String(text, _)) = variant.fields().first() else {
+                panic!("no message: {error}")
+            };
+            assert!(path_start(&variant.fields()[0]).is_some(), "{text}");
+            assert_eq!((Arc::strong_count(text), Arc::weak_count(text)), (1, 0));
+        }
     }
 
     /// An empty `actual` of an impl's `TypeMismatch` is the kind of its

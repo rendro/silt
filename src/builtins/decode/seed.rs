@@ -792,10 +792,15 @@ impl<'s> Seed<'s> {
         };
         Met::Given(match given.get(number).cloned().flatten() {
             Some(Ok(value)) => Ok(value),
-            Some(Err(error)) => Err(Error::Given(
-                (self.cx.rules.from_impl)(&super::of_kind(error, kind), &self.at.to_string()),
-                Where::of(self.at),
-            )),
+            // (A decoder's refusal of a type is about the type, not the
+            // part: as the decoder gave it.)
+            Some(Err(error)) => Err(match super::refused_message(&error) {
+                Some(message) => Error::Refused(message.to_string()),
+                None => Error::Given(
+                    (self.cx.rules.from_impl)(&super::of_kind(error, kind), &self.at.to_string()),
+                    Where::of(self.at),
+                ),
+            }),
             None => Ok(Value::Unit),
         })
     }
