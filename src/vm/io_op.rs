@@ -559,13 +559,7 @@ impl IoPool {
             let result = match crate::scheduler::catch_as_error(std::panic::AssertUnwindSafe(f)) {
                 Ok(value) => value,
                 Err(panic) => {
-                    let msg = if let Some(s) = panic.downcast_ref::<&str>() {
-                        s.to_string()
-                    } else if let Some(s) = panic.downcast_ref::<String>() {
-                        s.clone()
-                    } else {
-                        "IO task panicked".to_string()
-                    };
+                    let msg = super::panic_message(&panic);
                     failure(IoFailure::Panicked(&format!("panic: {msg}")))
                 }
             };
