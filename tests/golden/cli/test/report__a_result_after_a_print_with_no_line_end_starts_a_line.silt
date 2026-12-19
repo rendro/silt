@@ -1,0 +1,17 @@
+-- cmd: test
+-- A test that prints with no line end at its end: its result line, on
+-- stdout behind the print, starts a line of its own, each time one is
+-- left open. A whole line printed by a test adds no empty line.
+-- (Round 14 M12.)
+
+fn test_a_partial() {
+  print("partial")
+}
+
+fn test_b_whole() {
+  println("whole")
+}
+
+fn test_c_partial_again() {
+  print("again")
+}

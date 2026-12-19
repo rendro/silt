@@ -904,9 +904,7 @@ fn indented(text: &str) -> String {
 fn say(text: &str) {
     crate::vm::drain_process_output(crate::scheduler::LAST_WORDS);
     crate::scheduler::report(|| {
-        use std::io::Write;
-        let mut out = std::io::stdout().lock();
-        let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+        let _ = crate::vm::write_report_on_stdout(text);
     });
 }
 
@@ -919,9 +917,7 @@ fn say_within(text: &str, wait: std::time::Duration) {
     crate::scheduler::report(|| {
         let (done, written) = std::sync::mpsc::channel();
         let writes = move || {
-            use std::io::Write;
-            let mut out = std::io::stdout().lock();
-            let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+            let _ = crate::vm::write_report_on_stdout(&text);
             let _ = done.send(());
         };
         let spawned = std::thread::Builder::new()
