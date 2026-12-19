@@ -14,7 +14,7 @@ own_regex_beside_regex_regex.silt:22:15-22:20
 own_regex_beside_regex_regex.silt:33:16-33:21
 > hover 22:4
 ```silt
-Fn(Regex, regex.Regex) -> Int
+fn both(mine: Regex, compiled: regex.Regex) -> Int
 ```
 > hover 30:7
 ```silt

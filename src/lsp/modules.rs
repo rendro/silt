@@ -248,20 +248,66 @@ impl Server {
         self.module_view(doc, module_name)
     }
 
-    /// The hover of a module of the program: its name and file.
-    pub(super) fn module_hover(view: &ModuleView) -> String {
-        let file = view
-            .uri
-            .path()
-            .as_str()
-            .rsplit('/')
-            .next()
-            .unwrap_or_default()
-            .to_string();
+    /// The hover of a module of the program as the open document `doc`
+    /// imports it: its name, and its file, or for a module of a
+    /// dependency where the dependency comes from, as `silt.lock` has it.
+    pub(super) fn module_hover(&self, doc: &Document, view: &ModuleView) -> String {
+        let place = self.dependency_source(doc, view).unwrap_or_else(|| {
+            let path = view.uri.path();
+            path.as_str()
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        });
         format!(
-            "```silt\nmodule {}\n```\n\n{file}",
+            "```silt\nmodule {}\n```\n\n{place}",
             crate::intern::resolve(view.name)
         )
+    }
+
+    /// Where the package of the module `view` comes from, when it is a
+    /// dependency of the package of the open document `doc`: its path,
+    /// or its repository, the tag, branch or commit asked for and the
+    /// commit `silt.lock` pins, in words.
+    fn dependency_source(&self, doc: &Document, view: &ModuleView) -> Option<String> {
+        use crate::lockfile::{LockedSource, Lockfile};
+        let module = doc.module.as_ref()?;
+        let session = &self.projects.get(&module.project)?.session;
+        let graph = session.graph();
+        let key = super::project::path_key(&super::diagnostics::uri_to_path(&view.uri));
+        let home = (graph.modules().iter()).find(|m| super::project::path_key(&m.path) == key)?;
+        if home.package == graph.module(module.id).package {
+            return None;
+        }
+        let package = crate::intern::resolve(home.package_name);
+        let dir = super::project::project_dir(&doc.path);
+        let mut sources = crate::source::SourceMap::new();
+        let lock = Lockfile::load(&dir.join("silt.lock"), &mut sources).ok()??;
+        let locked = lock.packages.iter().find(|p| p.name == package)?;
+        Some(match &locked.source {
+            LockedSource::Local => return None,
+            LockedSource::Path { path } => format!(
+                "of `{package}`, a path dependency at {}",
+                crate::source::shown_path(path)
+            ),
+            LockedSource::Git {
+                url,
+                ref_spec,
+                resolved_sha,
+            } => {
+                let asked = match ref_spec {
+                    crate::git::GitRef::Tag(tag) => format!("tag {tag}"),
+                    crate::git::GitRef::Branch(branch) => format!("branch {branch}"),
+                    crate::git::GitRef::Rev(rev) => format!("rev {rev}"),
+                };
+                let short = resolved_sha.get(..7).unwrap_or(resolved_sha);
+                format!(
+                    "of `{package}`, a git dependency: {}, {asked} (commit {short})",
+                    crate::git::escape_for_display(url)
+                )
+            }
+        })
     }
 
     /// The hover of the module an import of the open document `doc`
@@ -272,7 +318,7 @@ impl Server {
     pub(super) fn imported_module_hover(&self, doc: &Document, cursor: usize) -> Option<String> {
         let module = import_module_at(doc, cursor, true)?;
         if let Some(view) = self.module_view(doc, module) {
-            return Some(Self::module_hover(&view));
+            return Some(self.module_hover(doc, &view));
         }
         builtin_module_hover(module)
     }

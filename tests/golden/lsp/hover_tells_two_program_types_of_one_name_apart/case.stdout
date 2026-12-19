@@ -8,15 +8,15 @@ s.Regex
 ```
 > hover 14:4
 ```silt
-Fn(Regex, s.Regex) -> String
+fn both(mine: Regex, theirs: s.Regex) -> String
 ```
 > hover 19:11
 ```silt
-Fn(Regex, s.Regex) -> String
+fn both(mine: Regex, theirs: s.Regex) -> String
 ```
 > hover 20:13
 ```silt
-Fn(s.Regex) -> (s.Regex, Int)
+fn s.pair(r: s.Regex) -> (s.Regex, Int)
 ```
 > signature 19:22
 fn both(mine: Regex, theirs: s.Regex) -> String

@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: type T { n: Int }\ntrait Display for T { fn display(self) -> String { nope } }\n:doc T\ntrait Display for T { fn display(self) -> String { "t" } }\n:doc T\n:quit\n
+-- A refused Display impl is no impl of T for `:doc`; the one a later
+-- entry writes is (round 14, review of M10).

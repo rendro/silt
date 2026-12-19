@@ -25,7 +25,11 @@
 //! keeps its.
 //!
 //! The files edited are the open documents, the modules they import,
-//! and the workspace files that import the definition's module.
+//! the workspace files that import the definition's module, and the
+//! files of the definition's package when it is a path dependency
+//! outside the workspace folder (see `whole_packages.rs`). A package
+//! that depends on it and whose files the server does not have would
+//! keep the old name: such a rename is refused.
 
 use std::collections::HashMap;
 
@@ -41,26 +45,38 @@ use super::workspace::Target;
 
 impl Server {
     /// `textDocument/prepareRename`: the range of the name under the
-    /// cursor, if it can be renamed: not where `rename` would refuse
+    /// cursor, if it names something; the error `rename` would answer
     /// whatever the new name is (one of silt's own names, `self`, a name
-    /// that a declaration which failed to parse could hold).
+    /// that a declaration which failed to parse could hold, a file of a
+    /// fetched git dependency), so the editor shows why before it asks
+    /// for the new name.
     pub(super) fn prepare_rename(
         &mut self,
         params: lsp_types::TextDocumentPositionParams,
-    ) -> Option<PrepareRenameResponse> {
+        request_id: lsp_server::RequestId,
+    ) -> Result<Option<PrepareRenameResponse>, Response> {
         let uri = &params.text_document.uri;
-        let doc = self.documents.get(uri)?;
+        let Some(doc) = self.documents.get(uri) else {
+            return Ok(None);
+        };
         let cursor = position_to_offset(&doc.source, &params.position);
-        let (span, target) = self.target_at(uri, cursor)?;
+        let Some((span, target)) = self.target_at(uri, cursor) else {
+            return Ok(None);
+        };
         let range = span_to_range(&span, &doc.source);
-        if self.not_renameable(uri, &target).is_some()
-            || self.incomplete_for_rename(uri, &target).is_some()
-            || self.unknown_field_reads(&target).is_some()
-            || self.fetched_place(uri, &target).is_some()
-        {
-            return None;
+        let old_name = doc.source.text[span.start as usize..span.end as usize].to_string();
+        let refused = match self.not_renameable(uri, &target) {
+            Some(why) => Some(format!("`{old_name}` {why}")),
+            None => self.refused_whatever_the_name(uri, &target, &old_name),
+        };
+        match refused {
+            Some(message) => Err(Response::new_err(
+                request_id,
+                ErrorCode::InvalidParams as i32,
+                message,
+            )),
+            None => Ok(Some(PrepareRenameResponse::Range(range))),
         }
-        Some(PrepareRenameResponse::Range(range))
     }
 
     /// `textDocument/rename`: one edit per place that names the target.
@@ -118,22 +134,8 @@ impl Server {
                 "`{old_name}` cannot be renamed to `{new_name}`: {why}"
             )));
         }
-        if let Some(broken) = self.incomplete_for_rename(uri, &target) {
-            return Err(invalid(format!(
-                "`{old_name}` cannot be renamed now: {broken}; what the names in the declaration \
-                 that holds it mean is not known, and a rename would leave them as they are"
-            )));
-        }
-        if let Some(unknown) = self.unknown_field_reads(&target) {
-            return Err(invalid(format!(
-                "`{old_name}` cannot be renamed now: {unknown}; fix that first, so the rename \
-                 can find every place of the field"
-            )));
-        }
-        if let Some(fetched) = self.fetched_place(uri, &target) {
-            return Err(invalid(format!(
-                "`{old_name}` cannot be renamed: {fetched}"
-            )));
+        if let Some(refused) = self.refused_whatever_the_name(uri, &target, &old_name) {
+            return Err(invalid(refused));
         }
         if let Some(clash) = self.rename_clash(uri, &target, &new_name) {
             // (A field is named after its value only: no other name
@@ -186,6 +188,36 @@ impl Server {
 }
 
 impl Server {
+    /// Why `target`, named `old_name` in the open document `uri`, cannot
+    /// be renamed to any name, beyond what `not_renameable` says: a file
+    /// that names it is broken, a read of a field cannot be placed, a
+    /// file of a fetched git dependency names it, or a package the
+    /// server cannot see depends on its package. The whole message.
+    fn refused_whatever_the_name(
+        &mut self,
+        uri: &Uri,
+        target: &Target,
+        old_name: &str,
+    ) -> Option<String> {
+        if let Some(broken) = self.incomplete_for_rename(uri, target) {
+            return Some(format!(
+                "`{old_name}` cannot be renamed now: {broken}; what the names in the declaration \
+                 that holds it mean is not known, and a rename would leave them as they are"
+            ));
+        }
+        if let Some(unknown) = self.unknown_field_reads(target) {
+            return Some(format!(
+                "`{old_name}` cannot be renamed now: {unknown}; fix that first, so the rename \
+                 can find every place of the field"
+            ));
+        }
+        if let Some(fetched) = self.fetched_place(uri, target) {
+            return Some(format!("`{old_name}` cannot be renamed: {fetched}"));
+        }
+        let outside = self.outside_dependents(target)?;
+        Some(format!("`{old_name}` cannot be renamed: {outside}"))
+    }
+
     /// Why renaming `target` from `old` to `new` would give the name, or
     /// take from it, a meaning that no other name has, if it would:
     /// `Self` names only the type of a trait or an impl; a top-level

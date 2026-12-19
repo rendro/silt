@@ -1,0 +1,4 @@
+Silt REPL (type :quit to exit, :help for commands)
+type T { n: Int }
+type T { n: Int }
+impls: Display (<repl:3>:1)

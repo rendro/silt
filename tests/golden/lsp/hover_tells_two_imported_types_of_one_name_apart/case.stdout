@@ -8,7 +8,7 @@ bee.Regex
 ```
 > hover 13:4
 ```silt
-Fn(a.Regex, bee.Regex) -> Int
+fn both(x: a.Regex, y: bee.Regex) -> Int
 ```
 > signature 18:16
 fn both(x: a.Regex, y: bee.Regex) -> Int

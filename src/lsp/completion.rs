@@ -108,10 +108,45 @@ impl Server {
             }
         }
 
+        // In the braces of a record literal or pattern, at a field's
+        // name: the fields not written yet.
+        if let Some(doc) = doc
+            && let Some(items) =
+                self.record_field_completions(doc, position_to_offset(&doc.source, &pos))
+        {
+            return Some(CompletionResponse::Array(items));
+        }
+
+        // Whether the cursor is in a body, where statements are written,
+        // and the name of the `let` being written there, which its value
+        // cannot name.
+        let (body, bound) = match doc {
+            Some(doc) => {
+                let (before, start) = before_word(doc, position_to_offset(&doc.source, &pos));
+                (in_body(before), name_being_bound(doc, before, start))
+            }
+            None => (false, None),
+        };
+
         let mut items: Vec<CompletionItem> = Vec::new();
 
-        // Keywords
-        for kw in KEYWORDS {
+        // Keywords: in a body those a statement or an expression has;
+        // elsewhere every keyword, a declaration's too.
+        let in_statements: Vec<&str> = [
+            Token::As,
+            Token::Else,
+            Token::Let,
+            Token::Match,
+            Token::Return,
+            Token::When,
+        ]
+        .iter()
+        .filter_map(Token::keyword)
+        .collect();
+        for kw in KEYWORDS
+            .iter()
+            .filter(|kw| !body || in_statements.contains(kw))
+        {
             items.push(CompletionItem {
                 label: kw.to_string(),
                 kind: Some(CompletionItemKind::KEYWORD),
@@ -120,12 +155,14 @@ impl Server {
         }
 
         // `deep` is a word of its own only right before `fn`, so it is
-        // offered with it.
-        items.push(CompletionItem {
-            label: "deep fn".to_string(),
-            kind: Some(CompletionItemKind::KEYWORD),
-            ..CompletionItem::default()
-        });
+        // offered with it, where a declaration starts.
+        if !body {
+            items.push(CompletionItem {
+                label: "deep fn".to_string(),
+                kind: Some(CompletionItemKind::KEYWORD),
+                ..CompletionItem::default()
+            });
+        }
 
         for kw in KEYWORD_LITERALS {
             items.push(CompletionItem {
@@ -134,6 +171,7 @@ impl Server {
                 ..CompletionItem::default()
             });
         }
+        let keywords_end = items.len();
 
         // The names in scope at the top level: the prelude, and the
         // names the module sees, as the REPL and the playground offer
@@ -202,7 +240,9 @@ impl Server {
             });
         }
 
+        let names_end = items.len();
         // User-defined names from the current document
+        let mut own_end = items.len();
         if let Some(doc) = doc {
             let mut definitions: Vec<_> = doc.definitions.iter().collect();
             definitions.sort_by_key(|(name, _)| resolve(**name));
@@ -252,6 +292,7 @@ impl Server {
                 }
             }
 
+            own_end = items.len();
             // The local bindings visible at the cursor, each with its
             // type.
             let cursor = position_to_offset(&doc.source, &pos);
@@ -266,6 +307,20 @@ impl Server {
             }
         }
 
+        // The locals first, then the document's own names and what it
+        // imports by name, the names in scope, the keywords.
+        for (i, item) in items.iter_mut().enumerate() {
+            let group = match i {
+                i if i < keywords_end => 3,
+                i if i < names_end => 2,
+                i if i < own_end => 1,
+                _ => 0,
+            };
+            item.sort_text = Some(format!("{group}{}", item.label));
+        }
+        if let Some(bound) = bound {
+            items.retain(|item| item.label != resolve(bound));
+        }
         Some(CompletionResponse::Array(items))
     }
 
@@ -421,33 +476,10 @@ impl Server {
         if local_named(doc, prefix, cursor) {
             return None;
         }
-        let scope = &self.checked_module(doc)?.scope;
+        let (ty, type_id) = self.type_written(doc, prefix)?;
         let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
-        let defs = session.defs();
-        // `T.` or `m.T.` (a type of an imported module).
-        let (_, builtin) = crate::typechecker::names::builtins();
-        let binding = match prefix.split_once('.') {
-            None => (scope.types.get(&intern(prefix)))
-                .or_else(|| builtin.prelude.types.get(&intern(prefix))),
-            Some((m, t)) => {
-                let Some(Binding::Module(id)) = scope.values.get(&intern(m)) else {
-                    return None;
-                };
-                let exports = if id.is_builtin() {
-                    builtin.modules.get(id)
-                } else {
-                    session.module_analysis(*id).map(|a| &a.scope.exports)
-                };
-                exports?.types.get(&intern(t))
-            }
-        };
-        let Some(Binding::Def(ty)) = binding else {
-            return None;
-        };
-        let crate::defs::DefKind::Type(type_id) = defs.get(*ty).kind else {
-            return None;
-        };
+        let defs = self.projects.get(&module.project)?.session.defs();
+        let ty = &ty;
         let mut items: Vec<CompletionItem> = (defs.variants(*ty).iter())
             .map(|v| CompletionItem {
                 label: resolve(defs.get(*v).name),
@@ -469,6 +501,81 @@ impl Server {
         makers.sort_by(|a, b| a.label.cmp(&b.label));
         items.extend(makers);
         (!items.is_empty()).then_some(items)
+    }
+
+    /// The type `prefix` names in the open document `doc` (`T`, declared
+    /// there or imported by name, or a type of the prelude; `m.T`, a
+    /// type of an imported module): its definition and its type.
+    fn type_written(
+        &self,
+        doc: &Document,
+        prefix: &str,
+    ) -> Option<(crate::defs::DefId, crate::defs::TypeId)> {
+        let scope = &self.checked_module(doc)?.scope;
+        let module = doc.module.as_ref()?;
+        let session = &self.projects.get(&module.project)?.session;
+        let (_, builtin) = crate::typechecker::names::builtins();
+        let binding = match prefix.split_once('.') {
+            None => (scope.types.get(&intern(prefix)))
+                .or_else(|| builtin.prelude.types.get(&intern(prefix))),
+            Some((m, t)) => {
+                let Some(Binding::Module(id)) = scope.values.get(&intern(m)) else {
+                    return None;
+                };
+                let exports = if id.is_builtin() {
+                    builtin.modules.get(id)
+                } else {
+                    session.module_analysis(*id).map(|a| &a.scope.exports)
+                };
+                exports?.types.get(&intern(t))
+            }
+        };
+        let Some(Binding::Def(ty)) = binding else {
+            return None;
+        };
+        match session.defs().get(*ty).kind {
+            crate::defs::DefKind::Type(type_id) => Some((*ty, type_id)),
+            _ => None,
+        }
+    }
+
+    /// Where a field's name is written in the braces of a record literal
+    /// or a record pattern, `T { a: 1, no| }` (right after the `{` or a
+    /// comma): the fields of `T` not written there yet, each with its
+    /// type, and nothing else. `None` anywhere else.
+    fn record_field_completions(
+        &self,
+        doc: &Document,
+        cursor: usize,
+    ) -> Option<Vec<CompletionItem>> {
+        let (before, _) = before_word(doc, cursor);
+        let (open, prefix) = record_braces(before)?;
+        let written: HashSet<String> = written_fields(&before[open + 1..]);
+        let (ty, type_id) = self.type_written(doc, &prefix)?;
+        let module = doc.module.as_ref()?;
+        let session = &self.projects.get(&module.project)?.session;
+        let name = session.defs().get(ty).name;
+        let type_ref = crate::types::TypeRef { id: type_id, name };
+        let fields = session.tables().record_fields_at(type_ref, &[])?;
+        let owner = resolve(name);
+        Some(
+            (fields.into_iter())
+                .filter(|(field, _)| !written.contains(&resolve(*field)))
+                .enumerate()
+                .map(|(i, (field, field_ty))| CompletionItem {
+                    label: resolve(field),
+                    kind: Some(CompletionItemKind::FIELD),
+                    detail: Some(format!(
+                        "{owner}.{}: {}",
+                        resolve(field),
+                        self.written_here(doc, &field_ty)
+                    )),
+                    // (In the order the type declares them.)
+                    sort_text: Some(format!("{i:04}")),
+                    ..CompletionItem::default()
+                })
+                .collect(),
+        )
     }
 
     /// The builtin module `prefix` is bound to in the open document `doc`
@@ -700,9 +807,10 @@ fn local_named(doc: &Document, prefix: &str, cursor: usize) -> bool {
 
 // ── Dot-completion helpers ─────────────────────────────────────────
 
-/// The modules the file `uri` may import: silt's own that this build
-/// has, and the other `.silt` files beside it but a program's entry
-/// file, `main.silt`, which is no module.
+/// The modules the file `uri` may import, in the order of their names:
+/// silt's own that this build has, the other `.silt` files beside it but
+/// a program's entry file, `main.silt`, which is no module, and the
+/// dependencies of its package.
 fn import_completions(uri: &Uri) -> Vec<CompletionItem> {
     let item = |label: String| CompletionItem {
         label,
@@ -728,9 +836,21 @@ fn import_completions(uri: &Uri) -> Vec<CompletionItem> {
             stem.chars()
                 .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
         });
-    let mut local: Vec<String> = siblings.collect();
-    local.sort();
-    items.extend(local.into_iter().map(item));
+    items.extend(siblings.map(item));
+    // The dependencies of the file's package, by the name its
+    // `silt.toml` gives each.
+    let manifest = path
+        .parent()
+        .and_then(crate::manifest::Manifest::find)
+        .and_then(|dir| {
+            let mut sources = crate::source::SourceMap::new();
+            crate::manifest::Manifest::load(&dir.join("silt.toml"), &mut sources).ok()
+        });
+    if let Some(manifest) = manifest {
+        items.extend(manifest.dependencies.keys().map(|key| item(resolve(*key))));
+    }
+    items.sort_by(|a, b| a.label.cmp(&b.label));
+    items.dedup_by(|a, b| a.label == b.label);
     items
 }
 
@@ -831,6 +951,180 @@ fn at_import_name(doc: &Document, cursor: usize) -> bool {
         && (rest.is_empty() || import.newlines_before > 0)
         && after < end
         && !doc.source.text[after..cursor].contains('\n')
+}
+
+/// Where the tokens `before` a word being written end in the braces of
+/// a record literal or a record pattern at a field's name (`T { ` or
+/// `T { a: 1, `): the index of the `{` and the type written before it
+/// (`T`, `m.T`). Not the braces of a type's declaration or an impl.
+fn record_braces(before: &[Tok]) -> Option<(usize, String)> {
+    let mut depth = 0usize;
+    let mut open = None;
+    for (i, tok) in before.iter().enumerate().rev() {
+        match tok.kind {
+            Token::RParen | Token::RBracket | Token::RBrace => depth += 1,
+            Token::LBrace if depth == 0 => {
+                open = Some(i);
+                break;
+            }
+            Token::LParen | Token::LBracket | Token::HashBrace | Token::HashBracket
+                if depth == 0 =>
+            {
+                return None;
+            }
+            Token::LParen
+            | Token::LBracket
+            | Token::LBrace
+            | Token::HashBrace
+            | Token::HashBracket => depth -= 1,
+            // (A field's name stands right after the brace or a comma.)
+            _ if i + 1 == before.len() && tok.kind != Token::Comma => return None,
+            _ => {}
+        }
+    }
+    let open = open?;
+    let name_at = open.checked_sub(1)?;
+    let Token::Ident(name) = before[name_at].kind else {
+        return None;
+    };
+    let name = resolve(name);
+    if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+        return None;
+    }
+    let qualified = match name_at
+        .checked_sub(2)
+        .map(|at| (&before[at].kind, &before[at + 1].kind))
+    {
+        Some((Token::Ident(module), Token::Dot)) => {
+            Some((name_at - 2, format!("{}.{name}", resolve(*module))))
+        }
+        _ => None,
+    };
+    let (first, prefix) = qualified.unwrap_or((name_at, name));
+    let header = first.checked_sub(1).map(|at| &before[at].kind);
+    let declares = matches!(
+        header,
+        Some(Token::Type | Token::Trait | Token::Pub | Token::Opaque)
+    ) || matches!(header, Some(Token::Ident(word)) if resolve(*word) == "for");
+    (!declares).then_some((open, prefix))
+}
+
+/// The names of the fields `inside` (the tokens behind a record's `{`)
+/// writes, each at a field's place: first, or right after a comma.
+fn written_fields(inside: &[Tok]) -> HashSet<String> {
+    let mut depth = 0usize;
+    let mut written = HashSet::new();
+    let mut at_name = true;
+    for tok in inside {
+        match &tok.kind {
+            Token::LParen
+            | Token::LBracket
+            | Token::LBrace
+            | Token::HashBrace
+            | Token::HashBracket => depth += 1,
+            Token::RParen | Token::RBracket | Token::RBrace => depth = depth.saturating_sub(1),
+            Token::Comma if depth == 0 => {
+                at_name = true;
+                continue;
+            }
+            Token::Ident(name) if depth == 0 && at_name => {
+                written.insert(resolve(*name));
+            }
+            _ => {}
+        }
+        at_name = false;
+    }
+    written
+}
+
+/// Whether the tokens `before` the cursor leave it in the body of a
+/// function, a method or a block, where a statement or an expression is
+/// written: in braces that are no type's declaration and no trait's or
+/// impl's list of methods. Elsewhere a declaration starts.
+fn in_body(before: &[Tok]) -> bool {
+    // Each open brace: whether it holds statements.
+    let mut open: Vec<bool> = Vec::new();
+    let mut declares = false;
+    for tok in before {
+        match tok.kind {
+            Token::LBrace | Token::HashBrace => {
+                let body = !open.is_empty() || !declares;
+                open.push(body);
+            }
+            Token::RBrace => {
+                open.pop();
+                if open.is_empty() {
+                    declares = false;
+                }
+            }
+            Token::Type | Token::Trait if open.is_empty() => declares = true,
+            Token::Fn | Token::Let | Token::Import if open.is_empty() => declares = false,
+            _ => {}
+        }
+    }
+    open.contains(&true)
+}
+
+/// The name the `let` being written binds, when the word at byte
+/// `word_start` is in its value (`let x = no|`): what the value cannot
+/// name, so completion leaves it out. Not inside braces of the value
+/// (a function there can call itself by the name), not past the end of
+/// that statement.
+fn name_being_bound(doc: &Document, before: &[Tok], word_start: usize) -> Option<Symbol> {
+    let text = &doc.source.text;
+    // Whether a line ending in `tok` goes on to the next.
+    let ends_open = |tok: &Token| {
+        matches!(
+            tok,
+            Token::Eq
+                | Token::Comma
+                | Token::Colon
+                | Token::Arrow
+                | Token::LParen
+                | Token::LBracket
+                | Token::LBrace
+                | Token::HashBrace
+                | Token::HashBracket
+        ) || tok.continues_a_line()
+    };
+    let mut depth = 0usize;
+    // The start of what follows the token looked at, and whether it
+    // continues the line above.
+    let mut next_start = word_start;
+    let mut next_continues = false;
+    for (i, tok) in before.iter().enumerate().rev() {
+        let end = tok.span.end as usize;
+        let new_line = text
+            .get(end..next_start)
+            .is_some_and(|gap| gap.contains('\n'));
+        if depth == 0 && new_line && !ends_open(&tok.kind) && !next_continues {
+            return None;
+        }
+        match tok.kind {
+            Token::RParen | Token::RBracket | Token::RBrace => depth += 1,
+            Token::LBrace | Token::HashBrace if depth == 0 => return None,
+            Token::LParen
+            | Token::LBracket
+            | Token::LBrace
+            | Token::HashBrace
+            | Token::HashBracket => depth = depth.saturating_sub(1),
+            Token::Let if depth == 0 => {
+                let Some(Tok {
+                    kind: Token::Ident(name),
+                    ..
+                }) = before.get(i + 1)
+                else {
+                    return None;
+                };
+                let assigned = before[i + 1..].iter().any(|t| t.kind == Token::Eq);
+                return assigned.then_some(*name);
+            }
+            _ => {}
+        }
+        next_start = tok.span.start as usize;
+        next_continues = tok.kind.continues_a_line();
+    }
+    None
 }
 
 // ── Completion data ────────────────────────────────────────────────

@@ -213,12 +213,11 @@ fn round80_l4_fn_type_preserved_for_unreferenced_params() {
         .pointer("/contents/value")
         .and_then(|v| v.as_str())
         .unwrap_or_else(|| panic!("hover must have /contents/value; got: {hover}"));
-    // The hover text must contain the rendered Fn type with both Int
-    // params present. We pin the canonical render `Fn(Int, Int) -> Int`
-    // which is what `Type::Fun` prints (src/types/mod.rs:111).
+    // The hover text must contain the signature with both Int params
+    // present, as signature help writes it.
     assert!(
-        hover_text.contains("Fn(Int, Int) -> Int"),
-        "hover on `ignore` must render the full `Fn(Int, Int) -> Int` signature; \
+        hover_text.contains("fn ignore(a: Int, b: Int) -> Int"),
+        "hover on `ignore` must render the full `fn ignore(a: Int, b: Int) -> Int` signature; \
          got: {hover_text:?}"
     );
 

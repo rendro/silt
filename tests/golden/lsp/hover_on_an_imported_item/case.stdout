@@ -156,7 +156,7 @@ fn main() -> Result((), json.JsonError) {
 ```
 > hover 15:14
 ```silt
-Fn(a, Fn(a) -> a) -> a
+fn twice(x: a, f: Fn(a) -> a) -> a
 ```
 
 ---
@@ -164,7 +164,7 @@ Fn(a, Fn(a) -> a) -> a
 Applies `f` twice.
 > hover 15:21
 ```silt
-Fn(Int) -> Int
+fn size(n: Int) -> Int
 ```
 
 ---

@@ -1,0 +1,8 @@
+-- cmd: repl
+-- stdin: |> string.length\nimport list\nimport string\nlet rows = [(1, 10), (2, 30)]\nlet text = rows\n  |> list.map { (k, c) -> "{k}:{c}" }\n  |> string.join(", ")\ntext\n1\n  + 2\n:quit\n
+-- Input that is not typed at a terminal reads as a file does: a line
+-- that starts with |> goes on with the entry above it, so `text` is the
+-- joined string (it was `rows`, and the next two lines were errors). A
+-- line that starts with + starts a statement, as in a file. An entry
+-- that starts with |> has nothing above it: its error says what to do
+-- (round 14, M8).

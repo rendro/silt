@@ -24,5 +24,5 @@ InErr of package inner
 ```
 > hover 19:13
 ```silt
-Fn() -> d.AppError
+fn d.app() -> d.AppError
 ```

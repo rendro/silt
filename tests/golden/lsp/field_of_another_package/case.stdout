@@ -4,13 +4,13 @@ geom/src/lib.silt:4:5-4:6
 src/main.silt:21:21-21:22
 src/main.silt:22:13-22:14
 > prepare-rename 22:13
-(nothing)
+error: `x` is a field of `Pt`, a type of the package `geom`: rename it in a file of that package
 > rename 22:13 left
 error: `x` is a field of `Pt`, a type of the package `geom`: rename it in a file of that package
 > references 23:22
 src/main.silt:17:19-17:25
 src/main.silt:23:22-23:28
 > prepare-rename 23:22
-(nothing)
+error: `status` is a field of a builtin type and cannot be renamed
 > rename 23:22 code
 error: `status` is a field of a builtin type and cannot be renamed

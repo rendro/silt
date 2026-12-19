@@ -102,7 +102,7 @@ fn def_key(session: &Session, id: DefId) -> DefKey {
 
 /// The definition of `session` that `key` names, if the session has its
 /// module.
-fn def_of_key(session: &Session, key: &DefKey) -> Option<DefId> {
+pub(super) fn def_of_key(session: &Session, key: &DefKey) -> Option<DefId> {
     match key {
         DefKey::Builtin(id) => Some(*id),
         DefKey::At { path, start, name } => {
@@ -507,6 +507,9 @@ impl Server {
         target: &Target,
         include_definition: bool,
     ) -> Vec<Place> {
+        // (A definition of a path dependency outside the folder is
+        // named in that package's own files too.)
+        self.load_home_packages(target);
         let mut places = match target {
             Target::Local(binding) => self.local_places(uri, *binding, include_definition),
             Target::Method { tr, name } => {

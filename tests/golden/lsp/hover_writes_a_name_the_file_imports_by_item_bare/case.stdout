@@ -12,5 +12,5 @@ Option(Date)
 ```
 > hover 14:15
 ```silt
-Fn() -> Sq
+fn sq() -> Sq
 ```

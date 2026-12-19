@@ -138,7 +138,9 @@ fn hold_for_a_test() {
 /// Index what the walk found.
 pub(super) fn index(server: &mut Server, item: Preloaded) {
     match item {
-        Preloaded::File(path, text) => load_file(server, &path, text),
+        Preloaded::File(path, text) => {
+            load_file(server, &path, text);
+        }
         Preloaded::Log(line) => eprintln!("{line}"),
     }
 }
@@ -158,7 +160,9 @@ fn should_skip_dir(path: &Path) -> bool {
     crate::file_discovery::should_skip_dir(path)
 }
 
-fn load_file(server: &mut Server, path: &Path, contents: String) {
+/// Index the file at `path` with its text `contents`, unless the editor
+/// has it open: whether the server did not have that text for it.
+pub(super) fn load_file(server: &mut Server, path: &Path, contents: String) -> bool {
     // The URI spells the path as the client's root does (through a
     // symbolic link, say), as the client names the documents it opens.
     let uri = match file_uri(path) {
@@ -168,19 +172,22 @@ fn load_file(server: &mut Server, path: &Path, contents: String) {
                 "silt-lsp: preload: cannot build file:// URI for {}",
                 crate::source::shown_path(path)
             );
-            return;
+            return false;
         }
     };
 
     // Indexed, not analysed: a workspace file has no diagnostics until
     // the editor opens it or an open document imports it.
-    if server.documents.get(&uri).is_none_or(|doc| !doc.open) {
-        let path = super::diagnostics::uri_to_path(&uri);
-        server.documents.insert(
-            uri,
-            super::diagnostics::indexed_document(path, contents.into()),
-        );
+    let had = server.documents.get(&uri);
+    if had.is_some_and(|doc| doc.open || *doc.source.text == *contents) {
+        return false;
     }
+    let path = super::diagnostics::uri_to_path(&uri);
+    server.documents.insert(
+        uri,
+        super::diagnostics::indexed_document(path, contents.into()),
+    );
+    true
 }
 
 /// Build a `file://`-scheme `Uri` from an absolute filesystem path.

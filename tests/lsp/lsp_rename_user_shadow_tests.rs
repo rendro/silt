@@ -277,7 +277,7 @@ fn rename_use_site_of_actual_builtin_println_is_rejected_with_message() {
 /// (c) prepareRename complements the rename behaviour:
 ///   * cursor on `let println` binder ⇒ Some(Range)
 ///   * cursor on a real builtin reference (here, `println` use-site
-///     in a doc with no user shadow) ⇒ None
+///     in a doc with no user shadow) ⇒ the refusal rename gives
 ///
 /// Note: same parser caveat as test (a) — capital-letter pattern
 /// binders are constructor patterns in silt, so we exercise the
@@ -306,8 +306,8 @@ fn prepare_rename_user_shadow_returns_range() {
     );
 
     // (c.2) prepareRename on a real-builtin `println` use-site —
-    // no user binding in scope, gate falls back to name-based filter
-    // and rejects.
+    // no user binding in scope: refused with the reason rename gives,
+    // which the editor shows (round 14 F2).
     let resp_b = client.request(
         "textDocument/prepareRename",
         json!({
@@ -315,17 +315,10 @@ fn prepare_rename_user_shadow_returns_range() {
             "position": { "line": 0, "character": 12 }
         }),
     );
-    // Tightened (round 86 L4): server must explicitly respond with a
-    // `result` field that is null. A bare `{}` (no `result` at all)
-    // means the server did not respond and must NOT pass.
-    let result_b = resp_b.get("result").expect(
-        "prepareRename on real-builtin must include an explicit \
-         `result` field (null is the rejection signal — absence \
-         means the server did not respond)",
-    );
-    assert!(
-        result_b.is_null(),
-        "prepareRename on real-builtin `println` use-site must be null; got {resp_b}"
+    assert_eq!(
+        resp_b.pointer("/error/message").and_then(|m| m.as_str()),
+        Some("`println` is a builtin and cannot be renamed"),
+        "prepareRename on real-builtin `println` use-site must say why; got {resp_b}"
     );
 
     client.shutdown();

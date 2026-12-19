@@ -56,9 +56,9 @@ fn hover_on_user_fn_callee_shows_signature() {
     // characters 10..13).
     let value = hover_value(&mut client, uri, 2, 11);
     assert!(
-        value.contains("Fn(Int, Int) -> Int"),
+        value.contains("fn add(a: Int, b: Int) -> Int"),
         "hover on the callee `add` must show the fn signature \
-         `Fn(Int, Int) -> Int`, not the call's result type; got {value:?}"
+         `fn add(a: Int, b: Int) -> Int`, not the call's result type; got {value:?}"
     );
     assert!(
         !value.contains("```silt\nInt\n```"),
@@ -119,7 +119,7 @@ fn hover_on_piped_callee_shows_signature() {
     // characters 15..18).
     let value = hover_value(&mut client, uri, 2, 16);
     assert!(
-        value.contains("Fn(Int, Int) -> Int"),
+        value.contains("fn add(a: Int, b: Int) -> Int"),
         "hover on a piped callee must show the fn signature; got {value:?}"
     );
     client.shutdown();

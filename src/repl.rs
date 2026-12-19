@@ -171,6 +171,16 @@ pub(crate) fn run_repl() {
     // Whether the entry being read is the expression of a `:type`
     // command, which more lines can finish as they can any entry.
     let mut typing = false;
+    // Input that is not typed at a terminal (a pipe, a file) is read as
+    // a file is: a line that starts with an operator that goes on with
+    // the line above (`|>`, `.`) goes on with the entry before it. So a
+    // complete entry is held until the next line shows it is not
+    // continued (the entry, and whether it is a `:type`'s).
+    let piped = {
+        use std::io::IsTerminal;
+        !std::io::stdin().is_terminal()
+    };
+    let mut held: Option<(String, bool)> = None;
 
     loop {
         // An entry, or a task of one, has called `process.exit`.
@@ -195,6 +205,19 @@ pub(crate) fn run_repl() {
                 // (A line goes into the entry as it was typed: the
                 // spaces at its end can be in a string that goes on.)
                 let mut line = line.as_str();
+
+                // An entry held for this line: continued by it, or run.
+                if let Some((entry, was_typing)) = held.take() {
+                    if continues_the_entry_above(line) {
+                        buffer = entry;
+                        typing = was_typing;
+                    } else {
+                        run_entry(&mut rl, &mut repl.borrow_mut(), &entry, was_typing);
+                        if repl.borrow().exited().is_some() {
+                            break;
+                        }
+                    }
+                }
 
                 // A command (`is_command`) is one also while an entry is
                 // being read: the entry is dropped, and the REPL says so.
@@ -286,12 +309,15 @@ pub(crate) fn run_repl() {
                 }
 
                 let input = std::mem::take(&mut buffer);
-                match std::mem::take(&mut typing) {
-                    true => show_type(&mut rl, &mut repl.borrow_mut(), input.trim()),
-                    false => evaluate(&mut rl, &mut repl.borrow_mut(), input.trim()),
+                let was_typing = std::mem::take(&mut typing);
+                if piped {
+                    held = Some((input, was_typing));
+                    continue;
                 }
+                run_entry(&mut rl, &mut repl.borrow_mut(), &input, was_typing);
             }
             Err(ReadlineError::Interrupted) => {
+                held = None;
                 buffer.clear();
                 delimiter_open = false;
                 typing = false;
@@ -300,11 +326,14 @@ pub(crate) fn run_repl() {
             // The input ends: an entry that was still being read is
             // evaluated (or typed) as it is, and says what it lacks.
             Err(ReadlineError::Eof) => {
-                let input = std::mem::take(&mut buffer);
-                match typing {
-                    true => show_type(&mut rl, &mut repl.borrow_mut(), input.trim()),
-                    false => evaluate(&mut rl, &mut repl.borrow_mut(), input.trim()),
+                if let Some((entry, was_typing)) = held.take() {
+                    run_entry(&mut rl, &mut repl.borrow_mut(), &entry, was_typing);
+                    if repl.borrow().exited().is_some() {
+                        break;
+                    }
                 }
+                let input = std::mem::take(&mut buffer);
+                run_entry(&mut rl, &mut repl.borrow_mut(), &input, typing);
                 break;
             }
             Err(err) => {
@@ -374,6 +403,12 @@ fn show_type(rl: &mut Editor<SiltHelper, DefaultHistory>, repl: &mut Repl, input
         crate::scheduler::report(|| eprintln!(":type needs an expression, as in :type [1, 2]"));
         return;
     }
+    if repl.names_a_module(input) {
+        crate::scheduler::report(|| {
+            eprintln!("`{input}` is a module, not a value; `:doc {input}` lists what it declares")
+        });
+        return;
+    }
     let Ok(typed) = repl.type_of(input) else {
         crate::scheduler::report(|| eprintln!(":type takes an expression, not a declaration"));
         return;
@@ -401,6 +436,20 @@ fn show_doc(repl: &Repl, name: &str) {
     });
 }
 
+/// Run the entry `input` that was read whole: the expression of a
+/// `:type` when `typing`, else an entry to evaluate.
+fn run_entry(
+    rl: &mut Editor<SiltHelper, DefaultHistory>,
+    repl: &mut Repl,
+    input: &str,
+    typing: bool,
+) {
+    match typing {
+        true => show_type(rl, repl, input.trim()),
+        false => evaluate(rl, repl, input.trim()),
+    }
+}
+
 /// Evaluate the entry `input`, and show its diagnostics and its value.
 fn evaluate(rl: &mut Editor<SiltHelper, DefaultHistory>, repl: &mut Repl, input: &str) {
     if input.is_empty() {
@@ -412,7 +461,7 @@ fn evaluate(rl: &mut Editor<SiltHelper, DefaultHistory>, repl: &mut Repl, input:
         .map(|d| repl.render(d))
         .collect();
     let shown = match &evaluation.value {
-        Some(value) if !matches!(value, Value::Unit) => Some(repl.show(value)),
+        Some(value) if !matches!(value, Value::Unit) => Some(repl.echo(value)),
         _ => None,
     };
     // (What an entry was told by a runtime that has panicked is not
@@ -703,6 +752,38 @@ impl Repl {
         (text, note)
     }
 
+    /// The text the prompt echoes of the value an entry gave: a string in
+    /// quotes and escaped, as a program writes it and as it is shown
+    /// inside a structure (`""`, `"3"`); any other value as [`Repl::show`]
+    /// shows it.
+    pub(crate) fn echo(&mut self, value: &Value) -> (String, Option<String>) {
+        match value {
+            Value::String(text, _) => {
+                let mut quoted = String::from("\"");
+                // (Writing to a String cannot fail.)
+                let _ = crate::lexer::escape_into(&mut quoted, text);
+                quoted.push('"');
+                (quoted, None)
+            }
+            _ => self.show(value),
+        }
+    }
+
+    /// Whether `input` is the name of a module an earlier input imported
+    /// (or its alias), which `:type` cannot type: it is no value.
+    pub(crate) fn names_a_module(&self, input: &str) -> bool {
+        let Some(analysis) = self
+            .committed
+            .and_then(|id| self.session.module_analysis(id))
+        else {
+            return false;
+        };
+        matches!(
+            analysis.scope.values.get(&intern::intern(input)),
+            Some(Binding::Module(_))
+        )
+    }
+
     /// Check, compile and run `input` as the next cell.
     pub fn eval(&mut self, input: &str) -> Evaluation {
         // An input of nothing but comments documents the declaration the
@@ -726,7 +807,7 @@ impl Repl {
         let analysis = self.session.analyze(file);
         let (diagnostics, failed) = (analysis.diagnostics.clone(), analysis.has_errors());
         let mut evaluation = Evaluation {
-            diagnostics: self.not_shown_yet(&diagnostics),
+            diagnostics: with_leading_operator_help(input, file, self.not_shown_yet(&diagnostics)),
             value: None,
             committed: false,
         };
@@ -1013,7 +1094,17 @@ impl Repl {
                 // (An opaque type of a module the session imported by its
                 // header; one of an earlier input as it was written.)
                 let outside = session.cell_file(ty.module).is_none();
-                let text = session.declared_text(ty_def, outside)?;
+                let mut text = session.declared_text(ty_def, outside)?;
+                // (Of the type itself, the impls written for it.)
+                let view = ReplFiles {
+                    sources: session.sources(),
+                    cwd: self.cwd.as_deref(),
+                };
+                if def == ty_def
+                    && let Some(impls) = session.impls_line(def, &view)
+                {
+                    text.push_str(&format!("\n{impls}"));
+                }
                 Some(with_doc(text, doc_text(decl.doc.as_ref(), decl.name_span)))
             }
             DefKind::Trait(_) => {
@@ -1160,6 +1251,49 @@ impl SourceView for ReplFiles<'_> {
     }
 }
 
+/// `diagnostics` of the entry `input` (the cell `file`), with help on
+/// the error at its first token when that token is an operator that
+/// goes on with the line above (`|>`, `.`): at the prompt each entry is
+/// read by itself, so it has no line above.
+fn with_leading_operator_help(
+    input: &str,
+    file: FileId,
+    diagnostics: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let Some(first) = Lexer::new(file, input).tokenize().tokens.into_iter().next() else {
+        return diagnostics;
+    };
+    if !first.kind.continues_a_line() {
+        return diagnostics;
+    }
+    let mut helped = false;
+    (diagnostics.into_iter())
+        .map(|d| {
+            if helped || !d.is_error() || d.span.file != file || d.span.start != first.span.start {
+                return d;
+            }
+            helped = true;
+            d.with_help(format!(
+                "a line that starts with `{}` goes on with the line above it in a file and in \
+                 piped input; at the prompt, end the line above with `{}`, or put the whole \
+                 expression in ( )",
+                first.kind, first.kind
+            ))
+        })
+        .collect()
+}
+
+/// Whether the line `line` goes on with the entry above it, as in a file:
+/// its first token is an operator that continues a line (`|>`, `.`,
+/// `&&`; not `+` or `-`, which start a statement).
+fn continues_the_entry_above(line: &str) -> bool {
+    let lexed = Lexer::new(FileId::default(), line).tokenize();
+    lexed
+        .tokens
+        .first()
+        .is_some_and(|tok| tok.kind.continues_a_line())
+}
+
 /// [`ReplFiles`] that holds what it names the files by: how the VM of
 /// the session names them in the report of a runtime error that
 /// `task.guard` caught (`Vm::name_files`).
@@ -1238,6 +1372,9 @@ fn print_help() {
     println!("Enter expressions to evaluate, or declarations (fn, type, trait, import).");
     println!(
         "Multi-line input: an open brace, paren, bracket, string or block comment, or a line that ends in an operator (+, |>, =, -> ...), continues on the next line."
+    );
+    println!(
+        "Piped input is read as a file is: a line that starts with |> or another operator but + and - also goes on with the entry before it."
     );
     println!("A brace in a string starts an interpolation: write \\{{ for the character itself.");
     println!(

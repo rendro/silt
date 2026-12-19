@@ -1,6 +1,6 @@
 > hover 21:21
 ```silt
-Fn(Int) -> Int
+fn inc(x: Int) -> Int
 ```
 
 ---
@@ -40,7 +40,7 @@ fn main() {
 }
 > hover 27:11
 ```silt
-Fn(Int) -> Int
+fn inc(x: Int) -> Int
 ```
 
 ---
@@ -50,7 +50,7 @@ Adds one to `x`.
     inc(1) == 2
 > hover 27:15
 ```silt
-Fn(Int) -> Int
+fn double(x: Int) -> Int
 ```
 
 ---
@@ -59,7 +59,7 @@ Doubles `x`.
   Twice as much.
 > hover 15:4
 ```silt
-Fn(Int) -> Int
+fn inc(x: Int) -> Int
 ```
 
 ---

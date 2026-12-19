@@ -221,6 +221,14 @@ impl Cells {
         std::mem::take(&mut self.dropped)
     }
 
+    /// Whether the cell `id` was added and not committed (it had an
+    /// error, or failed when it ran), and what it declared is not
+    /// forgotten yet: it is when the next cell is added.
+    #[cfg(any(feature = "lsp", feature = "repl"))]
+    pub(super) fn is_dropped(&self, id: ModuleId) -> bool {
+        self.dropped.contains(&id)
+    }
+
     /// The cell being evaluated was compiled into `globals`.
     pub(super) fn compiled(&mut self, globals: Globals) {
         self.compiled = Some(globals);

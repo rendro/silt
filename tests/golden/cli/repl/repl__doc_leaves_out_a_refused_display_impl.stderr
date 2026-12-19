@@ -1,0 +1,5 @@
+error[type]: undefined variable 'nope'
+ --> <repl:2>:1:52
+   |
+ 1 | trait Display for T { fn display(self) -> String { nope } }
+   |                                                    ^^^^ undefined variable 'nope'

@@ -25,7 +25,7 @@ fn keep(xs: m(a)) -> m(a)
 ```
 > hover 38:12
 ```silt
-Fn(Option(Int)) -> Option(Int)
+fn double_all(xs: m(Int)) -> m(Int) where m: Mapping
 ```
 > completion 39:6
 double_all

@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: ""\n"3"\n3\n"{1}{2}"\n["a"]\nprintln("plain")\n:quit\n
+-- The prompt echoes a String value in quotes and escaped, as inside a
+-- structure: "" is no empty line, "3" no 3 (round 14, M9). println
+-- writes the text itself.

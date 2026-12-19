@@ -1,0 +1,11 @@
+error[parse]: expected expression, found |>
+ --> <repl:1>:1:1
+   |
+ 1 | |> string.length
+   | ^^ expected expression, found |>
+  = help: a line that starts with `|>` goes on with the line above it in a file and in piped input; at the prompt, end the line above with `|>`, or put the whole expression in ( )
+error[parse]: expected expression, found +
+ --> <repl:8>:1:1
+   |
+ 1 | + 2
+   | ^ expected expression, found +
