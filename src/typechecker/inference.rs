@@ -3736,8 +3736,7 @@ impl TypeChecker {
         // An alias without parameters: the type it stands for (`type
         // Pair = (Int, String)`).
         if let Some(alias) = self.plain_alias(e) {
-            let ty = Type::Generic(alias, Vec::new());
-            let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &ty);
+            let ty = self.expanded(&Type::Generic(alias, Vec::new()), span);
             e.ty = Some(Type::type_of(ty.clone()));
             return Some(ty);
         }

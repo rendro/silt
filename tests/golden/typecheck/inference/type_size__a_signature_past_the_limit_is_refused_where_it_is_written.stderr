@@ -1,0 +1,11 @@
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_signature_past_the_limit_is_refused_where_it_is_written.silt:14:4
+    |
+ 14 | fn f(x: T15, y: T15) -> Int {
+    |    ^ the type here has more than 100,000 parts, the most a type may have
+
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_signature_past_the_limit_is_refused_where_it_is_written.silt:18:4
+    |
+ 18 | fn unused(x: T15) -> T15 {
+    |    ^^^^^^ the type here has more than 100,000 parts, the most a type may have
