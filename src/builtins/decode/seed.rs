@@ -2262,8 +2262,7 @@ impl JsonSeed<'_> {
             return Err(none);
         }
         match scalar {
-            // (Placed where the number starts: of a key written twice, the
-            // first value may be the one at fault.)
+            // (Placed where the number starts.)
             Scalar::Float(f) if !f.is_finite() => {
                 Err(
                     Error::mismatch("json.Value", self.cx.rules.non_finite(), self.at)
@@ -2300,38 +2299,38 @@ impl JsonSeed<'_> {
         })
     }
 
-    /// The `json.Object` of the table of `entries`. (Of a key written
-    /// twice the last value counts.)
+    /// The `json.Object` of the table of `entries`. Of a key written
+    /// twice the last value counts, and its error with it; of the values
+    /// that count, the first that has none, in the order the members come
+    /// (a JSON text's), is the error.
     fn table<'de, A: MapAccess<'de>>(
         self,
         mut entries: Entries<'de, A>,
     ) -> Result<Outcome, A::Error> {
-        // The first member that has none, in the order the members come
-        // (a JSON text's), is the error, also one of a key written again
-        // later: `{"a": 1e400, "a": 1}` is the error of its `1e400`, so
-        // the outcome does not depend on what follows.
         let mut members = BTreeMap::new();
-        let mut error = None;
+        let mut read = 0;
         while let Some(key) = entries.key()? {
             let at = self.at.key(&key);
             let member = entries.value(JsonSeed {
                 cx: self.cx,
                 at: &at,
             })?;
+            members.insert(Arc::<str>::from(key), (read, member));
+            read += 1;
+        }
+        let failed = (members.values())
+            .filter(|(_, member)| member.is_err())
+            .map(|(read, _)| *read)
+            .min();
+        let mut object = Vec::with_capacity(members.len());
+        for (key, (read, member)) in members {
             match member {
-                Ok(member) => {
-                    members.insert(Arc::<str>::from(key), member);
-                }
-                Err(e) => {
-                    error.get_or_insert(e);
-                }
+                Ok(member) => object.push((Value::string(key), member)),
+                Err(e) if Some(read) == failed => return Ok(Err(e)),
+                Err(_) => {}
             }
         }
-        if let Some(e) = error {
-            return Ok(Err(e));
-        }
-        let members = (members.into_iter()).map(|(key, member)| (Value::string(key), member));
-        Ok(Ok(Value::variant(bv::JSON_OBJECT, [Value::map(members)])))
+        Ok(Ok(Value::variant(bv::JSON_OBJECT, [Value::map(object)])))
     }
 }
 

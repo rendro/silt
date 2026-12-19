@@ -1,0 +1,36 @@
+-- A key written twice in a JSON object: the last value counts, and its
+-- error with it, whatever the text is decoded into (a json.Value, a map,
+-- a record).
+import json
+
+type R {
+  a: Float,
+}
+
+type S {
+  a: Int,
+}
+
+fn show(r) {
+  match r {
+    Ok(v) -> println("Ok {v}")
+    Err(e) -> println("Err {e}")
+  }
+}
+
+fn main() {
+  let late = "\{\"a\": 1e400, \"a\": 1}"
+  show(json.parse(late, json.Value))
+  show(json.parse(late, Map(String, Float)))
+  show(json.parse(late, R))
+  let early = "\{\"a\": \"x\", \"a\": 1}"
+  show(json.parse(early, json.Value))
+  show(json.parse(early, Map(String, Int)))
+  show(json.parse(early, S))
+  let last = "\{\"a\": 1, \"a\": \"x\"}"
+  show(json.parse(last, json.Value))
+  show(json.parse(last, Map(String, Int)))
+  show(json.parse(last, S))
+  let other = "\{\"z\": 1, \"b\": 2, \"z\": 1e400, \"a\": 1e400}"
+  show(json.parse(other, json.Value))
+}

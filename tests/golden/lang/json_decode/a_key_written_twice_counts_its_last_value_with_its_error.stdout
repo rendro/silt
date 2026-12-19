@@ -1,0 +1,10 @@
+Ok Object(#{ "a": Int(1) })
+Ok #{ "a": 1.0 }
+Ok R { a: 1.0 }
+Ok Object(#{ "a": Int(1) })
+Ok #{ "a": 1 }
+Ok S { a: 1 }
+Ok Object(#{ "a": String("x") })
+Err json type mismatch at line 1, column 15: expected Int, got string at a
+Err json type mismatch at line 1, column 15: expected Int, got string at a
+Err json type mismatch at line 1, column 23: expected json.Value, got a number out of Float's range at z
