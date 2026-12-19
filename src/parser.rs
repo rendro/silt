@@ -865,11 +865,11 @@ impl<'src> Parser<'src> {
             Token::Question => {
                 d.with_help("`?` does not cross a line break; put it at the end of the line above")
             }
-            Token::Plus if self.plus_plus_here().is_some() => self.line_start_plus(d),
-            op @ (Token::Plus | Token::Minus) => d.with_help(format!(
+            Token::Plus => self.line_start_plus(d),
+            Token::Minus => d.with_help(
                 "`+` and `-` continue an expression only at the end of a line; end the line \
-                 above with the `{op}`"
-            )),
+                 above with the `-`",
+            ),
             _ => d,
         }
     }
@@ -5187,11 +5187,6 @@ impl<'src> Parser<'src> {
                 if let Some(help) = self.nested_fn_help() {
                     return Err(self.unclosed_fn_body(d).with_help(help));
                 }
-                // A `+` that starts a statement: it was meant to go on
-                // with the line above, outside any bracket.
-                if self.at(&Token::Plus) && self.nl_before() && self.prev_ends_value() {
-                    return Err(self.line_start_plus(d));
-                }
                 Err(self.with_line_start_help(d))
             }
         }
@@ -5403,12 +5398,7 @@ impl<'src> Parser<'src> {
                         self.span(),
                         "invalid expression in string interpolation; use \\{ for a literal brace",
                     );
-                    return Err(
-                        match self.at(&Token::Plus) && self.nl_before() && self.prev_ends_value() {
-                            true => self.line_start_plus(d),
-                            false => self.with_line_start_help(d),
-                        },
-                    );
+                    return Err(self.with_line_start_help(d));
                 }
             }
         }
