@@ -149,7 +149,7 @@ impl TypeChecker {
             // (A record named in a field before the declarations are in.)
             None => self.type_arity(ty).unwrap_or(0),
         };
-        ('a'..='z').take(arity).map(String::from).collect()
+        crate::types::var_names('a'..='z').take(arity).collect()
     }
 
     /// What is wrong with `shown`, a use of the type `ty` with no type
@@ -773,7 +773,7 @@ impl TypeChecker {
                         // ... unless the name is a known type spelled
                         // in lowercase (`x: int`): that is a typo for
                         // the type, not a type variable.
-                        if self.case_mismatched_type_name(&name_str, false).is_some() {
+                        if self.case_mismatched_type_name(&name_str, false) {
                             self.error_help(
                                 Code::UnknownType,
                                 self.unknown_type_message(None, (*module, &name_str), te.res),
@@ -856,7 +856,7 @@ impl TypeChecker {
                 if module.is_none()
                     && self.named_type(te.res, *name).is_none()
                     && name_str.chars().next().is_some_and(char::is_lowercase)
-                    && self.case_mismatched_type_name(&name_str, true).is_none()
+                    && !self.case_mismatched_type_name(&name_str, true)
                 {
                     return self.constructor_variable(te, *name, args, param_vars);
                 }

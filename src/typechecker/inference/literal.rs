@@ -79,35 +79,7 @@ impl TypeChecker {
                 self.unify(&elem_type, &first_ty, first_span);
                 for (idx, t, espan) in &elem_infos {
                     if self.unify_types(&elem_type, t).is_err() {
-                        // A list-level message, clearer than the
-                        // mismatch of the two types.
-                        let (first, elem) = (self.apply(&first_ty), self.apply(t));
-                        let (first_shown, elem_shown) = self.show_apart(&first, &elem);
-                        // Two channel operations of different
-                        // message types: what `channel.select`
-                        // is given, which takes one.
-                        let channel_op = |ty: &Type| matches!(ty, Type::Generic(name, _) if name.is_builtin("ChannelOp"));
-                        let help = (channel_op(&first) && channel_op(&elem)).then(|| {
-                            format!(
-                                "{} takes channels of one message type: give the signal \
-                                 channel the same type and close it to signal (a closed \
-                                 channel is received as None), or wrap the messages in one enum",
-                                self.written_builtin("channel.select")
-                            )
-                        });
-                        self.error_help(
-                            Code::TypeMismatch,
-                            (
-                                format!(
-                                    "list elements must have the same type: first element is {}, but element {} is {}",
-                                    first_shown,
-                                    idx + 1,
-                                    elem_shown
-                                ),
-                                help,
-                            ),
-                            *espan,
-                        );
+                        self.not_of_one_type("list element", idx + 1, (&first_ty, t), *espan);
                     }
                 }
             }
@@ -163,24 +135,10 @@ impl TypeChecker {
                 let kt = self.infer_expr(k, env);
                 let vt = self.infer_expr(v, env);
                 if self.unify_types(&kt, &first_k).is_err() {
-                    let first_resolved = self.apply(&first_k);
-                    let kt_resolved = self.apply(&kt);
-                    self.error(Code::TypeMismatch,
-                        format!(
-                            "map keys must have the same type: first key is {first_resolved}, but key {entry_num} is {kt_resolved}"
-                        ),
-                        k_span,
-                    );
+                    self.not_of_one_type("map key", entry_num, (&first_k, &kt), k_span);
                 }
                 if self.unify_types(&vt, &first_v).is_err() {
-                    let first_resolved = self.apply(&first_v);
-                    let vt_resolved = self.apply(&vt);
-                    self.error(Code::TypeMismatch,
-                        format!(
-                            "map values must have the same type: first value is {first_resolved}, but value {entry_num} is {vt_resolved}"
-                        ),
-                        v_span,
-                    );
+                    self.not_of_one_type("map value", entry_num, (&first_v, &vt), v_span);
                 }
             }
             // A map hashes its keys.
@@ -206,23 +164,39 @@ impl TypeChecker {
                 let espan = e.span;
                 let t = self.infer_expr(e, env);
                 if self.unify_types(&t, &elem_type).is_err() {
-                    let first_resolved = self.apply(&elem_type);
-                    let t_resolved = self.apply(&t);
-                    self.error(Code::TypeMismatch,
-                        format!(
-                            "set elements must have the same type: first element is {}, but element {} is {}",
-                            first_resolved,
-                            idx + 1,
-                            t_resolved
-                        ),
-                        espan,
-                    );
+                    self.not_of_one_type("set element", idx + 1, (&elem_type, &t), espan);
                 }
             }
             // A set hashes its elements.
             self.want_hash(&elem_type, span);
             Type::Container(Container::Set(Box::new(elem_type)))
         }
+    }
+
+    /// The error at `span` of the `n`th item of a literal (`what`:
+    /// "list element", "map key", ...), of the type `ty` where the first
+    /// is of the type `first`: the two told apart as a message writes
+    /// them, clearer than the mismatch of the two types.
+    fn not_of_one_type(&mut self, what: &str, n: usize, (first, ty): (&Type, &Type), span: Span) {
+        let (first, ty) = (self.apply(first), self.apply(ty));
+        let (first_shown, shown) = self.show_apart(&first, &ty);
+        let item = what.rsplit(' ').next().unwrap_or(what);
+        // Two channel operations of different message types: what
+        // `channel.select` is given, which takes one.
+        let channel_op =
+            |ty: &Type| matches!(ty, Type::Generic(name, _) if name.is_builtin("ChannelOp"));
+        let help = (what == "list element" && channel_op(&first) && channel_op(&ty)).then(|| {
+            format!(
+                "{} takes channels of one message type: give the signal channel the same type \
+                 and close it to signal (a closed channel is received as None), or wrap the \
+                 messages in one enum",
+                self.written_builtin("channel.select")
+            )
+        });
+        let message = format!(
+            "{what}s must have the same type: first {item} is {first_shown}, but {item} {n} is {shown}"
+        );
+        self.error_help(Code::TypeMismatch, (message, help), span);
     }
 }
 

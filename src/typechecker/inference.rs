@@ -3065,15 +3065,13 @@ impl TypeChecker {
         let letters = (owner.and_then(|owner| env.lookup(owner)))
             .map(Scheme::letters)
             .unwrap_or_default();
-        let mut spare = (b'a'..=b'z')
-            .map(|letter| intern(&char::from(letter).to_string()))
+        let mut spare = (crate::types::var_names('a'..='z'))
+            .map(|letter| intern(&letter))
             .filter(|letter| !letters.values().any(|used| used == letter));
         let mapping: HashMap<TyVar, Type> = (unheld.into_iter())
-            .map(|var| {
-                let name = (letters.get(&var).copied())
-                    .or_else(|| spare.next())
-                    .unwrap_or_else(|| intern("_"));
-                (var, Type::Rigid(crate::types::RigidId { var, name }))
+            .filter_map(|var| {
+                let name = (letters.get(&var).copied()).or_else(|| spare.next())?;
+                Some((var, Type::Rigid(crate::types::RigidId { var, name })))
             })
             .collect();
         Some(substitute_vars(ty, &mapping))
@@ -5613,9 +5611,9 @@ pub(super) fn operator_message(tr: &str, op: &str, ty: &Type, shown: &str) -> St
     match tr {
         "Number" => arith_operand_message(op, ty, shown),
         "Equal" => format!("operator {op} requires a comparable type, got '{shown}'"),
-        _ => format!(
-            "operator {op} requires Int, Float, String, Bool, Bytes, List, Tuple, Record, or Variant, got '{shown}'"
-        ),
+        _ => {
+            format!("operator {op} requires a type with an order (trait `Compare`), got '{shown}'")
+        }
     }
 }
 
