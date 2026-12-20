@@ -41,13 +41,52 @@ pub(super) fn written_with_letters_after(ty: &Type, first: &[TyVar]) -> Type {
 
 // ── AST walkers (offset-based) ─────────────────────────────────────
 
+/// A body of a program: what a function or a top-level `let` runs.
+pub(super) enum Body<'a> {
+    /// A function's, with its parameters: a top-level one's, or (with
+    /// `method`) an impl's or a trait's method's (a method written
+    /// without a body, `is_signature_only`, has an empty one).
+    Fn { f: &'a FnDecl, method: bool },
+    /// A top-level `let`'s value.
+    Let {
+        pattern: &'a Pattern,
+        ty: Option<&'a TypeExpr>,
+        value: &'a Expr,
+    },
+}
+
+impl<'a> Body<'a> {
+    /// The expression it runs.
+    pub(super) fn expr(&self) -> &'a Expr {
+        match self {
+            Body::Fn { f, .. } => &f.body,
+            Body::Let { value, .. } => value,
+        }
+    }
+}
+
+/// The bodies of the declaration `decl`, in the order it writes them.
+pub(super) fn bodies(decl: &Decl) -> impl Iterator<Item = Body<'_>> {
+    let (fns, method, value) = match decl {
+        Decl::Fn(f) => (std::slice::from_ref(f), false, None),
+        Decl::TraitImpl(ti) => (&ti.methods[..], true, None),
+        Decl::Trait(t) => (&t.methods[..], true, None),
+        Decl::Let {
+            pattern, ty, value, ..
+        } => {
+            let ty = ty.as_ref();
+            (&[][..], false, Some(Body::Let { pattern, ty, value }))
+        }
+        _ => (&[][..], false, None),
+    };
+    (fns.iter().map(move |f| Body::Fn { f, method })).chain(value)
+}
+
 /// Every expression of the bodies of `program` whose span holds byte
 /// `cursor` (its end included), in the order a walk meets them: each
-/// before the expressions inside it. The bodies are those of the
-/// functions, of the top-level `let`s, of the impls' methods and of the
-/// traits' default methods (a default method's body is typed where it
-/// is written, in the trait; the copy an impl that omits the method gets
-/// carries no types).
+/// before the expressions inside it. (A default method's body is typed
+/// where it is written, in the trait; the copy an impl that omits the
+/// method gets carries no types.)
 pub(super) fn exprs_at(program: &Program, cursor: usize) -> Vec<&Expr> {
     fn walk<'a>(expr: &'a Expr, cursor: usize, out: &mut Vec<&'a Expr>) {
         if (expr.span.start as usize..=expr.span.end as usize).contains(&cursor) {
@@ -56,20 +95,10 @@ pub(super) fn exprs_at(program: &Program, cursor: usize) -> Vec<&Expr> {
         expr.for_each_child(|child| walk(child, cursor, out));
     }
     let mut out = Vec::new();
-    for decl in &program.decls {
-        let methods = match decl {
-            Decl::Fn(f) => std::slice::from_ref(f),
-            Decl::Let { value, .. } => {
-                walk(value, cursor, &mut out);
-                continue;
-            }
-            Decl::TraitImpl(ti) => &ti.methods[..],
-            Decl::Trait(t) => &t.methods[..],
-            _ => continue,
-        };
+    for body in program.decls.iter().flat_map(bodies) {
         // (A method with no body has none to walk.)
-        for f in methods.iter().filter(|f| !f.is_signature_only) {
-            walk(&f.body, cursor, &mut out);
+        if !matches!(body, Body::Fn { f, .. } if f.is_signature_only) {
+            walk(body.expr(), cursor, &mut out);
         }
     }
     out

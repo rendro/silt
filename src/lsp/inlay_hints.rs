@@ -27,7 +27,7 @@ use crate::source::{SourceFile, Span};
 use crate::types::Type;
 
 use super::Server;
-use super::ast_walk::has_unresolved_vars;
+use super::ast_walk::{Body, bodies, has_unresolved_vars};
 use super::conversions::position_to_offset;
 
 impl Server {
@@ -45,8 +45,18 @@ impl Server {
             .filter_map(|b| Some((b.binding_offset, b.ty.as_ref()?)))
             .collect();
         let mut hints: Vec<HintRecord> = Vec::new();
-        for decl in &program.decls {
-            walk_decl(decl, &binders, &mut hints);
+        for body in program.decls.iter().flat_map(bodies) {
+            match body {
+                Body::Fn { f, .. } => collect_fn_hints(f, &binders, &mut hints),
+                Body::Let { pattern, ty, value } => {
+                    if ty.is_none()
+                        && let Some(binding_ty) = &value.ty
+                    {
+                        emit_ident_hint(pattern, binding_ty, &mut hints);
+                    }
+                    walk_expr(value, &mut hints);
+                }
+            }
         }
 
         let lsp_hints: Vec<InlayHint> = hints
@@ -77,40 +87,6 @@ struct HintRecord {
     /// at its end.
     ident_span: Span,
     ty: Type,
-}
-
-fn walk_decl(decl: &Decl, binders: &HashMap<usize, &Type>, out: &mut Vec<HintRecord>) {
-    match decl {
-        Decl::Fn(f) => {
-            collect_fn_hints(f, binders, out);
-        }
-        Decl::Let {
-            pattern, ty, value, ..
-        } => {
-            if ty.is_none()
-                && let Some(binding_ty) = &value.ty
-            {
-                emit_ident_hint(pattern, binding_ty, out);
-            }
-            walk_expr(value, out);
-        }
-        Decl::TraitImpl(ti) => {
-            for method in &ti.methods {
-                collect_fn_hints(method, binders, out);
-            }
-        }
-        Decl::Trait(td) => {
-            // Default-method bodies inside trait declarations: same
-            // shape as `Decl::TraitImpl`. Methods with no body (pure
-            // signatures) yield no hints because `walk_expr` walks an
-            // empty body. (A catch-all `_ => {}` arm here once
-            // dropped the hints of default bodies.)
-            for method in &td.methods {
-                collect_fn_hints(method, binders, out);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn collect_fn_hints(f: &FnDecl, binders: &HashMap<usize, &Type>, out: &mut Vec<HintRecord>) {

@@ -15,6 +15,7 @@ use crate::defs::Res;
 use crate::source::Span;
 use crate::typechecker::Tables;
 
+use super::ast_walk::{Body, bodies};
 use super::fields::RecordFields;
 use super::state::{LocalBinding, PatternName};
 
@@ -66,9 +67,9 @@ pub(super) fn collect_local_bindings(
         names: Vec::new(),
         untyped: false,
     };
-    for decl in &program.decls {
-        match decl {
-            Decl::Fn(f) => {
+    for body in program.decls.iter().flat_map(bodies) {
+        match body {
+            Body::Fn { f, method: false } => {
                 let body_start = f.body.span.start as usize;
                 let body_end = f.body.span.end as usize;
                 let param_types = match top_level.and_then(|types| types.get(&f.name)) {
@@ -84,22 +85,12 @@ pub(super) fn collect_local_bindings(
                 }
                 collect_local_bindings_in_expr(&f.body, body_end, &mut out);
             }
-            Decl::Let { value, .. } => {
+            // A trait's or an impl's method: the parameters, and what
+            // its body binds.
+            Body::Fn { f, method: true } => collect_method_bindings(f, &mut out),
+            Body::Let { value, .. } => {
                 collect_local_bindings_in_expr(value, source.len(), &mut out);
             }
-            Decl::TraitImpl(ti) => {
-                for method in &ti.methods {
-                    collect_method_bindings(method, &mut out);
-                }
-            }
-            // A trait's methods: the parameters of each, and what a
-            // default body binds.
-            Decl::Trait(t) => {
-                for method in &t.methods {
-                    collect_method_bindings(method, &mut out);
-                }
-            }
-            _ => {}
         }
     }
     (out.bindings, out.names)

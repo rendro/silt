@@ -262,7 +262,10 @@ fn line_of(source: &SourceFile, at: u32) -> u32 {
 
 impl Server {
     /// The names of the open document `doc`, with its session and module.
-    fn names_of<'a>(&'a self, doc: &'a Document) -> Option<(Names<'a>, &'a Session, ModuleId)> {
+    pub(super) fn names_of<'a>(
+        &'a self,
+        doc: &'a Document,
+    ) -> Option<(Names<'a>, &'a Session, ModuleId)> {
         let program = doc.program.as_ref()?;
         let module = doc.module.as_ref()?;
         let session = &self.projects.get(&module.project)?.session;
