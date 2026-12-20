@@ -300,6 +300,21 @@ impl TypeChecker {
         sig
     }
 
+    /// The written signature `ty` of the function or method `f` held to
+    /// the limit of a type as a whole, at its name (a use holds each
+    /// part alone, `apply`).
+    pub(super) fn signature_whole(&mut self, ty: &Type, f: &FnDecl) {
+        use crate::types::canonical::{EXPANSION_LIMIT, size_within};
+        if !ty.holds_error() && size_within(ty, &HashMap::new()) > EXPANSION_LIMIT {
+            let message = super::typeexpr::too_large_text();
+            (self.errors).push(Diagnostic::error(
+                Code::InvalidTypeAnnotation,
+                f.name_span,
+                message,
+            ));
+        }
+    }
+
     /// Read the signature of `f`. A function with a complete signature
     /// (see [`FnSig::complete`]) is bound in `env` with its scheme; any
     /// other is bound when its body is checked, in the order the
@@ -411,6 +426,7 @@ impl TypeChecker {
         self.remember_constructor_labels(applied, &param_map);
 
         let fn_type = Type::Fun(param_types.clone(), Box::new(ret_type.clone()));
+        self.signature_whole(&fn_type, f);
         let mut bounds: Vec<Pred> = Vec::new();
 
         // Each where clause is a predicate of the scheme. Its type

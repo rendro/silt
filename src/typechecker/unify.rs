@@ -243,8 +243,25 @@ impl TypeChecker {
     /// A type of more than `EXPANSION_LIMIT` parts is never built: one
     /// that would be (`fn p(x) { (x, x) }` called 16 deep, which doubles
     /// its argument's type each time) is `Type::Error`, and `too_large`
-    /// says so until the error is reported (`report_too_large`).
+    /// says so until the error is reported (`report_too_large`). A
+    /// function type is held to the limit part by part: its parameters
+    /// and its result are the types a program holds (`list.map` over a
+    /// `List(T)` of 40,000 parts holds no type of 160,000).
     pub(super) fn apply(&self, ty: &Type) -> Type {
+        let mut whole = ty;
+        while let Type::Var(v) = whole
+            && let Some(Some(resolved)) = self.tables.vars.subst.get(*v)
+        {
+            whole = resolved;
+        }
+        match whole {
+            Type::Fun(..) => whole.map_parts(|part| self.apply_whole(part)),
+            _ => self.apply_whole(whole),
+        }
+    }
+
+    /// `apply`, of a type held to the limit as a whole.
+    fn apply_whole(&self, ty: &Type) -> Type {
         // (One more than the limit: a type of that many is too large.)
         let mut left = crate::types::canonical::EXPANSION_LIMIT + 1;
         let applied = self.apply_within(ty, &mut left);

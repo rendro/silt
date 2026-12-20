@@ -1,0 +1,25 @@
+-- cmd: check
+-- exit: 1
+-- A function whose written signature passes the limit of a type as a
+-- whole (two parameters of 65,535 parts, or one and a result of that
+-- size) is refused once, at its name, used or not; its use is not
+-- refused again.
+type D(x) = (x, x)
+
+type T15 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))
+
+fn f(x: T15, y: T15) -> Int {
+  1
+}
+
+fn unused(x: T15) -> T15 {
+  x
+}
+
+fn h(x: T15) -> Int {
+  f(x, x)
+}
+
+fn main() {
+  println("not run")
+}

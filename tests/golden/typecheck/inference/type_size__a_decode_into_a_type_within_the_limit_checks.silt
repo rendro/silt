@@ -1,0 +1,17 @@
+-- cmd: run
+-- A decode into a type of 65,535 parts, within the limit, checks: the
+-- decoder's type is held to the limit part by part.
+import json
+
+type D(x) = (x, x)
+
+type T14 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))
+
+type Big = (T14, T14)
+
+fn main() {
+  match json.parse("1", Big) {
+    Ok(_) -> println("ok")
+    Err(_) -> println("err")
+  }
+}

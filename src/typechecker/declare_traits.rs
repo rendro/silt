@@ -1599,7 +1599,9 @@ impl TypeChecker {
             if !bounds.is_empty() {
                 method_bounds.insert(m.name, bounds);
             }
-            methods.push((m.name, Type::Fun(param_types, Box::new(ret_type))));
+            let ty = Type::Fun(param_types, Box::new(ret_type));
+            self.signature_whole(&ty, m);
+            methods.push((m.name, ty));
         }
 
         // Collect default-bodied methods. Methods whose `is_signature_only`
@@ -3324,6 +3326,7 @@ impl TypeChecker {
         self.resolving_signature = outer_signature;
         self.remember_constructor_labels(applied, &param_map);
         let written = Type::Fun(param_types, Box::new(ret_type));
+        self.signature_whole(&written, method);
         // Where the two disagree, the body is checked against what
         // the impl wrote, so the disagreement is reported once.
         // (Whether the impl's method is no method of the trait's
