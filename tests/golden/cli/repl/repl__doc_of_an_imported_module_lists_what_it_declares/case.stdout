@@ -3,9 +3,9 @@ pub type Shape { Circle(Float), Square(Float) }
 pub trait Describe {
   fn describe(self) -> String
 }
-shapes.area(s: shapes.Shape) -> Float
+fn shapes.area(s: shapes.Shape) -> Float
 pub type Shape { Circle(Float), Square(Float) }
 pub trait Describe {
   fn describe(self) -> String
 }
-sh.area(s: shapes.Shape) -> Float
+fn sh.area(s: shapes.Shape) -> Float

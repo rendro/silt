@@ -2231,8 +2231,8 @@ pub struct SignatureParts {
 #[cfg(any(feature = "lsp", feature = "repl"))]
 impl Signature {
     /// The text as a module writes it, the function called `name`
-    /// (`fn twice` for an editor, `twice` for `:doc`, which writes a
-    /// `()` result too, as it does a builtin's): each type by `ty`, each
+    /// (`fn twice`; `:doc` writes a `()` result too, as it does a
+    /// builtin's): each type by `ty`, each
     /// trait by `tr` (the editor's names: `Session::written_type_name`,
     /// `Session::written_trait_name`).
     pub(crate) fn written(

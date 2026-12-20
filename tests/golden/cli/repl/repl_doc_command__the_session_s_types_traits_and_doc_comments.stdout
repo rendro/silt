@@ -20,14 +20,14 @@ trait Sh {
 Says it short.
 fn sh(self) -> String
 Says it short.
-half(n: Int) -> Int
+fn half(n: Int) -> Int
 Halves.
-third(n: Int) -> Int
+fn third(n: Int) -> Int
 Int
-fourth() -> Int
-half(n: Int) -> Int
+fn fourth() -> Int
+fn half(n: Int) -> Int
 Halves.
-fifth() -> Int
+fn fifth() -> Int
 type Option(a) {
   Some(a),
   None,
