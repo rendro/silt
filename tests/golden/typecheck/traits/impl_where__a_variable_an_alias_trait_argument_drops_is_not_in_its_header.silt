@@ -1,0 +1,21 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: type variable 'a' in the where clause of the impl of 'Conv' for 'String' is not in its header
+-- stderr-contains: note: 'Ph(a)' names an alias that drops 'a'
+-- stderr-contains: help: remove the bound `a: Display`
+-- A variable a trait argument of the header writes that the alias there
+-- drops (`type Ph(a) = Int`) is no variable of the impl: a `where` clause
+-- on it is refused at the header, as of the header written out (`trait
+-- Conv(Int) for String where a: Display`). One rule for both spellings, and
+-- for the impl's type and its trait arguments. (Through the alias it ran.)
+type Ph(a) = Int
+trait Conv(t) {
+  fn conv(self) -> t
+}
+trait Conv(Ph(a)) for String where a: Display {
+  fn conv(self) -> Int { 1 }
+}
+fn main() {
+  let n: Int = Conv.conv("x")
+  println(n)
+}

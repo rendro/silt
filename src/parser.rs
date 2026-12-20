@@ -3172,23 +3172,33 @@ impl<'src> Parser<'src> {
                 }
                 _ => {
                     let refusal = Diagnostic::error(
-                        Code::InvalidDeclaration,
+                        Code::InvalidTraitImpl,
                         target_span,
-                        "trait impl target must be a named type (e.g. `Box` or `Box(a)`)",
+                        crate::ast::IMPL_TARGET_NOT_NAMED,
                     );
                     // (A tuple type is named `Tuple`: the header in that
                     // spelling.)
+                    // (Not when that spelling is refused in turn, for a
+                    // variable written twice.)
                     let help = match &target_te.kind {
                         TypeExprKind::Tuple(elems) if elems.len() >= 2 => {
-                            let before = self.written(Span {
-                                end: target_te.span.start,
-                                ..span
-                            });
-                            let parts: Option<Vec<&str>> =
-                                elems.iter().map(|e| self.written(e.span)).collect();
-                            before.zip(parts).map(|(before, parts)| {
-                                format!("write `{before}Tuple({})`", parts.join(", "))
-                            })
+                            match written_twice(elems) {
+                                Some(twice) => Some(format!(
+                                    "a tuple type is written `Tuple(..)` in an impl's header, \
+                                     with each type variable once: '{twice}' is written twice"
+                                )),
+                                None => {
+                                    let before = self.written(Span {
+                                        end: target_te.span.start,
+                                        ..span
+                                    });
+                                    let parts: Option<Vec<&str>> =
+                                        elems.iter().map(|e| self.written(e.span)).collect();
+                                    before.zip(parts).map(|(before, parts)| {
+                                        format!("write `{before}Tuple({})`", parts.join(", "))
+                                    })
+                                }
+                            }
                         }
                         _ => None,
                     };
@@ -3212,40 +3222,29 @@ impl<'src> Parser<'src> {
             // over (`trait Functor for Option(_)`), which binds nothing;
             // where it may stand the checker says. Binders must be distinct
             // (no `Pair(a, a)`).
+            if let Some(twice) = written_twice(&target_type_args) {
+                // (`Tuple(..)` is the tuple type of its parts, for which
+                // the refused impl would be.)
+                let kind = match target_module.is_none() && intern::resolve(target) == "Tuple" {
+                    true => TypeExprKind::Tuple(target_type_args.clone()),
+                    false => TypeExprKind::Generic {
+                        module: target_module,
+                        name: target,
+                        name_span: target_type_span,
+                        args: target_type_args.clone(),
+                    },
+                };
+                let target = TypeExpr::new(kind, target_span);
+                self.refuse_impl_header(trait_module, (name, name_span), &trait_args, target);
+                return Err(Diagnostic::error(
+                    Code::InvalidTraitImpl,
+                    target_span,
+                    crate::ast::binder_written_twice(twice),
+                ));
+            }
             let mut target_param_names: Vec<Symbol> = Vec::new();
-            let mut seen: HashSet<Symbol> = HashSet::new();
             for arg in &target_type_args {
-                let mut binders = Vec::new();
-                arg.each_type_var(&mut |name, _, _| binders.push(name));
-                for arg_sym in binders {
-                    if !seen.insert(arg_sym) {
-                        let target = TypeExpr::new(
-                            TypeExprKind::Generic {
-                                module: target_module,
-                                name: target,
-                                name_span: target_type_span,
-                                args: target_type_args.clone(),
-                            },
-                            target_span,
-                        );
-                        self.refuse_impl_header(
-                            trait_module,
-                            (name, name_span),
-                            &trait_args,
-                            target,
-                        );
-                        return Err(Diagnostic::error(
-                            Code::InvalidDeclaration,
-                            target_span,
-                            format!(
-                                "duplicate type variable '{}' in impl target; \
-                                 each binder must be distinct",
-                                intern::resolve(arg_sym)
-                            ),
-                        ));
-                    }
-                    target_param_names.push(arg_sym);
-                }
+                arg.each_type_var(&mut |name, _, _| target_param_names.push(name));
             }
 
             // Optional impl-level where clauses:
@@ -6488,6 +6487,21 @@ fn fresh_type_var(taken: &HashSet<Symbol>) -> Symbol {
         .map(|name| intern::intern(&name))
         .find(|name| !taken.contains(name))
         .expect("a fresh name")
+}
+
+/// The first type variable `args` write a second time: an impl's target
+/// writes each once (no `Pair(a, a)`).
+fn written_twice(args: &[TypeExpr]) -> Option<Symbol> {
+    let mut seen: HashSet<Symbol> = HashSet::new();
+    let mut twice = None;
+    for arg in args {
+        arg.each_type_var(&mut |name, _, _| {
+            if !seen.insert(name) {
+                twice = twice.or(Some(name));
+            }
+        });
+    }
+    twice
 }
 
 fn is_constructor(name: Symbol) -> bool {
