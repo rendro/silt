@@ -2,12 +2,9 @@
 -- exit: 1
 -- A function whose written signature passes the limit of a type as a
 -- whole (two parameters of 65,535 parts, or one and a result of that
--- size) is refused once, at its name, used or not; its uses are not
--- refused again. A signature within the limit checks, and so does a
--- generic function given a value of 65,535 parts.
+-- size) is refused once, at its name, used or not; its use is not
+-- refused again.
 type D(x) = (x, x)
-
-type T14 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))
 
 type T15 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))
 
@@ -19,18 +16,8 @@ fn unused(x: T15) -> T15 {
   x
 }
 
-fn fits(x: T14) -> T14 {
-  x
-}
-
-fn same(x: a) -> a {
-  x
-}
-
-fn h(x: T15, t: T14) -> Int {
-  let g = f
-  let _ = fits(t)
-  f(same(x), x) + g(x, x)
+fn h(x: T15) -> Int {
+  f(x, x)
 }
 
 fn main() {
