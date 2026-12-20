@@ -115,21 +115,23 @@ fn semantic_tokens_of_pattern_binders() {
     let src = concat!(
         "type Pt { x: Int, y: Int }\n",
         "fn main() {\n",
-        "  let [h, ..t] = [1, 2, 3]\n",
+        "  match [1, 2, 3] {\n",
+        "    [h, ..t] -> println(\"{h} {t}\")\n",
+        "    _ -> println(\"none\")\n",
+        "  }\n",
         "  let Pt {x, y} = Pt { x: 1, y: 2 }\n",
-        "  println(h + x + y + Pt { x: 3, y: 4 }.x)\n",
-        "  println(t)\n",
+        "  println(x + y + Pt { x: 3, y: 4 }.x)\n",
         "}\n",
     );
     client.did_open_and_wait(uri, src);
     let tokens = tokens_of(&mut client, uri);
     for (want, what) in [
         ((0, 10, 1, TT_PROPERTY), "the field x where Pt declares it"),
-        ((2, 7, 1, TT_VARIABLE), "the binder h"),
-        ((2, 12, 1, TT_VARIABLE), "the rest binder t"),
-        ((3, 10, 1, TT_VARIABLE), "the binder x"),
-        ((3, 13, 1, TT_VARIABLE), "the binder y"),
-        ((4, 40, 1, TT_PROPERTY), "the field read .x"),
+        ((3, 5, 1, TT_VARIABLE), "the binder h"),
+        ((3, 10, 1, TT_VARIABLE), "the rest binder t"),
+        ((6, 10, 1, TT_VARIABLE), "the binder x"),
+        ((6, 13, 1, TT_VARIABLE), "the binder y"),
+        ((7, 36, 1, TT_PROPERTY), "the field read .x"),
     ] {
         assert!(tokens.contains(&want), "{what}: {tokens:?}");
     }

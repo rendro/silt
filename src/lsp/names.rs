@@ -684,12 +684,20 @@ impl<'a> Names<'a> {
             | PatternKind::StringLit(..)
             | PatternKind::Range(..)
             | PatternKind::FloatRange(..) => {}
-            PatternKind::Ident(name) => match pattern.res {
-                Some(res @ Res::Def(_)) => self.name(pattern.span, Some(res)),
-                Some(Res::Local | Res::Module(_) | Res::Error) | None => {
-                    self.local(pattern.span, *name, true, false);
+            PatternKind::Ident(name) => {
+                // The name alone: a pattern in parentheses, `((x))`, has
+                // them in its span.
+                let span = Span {
+                    end: pattern.span.start + resolve_sym(*name).len() as u32,
+                    ..pattern.span
+                };
+                match pattern.res {
+                    Some(res @ Res::Def(_)) => self.name(span, Some(res)),
+                    Some(Res::Local | Res::Module(_) | Res::Error) | None => {
+                        self.local(span, *name, true, false);
+                    }
                 }
-            },
+            }
             PatternKind::Constructor {
                 qualifier,
                 name_span,
