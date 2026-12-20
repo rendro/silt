@@ -1,0 +1,34 @@
+error[type]: type 'Box(Int)' has no field 'nmae'
+ --> unknown_field__one_text_at_a_literal_an_update_a_pattern_and_an_access.silt:9:11
+   |
+ 9 |   let b = Box { name: 1, nmae: 2 }
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^ type 'Box(Int)' has no field 'nmae'
+  = help: did you mean `name`?
+
+error[type]: type 'Box(Int)' has no field 'nmae'
+ --> unknown_field__one_text_at_a_literal_an_update_a_pattern_and_an_access.silt:10:11
+    |
+ 10 |   let c = b.{ nmae: 3 }
+    |           ^^^^^^^^^^^^^ type 'Box(Int)' has no field 'nmae'
+  = help: did you mean `name`?
+
+error[type]: type 'Box(Int)' has no field 'nmae'
+ --> unknown_field__one_text_at_a_literal_an_update_a_pattern_and_an_access.silt:11:18
+    |
+ 11 |   let g = { r -> r.{ nmae: 4 } }
+    |                  ^^^^^^^^^^^^^ type 'Box(Int)' has no field 'nmae'
+  = help: did you mean `name`?
+
+error[type]: type 'Box(Int)' has no field 'nmae'
+ --> unknown_field__one_text_at_a_literal_an_update_a_pattern_and_an_access.silt:13:13
+    |
+ 13 |   let Box { nmae: _ } = b
+    |             ^^^^ type 'Box(Int)' has no field 'nmae'
+  = help: did you mean `name`?
+
+error[type]: type 'Box(Int)' has no field 'nmae'
+ --> unknown_field__one_text_at_a_literal_an_update_a_pattern_and_an_access.silt:16:11
+    |
+ 16 |   println(b.nmae)
+    |           ^^^^^^ type 'Box(Int)' has no field 'nmae'
+  = help: did you mean `name`?

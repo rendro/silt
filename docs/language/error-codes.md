@@ -65,8 +65,7 @@ missing belong to codes that are gone.
 | `E0302` | A name in a pin pattern (`^x`) that nothing binds. |
 | `E0303` | A constructor that no enum declares. |
 | `E0304` | A record literal or pattern whose type name names no record type. |
-| `E0305` | A field or method that the type at hand does not have: `p.b` on a record without `b`, a field a record literal or update gives that its type does not declare. |
-| `E0306` | A field that the record at hand does not declare. |
+| `E0305` | A field or method that the type at hand does not have: `p.b` on a record without `b`, a field a record literal, update or pattern gives that its type does not declare. |
 | `E0307` | A record literal without a field its type needs. |
 | `E0308` | A method that the value's type does not have. |
 | `E0309` | A method called in a way it cannot be (a method without `self` on a value). |

@@ -88,11 +88,11 @@ error[type]: type mismatch: expected Int, got String
  62 |     P { x: "a" } -> 1
     |            ^^^ type mismatch: expected Int, got String
 
-error[type]: record 'P' has no field 'y'
+error[type]: type 'P' has no field 'y'
  --> pattern_mismatch__reported_at_the_pattern.silt:63:9
     |
  63 |     P { y: _ } -> 2
-    |         ^ record 'P' has no field 'y'
+    |         ^ type 'P' has no field 'y'
 
 error[type]: type mismatch: expected Int, got Result(_, _)
  --> pattern_mismatch__reported_at_the_pattern.silt:71:5

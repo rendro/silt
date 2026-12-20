@@ -1679,11 +1679,7 @@ fn say_hidden_modules(
 ) {
     for h in hidden {
         for d in diagnostics.iter_mut().filter(|d| {
-            d.span == h.access
-                && matches!(
-                    d.code,
-                    Code::UnknownMethod | Code::UnknownField | Code::NoSuchField
-                )
+            d.span == h.access && matches!(d.code, Code::UnknownMethod | Code::UnknownField)
         }) {
             let (name, module) = (resolve(h.name), resolve(h.module));
             let hidden = match name == module {
