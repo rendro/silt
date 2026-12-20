@@ -33,6 +33,23 @@ pub(crate) fn stdin() -> MutexGuard<'static, Stdin> {
 /// fills).
 const READ_AT_ONCE: usize = 64 * 1024;
 
+/// The next line, with its `\n` if it has one, taken, if stdin's buffer
+/// holds it whole (its `\n`, or stdin's end after it); `None`, with
+/// nothing taken, if it does not, or another reader holds the buffer
+/// (one that may wait for stdin). It never waits.
+pub(crate) fn held_line() -> Option<Vec<u8>> {
+    let mut stdin = STDIN.try_lock()?;
+    let held = &stdin.held[stdin.start..];
+    let n = match held.iter().position(|b| *b == b'\n') {
+        Some(at) => at + 1,
+        None if stdin.ended && !held.is_empty() => held.len(),
+        None => return None,
+    };
+    let line = held[..n].to_vec();
+    stdin.start += n;
+    Some(line)
+}
+
 impl Stdin {
     /// Read stdin once, adding what it gives to what is held; how many
     /// bytes it gave (none at the end).
