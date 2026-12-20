@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: error[type]: unknown field 'aeg' in Rec
+-- stderr-contains: error[type]: type 'Rec' has no field 'aeg'
 type Rec { name: String, age: Int }
 fn apply(f, r: Rec) -> Rec { f(r) }
 fn main() {

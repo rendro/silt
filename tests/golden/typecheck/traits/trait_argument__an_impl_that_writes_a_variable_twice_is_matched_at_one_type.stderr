@@ -1,0 +1,5 @@
+error[type]: type 'W' does not implement trait 'Two(Int, String)': the matched impl is 'Two(_, _)'
+ --> trait_argument__an_impl_that_writes_a_variable_twice_is_matched_at_one_type.silt:22:18
+    |
+ 22 |   println(use_it(W { n: 1 }))
+    |                  ^^^^^^^^^^ type 'W' does not implement trait 'Two(Int, String)': the matched impl is 'Two(_, _)'

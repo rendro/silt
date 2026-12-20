@@ -1,7 +1,7 @@
 -- cmd: check
 -- exit: 1
 -- stderr-contains: help: write `y: Int`
--- stderr-contains: unknown field 'Y' in T
+-- stderr-contains: type 'T' has no field 'Y'
 -- stderr-contains: help: did you mean `y`?
 -- stderr-not-contains: did you mean `x`?
 -- A field written with a capital is its own name in lower case, before

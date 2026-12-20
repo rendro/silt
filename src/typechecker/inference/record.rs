@@ -18,26 +18,14 @@ impl TypeChecker {
         ControlFlow::Continue({
             let name = *name;
             // A field written twice in a record literal
-            // (e.g. `User { name: "a", name: "b" }`) is an error:
-            // downstream processing goes through a HashSet that would
-            // silently dedupe them. Mirror the record type
-            // declaration's duplicate-field check: walk once and
-            // emit a diagnostic per duplicate.
-            {
-                let mut seen: std::collections::HashSet<Symbol> = std::collections::HashSet::new();
-                for (field_name, _) in fields.iter() {
-                    if !seen.insert(*field_name) {
-                        self.error(
-                            Code::DuplicateRecordField,
-                            format!(
-                                "duplicate field '{}' in record literal for '{}'",
-                                field_name, name
-                            ),
-                            span,
-                        );
-                    }
-                }
-            }
+            // (`User { name: "a", name: "b" }`) is an error, at its value
+            // (a field's name has no place of its own).
+            self.refuse_repeats(
+                fields.iter().map(|(field, value)| (*field, value.span)),
+                Code::DuplicateRecordField,
+                "first written here",
+                |field| format!("duplicate field '{field}' in record literal for '{name}'"),
+            );
             // The type identity is the bare name: `util.Pt { x: 1 }`
             // builds a `Pt`.
             let looked = self.named_record(expr.res, name, span, false);
@@ -112,23 +100,13 @@ impl TypeChecker {
                 }
 
                 // Check for extra fields not in the record type
-                let declared: std::collections::HashSet<Symbol> =
-                    rec_info.fields.iter().map(|(n, _)| *n).collect();
+                let rec = Type::Generic(rec_ty, type_args);
                 for (field_name, _) in &field_types {
-                    if !declared.contains(field_name) {
-                        // Append a did-you-mean
-                        // hint for record-literal typos — e.g.
-                        // `User { nam: ... }` → `did you mean \`name\`?`.
-                        let base = format!("unknown field '{}' in {}", field_name, name);
-                        self.error_help(
-                            Code::UnknownField,
-                            format_record_field_suggestion(base, *field_name, &rec_info.fields),
-                            span,
-                        );
+                    if !rec_info.fields.iter().any(|(n, _)| n == field_name) {
+                        self.unknown_field(&rec, *field_name, &rec_info.fields, span);
                     }
                 }
-
-                Type::Generic(rec_ty, type_args)
+                rec
             } else {
                 // An unknown record type (reported by `named_record`
                 // or the resolver). The field expressions are still
@@ -172,79 +150,43 @@ impl TypeChecker {
                 expr.ty = Some(Type::Error);
                 return ControlFlow::Break(Type::Error);
             }
-            // A field written twice in a record-update
-            // expression (e.g. `r.{ age: 1, age: 2 }`) would be
-            // silently deduped downstream. Emit a diagnostic per
-            // duplicate so the typo is surfaced at compile time.
-            {
-                let mut seen: std::collections::HashSet<Symbol> = std::collections::HashSet::new();
-                for (field_name, _) in fields.iter() {
-                    if !seen.insert(*field_name) {
-                        self.error(
-                            Code::DuplicateRecordField,
-                            format!("duplicate field '{}' in record update", field_name),
+            // A field written twice in a record update
+            // (`r.{ age: 1, age: 2 }`) is an error, at its value.
+            self.refuse_repeats(
+                fields.iter().map(|(field, value)| (*field, value.span)),
+                Code::DuplicateRecordField,
+                "first written here",
+                |field| format!("duplicate field '{field}' in record update"),
+            );
+            // A declared record's fields are checked now (`update_field`); a
+            // base whose type is unknown has each field wait for it
+            // (`Goal::Update`); any other base is no record.
+            let record = matches!(&resolved, Type::Generic(name, _)
+                if self.tables.records.contains_key(name));
+            let waits = matches!(resolved, Type::Var(_));
+            for (field_name, field_expr) in &mut *fields {
+                let value = self.infer_expr(field_expr, env);
+                if record {
+                    self.update_field(&resolved, *field_name, &value, field_expr.span, span);
+                } else if waits {
+                    self.want_goal(
+                        Goal::Update {
+                            base: base_ty.clone(),
+                            field: *field_name,
+                            value,
+                        },
+                        Origin {
                             span,
-                        );
-                    }
+                            callee: None,
+                            op: None,
+                            header: None,
+                        },
+                    );
                 }
             }
-            // Two cases:
-            //  1. `Type::Generic(name, args)`, a declared record —
-            //     validate against the declared fields.
-            //  2. Anything else — compile-time reject.
-            let mut handled = false;
-            if let Type::Generic(type_name, type_args) = &resolved
-                && self.tables.records.contains_key(type_name)
-            {
-                let instantiated_fields =
-                    self.instantiate_record_fields_with_args(*type_name, type_args);
-                let declared: std::collections::HashMap<Symbol, Type> = instantiated_fields
-                    .iter()
-                    .map(|(n, t)| (*n, t.clone()))
-                    .collect();
-                for (field_name, field_expr) in &mut *fields {
-                    let ft = self.infer_expr(field_expr, env);
-                    if let Some(declared_ty) = declared.get(field_name) {
-                        self.unify_field(*field_name, &ft, declared_ty, field_expr.span);
-                    } else {
-                        // Did-you-mean on the
-                        // generic-record update path.
-                        let base = format!("unknown field '{field_name}' in {type_name}");
-                        self.error_help(
-                            Code::UnknownField,
-                            format_record_field_suggestion(base, *field_name, &instantiated_fields),
-                            span,
-                        );
-                    }
-                }
-                handled = true;
-            }
-            if !handled {
-                // The base's type is unknown: each field waits for
-                // it (`Goal::Update`).
-                let waits = matches!(resolved, Type::Var(_));
-                for (field_name, field_expr) in &mut *fields {
-                    let value = self.infer_expr(field_expr, env);
-                    if waits {
-                        self.want_goal(
-                            Goal::Update {
-                                base: base_ty.clone(),
-                                field: *field_name,
-                                value,
-                            },
-                            Origin {
-                                span,
-                                callee: None,
-                                op: None,
-                                header: None,
-                            },
-                        );
-                    }
-                }
-                if !matches!(resolved, Type::Error | Type::Var(_) | Type::Never) {
-                    let message = self.not_a_record_base(&resolved);
-                    self.error(Code::TypeMismatch, message, base_span);
-                }
+            if !record && !matches!(resolved, Type::Error | Type::Var(_) | Type::Never) {
+                let message = self.not_a_record_base(&resolved);
+                self.error(Code::TypeMismatch, message, base_span);
             }
             base_ty
         })

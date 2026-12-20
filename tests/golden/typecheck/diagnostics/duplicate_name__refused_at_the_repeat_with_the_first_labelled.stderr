@@ -1,0 +1,69 @@
+error[type]: duplicate field 'a' in record type 'R'
+ --> duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:6:18
+   |
+ 6 | type R { a: Int, a: String }
+   |                  ^ duplicate field 'a' in record type 'R'
+ ::: duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:6:10
+   |
+ 6 | type R { a: Int, a: String }
+   |          - first declared here
+
+error[type]: duplicate variant 'Red' in enum 'C'
+ --> duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:8:22
+   |
+ 8 | type C { Red, Green, Red }
+   |                      ^^^ duplicate variant 'Red' in enum 'C'
+ ::: duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:8:10
+   |
+ 8 | type C { Red, Green, Red }
+   |          --- first declared here
+
+error[type]: duplicate method 'm' in trait 'T'
+ --> duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:14:6
+    |
+ 14 |   fn m(self) -> Int
+    |      ^ duplicate method 'm' in trait 'T'
+ ::: duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:13:6
+    |
+ 13 |   fn m(self) -> Int
+    |      - first declared here
+
+error[type]: duplicate method 'm' in trait impl 'T for P'
+ --> duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:19:6
+    |
+ 19 |   fn m(self) -> Int { 2 }
+    |      ^ duplicate method 'm' in trait impl 'T for P'
+ ::: duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:18:6
+    |
+ 18 |   fn m(self) -> Int { 1 }
+    |      - first declared here
+
+error[type]: duplicate field 'x' in record literal for 'P'
+ --> duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:23:30
+    |
+ 23 |   let p = P { x: 1, y: 2, x: 3 }
+    |                              ^ duplicate field 'x' in record literal for 'P'
+ ::: duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:23:18
+    |
+ 23 |   let p = P { x: 1, y: 2, x: 3 }
+    |                  - first written here
+
+error[type]: duplicate field 'y' in record update
+ --> duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:24:24
+    |
+ 24 |   let q = p.{ y: 5, y: 6 }
+    |                        ^ duplicate field 'y' in record update
+ ::: duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:24:18
+    |
+ 24 |   let q = p.{ y: 5, y: 6 }
+    |                  - first written here
+
+error[type]: duplicate field 'x' in record pattern
+ --> duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:25:17
+    |
+ 25 |   let P { x: a, x: _, y: _ } = q
+    |                 ^ duplicate field 'x' in record pattern
+ ::: duplicate_name__refused_at_the_repeat_with_the_first_labelled.silt:25:11
+    |
+ 25 |   let P { x: a, x: _, y: _ } = q
+    |           - first written here
