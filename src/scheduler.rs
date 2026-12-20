@@ -2504,7 +2504,7 @@ impl Inner {
         let counted = COUNTED.with(|counted| counted.replace(true));
         let running = RUNNING_TASK.with(|running| running.replace(Some(task.id)));
         let spawner = RUNNING_HANDLE.with(|running| running.replace(Some(task.handle.clone())));
-        let slice = task.vm.time_slice().unwrap_or_else(time_slice);
+        let slice = task.vm.slice_steps();
         // A task whose time is over runs on for a counted number of
         // steps and is ended, by its deadline, where they are used up:
         // after the step that used them up, or at the entry of the

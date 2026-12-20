@@ -669,7 +669,7 @@ impl Vm {
             Step::Done(Value::String(text, _)) => Ok(text.to_string()),
             Step::Run(showing) => {
                 self.push_native_frame(showing);
-                let run = self.run_thread(floor, |vm| vm.run_frames(floor, vm.own_slice()));
+                let run = self.run_thread(floor, |vm| vm.run_frames(floor, vm.slice_steps()));
                 match self.finish_run(run, floor, stack_floor)? {
                     Value::String(text, _) => Ok(text.to_string()),
                     _ => Ok(message_of(value)),

@@ -647,17 +647,7 @@ impl Vm {
                 let callee = self.stack[func_slot].clone();
                 save!();
                 if let Value::VmClosure(callee) = callee {
-                    let argc =
-                        super::dicts::with_bound(&mut self.stack, &callee, func_slot + 1, argc);
-                    if argc != callee.function.arity() {
-                        fail!(VmError::type_confusion(format!(
-                            "function '{}' expects {} arguments, got {}",
-                            callee.function.name(),
-                            callee.function.arity(),
-                            argc
-                        )));
-                    }
-                    self.reuse_frame(callee, func_slot + 1, argc);
+                    ok!(self.tail_call_closure(callee, func_slot + 1, argc));
                     load!();
                 } else {
                     let entered = ok!(self.call_value(callee, argc, func_slot));
@@ -1896,7 +1886,7 @@ impl Vm {
                 Slice::Done(_) => return Ok(run),
                 // The frame gave way to other tasks, which a thread
                 // of its own has no need to.
-                Slice::OutOfBudget => self.runtime.charge(self.own_slice())?,
+                Slice::OutOfBudget => self.runtime.charge(self.slice_steps())?,
                 // A slice given away is a step of the budget, like a
                 // wait: it did not run its full length.
                 Slice::Yielded => {
@@ -1930,7 +1920,7 @@ impl Vm {
                 self.woken = None;
                 return Err(e);
             }
-            let ran = self.run_frames(floor, self.own_slice());
+            let ran = self.run_frames(floor, self.slice_steps());
             run = self.caught(floor, ran)?;
         }
     }
@@ -2092,13 +2082,21 @@ impl Vm {
     }
 
     /// Run `closure` in the current frame, with the `argc` values from
-    /// the stack's slot `args_at` on as its arguments: a tail call.
+    /// the stack's slot `args_at` on as its arguments (`Vm::bound_args`):
+    /// a tail call.
     #[inline(always)]
-    fn reuse_frame(&mut self, closure: Arc<VmClosure>, args_at: usize, argc: usize) {
+    fn tail_call_closure(
+        &mut self,
+        closure: Arc<VmClosure>,
+        args_at: usize,
+        argc: usize,
+    ) -> Result<(), VmError> {
+        let argc = self.bound_args(&closure, args_at, argc)?;
         self.reuse_frame_after(closure, args_at, argc, 0);
+        Ok(())
     }
 
-    /// [`Vm::reuse_frame`] with the frame's first `keep` values kept as
+    /// [`Vm::tail_call_closure`] with the frame's first `keep` values kept as
     /// the callee's first arguments: the `argc` values from the stack's
     /// slot `args_at` on follow them.
     fn reuse_frame_after(
@@ -2145,24 +2143,13 @@ impl Vm {
         let base = self.frame().base_slot;
         let kept: Vec<Value> = self.stack[base..base + keep].to_vec();
         self.stack.splice(func_slot + 1..func_slot + 1, kept);
-        let argc = argc + keep;
         let Value::VmClosure(callee) = self.stack[func_slot].clone() else {
             return Err(VmError::type_confusion(format!(
                 "cannot call value of type {}",
                 self.stack[func_slot].kind()
             )));
         };
-        let argc = super::dicts::with_bound(&mut self.stack, &callee, func_slot + 1, argc);
-        if argc != callee.function.arity() {
-            return Err(VmError::type_confusion(format!(
-                "function '{}' expects {} arguments, got {}",
-                callee.function.name(),
-                callee.function.arity(),
-                argc
-            )));
-        }
-        self.reuse_frame(callee, func_slot + 1, argc);
-        Ok(())
+        self.tail_call_closure(callee, func_slot + 1, argc + keep)
     }
 
     /// `CallDict`, `TailCallDict` (`tail`): call the method `method` of
@@ -2187,16 +2174,7 @@ impl Vm {
             let entered = self.call_closure(callee, argc, func_slot)?;
             return Ok(self.entered(entered));
         }
-        let argc = super::dicts::with_bound(&mut self.stack, &callee, func_slot + 1, argc);
-        if argc != callee.function.arity() {
-            return Err(VmError::type_confusion(format!(
-                "function '{}' expects {} arguments, got {}",
-                callee.function.name(),
-                callee.function.arity(),
-                argc
-            )));
-        }
-        self.reuse_frame(callee, func_slot + 1, argc);
+        self.tail_call_closure(callee, func_slot + 1, argc)?;
         Ok(DispatchResult::Continue)
     }
 
@@ -2298,17 +2276,7 @@ impl Vm {
                     if tail {
                         let args_at = receiver_slot + usize::from(descriptor_receiver);
                         let argc = self.stack.len() - args_at;
-                        let argc =
-                            super::dicts::with_bound(&mut self.stack, &closure, args_at, argc);
-                        if argc != closure.function.arity() {
-                            return Err(VmError::type_confusion(format!(
-                                "function '{}' expects {} arguments, got {}",
-                                closure.function.name(),
-                                closure.function.arity(),
-                                argc
-                            )));
-                        }
-                        self.reuse_frame(closure, args_at, argc);
+                        self.tail_call_closure(closure, args_at, argc)?;
                         return Ok(DispatchResult::Continue);
                     }
                     // The method's frame starts above a slot of its
