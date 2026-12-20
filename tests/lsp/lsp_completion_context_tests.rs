@@ -315,7 +315,7 @@ fn own_names_have_the_kind_of_what_they_name() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-const TYPES: &str = "type P = Int\n\ntype E { A(Int), B }\n\ntrait Q {\n  fn q(self) -> Int\n}\n\ntrait Q for E {\n  fn q(self) -> Int {\n    1\n  }\n}\n\nfn f(x: List(Int), y: (Int, Int)) -> Result(Int, String) {\n  let z: Option(Int) = None\n  let g: Fn(Int) -> Int = { n -> n }\n  Ok(1)\n}\n";
+const TYPES: &str = "type P = Int\n\ntype Box(a) = List(a)\n\ntype E { A(Int), B }\n\ntrait Q {\n  fn q(self) -> Int\n}\n\ntrait Q for E {\n  fn q(self) -> Int {\n    1\n  }\n}\n\nfn f(x: List(Int), y: (Int, Int)) -> Result(Int, String) {\n  let z: Option(Int) = None\n  let g: Fn(Int) -> Int = { n -> n }\n  Ok(1)\n}\n";
 
 /// No keyword and no literal in any place a type is written: an
 /// alias's right side, a variant's field, the type of `trait Q for`, a
@@ -345,6 +345,7 @@ fn no_keyword_is_offered_in_a_type() {
     };
     for (find, off) in [
         ("= Int", 2),
+        ("= List(a)", 2),
         ("A(Int", 2),
         ("for E", 4),
         ("List(Int", 5),

@@ -1079,10 +1079,11 @@ fn type_paren(before: &[Tok], open: usize) -> bool {
     type_at(before, start) || in_declaration
 }
 
-/// The index of the `(` the `)` at index `at` of `before` closes, if
-/// `before[at]` is one.
+/// The index of the `(` that the `)` right before index `at` of
+/// `before` closes, if one stands there.
 fn closing(before: &[Tok], at: usize) -> Option<usize> {
-    (before[at].kind == Token::RParen).then(|| innermost_open(&before[..at]))?
+    let close = at.checked_sub(1)?;
+    (before[close].kind == Token::RParen).then(|| innermost_open(&before[..close]))?
 }
 
 /// The index of the bracket of `before` that is open at its end.
