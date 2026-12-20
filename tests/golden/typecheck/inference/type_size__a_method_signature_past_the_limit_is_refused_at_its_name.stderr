@@ -1,0 +1,17 @@
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_method_signature_past_the_limit_is_refused_at_its_name.silt:11:6
+    |
+ 11 |   fn m(self, x: T15, y: T15) -> Int
+    |      ^ the type here has more than 100,000 parts, the most a type may have
+
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_method_signature_past_the_limit_is_refused_at_its_name.silt:13:6
+    |
+ 13 |   fn d(self, x: T15) -> T15 {
+    |      ^ the type here has more than 100,000 parts, the most a type may have
+
+error[type]: the type here has more than 100,000 parts, the most a type may have
+ --> type_size__a_method_signature_past_the_limit_is_refused_at_its_name.silt:19:6
+    |
+ 19 |   fn m(self, x: T15, y: T15) -> Int {
+    |      ^ the type here has more than 100,000 parts, the most a type may have
