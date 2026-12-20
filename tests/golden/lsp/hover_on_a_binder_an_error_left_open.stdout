@@ -1,4 +1,4 @@
-17:25 error undefined variable 'Nope'\nhelp: did you mean `None`?
+17:25 error undefined variable 'Nope'
 21:11 error undefined variable 'undefined_fn'
 26:15 error undefined variable 'oops'
 > hover 18:32
