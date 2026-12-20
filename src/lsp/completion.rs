@@ -200,7 +200,7 @@ impl Server {
                 let documentation = (self.builtin_docs.get(&label))
                     .map(|d| Documentation::MarkupContent(super::conversions::markdown(d.clone())));
                 let item = CompletionItem {
-                    detail: self.builtin_sigs.get(&label).cloned(),
+                    detail: crate::typechecker::builtin_member_type(&label),
                     documentation,
                     label,
                     kind: Some(kind),
@@ -260,7 +260,7 @@ impl Server {
         if let Some(prefix) = builtin {
             for func in module::builtin_module_functions(prefix) {
                 let qualified = format!("{prefix}.{func}");
-                let detail = self.builtin_sigs.get(&qualified).cloned();
+                let detail = crate::typechecker::builtin_member_type(&qualified);
                 let documentation = self
                     .builtin_docs
                     .get(&qualified)
@@ -275,7 +275,7 @@ impl Server {
             }
             for constant in module::builtin_module_constants(prefix) {
                 let qualified = format!("{prefix}.{constant}");
-                let detail = self.builtin_sigs.get(&qualified).cloned();
+                let detail = crate::typechecker::builtin_member_type(&qualified);
                 let documentation = self
                     .builtin_docs
                     .get(&qualified)

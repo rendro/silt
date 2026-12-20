@@ -142,26 +142,19 @@ fn a_row_s_scheme_is_its_signature() {
     );
 }
 
+#[cfg(feature = "lsp")]
 #[test]
-fn test_builtin_type_signatures_returns_qualified_names() {
-    let sigs = builtin_type_signatures();
-    assert!(
-        sigs.contains_key("list.map"),
-        "list.map missing from signatures"
+fn a_builtin_member_s_type_names_its_variables() {
+    assert_eq!(
+        builtin_member_type("list.map").as_deref(),
+        Some("Fn(List(a), Fn(a) -> b) -> List(b)")
     );
-    assert!(
-        sigs.contains_key("string.split"),
-        "string.split missing from signatures"
+    assert_eq!(
+        builtin_member_type("math.sqrt").as_deref(),
+        Some("Fn(Float) -> Float")
     );
-    assert!(
-        sigs.contains_key("math.sqrt"),
-        "math.sqrt missing from signatures"
-    );
-    // Should not contain unqualified names
-    assert!(
-        !sigs.contains_key("print"),
-        "unqualified 'print' should not be in qualified signatures"
-    );
+    // (A name of the prelude is no member of a module.)
+    assert_eq!(builtin_member_type("print"), None);
 }
 
 // ── Math module ─────────────────────────────────────────────────

@@ -1090,7 +1090,7 @@ src/source.rs: pub struct Span
 src/source.rs: pub text
 src/typechecker/builtin_env.rs: pub fn __builtin_trait_registration_fingerprint
 src/typechecker/builtin_env.rs: pub fn __trait_init_fingerprint_check_program
-src/typechecker/builtin_env.rs: pub fn builtin_type_signatures
+src/typechecker/builtin_env.rs: pub fn builtin_member_type
 src/typechecker/mod.rs: pub bounds
 src/typechecker/mod.rs: pub diagnostics
 src/typechecker/mod.rs: pub entry_display
@@ -1107,7 +1107,7 @@ src/typechecker/mod.rs: pub top_level
 src/typechecker/mod.rs: pub ty
 src/typechecker/mod.rs: pub use builtin_env::__builtin_trait_registration_fingerprint
 src/typechecker/mod.rs: pub use builtin_env::__trait_init_fingerprint_check_program
-src/typechecker/mod.rs: pub use builtin_env::builtin_type_signatures
+src/typechecker/mod.rs: pub use builtin_env::builtin_member_type
 src/typechecker/names.rs: pub access
 src/typechecker/names.rs: pub by
 src/typechecker/names.rs: pub complete

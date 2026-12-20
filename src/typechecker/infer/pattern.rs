@@ -1017,18 +1017,30 @@ impl TypeChecker {
         }
         // The value is of the enum, with the type arguments it already
         // has when it is known to be of it: `let Ok(x) = 42` is a type
-        // error.
+        // error. A part an error left with no type is first what the
+        // pattern's pins decide (`^ch` of `Received(^ch, Some(msg))`);
+        // what they leave open has none, once the fields are typed.
+        let mut untyped = Vec::new();
         let type_args: Vec<Type> = match self.head(expected) {
             Type::Generic(n, args) if *n == enum_ref && args.len() == enum_info.params.len() => {
-                args.clone()
+                (args.clone().into_iter())
+                    .map(|arg| match self.apply(&arg) {
+                        Type::Error => {
+                            let open = self.fresh_var();
+                            untyped.push((open.clone(), arg));
+                            open
+                        }
+                        _ => arg,
+                    })
+                    .collect()
             }
             _ => {
                 let fresh: Vec<Type> = enum_info.params.iter().map(|_| self.fresh_var()).collect();
-                self.unify_pattern(
-                    &Type::Generic(enum_ref, fresh.clone()),
-                    expected,
-                    pattern_span,
-                );
+                let of_enum = Type::Generic(enum_ref, fresh.clone());
+                match self.apply(expected) {
+                    Type::Error => untyped.push((of_enum, expected.clone())),
+                    _ => self.unify_pattern(&of_enum, expected, pattern_span),
+                }
                 fresh
             }
         };
@@ -1043,6 +1055,9 @@ impl TypeChecker {
                 self.type_pattern(arg, &field_ty, env, cx)
             })
             .collect();
+        for (open, error) in untyped {
+            self.unify_pattern(&open, &error, pattern_span);
+        }
         self.ctor_pat(CtorId::Variant(enum_ref, index), subs)
     }
 }

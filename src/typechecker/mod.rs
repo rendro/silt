@@ -70,7 +70,8 @@ pub(crate) use crate::types::{Scheme, TraitKey, TyVar, Type, TypeRef};
 
 use crate::diagnostic::{Code, Diagnostic, Severity};
 #[cfg(any(feature = "lsp", test, feature = "test-hooks"))]
-pub use builtin_env::builtin_type_signatures;
+#[cfg(feature = "lsp")]
+pub use builtin_env::builtin_member_type;
 use builtin_env::*;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use builtin_env::{
@@ -2257,8 +2258,8 @@ pub struct SignatureParts {
 #[cfg(any(feature = "lsp", feature = "repl"))]
 impl Signature {
     /// The text as a module writes it, the function called `name`
-    /// (`fn twice` for an editor, `twice` for `:doc`, which writes a
-    /// `()` result too, as it does a builtin's): each type by `ty`, each
+    /// (`fn twice`; `:doc` writes a `()` result too, as it does a
+    /// builtin's): each type by `ty`, each
     /// trait by `tr` (the editor's names: `Session::written_type_name`,
     /// `Session::written_trait_name`).
     pub(crate) fn written(

@@ -582,10 +582,13 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
     let row = match name.split_once('.') {
         Some((module, function)) => (registry.module(module))
             .and_then(|m| m.rows.iter().find(|row| row.name == function))
-            .and_then(|row| Some((signature_block(module, function)?, row))),
+            .and_then(|row| {
+                let label = row.qualified_signature(module).map(|(label, _)| label);
+                Some((label.or_else(|| signature_block(module, function))?, row))
+            }),
         None => (registry.prelude.iter())
             .find(|row| row.name == name)
-            .map(|row| (row.signature.trim_start_matches("fn ").to_string(), row)),
+            .map(|row| (row.signature.to_string(), row)),
     };
     if let Some((signature, row)) = row {
         let mut text = format!("{signature}\n{}", row.summary);
@@ -1098,8 +1101,8 @@ impl Repl {
         let with_doc = |text: String, doc: Option<String>| (text, doc);
         match entry.kind {
             // A function: its signature as the checker wrote it, as `:doc`
-            // writes a builtin's (`stats.top(xs: List(a), n: Int) ->
-            // List(a) where a: Compare`).
+            // writes a builtin's and hover a function's (`fn stats.top(xs:
+            // List(a), n: Int) -> List(a) where a: Compare`).
             DefKind::Fn => {
                 let program = declared_in(entry)?;
                 let decl = (program.decls.iter()).find_map(|decl| match decl {
@@ -1109,7 +1112,7 @@ impl Repl {
                 let file = session.cell_file(committed)?;
                 let named = |def, name| session.shadowed_cell_name(file, def, name);
                 let text = session.tables().signature_of(def)?.written(
-                    name,
+                    &format!("fn {name}"),
                     true,
                     &|ty| Type::show_all(&[ty], |r, _| named(r.id.0, r.name)).remove(0),
                     &|tr| named(tr.id.0, tr.name).unwrap_or_else(|| tr.to_string()),
@@ -2274,7 +2277,7 @@ mod tests {
         value(&mut repl, "fn half(n: Int) -> Int {\n  n / 2\n}");
         assert_eq!(
             repl.session_doc("half").as_deref(),
-            Some("half(n: Int) -> Int\nHalves.")
+            Some("fn half(n: Int) -> Int\nHalves.")
         );
         // Two inputs of comments are two lines of one doc comment.
         value(&mut repl, "-- Two kinds.");
@@ -2290,7 +2293,7 @@ mod tests {
         value(&mut repl, "fn third(n: Int) -> Int { n / 3 }");
         assert_eq!(
             repl.session_doc("third").as_deref(),
-            Some("third(n: Int) -> Int")
+            Some("fn third(n: Int) -> Int")
         );
     }
 

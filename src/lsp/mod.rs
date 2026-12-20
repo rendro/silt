@@ -27,8 +27,6 @@ use lsp_types::{
     TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
 
-use crate::typechecker;
-
 mod ast_walk;
 mod code_action;
 mod completion;
@@ -90,8 +88,6 @@ struct Server {
     /// diagnostics is in the order of their keys, so what the server
     /// answers does not change from one run to the next.
     documents: BTreeMap<Uri, Document>,
-    /// Cached builtin type signatures: "module.func" → type string.
-    builtin_sigs: HashMap<String, String>,
     /// Whether the client reads a signature's parameters as offsets
     /// into the label (`labelOffsetSupport`); otherwise each parameter
     /// is sent as its text.
@@ -155,7 +151,6 @@ impl Server {
         Server {
             connection,
             documents: BTreeMap::new(),
-            builtin_sigs: typechecker::builtin_type_signatures(),
             label_offsets: false,
             builtin_docs: crate::builtins::registry::docs::builtin_docs(),
             projects: BTreeMap::new(),

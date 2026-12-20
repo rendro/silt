@@ -132,9 +132,11 @@ impl Server {
         // let / param / match binding, prefer that binding's type over the
         // enclosing expression's type. Otherwise `hover` on `x` in `let x = 42`
         // returns the enclosing block's Unit type. See B9 in codebase audit.
-        if let Some(binding) = find_local_binding_at_offset(&doc.locals, cursor)
-            && let Some(ref ty) = binding.ty
-        {
+        if let Some(binding) = find_local_binding_at_offset(&doc.locals, cursor) {
+            // (One the check gave no type, an error left it open, has
+            // nothing to describe: not the type of the expression
+            // around it.)
+            let ty = binding.ty.as_ref()?;
             // A local has no documentation of its own. (A local bound to
             // a generic value, `let f = id`, is general in what nothing
             // decides: written with letters, `Fn(a) -> a`, as a generic
@@ -347,8 +349,10 @@ impl Server {
             if doc_text.is_none() && matches!(t, crate::types::Type::Error) {
                 return None;
             }
+            // (So does a local's use, as its binding does: `Option(a)`.)
+            let lettered = matches!(t, crate::types::Type::Var(_)) || matches!(named, Named::Local);
             let t = match t {
-                crate::types::Type::Var(_) if doc_text.is_none() => {
+                t if lettered && doc_text.is_none() => {
                     let around = self.letters_around(doc, program, cursor);
                     super::ast_walk::written_with_letters_after(&t, &around)
                 }
@@ -535,7 +539,7 @@ fn name_at(tokens: &[crate::lexer::Tok], cursor: usize) -> Option<String> {
 
 /// The name of the `type a` parameter of a function of `program` that
 /// holds byte `cursor`.
-fn type_parameter_at(
+pub(super) fn type_parameter_at(
     program: &crate::ast::Program,
     cursor: usize,
 ) -> Option<crate::intern::Symbol> {

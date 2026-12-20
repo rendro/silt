@@ -80,28 +80,15 @@ pub(super) fn builtin_scheme(def: &crate::defs::Def) -> Option<Scheme> {
     builtin_env().root.lookup(intern(&key)).cloned()
 }
 
-/// Return a map of builtin qualified names to their type signature strings.
-/// Used by the LSP to show type info in completions.
-#[cfg(any(feature = "lsp", test, feature = "test-hooks"))]
-pub fn builtin_type_signatures() -> std::collections::HashMap<String, String> {
-    let env = builtin_env();
-    let (mut checker, _) = env.start();
-    checker.tables = env.tables.clone();
-    let mut sigs = std::collections::HashMap::new();
-    for (name, scheme) in &env.root.bindings {
-        let name_str = resolve(*name);
-        if name_str.contains('.') && crate::module::is_builtin_module(module_of(&name_str)) {
-            let ty = checker.instantiate(scheme);
-            sigs.insert(name_str, format!("{ty}"));
-        }
-    }
-    sigs
-}
-
-/// The part of a qualified name before its first dot.
-#[cfg(any(feature = "lsp", test, feature = "test-hooks"))]
-fn module_of(qualified: &str) -> &str {
-    qualified.split('.').next().unwrap_or(qualified)
+/// The type of the member `qualified` of a builtin module (`list.map`)
+/// as an editor's completion writes it: its scheme with its variables
+/// lettered, as `:type` writes it (`Fn(List(a), Fn(a) -> b) -> List(b)`).
+#[cfg(feature = "lsp")]
+pub fn builtin_member_type(qualified: &str) -> Option<String> {
+    let (module, _) = qualified.split_once('.')?;
+    crate::module::is_builtin_module(module).then_some(())?;
+    let scheme = builtin_env().root.lookup(intern(qualified))?.clone();
+    Some(scheme.lettered().to_string())
 }
 
 // ── What the builtin scope is made of ───────────────────────────────
