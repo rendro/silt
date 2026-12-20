@@ -118,9 +118,11 @@ impl Server {
         // let / param / match binding, prefer that binding's type over the
         // enclosing expression's type. Otherwise `hover` on `x` in `let x = 42`
         // returns the enclosing block's Unit type. See B9 in codebase audit.
-        if let Some(binding) = find_local_binding_at_offset(&doc.locals, cursor)
-            && let Some(ref ty) = binding.ty
-        {
+        if let Some(binding) = find_local_binding_at_offset(&doc.locals, cursor) {
+            // (One the check gave no type, an error left it open, has
+            // nothing to describe: not the type of the expression
+            // around it.)
+            let ty = binding.ty.as_ref()?;
             // A local has no documentation of its own. (A local bound to
             // a generic value, `let f = id`, is general in what nothing
             // decides: written with letters, `Fn(a) -> a`, as a generic

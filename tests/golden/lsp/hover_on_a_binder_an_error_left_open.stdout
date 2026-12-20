@@ -1,0 +1,21 @@
+17:25 error undefined variable 'Nope'\nhelp: did you mean `None`?
+21:11 error undefined variable 'undefined_fn'
+26:15 error undefined variable 'oops'
+> hover 18:32
+```silt
+String
+```
+> hover 18:55
+```silt
+String
+```
+> hover 21:7
+(nothing)
+> hover 23:10
+(nothing)
+> hover 27:8
+(nothing)
+> hover 29:11
+```silt
+Int
+```

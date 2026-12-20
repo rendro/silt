@@ -1,0 +1,30 @@
+-- cmd: lsp
+-- lsp: hover 18:32
+-- lsp: hover 18:55
+-- lsp: hover 21:7
+-- lsp: hover 23:10
+-- lsp: hover 27:8
+-- lsp: hover 29:11
+-- In a file with an error, a binder whose type the check left open has
+-- nothing to describe (not `()`, the type of the block around it); a
+-- pin still decides the type of what its pattern binds when the value
+-- matched could not be typed: `msg` is a `String`, as `^ch` says.
+import channel
+
+fn main() {
+  let ch = channel.new(1)
+  channel.send(ch, "x")
+  match channel.select([Nope(ch)]) {
+    channel.Received(^ch, Some(msg)) -> println("got {msg}")
+    _ -> ()
+  }
+  let r = undefined_fn(1)
+  match r {
+    Some(v) -> println(v)
+    None -> ()
+  }
+  let pair = (oops, 2)
+  let (a, b) = pair
+  println(a)
+  println(b)
+}
