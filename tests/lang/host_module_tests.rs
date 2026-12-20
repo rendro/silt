@@ -759,14 +759,18 @@ fn compile_without_analyze_returns_the_analysis_errors() {
     assert_eq!(errors[0].code(), Code::TypeMismatch, "{errors:?}");
 }
 
+/// A host module's name is one an import can write: lowercase letters,
+/// digits and `_`, no keyword. FAILS on the base for `Geo` and
+/// `MyLib`: they passed the host's own check, and every `import` of
+/// them was refused.
 #[test]
-fn host_module_name_must_be_an_identifier() {
-    for name in ["my-lib", "", "fn", "a b"] {
+fn host_module_name_must_be_a_module_name() {
+    for name in ["my-lib", "", "fn", "a b", "Geo", "MyLib", "9lives"] {
         let host = HostModule::new(name).fn0("fn answer() -> Int", || 42_i64);
         let errors = errors("fn main() { let _ = 1 }", host);
         assert!(
             errors.iter().any(|e| e.code() == Code::HostModuleCollision
-                && e.message().contains("not an identifier")),
+                && e.message().contains("is not a module's name")),
             "{name:?}: {errors:?}"
         );
     }

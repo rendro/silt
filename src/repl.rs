@@ -1371,21 +1371,12 @@ pub fn builtin_names() -> Vec<String> {
     let mut names: Vec<String> = COMMANDS.iter().map(|name| format!(":{name}")).collect();
     // Language keywords + reserved-word-shaped literals, from the lexer.
     // Parity lock: `tests/cli/repl_keyword_parity_with_lexer_tests.rs`.
-    for kw in crate::lexer::KEYWORDS {
-        names.push((*kw).to_string());
-    }
-    for kw in crate::lexer::KEYWORD_LITERALS {
-        names.push((*kw).to_string());
-    }
-    let (_, scopes) = crate::typechecker::names::builtins();
-    for name in scopes
-        .prelude
-        .values
-        .keys()
-        .chain(scopes.prelude.types.keys())
-    {
-        names.push(intern::resolve(*name));
-    }
+    let keywords = crate::lexer::KEYWORDS
+        .iter()
+        .chain(crate::lexer::KEYWORD_LITERALS);
+    names.extend(keywords.map(|kw| kw.to_string()));
+    let prelude = crate::typechecker::names::prelude_names();
+    names.extend(prelude.into_iter().map(|(name, _)| intern::resolve(name)));
     names.sort();
     names.dedup();
     names
