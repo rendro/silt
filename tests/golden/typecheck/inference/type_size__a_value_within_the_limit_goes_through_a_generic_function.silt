@@ -1,0 +1,41 @@
+-- cmd: run
+-- A value of a type within the limit goes through a generic function,
+-- however often the function's type writes its variable: `list.map`
+-- of a `List(T14)` (32,767 parts each), `same` and `Some` of a value
+-- of 65,535 parts, a generic function given the type. A function type is
+-- held to the limit part by part: the parameters and the result are the
+-- types the program holds.
+import list
+
+type D(x) = (x, x)
+
+type T14 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int))))))))))))))
+
+type Big = (T14, T14)
+
+fn same(x: a) -> a {
+  x
+}
+
+fn none(type t) -> Option(t) {
+  None
+}
+
+fn mapped(xs: List(T14)) -> List(T14) {
+  list.map(xs, { x -> x })
+}
+
+fn held(x: Big) -> Int {
+  match Some(same(x)) {
+    Some(_) -> 1
+    None -> 0
+  }
+}
+
+fn main() {
+  println(list.length(mapped([])))
+  match none(Big) {
+    None -> println("none")
+    Some(b) -> println(held(b))
+  }
+}

@@ -3518,7 +3518,8 @@ impl TypeChecker {
         if !written {
             return None;
         }
-        let ty = self.spell(arg, env)?;
+        let spelled = self.spell(arg, env)?;
+        let ty = self.written_whole(spelled, arg.span);
         arg.ty = Some(Type::type_of(ty.clone()));
         let mut names = Vec::new();
         written_vars(arg, &mut names);
@@ -3760,8 +3761,7 @@ impl TypeChecker {
         // An alias without parameters: the type it stands for (`type
         // Pair = (Int, String)`).
         if let Some(alias) = self.plain_alias(e) {
-            let ty = Type::Generic(alias, Vec::new());
-            let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &ty);
+            let ty = self.expanded(&Type::Generic(alias, Vec::new()), span);
             e.ty = Some(Type::type_of(ty.clone()));
             return Some(ty);
         }

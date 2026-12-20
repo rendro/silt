@@ -1,0 +1,25 @@
+-- cmd: check
+-- exit: 1
+-- An alias whose expansion passes the limit of a type, given as a type
+-- argument by its name, is refused where it is given, as it is where it
+-- is written in an annotation: to a decode, to a generic function's
+-- `type` parameter, inside an `Option` alias.
+import json
+
+type D(x) = (x, x)
+
+type T15 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))
+
+type Big = (T15, T15)
+
+type Maybe = Option((T15, T15))
+
+fn id(type t) -> Int {
+  1
+}
+
+fn main() {
+  let _ = json.parse("1", Big)
+  let _ = json.parse("1", Maybe)
+  println(id(Big))
+}
