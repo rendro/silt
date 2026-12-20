@@ -4,16 +4,16 @@
 //! resolver or the checker gave a meaning: a use of a definition (the
 //! resolver's `Res::Def` on the node), a local name (a binder, or a use
 //! of one), and a method name at a call (the checker's `Selection`).
-//! References, rename, highlight and go-to-definition read these lists
-//! (`workspace.rs`).
+//! References, rename, highlight, go-to-definition and semantic tokens
+//! read these lists (`workspace.rs`, `semantic_tokens.rs`).
 //!
 //! The walk matches every kind of declaration, expression, statement,
 //! pattern and type expression by name, without a catch-all arm: a new
 //! kind of node does not compile until it is given a place here.
 
 use crate::ast::{
-    Decl, Expr, ExprKind, FnDecl, ImportTarget, ListElem, Pattern, PatternKind, Program, Selection,
-    Stmt, StringPart, TraitRef, TypeBody, TypeExpr, TypeExprKind, WhereClause,
+    Decl, Expr, ExprKind, FnDecl, ImportTarget, ListElem, Param, Pattern, PatternKind, Program,
+    Selection, Stmt, StringPart, TraitRef, TypeBody, TypeExpr, TypeExprKind, WhereClause,
 };
 use crate::defs::{DefId, DefKind, DefTable, ModuleId, Res};
 use crate::intern::{Symbol, resolve as resolve_sym};
@@ -35,6 +35,9 @@ pub(super) struct LocalName {
     pub(super) span: Span,
     pub(super) name: Symbol,
     pub(super) binder: bool,
+    /// The binder is a function's or a closure's parameter written as a
+    /// name (the binders of a destructuring parameter are a pattern's).
+    pub(super) parameter: bool,
     /// The binder is the field of a record pattern written without a
     /// pattern (`P { x }` for `P { x: x }`): another name for the binding
     /// is written behind the field, `P { x: y }`.
@@ -311,6 +314,7 @@ impl<'a> Names<'a> {
             span,
             name,
             binder,
+            parameter: false,
             punned,
         });
     }
@@ -391,17 +395,28 @@ impl<'a> Names<'a> {
     }
 
     fn fn_decl(&mut self, f: &FnDecl) {
-        for param in &f.params {
-            self.pattern(&param.pattern);
-            if let Some(ty) = &param.ty {
-                self.type_expr(ty);
-            }
-        }
+        self.params(&f.params);
         if let Some(ty) = &f.return_type {
             self.type_expr(ty);
         }
         self.where_clauses(&f.where_clauses);
         self.expr(&f.body);
+    }
+
+    /// The parameters of a function or a closure.
+    fn params(&mut self, params: &[Param]) {
+        for param in params {
+            let first = self.locals.len();
+            self.pattern(&param.pattern);
+            if let PatternKind::Ident(_) = param.pattern.kind
+                && let Some(local) = self.locals.get_mut(first)
+            {
+                local.parameter = true;
+            }
+            if let Some(ty) = &param.ty {
+                self.type_expr(ty);
+            }
+        }
     }
 
     fn where_clauses(&mut self, clauses: &[WhereClause]) {
@@ -580,12 +595,7 @@ impl<'a> Names<'a> {
                 }
             }
             ExprKind::Lambda { params, body } => {
-                for param in params {
-                    self.pattern(&param.pattern);
-                    if let Some(ty) = &param.ty {
-                        self.type_expr(ty);
-                    }
-                }
+                self.params(params);
                 self.expr(body);
             }
             ExprKind::RecordCreate {
@@ -674,12 +684,20 @@ impl<'a> Names<'a> {
             | PatternKind::StringLit(..)
             | PatternKind::Range(..)
             | PatternKind::FloatRange(..) => {}
-            PatternKind::Ident(name) => match pattern.res {
-                Some(res @ Res::Def(_)) => self.name(pattern.span, Some(res)),
-                Some(Res::Local | Res::Module(_) | Res::Error) | None => {
-                    self.local(pattern.span, *name, true, false);
+            PatternKind::Ident(name) => {
+                // The name alone: a pattern in parentheses, `((x))`, has
+                // them in its span.
+                let span = Span {
+                    end: pattern.span.start + resolve_sym(*name).len() as u32,
+                    ..pattern.span
+                };
+                match pattern.res {
+                    Some(res @ Res::Def(_)) => self.name(span, Some(res)),
+                    Some(Res::Local | Res::Module(_) | Res::Error) | None => {
+                        self.local(span, *name, true, false);
+                    }
                 }
-            },
+            }
             PatternKind::Constructor {
                 qualifier,
                 name_span,
@@ -853,6 +871,7 @@ mod tests {
             },
             name: crate::intern::intern(name),
             binder,
+            parameter: false,
             punned: false,
         }
     }
