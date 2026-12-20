@@ -1,0 +1,20 @@
+-- cmd: lsp
+-- lsp: hover 11:7
+-- lsp: hover 11:11
+-- lsp: hover 12:9
+-- lsp: hover 13:23
+-- A use of a local whose type holds a variable of the function's
+-- signature writes it with the signature's letter, as its binding
+-- does: `y` and `w` are `Option(a)` where they are bound and used.
+
+fn pair(x, y) {
+  let w = y
+  match y {
+    Some(z) -> (x, z, w)
+    None -> (x, x, w)
+  }
+}
+
+fn main() {
+  println(pair(1, Some(2)))
+}

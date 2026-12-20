@@ -337,8 +337,10 @@ impl Server {
             if doc_text.is_none() && matches!(t, crate::types::Type::Error) {
                 return None;
             }
+            // (So does a local's use, as its binding does: `Option(a)`.)
+            let lettered = matches!(t, crate::types::Type::Var(_)) || matches!(named, Named::Local);
             let t = match t {
-                crate::types::Type::Var(_) if doc_text.is_none() => {
+                t if lettered && doc_text.is_none() => {
                     let around = self.letters_around(doc, program, cursor);
                     super::ast_walk::written_with_letters_after(&t, &around)
                 }
