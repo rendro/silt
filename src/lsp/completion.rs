@@ -1055,7 +1055,9 @@ fn type_at(before: &[Tok], end: usize) -> bool {
 
 /// Whether the `(` at index `open` of `before` holds types: a type's
 /// arguments (`List(`, `m.T(`, `Fn(` where a type is written), a
-/// variant's fields in a type's declaration, a tuple type.
+/// variant's fields in a type's declaration, a tuple type, the
+/// parameters of a trait's or a type's header (`trait Conv(Int) for`,
+/// `type K(a)`: types or names, no keyword).
 fn type_paren(before: &[Tok], open: usize) -> bool {
     let Some(name) = open.checked_sub(1) else {
         return false;
@@ -1076,7 +1078,10 @@ fn type_paren(before: &[Tok], open: usize) -> bool {
     };
     let in_declaration = innermost_open(&before[..start])
         .is_some_and(|i| before[i].kind == Token::LBrace && !in_body(&before[..=i]));
-    type_at(before, start) || in_declaration
+    let header = start
+        .checked_sub(1)
+        .is_some_and(|i| matches!(before[i].kind, Token::Trait | Token::Type));
+    type_at(before, start) || in_declaration || header
 }
 
 /// The index of the `(` that the `)` right before index `at` of
