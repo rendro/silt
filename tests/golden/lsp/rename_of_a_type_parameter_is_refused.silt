@@ -1,0 +1,19 @@
+-- cmd: lsp
+-- lsp: prepare-rename 10:29
+-- lsp: rename 10:29 t
+-- lsp: rename 11:20 t
+-- A `type a` parameter is a value and a type variable of its
+-- function's signature: a rename of it is refused, since it would edit
+-- the value and leave the type variable.
+import json
+
+fn parse(body: String, type a) -> Result(a, json.JsonError) where a: json.Decode {
+  json.parse(body, a)
+}
+
+fn main() {
+  match parse("1", Int) {
+    Ok(n) -> println(n)
+    Err(e) -> println(e)
+  }
+}

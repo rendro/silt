@@ -529,7 +529,7 @@ fn name_at(tokens: &[crate::lexer::Tok], cursor: usize) -> Option<String> {
 
 /// The name of the `type a` parameter of a function of `program` that
 /// holds byte `cursor`.
-fn type_parameter_at(
+pub(super) fn type_parameter_at(
     program: &crate::ast::Program,
     cursor: usize,
 ) -> Option<crate::intern::Symbol> {

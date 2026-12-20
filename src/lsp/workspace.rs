@@ -489,9 +489,19 @@ impl Server {
             Target::Local(binding) => {
                 let doc = self.documents.get(uri)?;
                 let local = doc.locals.iter().find(|b| b.binding_offset == *binding)?;
-                (resolve_sym(local.name) == "self").then(|| {
-                    "is the receiver of a method and cannot be renamed: a method's first \
-                     parameter is `self`"
+                if resolve_sym(local.name) == "self" {
+                    return Some(
+                        "is the receiver of a method and cannot be renamed: a method's first \
+                         parameter is `self`"
+                            .to_string(),
+                    );
+                }
+                // (Its function's signature names it as a type variable
+                // too, which a rename of the value would leave.)
+                let program = doc.program.as_ref()?;
+                super::hover::type_parameter_at(program, *binding).map(|_| {
+                    "is a `type` parameter and cannot be renamed: the signature names it as a \
+                     type variable too"
                         .to_string()
                 })
             }

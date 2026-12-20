@@ -1,0 +1,6 @@
+> prepare-rename 10:29
+error: `a` is a `type` parameter and cannot be renamed: the signature names it as a type variable too
+> rename 10:29 t
+error: `a` is a `type` parameter and cannot be renamed: the signature names it as a type variable too
+> rename 11:20 t
+error: `a` is a `type` parameter and cannot be renamed: the signature names it as a type variable too
