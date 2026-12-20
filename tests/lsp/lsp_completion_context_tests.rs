@@ -314,3 +314,50 @@ fn own_names_have_the_kind_of_what_they_name() {
     client.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+const TYPES: &str = "type P = Int\n\ntype E { A(Int), B }\n\ntrait Q {\n  fn q(self) -> Int\n}\n\ntrait Q for E {\n  fn q(self) -> Int {\n    1\n  }\n}\n\nfn f(x: List(Int), y: (Int, Int)) -> Result(Int, String) {\n  let z: Option(Int) = None\n  let g: Fn(Int) -> Int = { n -> n }\n  Ok(1)\n}\n";
+
+/// No keyword and no literal in any place a type is written: an
+/// alias's right side, a variant's field, the type of `trait Q for`, a
+/// type's arguments, a tuple type, a return type's arguments, an
+/// annotation's arguments in a body, an `Fn` type's result. A
+/// constructor's call in a body is an operand still. FAILS on the base:
+/// every keyword in each place.
+#[test]
+fn no_keyword_is_offered_in_a_type() {
+    let base = package("types");
+    let main = base.join("app/src/main.silt");
+    fs::write(&main, TYPES).expect("write");
+    let main_uri = uri(&main);
+    let mut client = LspClient::spawn_with_root(Some(&uri(&base.join("app"))));
+    client.did_open(&main_uri, TYPES);
+    let _ = client.wait_for_diagnostics(&main_uri);
+    let mut keywords_at = |find: &str, off: usize| -> Vec<String> {
+        let (line, col) = at(TYPES, find, off);
+        let resp = client.completion(&main_uri, line, col);
+        let mut got: Vec<String> = items(&resp)
+            .iter()
+            .filter(|i| i["kind"] == 14 || i["kind"] == 21)
+            .filter_map(|i| i["label"].as_str().map(String::from))
+            .collect();
+        got.sort();
+        got
+    };
+    for (find, off) in [
+        ("= Int", 2),
+        ("A(Int", 2),
+        ("for E", 4),
+        ("List(Int", 5),
+        ("(Int, Int)", 1),
+        ("(Int, Int)", 6),
+        ("Result(Int, String", 7),
+        ("Result(Int, String", 12),
+        ("Option(Int", 7),
+        ("-> Int = {", 3),
+    ] {
+        assert!(keywords_at(find, off).is_empty(), "{find} +{off}");
+    }
+    assert_eq!(keywords_at("Ok(1)", 3), ["false", "match", "true"]);
+    client.shutdown();
+    let _ = fs::remove_dir_all(&base);
+}

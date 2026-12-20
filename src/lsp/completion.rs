@@ -953,8 +953,7 @@ fn written_fields(inside: &[Tok]) -> HashSet<String> {
 
 /// The keywords a word being written at byte `word_start` of `doc` can
 /// be, by the tokens `before` it, and whether a literal (`true`) can
-/// stand there: none in a type's place (behind a `:` or a signature's
-/// `->`); `match` in an operand's (behind an operator, `=`, a
+/// stand there: none in a type's place ([`type_at`]); `match` in an operand's (behind an operator, `=`, a
 /// bracket); behind an operand on its line `as`, and `else` in a body
 /// or `where` outside one; at the start of a statement `let`, `match`,
 /// `return` and `when` (and `as` or `else` first on a line, which go
@@ -965,16 +964,9 @@ fn keywords_at(doc: &Document, before: &[Tok], word_start: usize) -> (Vec<&'stat
     const DECLARATION: &[Token] = &[Fn, Import, Let, Opaque, Pub, Trait, Type, Where];
     let body = in_body(before);
     let open = innermost_open(before);
-    let opens = |kind: Token| open.is_some_and(|i| before[i].kind == kind);
-    // A match's braces, a record's or a map's, a function's parameters.
+    // A match's braces, a function's parameters.
     let in_match = open.is_some_and(|i| match_braces(before, i));
-    let in_value = opens(HashBrace)
-        || open.is_some_and(|i| {
-            before[i].kind == LBrace
-                && in_body(&before[..i])
-                && matches!(before[i - 1].kind, Ident(name) if resolve(name).starts_with(|c: char| c.is_ascii_uppercase()))
-        });
-    let in_params = opens(LParen)
+    let in_params = open.is_some_and(|i| before[i].kind == LParen)
         && open.is_some_and(|i| {
             i >= 2 && matches!(before[i - 1].kind, Ident(_)) && before[i - 2].kind == Fn
         });
@@ -999,8 +991,7 @@ fn keywords_at(doc: &Document, before: &[Tok], word_start: usize) -> (Vec<&'stat
         )
     });
     let (keywords, literals): (&[Token], bool) = match prev {
-        Some(Colon) if !in_value => (&[], false),
-        Some(Arrow) if !body => (&[], false),
+        _ if type_at(before, before.len()) => (&[], false),
         Some(Arrow) if in_match => (&[Match, Return], true),
         Some(Arrow) => (&[Let, Match, Return, When], true),
         Some(When) => (&[Let, Match], true),
@@ -1022,6 +1013,76 @@ fn keywords_at(doc: &Document, before: &[Tok], word_start: usize) -> (Vec<&'stat
         words.push("deep fn");
     }
     (words, literals)
+}
+
+/// Whether what is written at index `end` of `before` (behind
+/// `before[..end]`) is a type: behind a `:` that is no record's or
+/// map's field, a signature's `->` (also of an `Fn(..)` type), a type
+/// alias's `=`, the `for` of a `trait T for`, or in the parentheses
+/// of a type (`List(`, `Result(Int, `, a tuple type `(Int, `) or of a
+/// variant's fields (`type E { A(`).
+fn type_at(before: &[Tok], end: usize) -> bool {
+    let Some(at) = end.checked_sub(1) else {
+        return false;
+    };
+    let capital = |i: usize| matches!(before[i].kind, Token::Ident(name) if resolve(name).starts_with(|c: char| c.is_ascii_uppercase()));
+    match before[at].kind {
+        Token::Colon => !innermost_open(&before[..at]).is_some_and(|i| {
+            before[i].kind == Token::HashBrace
+                || (before[i].kind == Token::LBrace
+                    && i > 0
+                    && in_body(&before[..i])
+                    && capital(i - 1))
+        }),
+        Token::Arrow if !in_body(&before[..at]) => true,
+        // `Fn(Int) -> ` in a body.
+        Token::Arrow => closing(before, at).is_some_and(|open| type_paren(before, open)),
+        // `type P = `, `type P(a) = `.
+        Token::Eq => {
+            let name = match closing(before, at) {
+                Some(open) => open.checked_sub(1),
+                None => at.checked_sub(1),
+            };
+            name.is_some_and(|i| capital(i) && i > 0 && before[i - 1].kind == Token::Type)
+        }
+        Token::Ident(word) => resolve(word) == "for" && !in_body(&before[..at]),
+        Token::LParen => type_paren(before, at),
+        Token::Comma => innermost_open(&before[..at])
+            .is_some_and(|i| before[i].kind == Token::LParen && type_paren(before, i)),
+        _ => false,
+    }
+}
+
+/// Whether the `(` at index `open` of `before` holds types: a type's
+/// arguments (`List(`, `m.T(`, `Fn(` where a type is written), a
+/// variant's fields in a type's declaration, a tuple type.
+fn type_paren(before: &[Tok], open: usize) -> bool {
+    let Some(name) = open.checked_sub(1) else {
+        return false;
+    };
+    let Token::Ident(word) = before[name].kind else {
+        return type_at(before, open);
+    };
+    if !resolve(word).starts_with(|c: char| c.is_ascii_uppercase()) {
+        return false;
+    }
+    let start = match name.checked_sub(2) {
+        Some(m)
+            if before[m + 1].kind == Token::Dot && matches!(before[m].kind, Token::Ident(_)) =>
+        {
+            m
+        }
+        _ => name,
+    };
+    let in_declaration = innermost_open(&before[..start])
+        .is_some_and(|i| before[i].kind == Token::LBrace && !in_body(&before[..=i]));
+    type_at(before, start) || in_declaration
+}
+
+/// The index of the `(` the `)` at index `at` of `before` closes, if
+/// `before[at]` is one.
+fn closing(before: &[Tok], at: usize) -> Option<usize> {
+    (before[at].kind == Token::RParen).then(|| innermost_open(&before[..at]))?
 }
 
 /// The index of the bracket of `before` that is open at its end.
