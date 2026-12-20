@@ -368,9 +368,11 @@ fn test_add_outside_package_errors() {
         "add outside a package should have failed"
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("must be run inside a silt package"),
-        "expected 'must be run inside a silt package'; got: {stderr}"
+    // (One text for add, remove and update, R16 CS-TL-10.)
+    assert_eq!(
+        stderr,
+        "error: silt add: must be run inside a silt package (no silt.toml found in this \
+         directory or any parent)\n"
     );
 }
 

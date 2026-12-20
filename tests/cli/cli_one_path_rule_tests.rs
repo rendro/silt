@@ -364,7 +364,10 @@ fn silt_test_names_the_packages_below_that_hold_the_test_files() {
 /// In a folder of packages (no package itself), `silt test`, `silt check`
 /// and `silt fmt` given no path each end in the command that does the
 /// work there, with the flags given; a name that cannot be pasted is said
-/// in words, and so are many packages. FAILS on the base: `check` printed
+/// in words, and so are many packages; `check`, which found no package,
+/// names the packages below the directory as packages, not as holders of
+/// files. FAILS on the base: `check` said "but for those of the packages
+/// in" (R16 TL-6), and before that `check` printed
 /// its usage alone, `fmt` said to name a package's directory, and only
 /// `test` gave a command (round 14 F16).
 #[test]
@@ -400,10 +403,11 @@ fn in_a_folder_of_packages_each_command_ends_in_the_command_to_paste() {
     let out = silt(&root, &["check", "--deny-warnings"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
-        stderr(&out).starts_with(&format!(
+        stderr(&out).starts_with(
             "error: silt check: no file given, and no silt.toml found in this directory or any \
-             parent, {but} `silt check --deny-warnings app lib`\nUsage: silt check "
-        )),
+             parent; the packages below this directory are in app and lib: run `silt check \
+             --deny-warnings app lib`\nUsage: silt check "
+        ),
         "{out:?}"
     );
     for (args, line) in [
@@ -434,8 +438,8 @@ fn in_a_folder_of_packages_each_command_ends_in_the_command_to_paste() {
     let out = silt(&root, &["check"]);
     assert!(
         stderr(&out).contains(
-            "but for those of the packages in app and my lib: name their directories to check \
-             them\n"
+            "; the packages below this directory are in app and my lib: name their directories \
+             to check them\n"
         ),
         "{out:?}"
     );
@@ -459,6 +463,15 @@ fn in_a_folder_of_packages_each_command_ends_in_the_command_to_paste() {
         stderr(&out),
         "error: silt fmt: no .silt files found in current directory, but for those of 10 \
          packages, such as the one in app: name a package's directory to format it\n"
+    );
+    let out = silt(&root, &["check"]);
+    assert!(
+        stderr(&out).starts_with(
+            "error: silt check: no file given, and no silt.toml found in this directory or any \
+             parent; below this directory are 10 packages, such as the one in app: name a \
+             package's directory to check it\n"
+        ),
+        "{out:?}"
     );
     let _ = fs::remove_dir_all(&dir);
 }

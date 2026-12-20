@@ -2,7 +2,7 @@
 //! package's dependencies, or re-resolve only the named ones.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process;
 
 use crate::git::{GitRef, escape_for_display};
@@ -11,7 +11,7 @@ use crate::lockfile::{LockedPackage, LockedSource, Lockfile};
 use crate::package_graph::{LockPolicy, refresh_packages, resolve_packages};
 use crate::source::SourceMap;
 
-use crate::cli::package::{PackageFailure, die_on_manifest_error, find_project_root};
+use crate::cli::package::{PackageFailure, die_on_manifest_error};
 
 /// Dispatch `silt update [<name>...]`: regenerate the lock for the
 /// current package's whole dependency tree, or with names re-resolve only
@@ -65,17 +65,7 @@ pub(crate) fn dispatch(args: &[String]) {
 /// error message and exit 1 — this is the canonical "must be run
 /// inside a silt package" diagnostic that tests pin to.
 fn run_dependency_update(names: &[String]) {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let (root, manifest) = match find_project_root(&cwd) {
-        Ok(Some(pair)) => pair,
-        Ok(None) => {
-            eprintln!(
-                "error: silt update: must be run inside a silt package (no silt.toml found in this directory or any parent)"
-            );
-            process::exit(1);
-        }
-        Err(e) => die_on_manifest_error(e),
-    };
+    let (root, manifest) = crate::cli::package::this_package("update");
 
     // (A lock that cannot be read is no pin: every dependency is new.)
     let lock_path = root.join("silt.lock");

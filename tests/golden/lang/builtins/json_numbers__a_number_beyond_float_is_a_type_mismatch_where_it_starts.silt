@@ -2,10 +2,9 @@
 -- number the field cannot hold: a type mismatch placed where the number
 -- starts, as one out of Int's range is, not a syntax error at its end.
 -- Every such number of a text is one, and a text that is no JSON after
--- one is still a syntax error. A json.Value is the error of the first
--- such number in the text, also one of a key written again later (its
--- outcome does not depend on what follows); a record's field takes the
--- last value of its key. A key that no field has is not read.
+-- one is still a syntax error. Of a key written twice the last value
+-- counts, and its error with it, in a json.Value as in a record's field.
+-- A key that no field has is not read.
 import json
 import string
 

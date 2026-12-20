@@ -1,4 +1,4 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: expected '}' to close block
+-- stderr-contains: expected '}' to close the block
 fn main() { let x = 1

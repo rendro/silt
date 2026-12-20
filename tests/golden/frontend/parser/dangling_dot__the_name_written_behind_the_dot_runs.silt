@@ -1,0 +1,10 @@
+-- The help of dangling_dot__before_a_closing_brace applied: the name is
+-- written behind the `.`.
+-- stdout-contains: 1
+import list
+
+fn main() {
+  let xs = [1]
+  let n = xs |> list.length
+  println(n)
+}

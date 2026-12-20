@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: error[parse]: trait impl target must be a named type
+-- stderr-contains: error[type]: trait impl target must be a named type
 -- stderr-contains: help: write `trait T for Tuple(Int, String)`
 -- stderr-not-contains: does not implement
 -- An impl header written for a tuple type is told the spelling an impl

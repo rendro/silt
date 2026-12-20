@@ -177,7 +177,7 @@ fn a_suggested_command_holds_a_name_only_when_it_can_be_pasted() {
             ("my notes.txt", "x"),
         ],
     );
-    let offered: [(&[&str], &str); 6] = [
+    let offered: [(&[&str], &str); 8] = [
         (
             &["init", "my_app"],
             "run: mkdir my_app && cd my_app && silt init",
@@ -200,6 +200,17 @@ fn a_suggested_command_holds_a_name_only_when_it_can_be_pasted() {
         (
             &["run", "--jobs", "2"],
             "write it after '--': 'silt run <file>.silt -- --jobs 2'",
+        ),
+        // (A file given as the command with `--`: one rule of what can
+        // be pasted, `cli::pasteable_arg`. FAILS on the base, R16
+        // CS-TL-6: "To run the file, give it to 'silt run'.")
+        (
+            &["hello.silt", "--", "arg"],
+            "Did you mean 'silt run hello.silt -- arg'?",
+        ),
+        (
+            &["hello.silt", "--jobs=2"],
+            "Did you mean 'silt run hello.silt --jobs=2'?",
         ),
     ];
     for (args, expected) in offered {
@@ -287,4 +298,24 @@ fn a_missing_module_above_the_working_directory_is_named_as_its_place_line() {
     assert!(out.contains(" --> ../main.silt:1:1"), "{out}");
     assert!(out.contains("looked for `../helper.silt`"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A file that `silt fmt` cannot write is named by the display rule, as
+/// one it cannot read is: one rule for both (`paths::cannot_write`).
+/// FAILS on the base (R16 CS-TL-5): the name was written raw.
+#[test]
+fn a_file_fmt_cannot_write_is_named_by_the_display_rule() {
+    let name = "ro\u{7}.silt";
+    let dir = fixture("fmt-write", &[(name, "fn main() {\n    println(1)\n}\n")]);
+    let path = dir.join(name);
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&path, permissions).unwrap();
+    let text = silt(&dir, &["fmt", name]);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        text.contains("error writing ro\\u{7}.silt: permission denied"),
+        "{text}"
+    );
+    assert!(!text.contains('\u{7}'), "{text}");
 }

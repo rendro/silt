@@ -159,12 +159,14 @@ reads the field `date` from the column `Posting Date`. A field the map
 does not name is read from the column of its own name, as `csv.parse`
 reads it. This reads a header that can never be a field's name: a
 capital letter (`Date`), a space or a bracket (`Amount (USD)`). Column
-names are still matched exactly, the map's as the fields' own, and two
-fields may read one column.
+names are still matched exactly, the map's as the fields' own.
 
 A key of the map that is no field of the type is a runtime error
 (``csv.parse_with: the map names the field `dtae`, and Row has no field
-of that name``): the map is the program's, not the text's. A column the
+of that name``), and so is a map that gives one column to two fields
+(``csv.parse_with: the map reads the fields `a` and `b` of Two from one
+key, `b```), as for `json.parse_with`: the map is the program's, not the
+text's. A column the
 header lacks, of a field that is no `Option`, is `Err(MissingField(column))`,
 the column's name as the map gives it; an error of a cell names its column
 as the header writes it (`at line 3, column Amount (USD)`). Everything

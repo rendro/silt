@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- With its closing quote missing on line 8, each quote behind it closes
+-- the string before on the next line and opens another: the label names
+-- the first string of that chain, not the one closed just before.
+fn main() {
+  println("one")
+  println("two)
+  println("three")
+  println("four")
+  println("five")
+}

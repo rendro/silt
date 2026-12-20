@@ -1,8 +1,8 @@
-error[parse]: expected ')' to close parenthesized expression, found }
+error[parse]: expected ')' to close the parenthesized expression, found }
  --> error__parse_missing_closing_paren.silt:4:20
    |
  4 | fn main() { (1 + 2 }
-   |                    ^ expected ')' to close parenthesized expression, found }
+   |                    ^ expected ')' to close the parenthesized expression, found }
  ::: error__parse_missing_closing_paren.silt:4:13
    |
  4 | fn main() { (1 + 2 }

@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: type P { n: Int }\ntrait A1 { fn a1(self) -> Int }\ntrait A1 for P { fn a1(self) -> Int { 1 } }\nlet x4 = 4\nlet x5 = 5\nlet x6 = 6\nlet x7 = 7\nlet x8 = 8\nlet x9 = 9\ntrait A2 { fn a2(self) -> Int }\ntrait A2 for P { fn a2(self) -> Int { 2 } }\n:doc P\n:quit\n
+-- The impls line of `:doc` follows the order of the entries: entry 3
+-- before entry 11, not as their names sort (audit R16, RP-12).

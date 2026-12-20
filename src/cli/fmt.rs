@@ -11,8 +11,8 @@ use crate::source::{SourceMap, SourceName};
 
 use crate::cli::package::{die_on_manifest_error_with, find_project_root};
 use crate::cli::paths::{
-    FILE_OR_DIRECTORY, PathArg, find_silt_files, once_each, path_arg, refuse_empty_walk,
-    refuse_path,
+    FILE_OR_DIRECTORY, PathArg, cannot_read, cannot_write, find_silt_files, once_each, path_arg,
+    refuse_empty_walk, refuse_path,
 };
 
 /// Dispatch `silt fmt [--check] [files...]`.
@@ -262,11 +262,7 @@ fn format_stdin(check_mode: bool, tamper: Option<&Tamper>) -> ! {
     let source = match std::io::read_to_string(std::io::stdin()) {
         Ok(source) => source,
         Err(e) => {
-            eprintln!(
-                "error reading {}: {}",
-                crate::source::shown_path(name),
-                crate::diagnostic::io_error_text(&e)
-            );
+            eprintln!("{}", cannot_read(name, &e));
             process::exit(2);
         }
     };
@@ -289,23 +285,25 @@ fn format_stdin(check_mode: bool, tamper: Option<&Tamper>) -> ! {
             .write_all(formatted.as_bytes())
             .and_then(|()| out.flush())
         {
-            eprintln!("error writing to stdout: {e}");
+            let why = crate::diagnostic::io_error_text(&e);
+            eprintln!("error writing to stdout: {why}");
             process::exit(2);
         }
     }
     process::exit(0);
 }
 
+/// The text of the file at `path` and what the formatter makes of it,
+/// or what to say where it cannot be read or formatted.
+fn read_and_format(path: &str, tamper: Option<&Tamper>) -> Result<(String, String), String> {
+    let source = fs::read_to_string(path).map_err(|e| cannot_read(path, &e))?;
+    let formatted = format_source(&source, path, tamper)?;
+    Ok((source, formatted))
+}
+
 /// Format the file at `path` in place: whether it was changed.
 fn format_file(path: &str, tamper: Option<&Tamper>) -> Result<bool, String> {
-    let source = fs::read_to_string(path).map_err(|e| {
-        format!(
-            "error reading {}: {}",
-            crate::source::shown_path(path),
-            crate::diagnostic::io_error_text(&e)
-        )
-    })?;
-    let formatted = format_source(&source, path, tamper)?;
+    let (source, formatted) = read_and_format(path, tamper)?;
     // Skip the write when the file is already formatted. An
     // unconditional `fs::write` bumps the file's mtime even though the
     // bytes are identical, which spuriously retriggers `--watch` loops
@@ -315,12 +313,7 @@ fn format_file(path: &str, tamper: Option<&Tamper>) -> Result<bool, String> {
     if formatted == source {
         return Ok(false);
     }
-    replace_file(Path::new(path), &formatted).map_err(|e| {
-        format!(
-            "error writing {path}: {}",
-            crate::diagnostic::io_error_text(&e)
-        )
-    })?;
+    replace_file(Path::new(path), &formatted).map_err(|e| cannot_write(path, &e))?;
     Ok(true)
 }
 
@@ -373,25 +366,11 @@ enum CheckOutcome {
 /// Check if a file is already formatted. Prints a diagnostic on any
 /// non-`Formatted` outcome (same stderr messages as before).
 fn check_format(path: &str, tamper: Option<&Tamper>) -> CheckOutcome {
-    let source = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!(
-                "error reading {}: {}",
-                crate::source::shown_path(path),
-                crate::diagnostic::io_error_text(&e)
-            );
-            return CheckOutcome::InfraError;
-        }
-    };
-    match format_source(&source, path, tamper) {
-        Ok(formatted) => {
-            if source == formatted {
-                CheckOutcome::Formatted
-            } else {
-                eprintln!("{}: not formatted", crate::source::shown_path(path));
-                CheckOutcome::Unformatted
-            }
+    match read_and_format(path, tamper) {
+        Ok((source, formatted)) if source == formatted => CheckOutcome::Formatted,
+        Ok(_) => {
+            eprintln!("{}: not formatted", crate::source::shown_path(path));
+            CheckOutcome::Unformatted
         }
         Err(e) => {
             eprintln!("{e}");

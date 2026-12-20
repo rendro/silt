@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: private type 'Hidden' in public impl 'Pub for K(Hidden)'
+-- stderr-contains: m.silt:9:17
+-- stderr-contains: error[type]: private type 'Hidden' in public impl 'Conv for K(Int)'
+-- stderr-contains: m.silt:12:12
+-- stderr-contains: help: mark `Hidden` `pub`
+-- An impl of a public trait for a public type is public: a private type
+-- its header names (`K(Hidden)`, `Conv(Hidden)`) is refused as one its
+-- where clause names. One rule for every type a public impl names. (The
+-- header's was accepted.)
+import m
+fn main() {
+  println(m.mk())
+}

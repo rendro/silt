@@ -1,0 +1,8 @@
+-- cmd: check
+-- exit: 1
+import list
+
+fn main() {
+  let xs = [1]
+  let n = xs |> list.
+}

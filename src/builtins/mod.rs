@@ -48,12 +48,22 @@ pub(crate) mod uuid;
 /// rustls deprecates `ring`'s provider (it has no post-quantum key
 /// exchange); the one that has, `aws-lc-rs`, would bring a C build
 /// (cmake) into every build of silt.
+///
+/// The key exchange groups are named here, X25519 first, so that no
+/// update of rustls moves them: a client of silt sends its key share for
+/// X25519, as common clients do. (A server of silt picks by rustls's own
+/// ranking whatever their order: P-384 over X25519.)
 #[cfg(any(feature = "http", feature = "tcp-tls"))]
 pub fn tls_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    use rustls::crypto::ring::kx_group::{SECP256R1, SECP384R1, X25519};
     use std::sync::{Arc, LazyLock};
     #[allow(deprecated)]
-    static PROVIDER: LazyLock<Arc<rustls::crypto::CryptoProvider>> =
-        LazyLock::new(|| Arc::new(rustls::crypto::ring::default_provider()));
+    static PROVIDER: LazyLock<Arc<rustls::crypto::CryptoProvider>> = LazyLock::new(|| {
+        Arc::new(rustls::crypto::CryptoProvider {
+            kx_groups: vec![X25519, SECP256R1, SECP384R1],
+            ..rustls::crypto::ring::default_provider()
+        })
+    });
     PROVIDER.clone()
 }
 

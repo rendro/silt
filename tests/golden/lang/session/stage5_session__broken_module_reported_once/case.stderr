@@ -1,8 +1,8 @@
-error[parse]: expected '}' to close block, found EOF
+error[parse]: expected '}' to close the block, found EOF
  --> broken.silt:4:2
    |
  4 | }
-   |  ^ expected '}' to close block, found EOF
+   |  ^ expected '}' to close the block, found EOF
  ::: broken.silt:2:30
    |
  2 | pub fn area(s: Shape) -> Int {

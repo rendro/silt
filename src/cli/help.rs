@@ -127,13 +127,8 @@ pub(crate) fn file_is_no_command(file: &str, args: &[String]) -> ! {
         "error: silt: unknown command '{}'",
         crate::git::escape_for_display(file)
     );
-    // (The command to paste only with words it can hold as they stand: a
-    // flag the user typed keeps its `-`; see `pasteable`.)
-    let pasteable = |arg: &String| {
-        crate::source::pasteable(arg)
-            || (arg.starts_with('-') && crate::source::pasteable(arg.trim_start_matches('-')))
-    };
-    match args.iter().all(pasteable) {
+    // (The command to paste only with words it can hold as they stand.)
+    match args.iter().all(|arg| crate::cli::pasteable_arg(arg)) {
         true => eprintln!("  Did you mean 'silt run {}'?", args.join(" ")),
         false => eprintln!("  To run the file, give it to 'silt run'."),
     }
@@ -189,5 +184,18 @@ mod tests {
         let commands: std::collections::BTreeSet<&str> =
             crate::cli::COMMANDS.iter().map(|(name, _)| *name).collect();
         assert_eq!(rows, commands);
+    }
+
+    /// The rows that show `[--watch]` are those of the commands that take
+    /// it (`cli::WATCHING`), and no other.
+    #[test]
+    fn the_watch_rows_are_the_watching_commands() {
+        let rows: std::collections::BTreeSet<&str> = (USAGE.iter())
+            .filter(|(usage, _)| usage.contains("[--watch]"))
+            .filter_map(|(usage, _)| usage.strip_prefix("silt ")?.split(' ').next())
+            .collect();
+        let watching: std::collections::BTreeSet<&str> =
+            crate::cli::WATCHING.iter().map(|(name, _)| *name).collect();
+        assert_eq!(rows, watching);
     }
 }

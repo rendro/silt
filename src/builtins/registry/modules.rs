@@ -7,7 +7,7 @@
 //! cargo feature beyond its module's. A constant is `k("name: Type",
 //! summary, value)`.
 
-use super::{Decoding, Module, RowSpec, build_module, f, k, module};
+use super::{Decoding, Module, RowSpec, build_module, f, k, module, shown};
 use crate::builtins::collections::{list, map, set};
 #[cfg(feature = "http")]
 use crate::builtins::http;
@@ -80,7 +80,17 @@ pub(super) fn modules() -> Vec<Module> {
             types: "\
                 pub type IoError { NotFound(String), FolderNotFound(String), PermissionDenied(String), AlreadyExists(String), InvalidInput(String), Interrupted, UnexpectedEof, WriteZero, Other(String) }\n\
             ",
-            error: "IoError" => io::error_text,
+            error: "IoError" => |tag, fields| shown(tag, fields, &[
+                ("NotFound", "file not found: {0}"),
+                ("FolderNotFound", "folder not found: {0}"),
+                ("PermissionDenied", "permission denied: {0}"),
+                ("AlreadyExists", "already exists: {0}"),
+                ("InvalidInput", "invalid input: {0}"),
+                ("Interrupted", "operation interrupted"),
+                ("UnexpectedEof", "unexpected end of file"),
+                ("WriteZero", "zero-byte write"),
+                ("Other", "{0}"),
+            ]),
             rows: [
                 f("fn args() -> List(String)", "Command-line arguments", io::args),
                 f("fn eprint(value: a) -> () where a: Display", "Print a value to stderr without trailing newline", io::eprint),
@@ -146,7 +156,12 @@ pub(super) fn modules() -> Vec<Module> {
             types: "\
                 pub type IntError { Empty, InvalidDigit(Int), Overflow, Underflow }\n\
             ",
-            error: "IntError" => numeric::int_error_text,
+            error: "IntError" => |tag, fields| shown(tag, fields, &[
+                ("Empty", "no digits"),
+                ("InvalidDigit", "invalid digit at byte {0}"),
+                ("Overflow", "number too large"),
+                ("Underflow", "number too small"),
+            ]),
             rows: [
                 f("fn abs(n: Int) -> Int", "Absolute value", int::abs),
                 f("fn bit_and(a: Int, b: Int) -> Int", "The bits set in both", int::bit_and),
@@ -176,7 +191,13 @@ pub(super) fn modules() -> Vec<Module> {
             types: "\
                 pub type FloatError { Empty, InvalidDigit(Int), Overflow, Underflow, NotFinite }\n\
             ",
-            error: "FloatError" => numeric::float_error_text,
+            error: "FloatError" => |tag, fields| shown(tag, fields, &[
+                ("NotFinite", "not a finite number"),
+                ("Empty", "no digits"),
+                ("InvalidDigit", "invalid digit at byte {0}"),
+                ("Overflow", "number out of range: above float.max_value"),
+                ("Underflow", "number out of range: below float.min_value"),
+            ]),
             rows: [
                 f("fn abs(f: Float) -> Float", "Absolute value", float::abs),
                 f("fn ceil(f: Float) -> Float", "Round up to nearest integer (as Float)", float::ceil),
@@ -357,7 +378,10 @@ pub(super) fn modules() -> Vec<Module> {
                 pub type RegexError { InvalidPattern(String, Int), TooBig }\n\
             ",
             opaque: [("Regex", 0)],
-            error: "RegexError" => regex::error_text,
+            error: "RegexError" => |tag, fields| shown(tag, fields, &[
+                ("InvalidPattern", "invalid regex pattern at position {1}: {0}"),
+                ("TooBig", "compiled regex exceeds size budget"),
+            ]),
             rows: [
                 f("fn captures(text: String, re: Regex) -> Option(List(String))", "Capture groups from first match", regex::captures),
                 f("fn captures_all(text: String, re: Regex) -> List(List(String))", "Capture groups from all matches", regex::captures_all),
@@ -470,7 +494,11 @@ pub(super) fn modules() -> Vec<Module> {
                 pub type Weekday { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }\n\
                 pub type TimeError { ParseFormat(String), OutOfRange(String), InvalidFormat(String) }\n\
             ",
-            error: "TimeError" => time::error_text,
+            error: "TimeError" => |tag, fields| shown(tag, fields, &[
+                ("ParseFormat", "time parse error: {0}"),
+                ("OutOfRange", "time out of range: {0}"),
+                ("InvalidFormat", "time format error: {0}"),
+            ]),
             rows: [
                 f("fn now() -> Instant", "Current UTC time as nanosecond epoch", time::now),
                 f("fn today() -> Date", "Current local date", time::today),
@@ -583,7 +611,12 @@ pub(super) fn modules() -> Vec<Module> {
             types: "\
                 pub type BytesError { InvalidUtf8(Int), InvalidHex(String), InvalidBase64(String), ByteOutOfRange(Int) }\n\
             ",
-            error: "BytesError" => bytes::error_text,
+            error: "BytesError" => |tag, fields| shown(tag, fields, &[
+                ("InvalidUtf8", "invalid UTF-8 at byte {0}"),
+                ("InvalidHex", "invalid hex: {0}"),
+                ("InvalidBase64", "invalid base64: {0}"),
+                ("ByteOutOfRange", "byte value out of range (expected 0..=255): {0}"),
+            ]),
             rows: [
                 f("fn concat(a: Bytes, b: Bytes) -> Bytes", "Concatenate two byte sequences", bytes::concat),
                 f("fn concat_all(parts: List(Bytes)) -> Bytes", "Concatenate every element of a list", bytes::concat_all),
@@ -633,7 +666,10 @@ pub(super) fn modules() -> Vec<Module> {
                 pub type UrlError { Invalid(String, Int), InvalidPart(String) }\n\
             ",
             opaque: [("Url", 0)],
-            error: "UrlError" => url::error_text,
+            error: "UrlError" => |tag, fields| shown(tag, fields, &[
+                ("Invalid", "{0}, at {1}"),
+                ("InvalidPart", "{0}"),
+            ]),
             rows: [
                 f("fn parse(text: String) -> Result(Url, UrlError)", "Read a URL, in its normal form", url::parse),
                 f("fn resolve(base: Url, reference: String) -> Result(Url, UrlError)", "The URL a reference (`../x`, `?q`, `//h/x`) names on the page `base`", url::resolve),
@@ -671,7 +707,14 @@ pub(super) fn modules() -> Vec<Module> {
                 pub type TcpError { Connect(String), Bind(String), Tls(String), Closed, Timeout, Other(String) }\n\
             ",
             opaque: [("TcpListener", 0), ("TcpStream", 0)],
-            error: "TcpError" => tcp::error_text,
+            error: "TcpError" => |tag, fields| shown(tag, fields, &[
+                ("Connect", "tcp connect failed: {0}"),
+                ("Bind", "tcp listen failed: {0}"),
+                ("Tls", "tcp TLS error: {0}"),
+                ("Closed", "tcp connection or listener closed"),
+                ("Timeout", "tcp operation timed out"),
+                ("Other", "{0}"),
+            ]),
             rows: [
                 f("fn accept(listener: TcpListener) -> Result(TcpStream, TcpError)", "Wait for an incoming connection (cooperative I/O)", tcp::accept),
                 f("fn close(stream: TcpStream) -> ()", "Shut the connection down: operations in flight on it return, later ones give `Err(Closed)`", tcp::close),
@@ -734,7 +777,9 @@ pub(super) fn modules() -> Vec<Module> {
             types: "\
                 pub type UuidError { Invalid(String) }\n\
             ",
-            error: "UuidError" => uuid::error_text,
+            error: "UuidError" => |tag, fields| shown(tag, fields, &[
+                ("Invalid", "invalid uuid: {0}"),
+            ]),
             rows: [
                 f("fn v4() -> String", "Random UUID (version 4, CSPRNG-backed)", uuid::v4),
                 f("fn v7() -> String", "Time-ordered UUID (version 7, RFC 9562)", uuid::v7),
@@ -760,7 +805,12 @@ pub(super) fn modules() -> Vec<Module> {
             types: "\
                 pub type CsvError { Syntax(String, Int), TypeMismatch(String, String), MissingField(String), Other(String) }\n\
             ",
-            error: "CsvError" => csv::error_text,
+            error: "CsvError" => |tag, fields| shown(tag, fields, &[
+                ("Syntax", "csv syntax error at byte {1}: {0}"),
+                ("TypeMismatch", "csv type mismatch: expected {0}, got {1}"),
+                ("MissingField", "csv missing field: {0}"),
+                ("Other", "{0}"),
+            ]),
             rows: [
                 f("fn parse(text: String, type a) -> Result(List(a), CsvError)", "Every row of a text with a header as a record of the type, its fields by their columns' names", csv::parse).decodes(Decoding::CSV),
                 f("fn join_line(fields: List(String)) -> String", "The fields as one line: a field with a comma, a quote or a line break quoted, its quotes doubled", csv::join_line),

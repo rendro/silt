@@ -599,7 +599,7 @@ process: whatever call into the `Vm` is running (`run_program`,
 task made the call. No task runs further, nothing is waited for, and the
 failures that nothing read are not reported. Your thread gets
 the error at once where it waits for a task, a channel or an I/O
-operation, and within about a million steps where it computes; a thread
+operation, and within a slice (2000 steps) where it computes; a thread
 asleep in your `Clock::sleep`, or inside one call of a builtin or a host
 function, gets it when that returns. Every later call into that `Vm`
 returns the same error. `vm.set_exit(Exit::EndsProcess)` makes it end
@@ -664,7 +664,7 @@ end, with the memory limit of the operating system.
 slices of that many steps: a task gives way to the other tasks after
 `steps` instructions (the scheduler's own slice is 2000), and the thread
 that runs the program's own code stops and goes on after `steps` too,
-where it otherwise does so about every million steps. What a program
+as it does after 2000 otherwise. What a program
 computes does not depend on the slice; a host sets one to test exactly
 that. With `set_time_slice(1)` the program is stopped and resumed after
 every instruction and after every step of a builtin that calls back
@@ -753,7 +753,7 @@ that pins an overflow sets a small one. (`silt run`, `silt test` and
   of the program runs further, every later call on that `Vm` panics
   again, and the `Vm` can only be dropped, which is safe. Your thread
   gets the panic at once where it waits for a task, a channel or an I/O
-  operation, and within about a million steps where it computes; a
+  operation, and within a slice (2000 steps) where it computes; a
   thread asleep in your `Clock::sleep`, or inside one call of a builtin
   or a host function, gets it when that returns. (A thread that still
   finishes an I/O operation after its `Vm` was dropped has nobody left

@@ -1,7 +1,6 @@
 //! `silt run [<file>]` — compile and execute a silt program with the
 //! bytecode VM.
 
-use std::path::Path;
 use std::process;
 
 use crate::diagnostic::{Diagnostic, render_human};
@@ -9,14 +8,9 @@ use crate::session::{Entry, LockPolicy};
 use crate::source::SourceMap;
 use crate::vm::{Exit, Vm, VmError};
 
-use crate::cli::help::{asks_for_help, run_help_text, usage};
-use crate::cli::package::{
-    EntryPointKind, find_project_root, resolve_package_entry_point, resolve_package_entry_point_in,
-};
-use crate::cli::paths::{
-    FILE_OR_PACKAGE, HeldProgramFiles, PathArg, ProgramFiles, open_entry_or_exit, path_arg,
-    refuse_path,
-};
+use crate::cli::help::{asks_for_help, run_help_text};
+use crate::cli::package::find_project_root;
+use crate::cli::paths::{HeldProgramFiles, PathArg, ProgramFiles, open_entry_or_exit, path_arg};
 
 /// Dispatch `silt run [<file>] [-- <program-args>...]`.
 pub(crate) fn dispatch(args: &[String]) {
@@ -33,59 +27,34 @@ pub(crate) fn dispatch(args: &[String]) {
     // from a prior in-process invocation doesn't leak through.
     crate::cli::refuse_bad_settings("run");
     crate::builtins::io::set_program_args(program_args);
-    // No explicit file → look for an enclosing silt package and use
-    // its `src/main.silt`. Outside a package, the usage line says that
-    // a file is needed.
     // The path given is what the five commands that take one make of
-    // it (`paths::path_arg`). No path: the package's `src/main.silt`;
+    // it (`paths::path_arg`): a package's directory runs its `main`, as
+    // `silt run` in it does. No path: the package's `src/main.silt`;
     // outside a package, the usage line says that a file is needed.
-    let file = match file.as_deref().map(path_arg) {
-        // A package's directory runs its `main`, as `silt run` in it does.
-        Some(PathArg::Package(dir)) => {
-            match resolve_package_entry_point_in(Path::new(&dir), EntryPointKind::RequireMain) {
-                Ok(Some(p)) => p.to_string_lossy().into_owned(),
-                // (Not found: it is read as the directory it is.)
-                Ok(None) => dir,
-                Err(()) => process::exit(1),
-            }
+    // Any other file is no program: most likely it is meant for the
+    // program, as its argument.
+    let file = crate::cli::paths::program_of("run", file.as_deref(), |f| {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+        let in_package = matches!(find_project_root(&cwd), Ok(Some(_)));
+        // (In a package, `silt run` with no file runs the package's
+        // program: the argument goes behind `--` alone.)
+        let (to, program) = if in_package {
+            ("the package's program (src/main.silt)", "")
+        } else {
+            ("a program", " <file>.silt")
+        };
+        let shown = crate::source::shown_path(f);
+        match crate::source::pasteable(f) {
+            true => eprintln!(
+                "error: silt run: {shown} is not a .silt file; to give it to {to}, write it \
+                 after `--`: `silt run{program} -- {f}`"
+            ),
+            false => eprintln!(
+                "error: silt run: {shown} is not a .silt file; to give it to {to}, write it \
+                 after `--`"
+            ),
         }
-        Some(PathArg::Dir(dir)) => refuse_path("run", &dir, FILE_OR_PACKAGE),
-        // Any other file is no program: most likely it is meant for the
-        // program, as its argument.
-        Some(PathArg::NotSilt(f)) => {
-            let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
-            let in_package = matches!(find_project_root(&cwd), Ok(Some(_)));
-            // (In a package, `silt run` with no file runs the package's
-            // program: the argument goes behind `--` alone.)
-            let (to, program) = if in_package {
-                ("the package's program (src/main.silt)", "")
-            } else {
-                ("a program", " <file>.silt")
-            };
-            let shown = crate::source::shown_path(&f);
-            match crate::source::pasteable(&f) {
-                true => eprintln!(
-                    "error: silt run: {shown} is not a .silt file; to give it to {to}, write it \
-                     after `--`: `silt run{program} -- {f}`"
-                ),
-                false => eprintln!(
-                    "error: silt run: {shown} is not a .silt file; to give it to {to}, write it \
-                     after `--`"
-                ),
-            }
-            process::exit(1);
-        }
-        Some(PathArg::File(f)) => f,
-        None => match resolve_package_entry_point() {
-            Ok(Some(p)) => p.to_string_lossy().into_owned(),
-            Ok(None) => {
-                crate::cli::no_file("run");
-                eprintln!("Usage: {}", usage("run"));
-                process::exit(1);
-            }
-            Err(()) => process::exit(1),
-        },
-    };
+    });
     vm_run_file(&file);
 }
 

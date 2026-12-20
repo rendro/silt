@@ -1,0 +1,31 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: type variable 'a' in the where clause of the impl of 'Sz' for 'Ph(a)' is not in its header
+-- stderr-contains: note: 'Ph(a)' names an alias that drops 'a'
+-- stderr-contains: help: remove the bound `a: Mk`
+-- stderr-not-contains: cannot infer
+-- A variable the header writes that the alias it names drops (`type
+-- Ph(a) = List(Int)`) is no variable of the impl's type: a `where` clause
+-- on it is refused at the header, as of the header written out (`trait Sz
+-- for List(Int) where a: Mk`). One rule for both spellings. (Through the
+-- alias it was accepted, and every use then could not say what `a` is.)
+trait Mk {
+  fn mk() -> Self
+}
+trait Mk for Int {
+  fn mk() -> Self { 7 }
+}
+type Ph(a) = List(Int)
+trait Sz {
+  fn sz(self) -> String
+}
+trait Sz for Ph(a) where a: Mk + Display {
+  fn sz(self) -> String {
+    let v = a.mk()
+    "{v}"
+  }
+}
+fn main() {
+  let xs: List(Int) = [5]
+  println(Sz.sz(xs))
+}

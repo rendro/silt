@@ -53,6 +53,29 @@ use crate::vm::{Step, Vm, VmError};
 /// name and its fields: `None` if they are no variant of it.
 pub(crate) type ErrorText = fn(&str, &[Value]) -> Option<String>;
 
+/// The text of the variant `tag` with `fields` of a module's error enum
+/// whose variants read as `texts` says: the variant's template, with the
+/// text of field `i` (a String as it is, an Int in digits) for each
+/// `{i}`. `None` if they are no variant of it.
+pub(crate) fn shown(tag: &str, fields: &[Value], texts: &[(&str, &str)]) -> Option<String> {
+    let (_, template) = texts.iter().find(|(name, _)| *name == tag)?;
+    let fields = fields.iter().map(|field| match field {
+        Value::String(text, _) => Some(text.to_string()),
+        Value::Int(n) => Some(n.to_string()),
+        _ => None,
+    });
+    let fields: Vec<String> = fields.collect::<Option<_>>()?;
+    let (mut text, mut rest, mut used) = (String::new(), *template, 0);
+    while let Some((before, after)) = rest.split_once('{') {
+        let (at, after) = after.split_once('}')?;
+        text.push_str(before);
+        text.push_str(fields.get(at.parse::<usize>().ok()?)?);
+        (rest, used) = (after, used + 1);
+    }
+    text.push_str(rest);
+    (used == fields.len()).then_some(text)
+}
+
 /// What a row is at run time.
 pub(crate) enum Body {
     /// A function: its typed body.

@@ -1,8 +1,9 @@
 -- cmd: fmt
--- A call whose only argument is a record, list or map literal that
--- does not fit on its line keeps the literal's opening bracket behind
--- the parenthesis and closes both on one line: `Ok(Entry {` ... `})`.
--- (Round 14 M11.)
+-- A call whose only argument is a bracketed collection literal (a
+-- record, a record update, a list, a map or a set) that does not fit on
+-- its line keeps the literal's opening bracket behind the parenthesis
+-- and closes both on one line: `Ok(Entry {` ... `})`. (Round 14 M11;
+-- the set and the record update since R16 TL-8.)
 
 type Entry {
   service: String,
@@ -20,6 +21,14 @@ fn entry(r: Entry) -> Result(Entry, String) {
   })
 }
 
+fn moved(r: Entry) -> Result(Entry, String) {
+  Ok(r.{
+    service: "a long service name of the entry",
+    path: "/a/longer/path/of/the/entry",
+    status: 200,
+  })
+}
+
 fn main() {
   println(entry(Entry { service: "api", path: "/", status: 200, latency: 3 }))
   println([
@@ -31,5 +40,10 @@ fn main() {
     "first": "a long value of a first key",
     "second": "a long value of a second key, longer",
   })
+  println(#[
+    "a long string of a first item",
+    "a long string of a second one",
+    "and a third one, longer",
+  ])
   println(["a short list"])
 }

@@ -1,0 +1,53 @@
+-- A stream on a transaction whose rows were all received inside it ends
+-- cleanly after the commit, though its worker may not yet have read the
+-- end of the result from the server when the callback returns: the end
+-- waits for a worker that fetches rows. (Run on 400 transactions, as the
+-- worker's last fetch is a short window.)
+import channel
+import env
+import list
+import postgres
+import stream
+
+type N {
+  n: Int,
+}
+
+fn url() -> String {
+  match env.get("SILT_TEST_POSTGRES_URL") {
+    Some(url) -> url
+    None -> ""
+  }
+}
+
+fn take(rows, k: Int) {
+  match k {
+    0 -> ()
+    _ -> {
+      let _ = channel.receive(rows)
+      take(rows, k - 1)
+    }
+  }
+}
+
+fn main() {
+  match postgres.connect_with(url(), #{ "max_pool_size": 1 }) {
+    Ok(db) -> {
+      let rests = list.map(1..400) { i ->
+        let k = i % 5 + 1
+        let read = postgres.transact(db) { tx ->
+          let rows = postgres.stream(tx, "SELECT g::int8 AS n FROM generate_series(1, {k}) g", (), N)?
+          take(rows, k)
+          Ok(rows)
+        }
+        match read {
+          Ok(rows) -> stream.collect(rows)
+          Err(e) -> [Err(e)]
+        }
+      }
+      println("left after every row was read: {list.filter(rests) { rest -> rest != [] }}")
+      postgres.close(db)
+    }
+    Err(e) -> println("connect: {e}")
+  }
+}

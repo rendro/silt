@@ -1,0 +1,55 @@
+import json
+import toml
+
+-- A decoder's refusal of a type that an impl hands back is about the
+-- type, not the part the impl decodes: it has no place in the text and
+-- no path, on every route, as where no impl is on the way.
+
+type N(a) {
+  v: a,
+}
+
+type Gr(a) {
+  n: Int,
+  k: Option(Gr(List(a))),
+}
+
+type W(a) {
+  n: Int,
+}
+
+trait json.Decode for W(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match json.decode(value, a) {
+      Ok(_) -> Ok(W { n: 1 })
+      Err(e) -> Err(e)
+    }
+  }
+}
+
+fn jget(s, t) {
+  json.parse(s, t)
+}
+
+fn tget(s, t) {
+  toml.parse(s, t)
+}
+
+fn tlist(s, t) {
+  toml.parse_list(s, t)
+}
+
+fn show(r) {
+  match r {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+}
+
+fn main() {
+  show(jget("1", W(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int)))))))))))))))))))))))))))))))))))))))))))
+  show(jget("[1]", List(W(Gr(Int)))))
+  show(jget("[1]", List(Gr(Int))))
+  show(tget("""v = 1""", W(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int)))))))))))))))))))))))))))))))))))))))))))
+  show(tlist("""xs = [{ v = 1 }]""", W(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int)))))))))))))))))))))))))))))))))))))))))))
+}

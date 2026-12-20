@@ -1,8 +1,8 @@
-error[parse]: expected '}' to close function body, found fn
+error[parse]: expected '}' to close the function body, found fn
  --> unclosed_fn_body__the_bracket_the_last_closer_closed_is_named.silt:10:1
     |
  10 | fn main() {
-    | ^^ expected '}' to close function body, found fn
+    | ^^ expected '}' to close the function body, found fn
  ::: unclosed_fn_body__the_bracket_the_last_closer_closed_is_named.silt:5:42
    |
  5 | fn titles(xs: List(Int)) -> List(String) {

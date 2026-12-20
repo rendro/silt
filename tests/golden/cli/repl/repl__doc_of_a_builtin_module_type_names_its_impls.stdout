@@ -1,0 +1,12 @@
+Silt REPL (type :quit to exit, :help for commands)
+type json.Value {
+  Null,
+  Bool(Bool),
+  Int(Int),
+  Float(Float),
+  String(String),
+  Array(List(json.Value)),
+  Object(Map(String, json.Value)),
+}
+impls: Sh (<repl:3>:1)
+A JSON document as it is, for input whose shape is not known in advance: any document reads into it.

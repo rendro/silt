@@ -192,32 +192,6 @@ impl TypeChecker {
         (span, Refused::Argument(shown(&ty)))
     }
 
-    /// The decoder a `json.Decode` bound's `asker` leads to through the
-    /// bounds of the definitions that pass the type on, if it leads to
-    /// one (`f0`'s bound on the `t` it gives `json.parse`).
-    pub(super) fn bound_decoder(&self, asker: Option<crate::types::Asker>) -> Option<Symbol> {
-        let mut seen: Vec<TyVar> = Vec::new();
-        let mut by = asker?.by;
-        loop {
-            match by {
-                crate::types::Asked::Builtin(name) | crate::types::Asked::Through(name, _) => {
-                    return (crate::builtins::registry::registry().named(&resolve(name)))
-                        .is_some()
-                        .then_some(name);
-                }
-                crate::types::Asked::Bound(var) => {
-                    let var = self.rigid_rep_var(var);
-                    if seen.contains(&var) {
-                        return None;
-                    }
-                    seen.push(var);
-                    by = self.bound_askers.get(&var)?.by;
-                }
-                _ => return None,
-            }
-        }
-    }
-
     /// Check `subject`, the type of an argument of a builtin, as `check`
     /// says, for a use at `origin`. The function or method that passes
     /// the type on to the builtin, `passer`, is named in a note, with
@@ -1359,22 +1333,35 @@ impl TypeChecker {
     /// decoders see them).
     pub(super) fn read_params_of(&self, head: TypeRef) -> Vec<bool> {
         let fields = |at: crate::defs::TypeId| {
-            let at = TypeRef {
+            let named = TypeRef {
                 id: at,
                 name: self.def(at.0)?.name,
             };
-            if self.has_decode_impl(at) {
-                return None;
+            match self.has_decode_impl(named) {
+                true => None,
+                false => self.decoded_field_types(at),
             }
-            let params: Vec<Type> = (self.tables.type_params(at).into_iter())
-                .map(Type::Var)
-                .collect();
-            let fields = (self.tables.decoded_fields(at, &[]).into_iter())
-                .map(|(field, _)| (self.tables).decoded_argument(&field, &params, &mut Vec::new()));
-            Some(fields.collect())
         };
         let count = self.tables.type_params(head).len();
         crate::builtins::registry::decoding::read_params(head.id, count, &fields)
+    }
+
+    /// The types of the fields of the record or enum type `at` as the
+    /// decoders see them, each of its parameters a `FieldType::Param`.
+    pub(super) fn decoded_field_types(
+        &self,
+        at: crate::defs::TypeId,
+    ) -> Option<Vec<crate::typeinfo::FieldType>> {
+        let at = TypeRef {
+            id: at,
+            name: self.def(at.0)?.name,
+        };
+        let params: Vec<Type> = (self.tables.type_params(at).into_iter())
+            .map(Type::Var)
+            .collect();
+        let fields = (self.tables.decoded_fields(at, &[]).into_iter())
+            .map(|(field, _)| (self.tables).decoded_argument(&field, &params, &mut Vec::new()));
+        Some(fields.collect())
     }
 }
 

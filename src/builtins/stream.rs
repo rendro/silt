@@ -1428,11 +1428,14 @@ fn tcp_line_reads(held: Arc<Held>) -> impl FnMut() -> Vec<Value> + Send + 'stati
     let mut closed = false;
     let mut ended = false;
     let mut filled = false;
-    // A line that is no line ends the source and shuts the connection.
-    let bad = |conn: &crate::runtime::handle::TcpStreamHandle, why: BadLine| {
+    // How many lines were given.
+    let mut given: u64 = 0;
+    // A line that is no line ends the source and shuts the connection:
+    // one that is no UTF-8 is named as `file_lines` names it.
+    let bad = |conn: &crate::runtime::handle::TcpStreamHandle, why: BadLine, given: u64| {
         conn.shut_down();
         let why = match why {
-            BadLine::NotUtf8 => "invalid input: stream did not contain valid UTF-8".to_string(),
+            BadLine::NotUtf8 => format!("line {} of the connection is not UTF-8", given + 1),
             BadLine::TooLong => format!("a line is longer than {LINE_MAX} bytes"),
         };
         let why = std::io::Error::new(std::io::ErrorKind::InvalidData, why);
@@ -1474,10 +1477,13 @@ fn tcp_line_reads(held: Arc<Held>) -> impl FnMut() -> Vec<Value> + Send + 'stati
                 let line = &pending[taken..from + at];
                 let line = line.strip_suffix(b"\r").unwrap_or(line);
                 match tcp_line_text(line) {
-                    Ok(line) => lines.push(ok(Value::string(line))),
+                    Ok(line) => {
+                        given += 1;
+                        lines.push(ok(Value::string(line)));
+                    }
                     Err(why) if lines.is_empty() => {
                         ended = true;
-                        lines.push(bad(&conn, why));
+                        lines.push(bad(&conn, why, given));
                         held.release();
                         return lines;
                     }
@@ -1499,7 +1505,7 @@ fn tcp_line_reads(held: Arc<Held>) -> impl FnMut() -> Vec<Value> + Send + 'stati
             // source, as one that is no UTF-8 does.
             if lines.is_empty() && too_long_already(&pending) {
                 ended = true;
-                lines.push(bad(&conn, BadLine::TooLong));
+                lines.push(bad(&conn, BadLine::TooLong, given));
                 held.release();
                 return lines;
             }
@@ -1562,7 +1568,7 @@ fn tcp_line_reads(held: Arc<Held>) -> impl FnMut() -> Vec<Value> + Send + 'stati
             if !pending.is_empty() {
                 lines.push(match tcp_line_text(&pending) {
                     Ok(line) => ok(Value::string(line)),
-                    Err(why) => bad(&conn, why),
+                    Err(why) => bad(&conn, why, given),
                 });
             }
         }

@@ -1,7 +1,6 @@
 //! `silt disasm [<file>]` — show bytecode disassembly without running.
 
 use std::io::Write;
-use std::path::Path;
 use std::process;
 
 use crate::diagnostic::Diagnostic;
@@ -11,12 +10,7 @@ use crate::program::ENTRY_POINT;
 use crate::session::{Entry, LockPolicy};
 
 use crate::cli::help::{asks_for_help, usage};
-use crate::cli::package::{
-    EntryPointKind, resolve_package_entry_point, resolve_package_entry_point_in,
-};
-use crate::cli::paths::{
-    FILE_OR_PACKAGE, PathArg, ProgramFiles, open_entry_or_exit, path_arg, refuse_path,
-};
+use crate::cli::paths::{FILE_OR_PACKAGE, ProgramFiles, open_entry_or_exit, refuse_path};
 
 /// Dispatch `silt disasm [<file>]`.
 pub(crate) fn dispatch(args: &[String]) {
@@ -40,26 +34,9 @@ pub(crate) fn dispatch(args: &[String]) {
     }
     // The path given is what the five commands that take one make of
     // it (`paths::path_arg`): a package's directory is its program.
-    let path = match positional.as_deref().map(path_arg) {
-        Some(PathArg::File(p)) => p,
-        Some(PathArg::Package(dir)) => {
-            match resolve_package_entry_point_in(Path::new(&dir), EntryPointKind::RequireMain) {
-                Ok(Some(p)) => p.to_string_lossy().into_owned(),
-                Ok(None) => dir,
-                Err(()) => process::exit(1),
-            }
-        }
-        Some(PathArg::Dir(p) | PathArg::NotSilt(p)) => refuse_path("disasm", &p, FILE_OR_PACKAGE),
-        None => match resolve_package_entry_point() {
-            Ok(Some(p)) => p.to_string_lossy().into_owned(),
-            Ok(None) => {
-                crate::cli::no_file("disasm");
-                eprintln!("Usage: {}", usage("disasm"));
-                process::exit(1);
-            }
-            Err(()) => process::exit(1),
-        },
-    };
+    let path = crate::cli::paths::program_of("disasm", positional.as_deref(), |p| {
+        refuse_path("disasm", p, FILE_OR_PACKAGE)
+    });
     disasm_file(&path);
 }
 
