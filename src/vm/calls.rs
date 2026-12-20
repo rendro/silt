@@ -140,7 +140,24 @@ impl Vm {
         argc: usize,
         func_slot: usize,
     ) -> Result<Entered, VmError> {
-        let argc = super::dicts::with_bound(&mut self.stack, &closure, func_slot + 1, argc);
+        self.bound_args(&closure, func_slot + 1, argc)?;
+        // The arguments are the frame's first values.
+        self.push_code_frame(closure, func_slot + 1)?;
+        Ok(Entered::Code)
+    }
+
+    /// The arguments of a call of `closure`, the `argc` values from the
+    /// stack's slot `at` on, with the values bound to the closure
+    /// (`with_bound`): their number, or the error of a call with
+    /// another number than the closure takes.
+    #[inline(always)]
+    pub(super) fn bound_args(
+        &mut self,
+        closure: &crate::bytecode::VmClosure,
+        at: usize,
+        argc: usize,
+    ) -> Result<usize, VmError> {
+        let argc = super::dicts::with_bound(&mut self.stack, closure, at, argc);
         if argc != closure.function.arity() {
             return Err(VmError::type_confusion(format!(
                 "function '{}' expects {} arguments, got {}",
@@ -149,9 +166,7 @@ impl Vm {
                 argc
             )));
         }
-        // The arguments are the frame's first values.
-        self.push_code_frame(closure, func_slot + 1)?;
-        Ok(Entered::Code)
+        Ok(argc)
     }
 
     /// [`Vm::call_value`] of a value that is no closure: its arguments,

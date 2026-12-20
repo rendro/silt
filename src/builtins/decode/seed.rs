@@ -792,10 +792,15 @@ impl<'s> Seed<'s> {
         };
         Met::Given(match given.get(number).cloned().flatten() {
             Some(Ok(value)) => Ok(value),
-            Some(Err(error)) => Err(Error::Given(
-                (self.cx.rules.from_impl)(&super::of_kind(error, kind), &self.at.to_string()),
-                Where::of(self.at),
-            )),
+            // (A decoder's refusal of a type is about the type, not the
+            // part: as the decoder gave it.)
+            Some(Err(error)) => Err(match super::refused_message(&error) {
+                Some(message) => Error::Refused(message.to_string()),
+                None => Error::Given(
+                    (self.cx.rules.from_impl)(&super::of_kind(error, kind), &self.at.to_string()),
+                    Where::of(self.at),
+                ),
+            }),
             None => Ok(Value::Unit),
         })
     }
@@ -1599,6 +1604,41 @@ impl<'de> DeserializeSeed<'de> for FieldsSeed<'_> {
     }
 }
 
+/// The visits of a parser's scalars, each read as the decoders read it
+/// and handed to the visitor's `$take`: a JSON integer moves the cursor
+/// of the document's digits past it ([`Digits::integer`]), a float is
+/// read from its digits ([`Digits::float`]), a string by the format's
+/// marks ([`Cx::string`]), a unit is null. `$cx`: the visitor's `Cx`.
+macro_rules! scalar_visits {
+    ($take:ident, $($cx:ident).+) => {
+        fn visit_bool<E: de::Error>(self, b: bool) -> Result<Self::Value, E> {
+            self.$take(Scalar::Bool(b))
+        }
+
+        fn visit_i64<E: de::Error>(self, n: i64) -> Result<Self::Value, E> {
+            self.$($cx).+.digits.integer();
+            self.$take(Scalar::Int(n))
+        }
+
+        fn visit_u64<E: de::Error>(self, n: u64) -> Result<Self::Value, E> {
+            self.$($cx).+.digits.integer();
+            self.$take(Scalar::unsigned(n))
+        }
+
+        fn visit_f64<E: de::Error>(self, f: f64) -> Result<Self::Value, E> {
+            self.$take(self.$($cx).+.digits.float(f))
+        }
+
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
+            self.$take(self.$($cx).+.string(s))
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            self.$take(Scalar::Null)
+        }
+    };
+}
+
 impl<'de> Visitor<'de> for FieldsSeed<'_> {
     type Value = Outcome;
 
@@ -1606,31 +1646,7 @@ impl<'de> Visitor<'de> for FieldsSeed<'_> {
         f.write_str("a variant's fields")
     }
 
-    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Outcome, E> {
-        self.scalar(Scalar::Bool(b))
-    }
-
-    fn visit_i64<E: de::Error>(self, n: i64) -> Result<Outcome, E> {
-        self.seed.cx.digits.integer();
-        self.scalar(Scalar::Int(n))
-    }
-
-    fn visit_u64<E: de::Error>(self, n: u64) -> Result<Outcome, E> {
-        self.seed.cx.digits.integer();
-        self.scalar(Scalar::unsigned(n))
-    }
-
-    fn visit_f64<E: de::Error>(self, f: f64) -> Result<Outcome, E> {
-        self.scalar(self.seed.cx.digits.float(f))
-    }
-
-    fn visit_str<E: de::Error>(self, s: &str) -> Result<Outcome, E> {
-        self.scalar(self.seed.cx.string(s))
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Outcome, E> {
-        self.scalar(Scalar::Null)
-    }
+    scalar_visits!(scalar, seed.cx);
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Outcome, A::Error> {
         let declared = &self.tag.ty().variants()[self.tag.ordinal() as usize].fields;
@@ -1744,31 +1760,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
         f.write_str("a document")
     }
 
-    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Outcome, E> {
-        self.scalar(Scalar::Bool(b))
-    }
-
-    fn visit_i64<E: de::Error>(self, n: i64) -> Result<Outcome, E> {
-        self.cx.digits.integer();
-        self.scalar(Scalar::Int(n))
-    }
-
-    fn visit_u64<E: de::Error>(self, n: u64) -> Result<Outcome, E> {
-        self.cx.digits.integer();
-        self.scalar(Scalar::unsigned(n))
-    }
-
-    fn visit_f64<E: de::Error>(self, f: f64) -> Result<Outcome, E> {
-        self.scalar(self.cx.digits.float(f))
-    }
-
-    fn visit_str<E: de::Error>(self, s: &str) -> Result<Outcome, E> {
-        self.scalar(self.cx.string(s))
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Outcome, E> {
-        self.scalar(Scalar::Null)
-    }
+    scalar_visits!(scalar, cx);
 
     fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Outcome, A::Error> {
         self.array(seq)
@@ -1878,21 +1870,7 @@ impl<'de> Visitor<'de> for Only<'_> {
         f.write_str("an array or a table")
     }
 
-    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Outcome, E> {
-        self.scalar(Scalar::Bool(b))
-    }
-
-    fn visit_i64<E: de::Error>(self, n: i64) -> Result<Outcome, E> {
-        self.scalar(Scalar::Int(n))
-    }
-
-    fn visit_f64<E: de::Error>(self, f: f64) -> Result<Outcome, E> {
-        self.scalar(Scalar::Float(f))
-    }
-
-    fn visit_str<E: de::Error>(self, s: &str) -> Result<Outcome, E> {
-        self.scalar(self.seed.cx.string(s))
-    }
+    scalar_visits!(scalar, seed.cx);
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Outcome, A::Error> {
         if !self.table {
@@ -2273,14 +2251,18 @@ fn none_literal(scalar: Scalar, at: &At) -> Option<Error> {
 }
 
 impl JsonSeed<'_> {
+    /// [`JsonSeed::scalar`], as a visit gives it.
+    fn scalar_ok<E>(&self, scalar: Scalar) -> Result<Outcome, E> {
+        Ok(self.scalar(scalar))
+    }
+
     /// The `json.Value` of `scalar`.
     fn scalar(&self, scalar: Scalar) -> Outcome {
         if let Some(none) = none_literal(scalar, self.at) {
             return Err(none);
         }
         match scalar {
-            // (Placed where the number starts: of a key written twice, the
-            // first value may be the one at fault.)
+            // (Placed where the number starts.)
             Scalar::Float(f) if !f.is_finite() => {
                 Err(
                     Error::mismatch("json.Value", self.cx.rules.non_finite(), self.at)
@@ -2317,38 +2299,38 @@ impl JsonSeed<'_> {
         })
     }
 
-    /// The `json.Object` of the table of `entries`. (Of a key written
-    /// twice the last value counts.)
+    /// The `json.Object` of the table of `entries`. Of a key written
+    /// twice the last value counts, and its error with it; of the values
+    /// that count, the first that has none, in the order the members come
+    /// (a JSON text's), is the error.
     fn table<'de, A: MapAccess<'de>>(
         self,
         mut entries: Entries<'de, A>,
     ) -> Result<Outcome, A::Error> {
-        // The first member that has none, in the order the members come
-        // (a JSON text's), is the error, also one of a key written again
-        // later: `{"a": 1e400, "a": 1}` is the error of its `1e400`, so
-        // the outcome does not depend on what follows.
         let mut members = BTreeMap::new();
-        let mut error = None;
+        let mut read = 0;
         while let Some(key) = entries.key()? {
             let at = self.at.key(&key);
             let member = entries.value(JsonSeed {
                 cx: self.cx,
                 at: &at,
             })?;
+            members.insert(Arc::<str>::from(key), (read, member));
+            read += 1;
+        }
+        let failed = (members.values())
+            .filter(|(_, member)| member.is_err())
+            .map(|(read, _)| *read)
+            .min();
+        let mut object = Vec::with_capacity(members.len());
+        for (key, (read, member)) in members {
             match member {
-                Ok(member) => {
-                    members.insert(Arc::<str>::from(key), member);
-                }
-                Err(e) => {
-                    error.get_or_insert(e);
-                }
+                Ok(member) => object.push((Value::string(key), member)),
+                Err(e) if Some(read) == failed => return Ok(Err(e)),
+                Err(_) => {}
             }
         }
-        if let Some(e) = error {
-            return Ok(Err(e));
-        }
-        let members = (members.into_iter()).map(|(key, member)| (Value::string(key), member));
-        Ok(Ok(Value::variant(bv::JSON_OBJECT, [Value::map(members)])))
+        Ok(Ok(Value::variant(bv::JSON_OBJECT, [Value::map(object)])))
     }
 }
 
@@ -2367,31 +2349,7 @@ impl<'de> Visitor<'de> for JsonSeed<'_> {
         f.write_str("a JSON value")
     }
 
-    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Outcome, E> {
-        Ok(self.scalar(Scalar::Bool(b)))
-    }
-
-    fn visit_i64<E: de::Error>(self, n: i64) -> Result<Outcome, E> {
-        self.cx.digits.integer();
-        Ok(self.scalar(Scalar::Int(n)))
-    }
-
-    fn visit_u64<E: de::Error>(self, n: u64) -> Result<Outcome, E> {
-        self.cx.digits.integer();
-        Ok(self.scalar(Scalar::unsigned(n)))
-    }
-
-    fn visit_f64<E: de::Error>(self, f: f64) -> Result<Outcome, E> {
-        Ok(self.scalar(self.cx.digits.float(f)))
-    }
-
-    fn visit_str<E: de::Error>(self, s: &str) -> Result<Outcome, E> {
-        Ok(self.scalar(self.cx.string(s)))
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Outcome, E> {
-        Ok(self.scalar(Scalar::Null))
-    }
+    scalar_visits!(scalar_ok, cx);
 
     fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Outcome, A::Error> {
         self.array(seq)

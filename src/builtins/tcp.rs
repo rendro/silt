@@ -40,20 +40,6 @@ pub(crate) fn tcp_timeout_err(failure: crate::vm::IoFailure<'_>) -> Value {
     Value::variant(bv::ERR, [error])
 }
 
-/// How `TcpError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("Connect", [Value::String(m, _)]) => format!("tcp connect failed: {m}"),
-        ("Bind", [Value::String(m, _)]) => format!("tcp listen failed: {m}"),
-        ("Tls", [Value::String(m, _)]) => format!("tcp TLS error: {m}"),
-        ("Closed", []) => "tcp connection or listener closed".to_string(),
-        ("Timeout", []) => "tcp operation timed out".to_string(),
-        ("Other", [Value::String(m, _)]) => m.to_string(),
-        _ => return None,
-    })
-}
-
 #[cfg(feature = "tcp-tls")]
 pub(crate) use tls::{connect_tls, tls_server, tls_server_mtls};
 
@@ -615,10 +601,17 @@ pub(crate) fn bind(addr: &str) -> std::io::Result<TcpListener> {
 fn addresses(addr: &str) -> std::io::Result<std::vec::IntoIter<std::net::SocketAddr>> {
     use std::net::ToSocketAddrs;
     addr.to_socket_addrs().map_err(|e| match e.kind() {
-        std::io::ErrorKind::InvalidInput => std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("{e} `{addr}` (expected host:port, such as 127.0.0.1:8080)"),
-        ),
+        std::io::ErrorKind::InvalidInput => {
+            // (std's text of a port that is there but no port.)
+            let hint = match e.to_string() == "invalid port value" {
+                true => "a port is a whole number from 0 to 65535",
+                false => "expected host:port, such as 127.0.0.1:8080",
+            };
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{e} `{addr}` ({hint})"),
+            )
+        }
         _ => e,
     })
 }

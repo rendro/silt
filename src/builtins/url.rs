@@ -10,16 +10,6 @@ use crate::url::{self, Url, UrlError};
 use crate::value::Value;
 use crate::vm::VmError;
 
-/// How `UrlError` shows the variant `tag` with `fields`: `None` if they
-/// are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    match (tag, fields) {
-        ("Invalid", [Value::String(what, _), Value::Int(at)]) => Some(format!("{what}, at {at}")),
-        ("InvalidPart", [Value::String(what, _)]) => Some(what.to_string()),
-        _ => None,
-    }
-}
-
 /// The `UrlError` value of `error`.
 pub(crate) fn error_value(error: UrlError) -> Value {
     match error {

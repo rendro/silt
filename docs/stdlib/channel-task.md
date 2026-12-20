@@ -662,7 +662,9 @@ Calls `f` with each item of `xs`, at most `at_once` calls at a time
 returned), and gives the values in the order of `xs`, whichever call
 returned first. `task.map([], n, f)` is `[]`. `at_once` must be 1 or
 more, as for `task.each`; with more than there are items, one worker
-runs for each item.
+runs for each item. More workers than the limit of 100,000 tasks that
+can run at once (an `at_once` above it, and more items than that) are
+refused as by `task.each`, before any worker starts.
 
 A call of `f` that fails stops the other workers and is raised in the
 caller, as in `task.join`, and a stop from outside stops every worker:

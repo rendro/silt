@@ -1,0 +1,12 @@
+-- exit: 1
+-- stderr-contains: error[runtime]
+-- stderr-contains: csv.parse_with: the map reads the fields `a` and `b` of Two from one key, `X`
+-- A map that gives one column to two fields is refused, as every
+-- parse_with refuses one key for two fields: the map is the program's.
+import csv
+
+type Two { a: String, b: String }
+
+fn main() {
+  println(csv.parse_with("X\n1\n2\n", #{"a": "X", "b": "X"}, Two))
+}

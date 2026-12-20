@@ -1,6 +1,7 @@
 -- A json or jsonb array read as json.Value whose document holds a number
 -- beyond Float is the column's type mismatch, as a plain json column is:
--- no panic.
+-- no panic. Of a key a json text writes twice the last value counts, and
+-- its error with it.
 import env
 import json
 import postgres
@@ -20,6 +21,7 @@ fn main() {
       println(postgres.query(db, """SELECT ARRAY['{"n": 1}'::jsonb] AS v""", (), R))
       println(postgres.query(db, """SELECT ARRAY['{"n": 1e400}'::jsonb] AS v""", (), R))
       println(postgres.query(db, """SELECT ARRAY['{"n": 1e400, "n": 1}'::json] AS v""", (), R))
+      println(postgres.query(db, """SELECT ARRAY['{"n": 1, "n": 1e400}'::json] AS v""", (), R))
       println(postgres.query(db, """SELECT '{"n": 1e400}'::jsonb AS v""", (), R))
       postgres.close(db)
     }

@@ -53,6 +53,29 @@ impl DeclVars {
 }
 
 impl TypeChecker {
+    /// Refuse each name of `items` (fields, variants, methods) written
+    /// again in its list, at the repeat, with `label` at the first:
+    /// `text` names the repeat.
+    pub(super) fn refuse_repeats(
+        &mut self,
+        items: impl IntoIterator<Item = (Symbol, Span)>,
+        code: Code,
+        label: &str,
+        text: impl Fn(Symbol) -> String,
+    ) {
+        let mut firsts: HashMap<Symbol, Span> = HashMap::new();
+        for (name, at) in items {
+            match firsts.get(&name) {
+                Some(&first) => self
+                    .errors
+                    .push(Diagnostic::error(code, at, text(name)).with_label(first, label)),
+                None => {
+                    firsts.insert(name, at);
+                }
+            }
+        }
+    }
+
     // ── Register type declarations ──────────────────────────────────
 
     pub(super) fn register_type_decl(&mut self, td: &TypeDecl, env: &mut TypeEnv) {
@@ -140,28 +163,14 @@ impl TypeChecker {
                     })
                     .collect();
 
-                // G3: detect duplicate variant names within the same enum.
-                // Previously `type Color { Red, Green, Red }` compiled
-                // silently — the second `Red` overwrote the first's
-                // constructor binding and no diagnostic was emitted.
-                let mut seen_variants: std::collections::HashSet<Symbol> =
-                    std::collections::HashSet::new();
-                let mut first_variant: HashMap<Symbol, Span> = HashMap::new();
-                for variant in variants {
-                    if !seen_variants.insert(variant.name) {
-                        let mut d = Diagnostic::error(
-                            Code::DuplicateDeclaration,
-                            variant.name_span,
-                            format!("duplicate variant '{}' in enum '{}'", variant.name, td.name),
-                        );
-                        if let Some(&first) = first_variant.get(&variant.name) {
-                            d = d.with_label(first, "first declared here");
-                        }
-                        self.errors.push(d);
-                    } else {
-                        first_variant.insert(variant.name, variant.name_span);
-                    }
-                }
+                // A variant written twice (the second would take the
+                // first's constructor).
+                self.refuse_repeats(
+                    variants.iter().map(|v| (v.name, v.name_span)),
+                    Code::DuplicateDeclaration,
+                    "first declared here",
+                    |name| format!("duplicate variant '{name}' in enum '{}'", td.name),
+                );
 
                 for variant in variants {
                     let field_types: Vec<Type> = variant
@@ -235,28 +244,14 @@ impl TypeChecker {
                 );
             }
             TypeBody::Record(fields) => {
-                // G2: detect duplicate field names in the same record.
-                // Previously `type R { a: Int, a: String }` compiled
-                // silently and the first field's type was overwritten
-                // by the second at the VM record layout level.
-                let mut seen_fields: std::collections::HashSet<Symbol> =
-                    std::collections::HashSet::new();
-                let mut first_field: HashMap<Symbol, Span> = HashMap::new();
-                for f in fields {
-                    if !seen_fields.insert(f.name) {
-                        let mut d = Diagnostic::error(
-                            Code::DuplicateRecordField,
-                            f.name_span,
-                            format!("duplicate field '{}' in record type '{}'", f.name, td.name),
-                        );
-                        if let Some(&first) = first_field.get(&f.name) {
-                            d = d.with_label(first, "first declared here");
-                        }
-                        self.errors.push(d);
-                    } else {
-                        first_field.insert(f.name, f.name_span);
-                    }
-                }
+                // A field written twice (the second would take the
+                // first's place in the record's layout).
+                self.refuse_repeats(
+                    fields.iter().map(|f| (f.name, f.name_span)),
+                    Code::DuplicateRecordField,
+                    "first declared here",
+                    |name| format!("duplicate field '{name}' in record type '{}'", td.name),
+                );
                 let field_types: Vec<(Symbol, Type)> = fields
                     .iter()
                     .map(|f| {
@@ -387,10 +382,7 @@ impl TypeChecker {
         let declared = (td.params.iter().copied())
             .chain(vars.written.iter().map(|(name, _)| *name))
             .filter(|name| !vars.applied.iter().any(|(applied, _)| applied == name))
-            .filter(|name| {
-                self.case_mismatched_type_name(&resolve(*name), false)
-                    .is_none()
-            })
+            .filter(|name| !self.case_mismatched_type_name(&resolve(*name), false))
             .fold(Vec::new(), |mut names, name| {
                 if !names.contains(&name) {
                     names.push(name);

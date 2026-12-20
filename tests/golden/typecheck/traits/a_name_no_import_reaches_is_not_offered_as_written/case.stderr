@@ -4,18 +4,6 @@ error[type]: trait 'Loclat' is not declared
  5 | trait Loclat for T { fn loc(self) -> String { "a" } }
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ trait 'Loclat' is not declared
 
-error[type]: unknown type 'localy'
- --> src/aliased.silt:7:15
-   |
- 7 | pub fn one(v: localy) -> Int {
-   |               ^^^^^^ unknown type 'localy'
-
-error[type]: unknown type 'apperror'
- --> src/bound.silt:5:17
-   |
- 5 | pub fn bound(x: apperror) -> Int { mid.two() + da() }
-   |                 ^^^^^^^^ unknown type 'apperror'
-
 error[type]: non-exhaustive match: missing variants InIo, InOther
  --> src/deep.silt:4:9
    |

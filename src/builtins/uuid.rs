@@ -21,15 +21,6 @@ use crate::typeinfo::bv;
 use crate::value::Value;
 use crate::vm::Vm;
 
-/// How `UuidError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("Invalid", [Value::String(why, _)]) => format!("invalid uuid: {why}"),
-        _ => return None,
-    })
-}
-
 /// A version 7 UUID whose timestamp is the host clock's time. The VM's
 /// counter keeps the UUIDs minted within a millisecond in order.
 pub(crate) fn now_v7(vm: &Vm) -> ::uuid::Uuid {

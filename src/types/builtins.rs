@@ -121,14 +121,9 @@ pub(crate) static BUILTIN_TYPES: &[BuiltinType] = &[
         arity: None,
         kind: BuiltinKind::Container,
     },
-    // Opaque resource / value types that flow as `Type::Generic("Name",
-    // vec![])` from their builtin modules (`bytes::register`,
-    // `tcp::register`). Registering them here exposes them to the
-    // trait-impl-target gate (`is_builtin_container`) so error messages
-    // for `trait Display for Bytes { ... }` say that no module may
-    // write that impl, not `target 'Bytes' is not a declared type`.
-    // `Bytes` is the prelude's; the others are types of the tcp and
-    // regex modules, which reserve no name (see [`module_of`]).
+    // Opaque value types: `Bytes` is the prelude's; the others are types
+    // of the tcp, regex and url modules, which reserve no name (see
+    // [`module_of`]).
     BuiltinType {
         name: "Bytes",
         arity: Some(0),
@@ -170,16 +165,6 @@ pub(crate) fn lookup(name: &str) -> Option<&'static BuiltinType> {
 #[cfg(any(test, feature = "test-hooks"))]
 pub fn iter_all() -> impl Iterator<Item = &'static BuiltinType> {
     BUILTIN_TYPES.iter()
-}
-
-/// Convenience: is `name` a built-in primitive surface name?
-pub(crate) fn is_primitive(name: &str) -> bool {
-    matches!(lookup(name), Some(b) if b.kind == BuiltinKind::Primitive)
-}
-
-/// Convenience: is `name` a built-in container surface name?
-pub(crate) fn is_container(name: &str) -> bool {
-    matches!(lookup(name), Some(b) if b.kind == BuiltinKind::Container)
 }
 
 /// The builtin module whose type `name` is (`regex` for `Regex`, `tcp`

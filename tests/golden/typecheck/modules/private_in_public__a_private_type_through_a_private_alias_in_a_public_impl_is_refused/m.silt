@@ -1,0 +1,20 @@
+type Hidden { v: Int }
+type HA = Hidden
+pub type K(a) { k: a }
+pub trait Pub {
+  fn q(self) -> Int
+}
+pub trait Conv(t) {
+  fn conv(self) -> t
+}
+trait Pub for K(HA) {
+  fn q(self) -> Int { 2 }
+}
+trait Conv(HA) for K(Int) {
+  fn conv(self) -> HA { Hidden { v: 1 } }
+}
+pub type W(a) { w: a }
+trait Pub for W(a) where a: Conv(HA) {
+  fn q(self) -> Int { 3 }
+}
+pub fn mk() -> Int { 1 }

@@ -376,37 +376,6 @@ impl TypeChecker {
         }
     }
 
-    /// A field named twice in a record pattern (`Point { x: a, x: b }`)
-    /// is an error, as in record literals and record type declarations.
-    /// The binder check (`check_duplicate_bindings`) catches
-    /// only the shorthand `{ x, x }`, which binds one name twice; the
-    /// explicit-sub form binds distinct names (`a` and `b`). Walk
-    /// `fields` once and emit one diagnostic per duplicate field name,
-    /// anchored at the second occurrence.
-    pub(super) fn check_record_pattern_duplicate_fields(
-        &mut self,
-        fields: &[(Symbol, Span, Option<Pattern>)],
-        outer_span: Span,
-    ) {
-        let mut seen: std::collections::HashSet<Symbol> = std::collections::HashSet::new();
-        for (field_name, _, sub_pat) in fields.iter() {
-            if !seen.insert(*field_name) {
-                // Point at the sub-pattern's span when present — that's
-                // adjacent to the offending field name. Fall back to the
-                // outer record-pattern span otherwise.
-                let dup_span = sub_pat.as_ref().map(|p| p.span).unwrap_or(outer_span);
-                self.error(
-                    Code::DuplicateRecordField,
-                    format!(
-                        "duplicate field '{}' in record pattern",
-                        resolve(*field_name)
-                    ),
-                    dup_span,
-                );
-            }
-        }
-    }
-
     /// Walk `pattern` in conjunctive-scope order, accumulating binder
     /// symbols into `seen`. When a name is seen twice in the same
     /// conjunctive scope, call `on_dup` with the name and the span of the
@@ -699,7 +668,14 @@ impl TypeChecker {
                 Pat::list(elems, tail)
             }
             PatternKind::Record { name, fields, .. } => {
-                self.check_record_pattern_duplicate_fields(fields, pattern_span);
+                // A field named twice (`Point { x: a, x: b }`): the
+                // binder check sees only the shorthand `{ x, x }`.
+                self.refuse_repeats(
+                    fields.iter().map(|(field, at, _)| (*field, *at)),
+                    Code::DuplicateRecordField,
+                    "first written here",
+                    |field| format!("duplicate field '{field}' in record pattern"),
+                );
                 if res == Some(crate::defs::Res::Error) {
                     self.bind_unresolved(pattern, env);
                     return Pat::Wild;
@@ -722,10 +698,10 @@ impl TypeChecker {
                         if self.errors.len() > reported {
                             self.misread_pattern(expected, &given, reported, pattern_span);
                         }
-                        (rec_ref, fields)
+                        (rec_ref, fields, given)
                     },
                 );
-                if let Some((rec_ref, _)) = &declared
+                if let Some((rec_ref, ..)) = &declared
                     && let Some(module) = self.opaque_outside(*rec_ref)
                 {
                     let message = format!(
@@ -739,19 +715,14 @@ impl TypeChecker {
                 let mut subs: Vec<(Symbol, Pat)> = Vec::with_capacity(fields.len());
                 for (field_name, field_span, sub_pat) in fields.iter_mut() {
                     let field_ty = match &declared {
-                        Some((rec_ref, declared_fields)) => {
+                        Some((_, declared_fields, given)) => {
                             match declared_fields.iter().find(|(n, _)| n == field_name) {
                                 Some((_, ft)) => ft.clone(),
                                 None => {
-                                    let base =
-                                        format!("record '{rec_ref}' has no field '{field_name}'");
-                                    self.error_help(
-                                        Code::NoSuchField,
-                                        format_record_field_suggestion(
-                                            base,
-                                            *field_name,
-                                            declared_fields,
-                                        ),
+                                    self.unknown_field(
+                                        given,
+                                        *field_name,
+                                        declared_fields,
                                         *field_span,
                                     );
                                     self.fresh_var()
@@ -777,7 +748,7 @@ impl TypeChecker {
                 // covers nothing.
                 let fits = match self.apply(expected) {
                     Type::Generic(n, _) => match &declared {
-                        Some((rec_ref, _)) => n == *rec_ref,
+                        Some((rec_ref, ..)) => n == *rec_ref,
                         None => self.tables.records.contains_key(&n),
                     },
                     Type::Error | Type::Var(_) | Type::Never => true,

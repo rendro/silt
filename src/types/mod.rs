@@ -1133,6 +1133,19 @@ pub struct Scheme {
     pub ty: Type,
 }
 
+/// The names a message writes type variables by, in order: the letters
+/// of `range`, then each with 1, 2, ... behind it (`a`..`z`, `a1`..`z1`,
+/// `a2`, ...), so that every variable has a name of its own a program
+/// can write. Type constructor variables take `m`..`r`.
+pub(crate) fn var_names(range: std::ops::RangeInclusive<char>) -> impl Iterator<Item = String> {
+    (0..).flat_map(move |n: u32| {
+        range.clone().map(move |c| match n {
+            0 => c.to_string(),
+            _ => format!("{c}{n}"),
+        })
+    })
+}
+
 impl Scheme {
     pub fn mono(ty: Type) -> Self {
         Scheme {
@@ -1148,18 +1161,16 @@ impl Scheme {
     /// constructor variable `m`, `n`, ... (`Fn(m(Int)) -> m(Int)`).
     pub fn letters(&self) -> HashMap<TyVar, Symbol> {
         let heads = constructor_heads(&self.ty);
-        let mut constructors = ["m", "n", "o", "p", "q", "r"].into_iter();
-        let mut others = (b'a'..=b'z').map(|letter| char::from(letter).to_string());
+        let (mut constructors, mut others) = (var_names('m'..='r'), var_names('a'..='z'));
         free_vars_in(&self.ty)
             .into_iter()
             .filter(|var| self.vars.contains(var))
-            .map(|var| {
-                let name = match heads.contains(&var) {
-                    true => constructors.next().map(String::from),
-                    false => others.next(),
-                }
-                .unwrap_or_else(|| "_".to_string());
-                (var, intern(&name))
+            .filter_map(|var| {
+                let names = match heads.contains(&var) {
+                    true => &mut constructors,
+                    false => &mut others,
+                };
+                Some((var, intern(&names.next()?)))
             })
             .collect()
     }

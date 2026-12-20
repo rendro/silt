@@ -289,17 +289,6 @@ fn time_out_of_range_err(msg: String) -> Value {
     )
 }
 
-/// How `TimeError` shows the variant `tag` with `fields`:
-/// `None` if they are no variant of it.
-pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
-    Some(match (tag, fields) {
-        ("ParseFormat", [Value::String(m, _)]) => format!("time parse error: {m}"),
-        ("OutOfRange", [Value::String(m, _)]) => format!("time out of range: {m}"),
-        ("InvalidFormat", [Value::String(m, _)]) => format!("time format error: {m}"),
-        _ => return None,
-    })
-}
-
 /// Why a reader of a time from text (`time.parse`, the JSON and TOML
 /// decoders) refuses one at second 60, a leap second, which no `Time`
 /// holds. (chrono reads it, at any minute, as second 59 with a second

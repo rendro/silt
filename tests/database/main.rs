@@ -279,4 +279,5 @@ cases!(
     a_session_the_reset_refuses_is_never_handed_out,
     a_copy_or_a_deallocate_leaves_no_harm_for_the_next_statement,
     a_row_type_past_the_limits_on_a_route_is_the_querys_err,
+    a_stream_read_to_its_end_in_its_transaction_ends_cleanly,
 );

@@ -2,7 +2,7 @@
 -- exit: 1
 -- stderr-contains: missing field
 -- stderr-contains: y
--- stderr-contains: unknown field 'z'
+-- stderr-contains: type 'util.Pt' has no field 'z'
 import util
 
 fn main() {

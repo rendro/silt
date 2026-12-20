@@ -1086,13 +1086,21 @@ impl Native for Joined {
     }
 }
 
-/// The number of workers `at_once` asks `call` for: 1 or more.
-fn workers(call: &str, at_once: i64) -> Result<usize, VmError> {
-    match usize::try_from(at_once) {
-        Ok(workers) if workers >= 1 => Ok(workers),
-        _ => Err(VmError::new(format!(
+/// The number of workers `call` starts: `at_once`, which is 1 or more,
+/// or `most` if that is fewer (no more than there is work for). They
+/// are no more than the tasks that can run at once.
+fn workers(call: &str, at_once: i64, most: usize) -> Result<usize, VmError> {
+    let Some(workers) = usize::try_from(at_once).ok().filter(|&n| n >= 1) else {
+        return Err(VmError::new(format!(
             "{call}: at_once is {at_once}, and must be 1 or more"
+        )));
+    };
+    match workers.min(most) {
+        n if n > crate::scheduler::MAX_TASKS => Err(VmError::new(format!(
+            "{call}: at_once is {at_once}, more than the {} tasks that can run at once",
+            crate::scheduler::MAX_TASKS
         ))),
+        n => Ok(n),
     }
 }
 
@@ -1288,13 +1296,7 @@ pub(crate) mod task {
         }
 
         fn each(vm, work: Chan, at_once: i64, f: &Value) -> Result<Step, VmError> {
-            let workers = workers("task.each", at_once)?;
-            if workers > crate::scheduler::MAX_TASKS {
-                return Err(VmError::new(format!(
-                    "task.each: at_once is {at_once}, more than the {} tasks that can run at once",
-                    crate::scheduler::MAX_TASKS
-                )));
-            }
+            let workers = workers("task.each", at_once, usize::MAX)?;
             if vm.takes_nothing_new() {
                 return Ok(vm.end_here("task.each"));
             }
@@ -1368,7 +1370,7 @@ pub(crate) mod task {
         }
 
         fn map(vm, xs: List, at_once: i64, f: &Value) -> Result<Step, VmError> {
-            let workers = workers("task.map", at_once)?.min(xs.len());
+            let workers = workers("task.map", at_once, xs.len())?;
             if workers == 0 {
                 return Ok(Step::Done(Value::list(Vec::new())));
             }

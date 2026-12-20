@@ -1,0 +1,16 @@
+-- cmd: run
+-- exit: 0
+-- stdout-contains: x
+-- The help of a `where` clause on a variable the alias in the header
+-- drops, applied (the bound removed): the impl is for the alias's type.
+type Ph(a) = List(Int)
+trait Sz {
+  fn sz(self) -> String
+}
+trait Sz for Ph(a) {
+  fn sz(self) -> String { "x" }
+}
+fn main() {
+  let xs: List(Int) = [1]
+  println(Sz.sz(xs))
+}

@@ -1,0 +1,16 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: private type 'Hidden' in public impl 'Pub for K(HA)'
+-- stderr-contains: m.silt:10:1
+-- stderr-contains: error[type]: private type 'Hidden' in public impl 'Conv for K(Int)'
+-- stderr-contains: m.silt:13:1
+-- stderr-contains: error[type]: private type 'Hidden' in public impl 'Pub for W(a)'
+-- stderr-contains: m.silt:17:1
+-- A private alias is transparent: a private type a public impl names
+-- through one, in its header, its trait arguments or its where clause, is
+-- refused as one it names itself, and as a `pub fn` returning the alias
+-- is. (The three were accepted.)
+import m
+fn main() {
+  println(m.mk())
+}

@@ -1,0 +1,14 @@
+-- cmd: check
+-- exit: 1
+-- A record update's value of the wrong type is told the same way whether
+-- the base's type is known at once or learnt later: the field is named.
+type Box(a) { v: a }
+
+fn main() {
+  let b = Box { v: 1 }
+  let c = b.{ v: "s" }
+  let g = { r -> r.{ v: "t" } }
+  let d = g(Box { v: 1 })
+  println(c)
+  println(d)
+}

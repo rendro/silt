@@ -1,0 +1,18 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: trait impl target must be a named type
+-- stderr-contains: help: a tuple type is written `Tuple(..)` in an impl's header, with each type variable once: 'a' is written twice
+-- stderr-not-contains: write `trait T for Tuple(List(a), Option(a))`
+-- The help of a tuple target writes the `Tuple(..)` spelling only when
+-- that spelling is not refused in turn: of a tuple that writes a variable
+-- twice it says both rules. (It wrote `trait T for Tuple(List(a),
+-- Option(a))`, which is refused for the variable written twice.)
+trait T {
+  fn t(self) -> Int
+}
+trait T for (List(a), Option(a)) {
+  fn t(self) -> Int { 1 }
+}
+fn main() {
+  println(1)
+}

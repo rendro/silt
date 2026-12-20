@@ -1087,6 +1087,10 @@ impl TypeChecker {
                 wc.trait_args.iter().for_each(|a| names(a, out));
             }
         }
+        // (Each impl by its place, looked up once per impl.)
+        let impl_at: HashMap<Span, ImplKey> = (self.tables.trait_impl_spans.iter())
+            .map(|(key, at)| (*at, *key))
+            .collect();
         for decl in &program.decls {
             // What the declaration writes, the types of it to look into,
             // and the declaration as a message names it.
@@ -1139,10 +1143,32 @@ impl TypeChecker {
                         Some(Res::Def(id)) => private(id).is_none(),
                         _ => false,
                     };
-                    if !public(ti.trait_res) || !public(ti.target_res) {
+                    // (The impl and what an alias it names stands for: `K(HA)`
+                    // of `type HA = Hidden`; an impl for a private type
+                    // through an alias is not public.)
+                    let key = impl_at.get(&ti.span).copied();
+                    let self_type = key.and_then(|key| self.tables.impl_self_types.get(&key));
+                    let head = self_type.and_then(|ty| self.type_name_for_impl(ty));
+                    if !public(ti.trait_res)
+                        || !public(ti.target_res)
+                        || head.is_some_and(|head| private(head.id.0).is_some())
+                    {
                         continue;
                     }
+                    // (A private type in its header too: `K(Hidden)`.)
+                    (ti.trait_args.iter().chain(&ti.target_type_args))
+                        .for_each(|a| names(a, &mut written));
                     bounds(&ti.where_clauses, &mut written);
+                    if let Some(key) = key {
+                        types.extend(self_type.cloned());
+                        let args = self.tables.impl_trait_args.get(&key).into_iter().flatten();
+                        types.extend(args.cloned());
+                        for pred in self.tables.impl_preds.get(&key).into_iter().flatten() {
+                            if let crate::types::Pred::Trait { args, .. } = pred {
+                                types.extend(args.iter().cloned());
+                            }
+                        }
+                    }
                     let header = format!(
                         "{} for {}",
                         Qualifier::written(ti.trait_module, ti.trait_name),

@@ -158,11 +158,9 @@ codes! {
     UndefinedConstructor = "E0303", Type;
     UndefinedType = "E0304", Type;
     /// A field or method that the type at hand does not have: `p.b` on a
-    /// record without `b`, a field a record literal or update gives that
-    /// its type does not declare.
+    /// record without `b`, a field a record literal, update or pattern
+    /// gives that its type does not declare.
     UnknownField = "E0305", Type;
-    /// A field that the record at hand does not declare.
-    NoSuchField = "E0306", Type;
     MissingField = "E0307", Type;
     UnknownMethod = "E0308", Type;
     /// A method called in a way it cannot be: through its trait, one

@@ -163,6 +163,20 @@ impl ModuleScope {
     }
 }
 
+/// The names a program sees without an import, for an editor to offer:
+/// the prelude's values and types, each with the definition it names.
+#[cfg(any(feature = "lsp", feature = "repl", feature = "playground"))]
+pub(crate) fn prelude_names() -> Vec<(Symbol, DefId)> {
+    let (_, scopes) = builtins();
+    let prelude = &scopes.prelude;
+    (prelude.values.iter().chain(&prelude.types))
+        .filter_map(|(name, binding)| match binding {
+            Binding::Def(id) => Some((*name, *id)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// What an import of a module names, for the resolver.
 #[derive(Clone, Copy)]
 pub(crate) enum Imported<'a> {
@@ -507,8 +521,31 @@ pub(crate) fn resolve_module(
             }
         }
     }
+    // The methods each type of the module has by an impl in it, by the
+    // type's name: a misspelt name before `.m` is offered a type with `m`.
+    let traits: HashMap<Symbol, &TraitDecl> = (program.decls.iter())
+        .filter_map(|decl| match decl {
+            Decl::Trait(t) => Some((t.name, t)),
+            _ => None,
+        })
+        .collect();
+    let mut methods = HashSet::new();
+    for decl in &program.decls {
+        if let Decl::TraitImpl(ti) = decl
+            && ti.target_module.is_none()
+        {
+            let declared = (ti.trait_module.is_none()).then(|| traits.get(&ti.trait_name));
+            let inherited = declared.flatten().into_iter().flat_map(|t| &t.methods);
+            for m in ti.methods.iter().chain(inherited) {
+                methods.insert((ti.target_type, m.name));
+            }
+        }
+    }
     let mut resolver = Resolver {
         defs,
+        methods,
+        defining: Vec::new(),
+        arguments: None,
         kind,
         scope: &scope,
         imports,
@@ -1561,6 +1598,13 @@ struct Resolver<'a> {
     /// The builtin module of the literal first argument of the call whose
     /// callee is resolved (`list` of `length([1])`).
     first_argument: Option<&'static str>,
+    /// The number of arguments of the call whose callee is resolved.
+    arguments: Option<usize>,
+    /// Each type of the module with a method of an impl in it, by name.
+    methods: HashSet<(Symbol, Symbol)>,
+    /// The names the top-level `let` whose value is resolved binds: no
+    /// guess offers one.
+    defining: Vec<String>,
 }
 
 /// A local binding in scope.
@@ -2498,7 +2542,15 @@ impl Resolver<'_> {
                         self.warn_if_hiding(name, at);
                     }
                 }
+                // (A name the `let` binds is not its value but in the
+                // closure written right there.)
+                pattern.for_each_binder(&mut |name, _, _| {
+                    if own != Some(name) {
+                        self.defining.push(resolve(name));
+                    }
+                });
                 self.expr(value);
+                self.defining.clear();
                 self.previous.clear();
                 // The binders are the module's definitions; the patterns'
                 // constructors and records still name something.
@@ -2806,7 +2858,7 @@ impl Resolver<'_> {
                 name_span,
                 args,
             } => {
-                let res = self.constructor_pattern(qualifier, *name, *name_span, span);
+                let res = self.constructor_pattern(qualifier, *name, *name_span, span, args.len());
                 for arg in args {
                     self.pattern(arg);
                 }
@@ -2868,7 +2920,7 @@ impl Resolver<'_> {
                     Some(Found::Local) => Res::Local,
                     Some(Found::Binding(binding)) => self.binding_res(&binding),
                     None => {
-                        self.unresolved_value(*name, pattern.span, false, " in pin pattern");
+                        self.unresolved_value(*name, pattern.span, None, " in pin pattern");
                         Res::Error
                     }
                 });
@@ -2887,6 +2939,7 @@ impl Resolver<'_> {
         name: Symbol,
         name_span: Span,
         span: Span,
+        arity: usize,
     ) -> Option<Res> {
         match qualifier {
             [] => match self.lookup_global_value(name) {
@@ -2911,7 +2964,7 @@ impl Resolver<'_> {
                     );
                     if !elsewhere.is_empty() {
                         d = d.with_help(self.elsewhere_help(name, &elsewhere));
-                    } else if let Some(help) = self.variant_guess(name) {
+                    } else if let Some(help) = self.variant_guess(name, arity) {
                         d = d.with_help(help);
                     }
                     self.error(d);
@@ -3424,8 +3477,8 @@ impl Resolver<'_> {
             let shown = as_written(variant);
             match self.defs.get(variant).kind {
                 DefKind::Variant { arity, .. } if arity > 0 => {
-                    let fields: Vec<String> = (0..arity)
-                        .map(|i| char::from(b'a' + (i % 26) as u8).to_string())
+                    let fields: Vec<String> = crate::types::var_names('a'..='z')
+                        .take(arity.into())
                         .collect();
                     format!("{shown}({})", fields.join(", "))
                 }
@@ -3494,9 +3547,7 @@ impl Resolver<'_> {
             n => {
                 let fields: Vec<String> = match fields.len() == usize::from(n) {
                     true => fields.to_vec(),
-                    false => (0..n)
-                        .map(|i| char::from(b'a' + (i % 26) as u8).to_string())
-                        .collect(),
+                    false => crate::types::var_names('a'..='z').take(n.into()).collect(),
                 };
                 let count = if n == 1 {
                     "1 field".to_string()
@@ -3796,7 +3847,7 @@ impl Resolver<'_> {
             }
             Some(Found::Binding(binding)) => self.binding_res(&binding),
             None => {
-                self.unresolved_value(name, span, false, "");
+                self.unresolved_value(name, span, None, "");
                 Res::Error
             }
         }
@@ -3817,8 +3868,10 @@ impl Resolver<'_> {
             _ => None,
         };
         let outer = std::mem::replace(&mut self.first_argument, literal);
+        let outer_arguments = self.arguments.replace(args.len() + usize::from(piped));
         self.expr(callee);
         self.first_argument = outer;
+        self.arguments = outer_arguments;
         // `Box(a).zero()`, `Box(Box(a)).zero()`: a type before a dot, whose
         // arguments are types; a type variable of the signature among
         // them is that type, as it is before a dot (`a.zero()`).
@@ -3913,10 +3966,10 @@ impl Resolver<'_> {
     /// Report a value name that resolves to nothing.
     /// A name in a value position that nothing binds, `place` saying
     /// which where it is not an expression (` in pin pattern`);
-    /// `with_field`: it is read with a field behind it (`user.name`), so
-    /// it is meant as a value or a module, not as a builtin function of
-    /// its name.
-    fn unresolved_value(&mut self, name: Symbol, span: Span, with_field: bool, place: &str) {
+    /// `member`: it is read with a field or method behind it
+    /// (`user.name`), so it is meant as a value, a module or a type that
+    /// has it, not as a builtin function of its name.
+    fn unresolved_value(&mut self, name: Symbol, span: Span, member: Option<Symbol>, place: &str) {
         let name_str = resolve(name);
         if name_str == "if" {
             self.error(Diagnostic::error(Code::UnresolvedName, span, NO_IF).with_help(NO_IF_HELP));
@@ -3924,7 +3977,7 @@ impl Resolver<'_> {
         }
         // (A type with no value: a type value names it, as an annotation
         // does.)
-        if name_str == "Never" && !with_field {
+        if name_str == "Never" && member.is_none() {
             self.error(Diagnostic::error(
                 Code::InvalidTypeAnnotation,
                 span,
@@ -3986,13 +4039,13 @@ impl Resolver<'_> {
                     // value.)
                     None
                 } else {
-                    self.value_guess(name)
+                    self.value_guess(name, member)
                         .map(|hint| format!("did you mean `{hint}`?"))
                         .or_else(|| {
                             // (A builtin function is offered by every
                             // module that has one of the name.)
                             let modules = self.builtin_function_modules(name);
-                            (!with_field && !modules.is_empty())
+                            (member.is_none() && !modules.is_empty())
                                 .then(|| self.elsewhere_help(name, &modules))
                         })
                 }
@@ -4131,28 +4184,50 @@ impl Resolver<'_> {
         Some(format!("did you mean {shown}?"))
     }
 
-    /// The guess for `name`, which names no value here: among the
-    /// locals in scope, the module's top-level values and the prelude's,
-    /// and for a capitalised name the types that have a value as a type
-    /// (`json.parse(s, Strng)` meant `String`).
-    fn value_guess(&self, name: Symbol) -> Option<String> {
+    /// The guess for `name`, which names no value here (`member` behind
+    /// it): among the locals in scope, the module's top-level values and
+    /// the prelude's (of the variants, those of as many fields as a call
+    /// passes), and for a capitalised name the types that have a value as
+    /// a type (`json.parse(s, Strng)` meant `String`), before `.member`
+    /// those that have the member.
+    fn value_guess(&self, name: Symbol, member: Option<Symbol>) -> Option<String> {
         let name_str = resolve(name);
         let types = name_str.starts_with(char::is_uppercase);
-        let (scope, builtins, defs) = (self.scope, self.builtins, self.defs);
+        // (The arguments of `m.f(x)` are the member's.)
+        let arguments = self.arguments.filter(|_| member.is_none());
+        let member = member.filter(|_| types);
+        let (scope, builtins, defs, methods) =
+            (self.scope, self.builtins, self.defs, &self.methods);
+        // (A variant has its fields; a type its variants and its methods.)
+        let fits = |id: DefId| match (defs.get(id).kind, arguments) {
+            (DefKind::Variant { arity, .. }, Some(n)) => usize::from(arity) == n,
+            _ => true,
+        };
+        let has_member = |type_name: Symbol, id: DefId| match member {
+            None => true,
+            Some(m) if resolve(m).starts_with(char::is_uppercase) => {
+                (defs.variants(id).iter()).any(|v| defs.get(*v).name == m)
+            }
+            Some(m) => methods.contains(&(type_name, m)),
+        };
         let offer = || {
-            let values = (scope.values.iter())
+            let values = (scope.values.iter().chain(&scope.implied))
+                .chain(&builtins.prelude.values)
                 // (Not a name whose meaning is unknown: one a declaration
                 // that did not parse would have bound, or an import that
                 // failed.)
-                .filter(|(_, binding)| !matches!(binding, Binding::Poisoned))
-                .map(|(name, _)| *name)
-                .chain(scope.implied.keys().copied())
-                .chain(builtins.prelude.values.keys().copied());
+                .filter(|(_, binding)| match binding {
+                    Binding::Poisoned => false,
+                    Binding::Def(id) => fits(*id),
+                    _ => true,
+                })
+                .map(|(name, _)| *name);
             // (Not a trait, nor a type with no value as a type.)
             let type_names = (scope.types.iter().chain(builtins.prelude.types.iter()))
                 .filter(|_| types)
                 .filter(|(name, binding)| {
-                    matches!(binding, Binding::Def(id) if defs.get(*id).is_type())
+                    matches!(binding, Binding::Def(id) if defs.get(*id).is_type()
+                        && has_member(**name, *id))
                         && !matches!(resolve(**name).as_str(), "Never" | "Fn" | "Tuple")
                 })
                 .map(|(name, _)| *name);
@@ -4165,18 +4240,25 @@ impl Resolver<'_> {
         let locals = (self.locals.iter().flatten())
             .map(|local| resolve(local.name))
             .filter(|n| n != "self");
-        (self.guesser.borrow_mut()).guess_with(Kind::Value { types }, &name_str, 0, offer, locals)
+        let kind = Kind::Value {
+            types,
+            member,
+            arguments,
+        };
+        (self.guesser.borrow_mut()).guess_with(kind, &name_str, offer, locals, &self.defining)
     }
 
-    /// The guess for `name`, a constructor of a pattern that names no
-    /// variant: among the variants the module and the prelude name bare.
-    fn variant_guess(&self, name: Symbol) -> Option<String> {
+    /// The guess for `name`, a constructor of a pattern of `arity`
+    /// fields that names no variant: among the variants of that many
+    /// fields the module and the prelude name bare.
+    fn variant_guess(&self, name: Symbol, arity: usize) -> Option<String> {
         let (scope, builtins, defs) = (self.scope, self.builtins, self.defs);
-        self.guess_help(Kind::Variant, name, || {
+        self.guess_help(Kind::Variant { arity }, name, || {
             (scope.values.iter().chain(builtins.prelude.values.iter()))
                 .filter(|(_, binding)| {
                     matches!(binding, Binding::Def(id)
-                        if matches!(defs.get(*id).kind, DefKind::Variant { .. }))
+                        if matches!(defs.get(*id).kind, DefKind::Variant { arity: a, .. }
+                            if usize::from(a) == arity))
                 })
                 .map(|(name, _)| resolve(*name))
                 .map(|n| (n.clone(), format!("`{n}`")))
@@ -4452,7 +4534,7 @@ impl Resolver<'_> {
                 Some(Res::Error)
             }
             None => {
-                self.unresolved_value(head_name, head_span, true, "");
+                self.unresolved_value(head_name, head_span, Some(field), "");
                 obj.res = Some(Res::Error);
                 Some(Res::Error)
             }

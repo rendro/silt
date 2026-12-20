@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: trait Sh { fn sh(self) -> String }\ntrait Sh for Int { fn sh(self) -> String { "int" } }\n:doc Int\n:quit\n
+-- `:doc` of a builtin type names the impls the entries write for it,
+-- as of a declared type (audit R16, RP-5).

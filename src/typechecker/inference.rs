@@ -186,7 +186,7 @@ pub(super) fn format_symbol_set(set: &BTreeSet<Symbol>) -> String {
 /// Append a "did you mean `<cand>`?" hint when a
 /// record-field diagnostic mentions a name that's close in edit
 /// distance to one of the record's declared fields. Used by every
-/// "record 'X' has no field 'Y'" / "unknown field 'Y' in X" site so
+/// "type 'X' has no field 'Y'" site so
 /// `u.nam` on `type User { name, age }` gets `did you mean \`name\`?`.
 /// Delegates to `suggest::suggest_similar` for the threshold policy
 /// (single-edit only for names up to 5 chars; scaled for longer names).
@@ -1687,9 +1687,16 @@ impl TypeChecker {
                 Type::Var(_) | Type::Rigid(_) | Type::App(..) | Type::Error | Type::Never
             ) && recv.split_constructor().is_none();
             if plain {
+                // (A tuple's or a function's type has type arguments, and
+                // no name a trait's impl can be for.)
+                let why = match recv {
+                    Type::Container(Container::Tuple(_)) => "is a tuple type",
+                    Type::Fun(..) => "is a function type",
+                    _ => "takes no type arguments",
+                };
                 let message = format!(
-                    "trait '{}' is for type constructors, and type '{}' takes no type \
-                     arguments, so it is not a type constructor",
+                    "trait '{}' is for type constructors, and type '{}' {why}, so it is not \
+                     a type constructor",
                     self.show_trait(tr),
                     self.show_type(&recv)
                 );
@@ -1914,6 +1921,25 @@ impl TypeChecker {
             }
         };
         self.error_help(Code::UnknownField, (base, help), span);
+    }
+
+    /// Report the field `field` that a record literal, update or pattern
+    /// gives and the record type `ty` (its fields `fields`) does not
+    /// declare, in the words of `recv.field`, with a field of a similar
+    /// name as help.
+    pub(super) fn unknown_field(
+        &mut self,
+        ty: &Type,
+        field: Symbol,
+        fields: &[(Symbol, Type)],
+        span: Span,
+    ) {
+        let base = format!(
+            "type '{}' has no field '{field}'",
+            self.show_type(&self.apply(ty))
+        );
+        let told = format_record_field_suggestion(base, field, fields);
+        self.error_help(Code::UnknownField, told, span);
     }
 
     /// The help for `V.field`, where the name `V` is a variant and a
@@ -3065,15 +3091,13 @@ impl TypeChecker {
         let letters = (owner.and_then(|owner| env.lookup(owner)))
             .map(Scheme::letters)
             .unwrap_or_default();
-        let mut spare = (b'a'..=b'z')
-            .map(|letter| intern(&char::from(letter).to_string()))
+        let mut spare = (crate::types::var_names('a'..='z'))
+            .map(|letter| intern(&letter))
             .filter(|letter| !letters.values().any(|used| used == letter));
         let mapping: HashMap<TyVar, Type> = (unheld.into_iter())
-            .map(|var| {
-                let name = (letters.get(&var).copied())
-                    .or_else(|| spare.next())
-                    .unwrap_or_else(|| intern("_"));
-                (var, Type::Rigid(crate::types::RigidId { var, name }))
+            .filter_map(|var| {
+                let name = (letters.get(&var).copied()).or_else(|| spare.next())?;
+                Some((var, Type::Rigid(crate::types::RigidId { var, name })))
             })
             .collect();
         Some(substitute_vars(ty, &mapping))
@@ -5613,9 +5637,9 @@ pub(super) fn operator_message(tr: &str, op: &str, ty: &Type, shown: &str) -> St
     match tr {
         "Number" => arith_operand_message(op, ty, shown),
         "Equal" => format!("operator {op} requires a comparable type, got '{shown}'"),
-        _ => format!(
-            "operator {op} requires Int, Float, String, Bool, Bytes, List, Tuple, Record, or Variant, got '{shown}'"
-        ),
+        _ => {
+            format!("operator {op} requires a type with an order (trait `Compare`), got '{shown}'")
+        }
     }
 }
 

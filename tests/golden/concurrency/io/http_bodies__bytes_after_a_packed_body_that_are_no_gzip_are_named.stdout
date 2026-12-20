@@ -1,0 +1,4 @@
+Ok 200 hello hello hello hello hello hello hello hello hello hello world\n
+Err http invalid response: gzip decompression failed: unexpected end of file
+Err http invalid response: gzip decompression failed: the bytes after the gzip body are not gzip
+Err http invalid response: gzip decompression failed: the bytes after the gzip body are not gzip

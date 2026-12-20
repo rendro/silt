@@ -1,0 +1,6 @@
+error[parse]: expected a name after `list.`
+ --> dangling_dot__before_a_closing_brace.silt:7:21
+   |
+ 7 |   let n = xs |> list.
+   |                     ^ expected a name after `list.`
+  = help: the `.` ends its line: write the name behind the `.`, or remove the `.`

@@ -442,8 +442,9 @@ fn main() {
   do (`file not found: app.log`). A line that is
   not UTF-8 is an error of `file_lines` and `tcp_lines` alike, and their
   last item: the source ends there, and `tcp_lines` shuts its connection
-  down. `file_lines` names the line and the path
-  (`InvalidInput("line 3 of app.log is not UTF-8")`). No byte is replaced:
+  down. Each names the line: `file_lines` with the path
+  (`InvalidInput("line 3 of app.log is not UTF-8")`), `tcp_lines` with
+  the connection (`Other("line 3 of the connection is not UTF-8")`). No byte is replaced:
   a program that wants the other lines of such a file reads it with
   `io.read_bytes` and decodes it with `bytes.to_string_lossy`, which
   writes U+FFFD for what is no UTF-8, or reads it a piece at a time with

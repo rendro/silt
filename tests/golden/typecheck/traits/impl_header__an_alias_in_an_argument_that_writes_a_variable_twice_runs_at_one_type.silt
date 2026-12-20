@@ -1,0 +1,15 @@
+-- An alias inside an impl header's argument (`Box(P(a))`, `P(a) = (a, a)`)
+-- is met by a value whose two places are one type.
+type P(a) = (a, a)
+type Box(t) { v: t }
+trait Sh {
+  fn sh(self) -> String
+}
+trait Sh for Box(P(a)) {
+  fn sh(self) -> String { "same" }
+}
+fn show_it(x: s) -> String where s: Sh { Sh.sh(x) }
+fn main() {
+  println(Sh.sh(Box { v: (1, 2) }))
+  println(show_it(Box { v: ("a", "b") }))
+}

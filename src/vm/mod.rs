@@ -31,7 +31,7 @@ pub(crate) use io::{
 pub(crate) use io::{output_ends_a_line, stderr_ends_a_line, stdout_and_stderr_are_one};
 pub use io_op::IoFailure;
 pub(crate) use io_op::{ErrFactory, IoOp, Leave, Limit, Wanted};
-pub(crate) use iter::{Flow, after_args, call_then, item_arg, iterate, next, stop};
+pub(crate) use iter::{Flow, Items, after_args, call_then, item_arg, iterate, next, stop};
 pub(crate) use runtime::Runtime;
 pub(crate) use runtime::{Again, CallFrame, FileView, Frame, Native, Step};
 
@@ -138,7 +138,7 @@ pub enum Exit {
     /// task of the program runs another slice, and every wait of the
     /// program ends. Where the program's own code is, it ends with an
     /// error whose [`VmError::exit`] is the code: at once where it
-    /// waits, within about a million steps where it computes, and when
+    /// waits, within a slice (2000 steps) where it computes, and when
     /// a sleep in [`Clock::sleep`] or one call of a builtin or a host
     /// function returns. So does every later run of the VM. Failures
     /// that nothing read are not reported. What a VM does
@@ -249,11 +249,6 @@ pub struct Vm {
     held: usize,
 }
 
-/// How many steps the program's own thread runs before it looks
-/// whether a thread of the runtime has panicked ([`Vm::own_slice`]):
-/// about a million, some milliseconds.
-const OWN_SLICE: usize = 1 << 20;
-
 impl Drop for Vm {
     fn drop(&mut self) {
         // The calls in progress end here, however the VM ends: a task
@@ -310,7 +305,6 @@ impl Vm {
                 ),
                 newest: Default::default(),
                 types: Default::default(),
-                refusals: Default::default(),
                 value_refusals: Default::default(),
                 rng: parking_lot::Mutex::new(None),
                 uuid_v7: std::sync::Mutex::new(uuid::ContextV7::new()),
@@ -347,9 +341,8 @@ impl Vm {
     /// Run the program in slices of `steps` steps (at least 1): a task
     /// gives way to the other tasks after that many, instead of the
     /// scheduler's own 2000, and the thread that runs the program's own
-    /// code (`fn main`, a test) stops and goes on after that many too,
-    /// where it otherwise does so about every million steps
-    /// (`Vm::own_slice`).
+    /// code (`fn main`, a test) stops and goes on after that many too
+    /// (`Vm::slice_steps`).
     ///
     /// What a program computes does not depend on the slice. An embedder
     /// sets one to see that: with `steps` 1 the program is stopped and
@@ -386,9 +379,7 @@ impl Vm {
     /// thread of the program may run up to one slice more than the
     /// budget (1,999 steps at the scheduler's slice of 2,000, with
     /// which a budget of 1 runs a short program to its end), the count
-    /// is exact at slice 1, and a budget of 0 runs nothing. With a
-    /// budget the thread that runs the program's own code is sliced as
-    /// the tasks are (see [`Vm::set_time_slice`]). The start of a wait counts as
+    /// is exact at slice 1, and a budget of 0 runs nothing. The start of a wait counts as
     /// one step, so tasks that hand a value to and fro for ever end
     /// too; a wait that never ends is not ended by the budget.
     pub fn set_step_budget(&mut self, steps: u64) {
@@ -431,20 +422,17 @@ impl Vm {
         }
     }
 
-    /// How many steps the thread that runs the program's own code runs
-    /// at a time: [`OWN_SLICE`], unless an embedder set a slice or a
-    /// step budget. The thread gives way to nobody between two such
-    /// runs; it looks whether a thread of the runtime has panicked
-    /// (`Vm::run_thread`), which a thread that computes and never
-    /// waits would not learn otherwise.
-    pub(crate) fn own_slice(&self) -> usize {
-        match self.time_slice() {
-            Some(steps) => steps,
-            None if self.runtime.steps_left.load(Ordering::Relaxed) != u64::MAX => {
-                crate::scheduler::time_slice()
-            }
-            None => OWN_SLICE,
-        }
+    /// How many steps a slice of this VM's code runs: the slice an
+    /// embedder set, else the scheduler's (`SILT_TIME_SLICE`, 2000).
+    /// A task gives way to the other tasks after it; the thread that
+    /// runs the program's own code gives way to nobody, but between two
+    /// slices it lets go of the feeders its takes held back
+    /// (`Holding`), and looks whether a thread of the runtime has
+    /// panicked or the program has ended (`Vm::run_thread`), which a
+    /// thread that computes and never waits would not learn otherwise.
+    pub(crate) fn slice_steps(&self) -> usize {
+        self.time_slice()
+            .unwrap_or_else(crate::scheduler::time_slice)
     }
 
     /// Report on the host's stderr the failures so far that nothing
@@ -670,7 +658,6 @@ impl Vm {
         self.runtime.files.lock().program = Some(Arc::new(runtime::EntryFiles::of(program)));
         // (A description taken in anew may differ from the one a decoder
         // was decided by.)
-        self.runtime.refusals.write().clear();
         self.runtime.value_refusals.write().clear();
         self.view.table = program.globals.clone();
         self.view.entry = program.globals.clone();
@@ -961,7 +948,7 @@ impl Vm {
             ip: 0,
             base_slot: 0,
         }));
-        let run = self.run_thread(floor, |vm| vm.run_frames(floor, vm.own_slice()));
+        let run = self.run_thread(floor, |vm| vm.run_frames(floor, vm.slice_steps()));
         self.finish_run(run, floor, stack_floor)
     }
 

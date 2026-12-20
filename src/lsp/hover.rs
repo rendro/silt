@@ -9,7 +9,7 @@ use super::ast_walk::{find_type_at_offset, has_unresolved_vars, rejected_type_va
 use super::conversions::char_offset_at;
 use super::local_bindings::find_local_binding_at_offset;
 use super::modules::{module_qualifier_at, qualified_access_at};
-use super::workspace::Named;
+use super::workspace::{Named, def_key, def_of_key};
 
 impl Server {
     // ── Hover ──────────────────────────────────────────────────────
@@ -37,7 +37,21 @@ impl Server {
             .unwrap_or_default()
     }
 
-    pub(super) fn hover(&self, params: lsp_types::HoverParams) -> Option<Hover> {
+    pub(super) fn hover(&mut self, params: lsp_types::HoverParams) -> Option<Hover> {
+        // (A type's impls are written in its module and in the modules
+        // of its traits: before the hover of a type, the workspace files
+        // that write an impl are checked, as for implementation.)
+        let at = &params.text_document_position_params;
+        let doc = self.documents.get(&at.text_document.uri)?;
+        if let Some(cursor) = char_offset_at(&doc.source, &at.position)
+            && self.type_named_at(&at.text_document.uri, cursor).is_some()
+        {
+            self.check_unopened(super::workspace::writes_an_impl);
+        }
+        self.hover_text(params)
+    }
+
+    fn hover_text(&self, params: lsp_types::HoverParams) -> Option<Hover> {
         let uri = &params.text_document_position_params.text_document.uri;
         let pos = params.text_document_position_params.position;
         let doc = self.documents.get(uri)?;
@@ -168,11 +182,7 @@ impl Server {
                 .declared_text(ty.0, project.session.defs().get(ty.0).module != module.id)
         {
             let mut value = super::conversions::code_block(&text);
-            let files = ProjectFiles {
-                sources: project.session.sources(),
-                dir: &module.project,
-            };
-            if let Some(impls) = project.session.impls_line(ty.0, &files) {
+            if let Some(impls) = self.impls_line(doc, ty) {
                 value.push_str(&format!("\n\n{impls}"));
             }
             if let Named::Definition(info) = self.named_at(uri, cursor)
@@ -560,6 +570,36 @@ fn markdown(value: String) -> Hover {
     Hover {
         contents: HoverContents::Markup(super::conversions::markdown(value)),
         range: None,
+    }
+}
+
+impl Server {
+    /// The line of the impls the workspace writes for the type `ty` of
+    /// the session of the open document `doc`, in every session that
+    /// has the type (see [`crate::session::Session::impls_for`]); their
+    /// files named from the document's project.
+    pub(super) fn impls_line(
+        &self,
+        doc: &super::state::Document,
+        ty: crate::defs::TypeId,
+    ) -> Option<String> {
+        let module = doc.module.as_ref()?;
+        let key = def_key(&self.projects.get(&module.project)?.session, ty.0);
+        let mut impls = Vec::new();
+        for project in self.projects.values() {
+            let session = &project.session;
+            let Some(id) = def_of_key(session, &key) else {
+                continue;
+            };
+            let files = ProjectFiles {
+                sources: session.sources(),
+                dir: &module.project,
+            };
+            impls.extend(session.impls_for(id, &files));
+        }
+        impls.sort();
+        impls.dedup();
+        crate::session::impls_line(&impls)
     }
 }
 

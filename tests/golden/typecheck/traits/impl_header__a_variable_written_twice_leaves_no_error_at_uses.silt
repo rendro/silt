@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: error[parse]: duplicate type variable 'a' in impl target
+-- stderr-contains: error[type]: duplicate type variable 'a' in impl target
 -- stderr-not-contains: does not implement
 -- A use an impl refused for a variable written twice would be for owes no
 -- error of its own.

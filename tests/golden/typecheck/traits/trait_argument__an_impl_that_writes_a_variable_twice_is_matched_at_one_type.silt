@@ -1,0 +1,23 @@
+-- cmd: check
+-- exit: 1
+-- The impl `Two(a, a)` writes its variable twice: a bound `Two(Int,
+-- String)` cannot be it, and the refusal names the impl's arguments as
+-- one variable's, not as the first argument of the use.
+trait Two(x, y) {
+  fn two(self) -> Int
+}
+
+type W { n: Int }
+
+trait Two(a, a) for W {
+  fn two(self) -> Int { 1 }
+}
+
+fn use_it(v: t) -> Int where t: Two(Int, String) { Two.two(v) }
+
+fn same(v: t) -> Int where t: Two(Int, Int) { Two.two(v) }
+
+fn main() {
+  println(same(W { n: 1 }))
+  println(use_it(W { n: 1 }))
+}

@@ -1,0 +1,27 @@
+-- cmd: check
+-- exit: 1
+-- A name written twice in one list (fields, variants, methods) is refused
+-- at the repeat, with the first one labelled; a record literal's or
+-- update's field at its value.
+type R { a: Int, a: String }
+
+type C { Red, Green, Red }
+
+type P { x: Int, y: Int }
+
+trait T {
+  fn m(self) -> Int
+  fn m(self) -> Int
+}
+
+trait T for P {
+  fn m(self) -> Int { 1 }
+  fn m(self) -> Int { 2 }
+}
+
+fn main() {
+  let p = P { x: 1, y: 2, x: 3 }
+  let q = p.{ y: 5, y: 6 }
+  let P { x: a, x: _, y: _ } = q
+  println(a)
+}

@@ -64,12 +64,13 @@ pub fn with_note(diagnostic: Diagnostic, note: impl Into<String>) -> Diagnostic 
 
 // ── Complete ──────────────────────────────────────────────────────────
 
-/// The names a program can use, each with its kind: the keywords, what
-/// silt declares without an import, each builtin module of this build
-/// and its members (as `module.member`), and what `file` sees, also
-/// when it has errors: what it declares and imports, an imported
-/// module's members and an enum's variants (`Shape.Circle`), as the
-/// REPL offers them (`ModuleScope::completion_names`). A kind is `"keyword"`,
+/// The names a program can use, each with its kind: the keywords, each
+/// builtin module of this build and its members (as `module.member`),
+/// and what `file` sees, also when it has errors: what it declares and
+/// imports, an imported module's members and an enum's variants
+/// (`Shape.Circle`), as the REPL offers them
+/// (`ModuleScope::completion_names`), and the prelude (`println`,
+/// `Option`, `Some`, `Display`). A kind is `"keyword"`,
 /// `"function"`, `"constant"`, `"constructor"`, `"module"`, `"type"` or
 /// `"variable"`.
 pub fn completions(session: &mut Session, file: FileId) -> Vec<(String, &'static str)> {
@@ -78,14 +79,6 @@ pub fn completions(session: &mut Session, file: FileId) -> Vec<(String, &'static
 
     for word in KEYWORDS.iter().chain(KEYWORD_LITERALS) {
         add(word.to_string(), "keyword");
-    }
-    for name in module::builtin_free_function_names() {
-        add(name.to_string(), "function");
-    }
-    for (_, variants) in module::builtin_prelude_enum_variants_with_arity() {
-        for (variant, _) in *variants {
-            add(variant.to_string(), "constructor");
-        }
     }
     for name in module::builtin_modules() {
         if module::missing_feature(name).is_some() {
@@ -103,17 +96,19 @@ pub fn completions(session: &mut Session, file: FileId) -> Vec<(String, &'static
         }
     }
 
-    // (What the file sees: what it declares and imports, each name the
-    // catalogue above does not hold already.)
-    let offered: HashSet<String> = items.iter().map(|(label, _)| label.clone()).collect();
+    // (What the file sees, also when it has no analysis: what it
+    // declares and imports, and the prelude, each name the catalogue
+    // above does not hold already.)
+    let mut offered: HashSet<String> = items.iter().map(|(label, _)| label.clone()).collect();
     session.analyze(file);
-    let Some(analysis) = session.module_analysis(session.module_of(file)) else {
-        return items;
-    };
     let defs = session.defs();
-    let names = (analysis.scope).completion_names(defs, |id| {
-        session.module_analysis(id).map(|a| &a.scope.exports)
+    let names = (session.module_analysis(session.module_of(file))).map(|analysis| {
+        (analysis.scope).completion_names(defs, |id| {
+            session.module_analysis(id).map(|a| &a.scope.exports)
+        })
     });
+    let prelude = (crate::typechecker::names::prelude_names().into_iter())
+        .map(|(name, id)| (resolve(name), Some(id)));
     // (A builtin module's member is a constant as the catalogue
     // says: `pi` of `import math.{ pi }`, `mm.pi` of `import math as mm`.)
     let constant = |def: &Def| {
@@ -124,7 +119,8 @@ pub fn completions(session: &mut Session, file: FileId) -> Vec<(String, &'static
         };
         def.module.builtin_name().and_then(row) == Some(true)
     };
-    for (name, def) in (names.into_iter()).filter(|(name, _)| !offered.contains(name)) {
+    let seen = names.into_iter().flatten().chain(prelude);
+    for (name, def) in seen.filter(|(name, _)| offered.insert(name.clone())) {
         let kind = match def.map(|def| defs.get(def)) {
             None => "module",
             Some(def) if constant(def) => "constant",

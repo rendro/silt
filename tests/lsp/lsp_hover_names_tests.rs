@@ -137,3 +137,80 @@ fn hover_of_a_type_names_its_impls() {
     client.shutdown();
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A package of `model.silt` (the type), `shapes.silt` (a trait and its
+/// impl for the type) and `main.silt`, which imports both.
+fn shapes_package(tag: &str) -> std::path::PathBuf {
+    let n = crate::support::next_id();
+    let base = std::env::temp_dir().join(format!("silt_lsp_{tag}_{}_{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(base.join("src")).expect("mkdir");
+    let write = |path: &str, text: &str| fs::write(base.join(path), text).expect("write");
+    write(
+        "silt.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    );
+    write("src/model.silt", MODEL);
+    write(
+        "src/shapes.silt",
+        "import model\n\npub trait Shp {\n  fn area(self) -> Int\n}\n\ntrait Shp for model.Box {\n  fn area(self) -> Int { self.w }\n}\n",
+    );
+    write(
+        "src/main.silt",
+        "import model\nimport shapes\n\nfn main() {\n  println(shapes.Shp.area(model.Box { w: 2 }))\n}\n",
+    );
+    silt::testing::source::canonical_path(&base)
+}
+
+const MODEL: &str = "pub type Box { w: Int }\n";
+
+/// The impls line of a type names an impl written in its trait's module
+/// with no document of that module, nor one that imports it, open: it
+/// does not depend on what else the editor has open. FAILS on the base:
+/// no impls line until `main.silt` is opened (audit R16, RP-4).
+#[test]
+fn the_impls_line_names_an_impl_of_a_module_that_is_not_open() {
+    let base = shapes_package("hover_impls_unopened");
+    let model_uri = uri(&base.join("src/model.silt"));
+    let mut client = LspClient::spawn_with_root(Some(&uri(&base)));
+    client.did_open_and_wait(&model_uri, MODEL);
+    assert_eq!(
+        hover_text(&mut client, &model_uri, 0, 10),
+        "```silt\npub type Box { w: Int }\n```\n\nimpls: Shp (src/shapes.silt:7)"
+    );
+    client.shutdown();
+    let _ = fs::remove_dir_all(&base);
+}
+
+const INT_IMPL: &str = "trait Sh {\n  fn sh(self) -> String\n}\n\ntrait Sh for Int {\n  fn sh(self) -> String { \"int\" }\n}\n\nfn f(n: Int) -> String {\n  Sh.sh(n)\n}\n";
+
+/// The hover of a builtin type names the impls the program writes for
+/// it, as of a declared type. FAILS on the base: `type Int` alone
+/// (audit R16, RP-5).
+#[test]
+fn the_hover_of_a_builtin_type_names_its_impls() {
+    let n = crate::support::next_id();
+    let base = std::env::temp_dir().join(format!(
+        "silt_lsp_hover_int_impls_{}_{n}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(base.join("src")).expect("mkdir");
+    fs::write(
+        base.join("silt.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write");
+    let base = silt::testing::source::canonical_path(&base);
+    let main = base.join("src/main.silt");
+    fs::write(&main, INT_IMPL).expect("write");
+    let main_uri = uri(&main);
+    let mut client = LspClient::spawn_with_root(Some(&uri(&base)));
+    client.did_open_and_wait(&main_uri, INT_IMPL);
+    assert_eq!(
+        hover_text(&mut client, &main_uri, 8, 9),
+        "```silt\ntype Int\n```\n\nimpls: Sh (src/main.silt:5)"
+    );
+    client.shutdown();
+    let _ = fs::remove_dir_all(&base);
+}
