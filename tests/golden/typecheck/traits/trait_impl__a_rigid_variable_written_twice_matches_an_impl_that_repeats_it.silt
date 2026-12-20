@@ -1,0 +1,21 @@
+type P(a) = (a, a)
+
+type Box(a) { v: a }
+
+trait Sh {
+  fn sh(self) -> String
+}
+
+trait Sh for Box(P(a)) {
+  fn sh(self) -> String { "same" }
+}
+
+fn two(x: a, y: a) -> String { Sh.sh(Box { v: (x, y) }) }
+
+fn wrap(x: a) -> String { two(x, x) }
+
+fn main() {
+  println(two(1, 2))
+  println(two("a", "b"))
+  println(wrap([1]))
+}
