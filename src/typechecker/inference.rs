@@ -1687,9 +1687,16 @@ impl TypeChecker {
                 Type::Var(_) | Type::Rigid(_) | Type::App(..) | Type::Error | Type::Never
             ) && recv.split_constructor().is_none();
             if plain {
+                // (A tuple's or a function's type has type arguments, and
+                // no name a trait's impl can be for.)
+                let why = match recv {
+                    Type::Container(Container::Tuple(_)) => "is a tuple type",
+                    Type::Fun(..) => "is a function type",
+                    _ => "takes no type arguments",
+                };
                 let message = format!(
-                    "trait '{}' is for type constructors, and type '{}' takes no type \
-                     arguments, so it is not a type constructor",
+                    "trait '{}' is for type constructors, and type '{}' {why}, so it is not \
+                     a type constructor",
                     self.show_trait(tr),
                     self.show_type(&recv)
                 );

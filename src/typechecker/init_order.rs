@@ -97,7 +97,9 @@
 //! top-level `let`s it names outside closures, whose values it reads.
 //! Any other `let` needs every `let` its initialiser reaches.
 
-use super::order::{Mention, is_ring, references_in_expr, references_in_pattern, strong_parts};
+use super::order::{
+    Mention, is_ring, references_in_expr, references_in_pattern, strong_parts, way_to,
+};
 use super::*;
 use crate::ast::Selection;
 use crate::defs::{DefId, TraitId, TypeId};
@@ -191,47 +193,6 @@ fn reached_lets(
         }
     }
     reached
-}
-
-/// The way from the node `start` to the node `goal` that the search of
-/// `init_order` for what `start` needs finds (breadth first over
-/// `edges`, in their order): the nodes after `start`, `goal` last. Empty
-/// where `goal` is not reached. Only through the nodes `inside` says are
-/// in: the part of `start` and `goal`, where `goal` reaches `start` (a
-/// way between them leaves it nowhere).
-fn way_to(
-    edges: &[Vec<usize>],
-    inside: &dyn Fn(usize) -> bool,
-    start: usize,
-    goal: usize,
-) -> Vec<usize> {
-    let mut from: HashMap<usize, usize> = HashMap::new();
-    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-    for &target in edges[start].iter().filter(|t| inside(**t)) {
-        if let std::collections::hash_map::Entry::Vacant(unseen) = from.entry(target) {
-            unseen.insert(start);
-            queue.push_back(target);
-        }
-    }
-    while let Some(node) = queue.pop_front() {
-        if node == goal {
-            let mut way = vec![node];
-            let mut at = node;
-            while from[&at] != start {
-                at = from[&at];
-                way.push(at);
-            }
-            way.reverse();
-            return way;
-        }
-        for &target in edges[node].iter().filter(|t| inside(**t)) {
-            if let std::collections::hash_map::Entry::Vacant(unseen) = from.entry(target) {
-                unseen.insert(node);
-                queue.push_back(target);
-            }
-        }
-    }
-    Vec::new()
 }
 
 /// What showing a value of the type `ty` can call: the types `ty` is
@@ -971,43 +932,27 @@ impl TypeChecker {
                 continue;
             }
             // The shortest way back to `start` over the `let`s.
-            let mut from: HashMap<usize, usize> = HashMap::new();
-            let mut queue: std::collections::VecDeque<usize> =
-                std::collections::VecDeque::from([start]);
-            let mut back = false;
-            'search: while let Some(at) = queue.pop_front() {
-                for next in needs_of(at) {
-                    if next == start {
-                        from.insert(start, at);
-                        back = true;
-                        break 'search;
-                    }
-                    if let std::collections::hash_map::Entry::Vacant(unseen) = from.entry(next) {
-                        unseen.insert(at);
-                        queue.push_back(next);
-                    }
-                }
-            }
-            if !back {
+            let back = way_to(|at| needs_of(at).into_iter().map(|n| (n, ())), start, start);
+            if back.is_empty() {
                 continue;
             }
-            let mut ring = vec![start];
-            let mut at = from[&start];
-            while at != start {
-                ring.push(at);
-                at = from[&at];
-            }
-            ring.push(start);
-            ring.reverse();
+            let ring: Vec<usize> = std::iter::once(start)
+                .chain(back.iter().map(|s| s.0))
+                .collect();
             // The way round, each `let` by the name it is read by (a
             // `let` may bind several).
             let mut way: Vec<usize> = vec![start];
             for pair in ring.windows(2) {
                 match ways.get(&(pair[0], pair[1])) {
                     Some(read) => way.extend(read),
+                    // (The search of `init_order` for what the first
+                    // needs, through its part only: a way between the two
+                    // leaves it nowhere.)
                     None => {
                         let inside = |n: usize| part_of[n] == part_of[pair[0]];
-                        way.extend(way_to(&edges, &inside, pair[0], pair[1]))
+                        let next =
+                            |n: usize| edges[n].iter().filter(|&&t| inside(t)).map(|&t| (t, ()));
+                        way.extend(way_to(next, pair[0], pair[1]).into_iter().map(|s| s.0))
                     }
                 }
             }

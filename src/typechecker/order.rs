@@ -159,6 +159,41 @@ pub(super) fn is_ring(part: &[usize], next: &[Vec<usize>]) -> bool {
     part.len() > 1 || next[part[0]].contains(&part[0])
 }
 
+/// The shortest way from the node `start` to the node `goal` (breadth
+/// first over `next`, each node's successors in its order, the first way
+/// found kept): each node after `start`, with what `next` gives with the
+/// step to it, `goal` last. Empty where `goal` is not reached. A ring is
+/// the way from a node to itself.
+pub(super) fn way_to<E: Copy, I: IntoIterator<Item = (usize, E)>>(
+    mut next: impl FnMut(usize) -> I,
+    start: usize,
+    goal: usize,
+) -> Vec<(usize, E)> {
+    let mut from: HashMap<usize, (usize, E)> = HashMap::new();
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(node) = queue.pop_front() {
+        for (to, step) in next(node) {
+            let std::collections::hash_map::Entry::Vacant(unseen) = from.entry(to) else {
+                continue;
+            };
+            unseen.insert((node, step));
+            if to == goal {
+                let mut way = vec![(to, step)];
+                let mut at = node;
+                while at != start {
+                    let (before, step) = from[&at];
+                    way.push((at, step));
+                    at = before;
+                }
+                way.reverse();
+                return way;
+            }
+            queue.push_back(to);
+        }
+    }
+    Vec::new()
+}
+
 /// What a definition's body mentions: what a name resolves to, and,
 /// for an expression, the expression (a field access says what method
 /// it calls).

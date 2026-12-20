@@ -1,0 +1,20 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: trait 'Container' is for type constructors, and type '(Int, Int)' is a tuple type, so it is not a type constructor
+-- stderr-contains: trait 'Container' is for type constructors, and type 'Fn(Int) -> Int' is a function type, so it is not a type constructor
+-- stderr-contains: trait 'Container' is for type constructors, and type 'String' takes no type arguments
+-- stderr-not-contains: type '(Int, Int)' takes no type arguments
+-- A tuple's and a function's type have type arguments: given to a method
+-- of a trait of type constructors, the error says what they are, not that
+-- they take no type arguments.
+trait Container {
+  fn size(xs: Self(a)) -> Int
+}
+trait Container for List {
+  fn size(xs: List(a)) -> Int { 1 }
+}
+fn main() {
+  println(Container.size("s"))
+  println(Container.size((1, 2)))
+  println(Container.size({ x -> x + 1 }))
+}
