@@ -248,20 +248,31 @@ fn hover_on_a_variant_of_a_shared_name_shows_its_own_enum() {
     client.shutdown();
 }
 
-/// Coverage smoke test (round 62 phase-2 lock). Every authoritative
-/// qualified builtin name must have a non-empty doc string. Adding
+/// Coverage smoke test (round 62 phase-2 lock). Every member of a
+/// builtin module that completion offers must have a type to show and a
+/// non-empty doc string. Adding
 /// a new builtin without a `## \`<name>\`` section in the matching
 /// `*_MD` blob fails this test.
 #[test]
 fn every_authoritative_builtin_has_a_non_empty_doc_via_lsp_pipeline() {
     let docs = silt::testing::builtins::registry::docs::builtin_docs();
-    let sigs = silt::testing::typechecker::builtin_type_signatures();
+    use silt::testing::module;
+    let names = module::builtin_modules().iter().flat_map(|m| {
+        let members = module::builtin_module_functions(m)
+            .into_iter()
+            .chain(module::builtin_module_constants(m));
+        members.map(move |member| format!("{m}.{member}"))
+    });
 
     let mut missing: Vec<String> = Vec::new();
-    for name in sigs.keys() {
-        match docs.get(name) {
-            None => missing.push(name.clone()),
-            Some(d) if d.trim().is_empty() => missing.push(name.clone()),
+    for name in names {
+        assert!(
+            silt::testing::typechecker::builtin_member_type(&name).is_some(),
+            "{name} has no type to show"
+        );
+        match docs.get(&name) {
+            None => missing.push(name),
+            Some(d) if d.trim().is_empty() => missing.push(name),
             _ => {}
         }
     }

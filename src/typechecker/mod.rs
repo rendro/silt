@@ -70,7 +70,8 @@ pub(crate) use crate::types::{Scheme, TraitKey, TyVar, Type, TypeRef};
 
 use crate::diagnostic::{Code, Diagnostic, Severity};
 #[cfg(any(feature = "lsp", test, feature = "test-hooks"))]
-pub use builtin_env::builtin_type_signatures;
+#[cfg(feature = "lsp")]
+pub use builtin_env::builtin_member_type;
 use builtin_env::*;
 #[cfg(any(test, feature = "test-hooks"))]
 pub use builtin_env::{
