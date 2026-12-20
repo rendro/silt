@@ -1,0 +1,7 @@
+-- cmd: repl
+-- stdin: import io\nlet x = io.read_line()\ndata-line\n"after"\nx\n
+-- A line read from a pipe that does not go on with the entry above it is
+-- left to what the entry runs: `io.read_line` reads `data-line`, and
+-- the next entry is the one after it. The REPL used to take the line to
+-- see whether it went on with the entry, before it ran the entry, so the
+-- line ran as code and the read took the next entry's line (R16 RP-1).

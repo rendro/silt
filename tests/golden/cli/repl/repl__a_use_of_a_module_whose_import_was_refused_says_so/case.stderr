@@ -1,0 +1,17 @@
+error[type]: type mismatch: expected Int, got String
+ --> bad.silt:1:21
+   |
+ 1 | pub fn f() -> Int { "x" }
+   |                     ^^^ type mismatch: expected Int, got String
+error[type]: module 'bad' is not imported
+ --> <repl:2>:1:1
+   |
+ 1 | bad.f()
+   | ^^^^^ module 'bad' is not imported
+  = help: the entry with `import bad` was refused for the errors shown with it; enter `import bad` again
+error[type]: module 'string' is not imported
+ --> <repl:3>:1:1
+   |
+ 1 | string.length("ab")
+   | ^^^^^^^^^^^^^ module 'string' is not imported
+  = help: enter `import string` first

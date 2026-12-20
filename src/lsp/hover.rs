@@ -591,50 +591,14 @@ impl Server {
             let Some(id) = def_of_key(session, &key) else {
                 continue;
             };
-            let files = ProjectFiles {
+            let files = crate::diagnostic::FilesFrom {
                 sources: session.sources(),
-                dir: &module.project,
+                dir: Some(&module.project),
             };
             impls.extend(session.impls_for(id, &files));
         }
         impls.sort();
         impls.dedup();
         crate::session::impls_line(&impls)
-    }
-}
-
-/// The files of a project as a hover names them: by their path from the
-/// project's directory (`src/model.silt`), a file outside it by its
-/// whole path.
-struct ProjectFiles<'a> {
-    sources: &'a crate::source::SourceMap,
-    dir: &'a std::path::Path,
-}
-
-impl crate::diagnostic::SourceView for ProjectFiles<'_> {
-    fn locate(&self, span: crate::source::Span) -> Option<crate::diagnostic::Located> {
-        use crate::source::SourceName;
-        let name = &self.sources.get(span.file)?.path;
-        let file = match name {
-            // (From the project's directory with `/` on every system, as
-            // the file is named in the code.)
-            SourceName::Path(p) | SourceName::Overlay(p) | SourceName::Manifest(p) => {
-                match p.strip_prefix(self.dir) {
-                    Ok(relative) => {
-                        let parts: Vec<String> = (relative.components())
-                            .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                            .collect();
-                        crate::source::shown_path(parts.join("/"))
-                    }
-                    Err(_) => crate::source::shown_path(p),
-                }
-            }
-            other => crate::diagnostic::source_name_for_display(other)?,
-        };
-        Some(crate::diagnostic::Located {
-            file,
-            position: self.sources.position(span),
-            shown: None,
-        })
     }
 }

@@ -655,7 +655,21 @@ impl Vm {
     /// the entries before it too, whose values stay.
     pub(crate) fn load(&mut self, program: &crate::program::Program) {
         self.runtime.types.lock().extend(&program.types);
-        self.runtime.files.lock().program = Some(Arc::new(runtime::EntryFiles::of(program)));
+        // (Named as a user who runs the entry file by its name, in its
+        // directory, sees them: what names the places of a runtime error
+        // that `task.guard` catches where no front door names them, an
+        // embedder's, the playground's.)
+        let dir = match program.files.get(program.entry_file).map(|file| &file.path) {
+            Some(
+                crate::source::SourceName::Path(p)
+                | crate::source::SourceName::Overlay(p)
+                | crate::source::SourceName::Manifest(p),
+            ) => p.parent().map(std::path::Path::to_path_buf),
+            _ => None,
+        };
+        let sources = program.files.clone();
+        self.runtime.files.lock().program =
+            Some(Arc::new(crate::diagnostic::FilesFrom { sources, dir }));
         // (A description taken in anew may differ from the one a decoder
         // was decided by.)
         self.runtime.value_refusals.write().clear();

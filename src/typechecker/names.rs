@@ -253,6 +253,9 @@ pub(crate) struct Source<'a> {
     /// binds where an earlier entry imported a module by that name, with
     /// the module.
     pub hidden_imports: &'a HashMap<Symbol, Symbol>,
+    /// For a REPL entry: the modules that earlier entries which were
+    /// refused imported.
+    pub(crate) refused_imports: &'a HashSet<Symbol>,
     /// Whether `import name` would load a module other than this one:
     /// a module of the package or a key of its `[dependencies]`.
     pub importable: &'a dyn Fn(Symbol) -> bool,
@@ -552,6 +555,7 @@ pub(crate) fn resolve_module(
         builtins: &builtins,
         imported_names,
         hidden_imports: source.hidden_imports,
+        refused_imports: source.refused_imports,
         importable: source.importable,
         locals: Vec::new(),
         previous: HashMap::new(),
@@ -1548,6 +1552,8 @@ struct Resolver<'a> {
     imported_names: HashMap<Symbol, ImportedName>,
     /// See [`Source::hidden_imports`].
     hidden_imports: &'a HashMap<Symbol, Symbol>,
+    /// See [`Source::refused_imports`].
+    refused_imports: &'a HashSet<Symbol>,
     /// See [`Source::importable`].
     importable: &'a dyn Fn(Symbol) -> bool,
     /// The local bindings in scope, innermost last.
@@ -1959,6 +1965,10 @@ impl Resolver<'_> {
             return crate::module::needs_feature(&format!("module `{module}`"), feature);
         }
         match self.kind {
+            ModuleKind::Cell if self.refused_imports.contains(&intern(module)) => format!(
+                "the entry with `import {module}` was refused for the errors shown with it; \
+                 enter `import {module}` again"
+            ),
             ModuleKind::Cell => format!("enter `import {module}` first"),
             _ => format!("add `import {module}` at the top of the file"),
         }
