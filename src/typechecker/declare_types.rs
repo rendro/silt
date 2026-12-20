@@ -382,10 +382,7 @@ impl TypeChecker {
         let declared = (td.params.iter().copied())
             .chain(vars.written.iter().map(|(name, _)| *name))
             .filter(|name| !vars.applied.iter().any(|(applied, _)| applied == name))
-            .filter(|name| {
-                self.case_mismatched_type_name(&resolve(*name), false)
-                    .is_none()
-            })
+            .filter(|name| !self.case_mismatched_type_name(&resolve(*name), false))
             .fold(Vec::new(), |mut names, name| {
                 if !names.contains(&name) {
                     names.push(name);

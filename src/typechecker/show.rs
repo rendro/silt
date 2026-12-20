@@ -89,8 +89,10 @@ impl TypeChecker {
         taken.extend(declared.values().map(|name| resolve(*name)));
         let mut used: Vec<String> = Vec::new();
         let mut mapping: HashMap<TyVar, Type> = HashMap::new();
-        let mut constructors = ["m", "n", "o", "p", "q", "r"].into_iter().map(String::from);
-        let mut letters = ('a'..='z').map(|c| c.to_string());
+        let (mut constructors, mut letters) = (
+            crate::types::var_names('m'..='r'),
+            crate::types::var_names('a'..='z'),
+        );
         for v in free {
             if !quantified.contains(&v) {
                 continue;
@@ -104,12 +106,13 @@ impl TypeChecker {
                         .map(|name| resolve(*name))
                         .filter(|name| heads.contains(&v) && !taken.contains(name))
                 });
-            let name = match written {
-                Some(name) => Some(name),
-                None if heads.contains(&v) => constructors.find(|n| !taken.contains(n)),
-                None => letters.find(|n| !taken.contains(n)),
-            }
-            .unwrap_or_else(|| "_".to_string());
+            let names = match heads.contains(&v) {
+                true => &mut constructors,
+                false => &mut letters,
+            };
+            let Some(name) = written.or_else(|| names.find(|n| !taken.contains(n))) else {
+                continue;
+            };
             taken.push(name.clone());
             used.push(name.clone());
             let id = RigidId {
@@ -807,30 +810,21 @@ impl TypeChecker {
         self.errors.push(d);
     }
 
-    /// The known type that `name`, a name in a type annotation, spells
-    /// in the wrong case: `int` → `Int`, `INT` → `Int`, `option` →
-    /// `Option`. Type names are case-sensitive and declarations must be
-    /// capitalised, so such a name can only be a typo for that type.
-    /// Unless `name` is applied to arguments (`q(Int)`), one-letter
-    /// names are left alone: `a`, `e`, `t` are the usual type variables,
-    /// whatever types a program declares.
-    pub(super) fn case_mismatched_type_name(&self, name: &str, applied: bool) -> Option<String> {
-        if !applied && name.chars().count() < 2 {
-            return None;
-        }
-        (self.type_names())
-            .filter(|candidate| candidate != name && candidate.eq_ignore_ascii_case(name))
-            .min()
-    }
-
-    /// The names of the types the session knows: the builtin ones, the
-    /// records, enums and aliases.
-    fn type_names(&self) -> impl Iterator<Item = String> + '_ {
-        (crate::types::builtins::BUILTIN_TYPES.iter())
-            .map(|t| t.name.to_string())
-            .chain(self.tables.records.keys().map(|t| resolve(t.name)))
-            .chain(self.tables.enums.keys().map(|t| resolve(t.name)))
-            .chain(self.tables.type_aliases.iter().map(|t| resolve(t.name)))
+    /// Whether `name`, a name in a type annotation, is a type the
+    /// module can write (`types_offered`) but for case and `_`: `int`,
+    /// `INT`, `my_box` for `MyBox`. Type names are case-sensitive and
+    /// declarations must be capitalised, so such a name can only be a
+    /// typo for that type. Unless `name` is applied to arguments
+    /// (`q(Int)`), one-letter names are left alone: `a`, `e`, `t` are
+    /// the usual type variables, whatever types a program declares.
+    pub(super) fn case_mismatched_type_name(&self, name: &str, applied: bool) -> bool {
+        (applied || name.chars().count() >= 2)
+            && (self.guesser.borrow_mut()).has_folded(
+                super::suggest::Kind::Type,
+                name,
+                self.known_types(),
+                || self.types_offered(),
+            )
     }
 
     /// The error and help for `name` (resolved to `res`), which names
@@ -908,11 +902,17 @@ impl TypeChecker {
     /// write it (`types_offered`), and whether it is the name but for
     /// case and `_`: the module's guesser's (`suggest::Guesser`).
     pub(super) fn type_guess(&self, name: &str) -> Option<(bool, String)> {
-        let types =
-            self.tables.records.len() + self.tables.enums.len() + self.tables.type_aliases.len();
-        (self.guesser.borrow_mut()).guess(super::suggest::Kind::Type, name, types, || {
-            self.types_offered()
-        })
+        (self.guesser.borrow_mut()).guess(
+            super::suggest::Kind::Type,
+            name,
+            self.known_types(),
+            || self.types_offered(),
+        )
+    }
+
+    /// The number of the session's types, which `types_offered` reads.
+    fn known_types(&self) -> usize {
+        self.tables.records.len() + self.tables.enums.len() + self.tables.type_aliases.len()
     }
 
     /// The types a "did you mean" may offer, by name, each as this
@@ -920,7 +920,7 @@ impl TypeChecker {
     /// as an import here puts it in reach (`regex.Regex` under `import
     /// regex`), else with the import to add (`regex.Regex` (a type of
     /// module `regex`, after `import regex`)); of several types of one
-    /// name the first of those, in that order. Not a type no import
+    /// name the first of those, in that order (`lowest_ranked`). Not a type no import
     /// written here reaches, a type another module keeps private, nor
     /// `Fn` and `Tuple`, which name a type only in an impl's header. One
     /// pass over the session's types.
@@ -938,38 +938,57 @@ impl TypeChecker {
             .copied();
         let private =
             |r: TypeRef| (self.def(r.id.0)).is_some_and(|def| def.vis == crate::defs::Vis::Private);
-        let mut offered: HashMap<String, (u8, String)> = HashMap::new();
-        for r in builtin.chain(declared) {
-            if super::typeexpr::impl_only_type_message(r).is_some() {
-                continue;
+        lowest_ranked((builtin.chain(declared)).filter_map(|r| {
+            let module = self.module_of_type(r);
+            if super::typeexpr::impl_only_type_message(r).is_some()
+                || (module.is_some_and(|m| m != self.module) && private(r))
+            {
+                return None;
             }
             let name = resolve(r.name);
-            let shown = match self.module_of_type(r) {
-                None => Some((0, format!("`{name}`"))),
-                Some(module) if module == self.module => Some((0, format!("`{name}`"))),
-                Some(_) if private(r) => None,
-                Some(module) => match self.spelling_in_reach(module, &name) {
-                    Some(written) => Some((1, format!("`{written}`"))),
-                    None => self.import_path(module).map(|path| {
-                        (
-                            2,
-                            format!(
-                                "`{path}.{name}` (a type of module `{path}`, after `import {path}`)"
-                            ),
-                        )
-                    }),
-                },
-            };
-            if let Some(shown) = shown
-                && offered.get(&name).is_none_or(|known| shown < *known)
-            {
-                offered.insert(name, shown);
-            }
-        }
-        (offered.into_iter())
-            .map(|(name, (_, shown))| (name, shown))
-            .collect()
+            let shown = self.offered_spelling(module, &name, "type")?;
+            Some((name, shown))
+        }))
     }
+
+    /// How a "did you mean" writes `name`, a `what` ("type", "trait") of
+    /// `module` (none: silt's own), with its rank: bare for the module's
+    /// own and silt's (0), as an import here puts it in reach (1), else
+    /// with the import to add (2); none where no import written here
+    /// reaches the module.
+    pub(super) fn offered_spelling(
+        &self,
+        module: Option<crate::defs::ModuleId>,
+        name: &str,
+        what: &str,
+    ) -> Option<(u8, String)> {
+        match module {
+            Some(module) if module != self.module => match self.spelling_in_reach(module, name) {
+                Some(written) => Some((1, format!("`{written}`"))),
+                None => self.import_path(module).map(|path| {
+                    let help = format!("(a {what} of module `{path}`, after `import {path}`)");
+                    (2, format!("`{path}.{name}` {help}"))
+                }),
+            },
+            _ => Some((0, format!("`{name}`"))),
+        }
+    }
+}
+
+/// Of the spellings of each name (`TypeChecker::offered_spelling`), the
+/// one of the lowest rank, of those the first in text order.
+pub(super) fn lowest_ranked(
+    candidates: impl IntoIterator<Item = (String, (u8, String))>,
+) -> HashMap<String, String> {
+    let mut offered: HashMap<String, (u8, String)> = HashMap::new();
+    for (name, shown) in candidates {
+        if offered.get(&name).is_none_or(|known| shown < *known) {
+            offered.insert(name, shown);
+        }
+    }
+    (offered.into_iter())
+        .map(|(name, (_, shown))| (name, shown))
+        .collect()
 }
 
 /// Call `f` with each unification variable of `ty` (those of type

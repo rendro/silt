@@ -1,0 +1,3 @@
+pub type Box { v: Int }
+
+pub fn make() -> Box { Box { v: 1 } }
