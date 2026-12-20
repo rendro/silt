@@ -27,6 +27,7 @@ pub(crate) mod prelude;
 pub(crate) mod process;
 pub(crate) mod regex;
 pub mod registry;
+pub(crate) mod stdin;
 pub(crate) mod stream;
 pub(crate) mod string;
 #[cfg(feature = "tcp")]

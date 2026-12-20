@@ -1,0 +1,10 @@
+:help takes no argument
+unknown REPL command ':types 1'; type :help for the list
+error[parse]: expected expression, found :
+ --> <repl:1>:2:1
+   |
+ 2 | :types 1
+   | ^ expected expression, found :
+the entry being read is dropped: the line is a REPL command
+:quit takes no argument
+:h takes no argument

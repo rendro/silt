@@ -149,6 +149,10 @@ pub(super) struct Cells {
     /// The cells added since that were not committed, and whose
     /// declarations the session has not forgotten yet.
     dropped: Vec<ModuleId>,
+    /// The names of the modules that cells which were not committed
+    /// imported: a later use of one without its import is told that the
+    /// entry with the import was refused.
+    pub(super) refused_imports: HashSet<Symbol>,
     /// What binds each top-level name the committed cells bind.
     scope: HashMap<Symbol, Binder>,
     /// The modules (not cells) whose code the committed cells installed.

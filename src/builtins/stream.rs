@@ -8,8 +8,9 @@
 //! its reader to ask for one, for an I/O operation), so a thousand
 //! stages cost no thread. A transform takes a value from its input
 //! only when its reader asks for one; a source works ahead, up to the
-//! capacity of its output; `stream.buffered(n)` takes up to `n` values
-//! before they are asked for.
+//! capacity of its output (`stream.stdin_lines`, which reads what the
+//! program reads too, only when asked); `stream.buffered(n)` takes up
+//! to `n` values before they are asked for.
 //!
 //! A sink (collect, fold, count, ...) runs in the caller's task and
 //! waits there for each value.
@@ -88,6 +89,16 @@ const DRAINS: Output = Output {
     capacity: AHEAD,
     ahead: 0,
     drains: true,
+};
+
+/// A source that takes what the program holds too (`stream.stdin_lines`:
+/// the program's stdin): it reads a value only when its reader asks for
+/// one, or while its reader drains it, so what it did not give stays
+/// for the program's other readers.
+const ASKED: Output = Output {
+    capacity: AHEAD,
+    ahead: 0,
+    drains: false,
 };
 
 /// A transform that may stop before its input ends (`take`,
@@ -192,6 +203,15 @@ enum Next {
     /// Run a blocking operation on the I/O pool, on what `On` says,
     /// until `SILT_IO_TIMEOUT` at most.
     Io(Box<dyn FnOnce() -> Value + Send>, On),
+    /// What the first gives (`Got::Io` of it), taken in the pipe's
+    /// task without waiting: what a source finds held already
+    /// (`stream.stdin_lines`: a line of the program's stdin buffer).
+    /// When it gives nothing, the operation, as `Io`.
+    Read(
+        Box<dyn FnOnce() -> Option<Value> + Send>,
+        Box<dyn FnOnce() -> Value + Send>,
+        On,
+    ),
     /// It is finished. A sink's value; a stage's is ignored.
     Done(Value),
     /// A sink is finished by a failure of its own (a write that failed):
@@ -534,11 +554,12 @@ impl Pipe {
                     next = Next::Take(index);
                     continue;
                 }
-                // A stage takes a value only when its reader asks for
-                // one, or while it may fill its output (its reader
-                // drains it; `stream.buffered` holds values ahead):
-                // until then it waits, with nothing taken.
-                take @ (Next::Take(_) | Next::TakeAny)
+                // A stage takes a value, and a source reads, only when
+                // its reader asks for one, or while it may fill its
+                // output (a source works ahead; its reader drains it;
+                // `stream.buffered` holds values ahead): until then it
+                // waits, with nothing taken.
+                take @ (Next::Take(_) | Next::TakeAny | Next::Io(..) | Next::Read(..))
                     if self.out.is_some() && self.output().is_none_or(|out| !out.is_asked()) =>
                 {
                     // Its readers have let the output go: nobody asks.
@@ -636,6 +657,13 @@ impl Pipe {
                     self.state = State::Calling;
                     return Ok(vm.call(callee, args));
                 }
+                Next::Read(held, operation, on) => match held() {
+                    Some(value) => Got::Io(value),
+                    None => {
+                        next = Next::Io(operation, on);
+                        continue;
+                    }
+                },
                 Next::Io(
                     operation,
                     On {
@@ -1131,14 +1159,32 @@ fn on_held(held: &Arc<Held>) -> On {
 fn reading(
     vm: &mut Vm,
     name: &'static str,
+    output: Output,
     on: On,
+    read: impl FnMut() -> Vec<Value> + Send + 'static,
+) -> Result<Step, VmError> {
+    reading_held(vm, name, output, on, None, read)
+}
+
+/// What a source of [`reading_held`] finds held without reading: its
+/// next item, or none.
+type HeldItem = Arc<dyn Fn() -> Option<Value> + Send + Sync>;
+
+/// A source as [`reading`] makes, that first takes what `held` gives,
+/// in its own task, and reads only when that is nothing ([`Next::Read`]).
+fn reading_held(
+    vm: &mut Vm,
+    name: &'static str,
+    output: Output,
+    on: On,
+    held: Option<HeldItem>,
     read: impl FnMut() -> Vec<Value> + Send + 'static,
 ) -> Result<Step, VmError> {
     let read = Arc::new(Mutex::new(read));
     let mut failed = false;
     let mut items = std::collections::VecDeque::new();
     let stop = on.stop.clone().map(|stop| Arc::new(Armed::new(stop)));
-    stage_on(vm, name, vec![], SOURCE, stop, None, move |got| {
+    stage_on(vm, name, vec![], output, stop, None, move |got| {
         // The next item read, which ends the source if it is an error.
         fn emit(item: Value, failed: &mut bool) -> Next {
             *failed = matches!(&item, Value::Variant(item) if item.is(bv::ERR));
@@ -1149,7 +1195,15 @@ fn reading(
                 Some(item) => emit(item, &mut failed),
                 None => {
                     let read = read.clone();
-                    Next::Io(Box::new(move || Value::list((read.lock())())), on.clone())
+                    let io = Box::new(move || Value::list((read.lock())()));
+                    match held.clone() {
+                        Some(held) => Next::Read(
+                            Box::new(move || held().map(|item| Value::list(vec![item]))),
+                            io,
+                            on.clone(),
+                        ),
+                        None => Next::Io(io, on.clone()),
+                    }
                 }
             },
             Got::Io(Value::List(read)) => {
@@ -1176,18 +1230,45 @@ fn one_a_read(
     move || read().into_iter().collect()
 }
 
-/// The reads of `stream.stdin_lines`: each gives the lines, without
-/// their `\n` or `\r\n`, that are complete in what has been read,
-/// reading until one is or stdin ends; at the end, the bytes after the
-/// last `\n` are the last line, if there are any. A read takes what
-/// stdin has, up to [`READ_AT_ONCE`] bytes, and does not wait for more:
-/// a line typed at a terminal comes as it is typed, and a pipe gives
-/// many lines a read. A line that is no UTF-8 ends the source with an
-/// error, after the lines before it, as `file_lines` ends.
-fn stdin_line_reads() -> impl FnMut() -> Vec<Value> + Send + 'static {
-    use std::io::Read;
-    let mut lines = LineReads::new(|buf: &mut [u8]| std::io::stdin().lock().read(buf));
-    move || lines.next_lines()
+/// The reads of `stream.stdin_lines`: each gives the next line,
+/// without its `\n` or `\r\n`, reading until it is complete or stdin
+/// ends; at the end, the bytes after the last `\n` are the last line, if
+/// there are any. A read takes from the process's one stdin buffer
+/// ([`super::stdin`]) what it holds, or what stdin has, up to
+/// [`READ_AT_ONCE`] bytes, and never past the next `\n`: the lines after
+/// it stay there for `io.read_line`, `io.read_stdin` and the REPL's
+/// next entry when the stream is not read to its end; the source takes
+/// a line only when its reader asks ([`ASKED`]). A line the buffer
+/// holds whole is taken without a read (the first of the two: see
+/// [`Next::Read`]); a read fills the buffer by up to [`READ_AT_ONCE`]
+/// bytes. A line that is no UTF-8 ends the source with an error, as
+/// `file_lines` ends.
+fn stdin_line_reads() -> (HeldItem, impl FnMut() -> Vec<Value> + Send + 'static) {
+    use std::io::BufRead;
+    let lines = LineReads::new(|buf: &mut [u8]| {
+        let mut stdin = super::stdin::stdin();
+        let held = stdin.fill_buf()?;
+        let line = held
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(held.len(), |at| at + 1);
+        let n = line.min(buf.len());
+        buf[..n].copy_from_slice(&held[..n]);
+        stdin.consume(n);
+        Ok(n)
+    });
+    let lines = Arc::new(Mutex::new(lines));
+    let reads = lines.clone();
+    let held: HeldItem = Arc::new(move || {
+        let mut lines = lines.lock();
+        // (Not while a read has a line in part, nor after the end.)
+        if lines.ended || !lines.pending.is_empty() {
+            return None;
+        }
+        let line = super::stdin::held_line()?;
+        Some(lines.held_line(&line))
+    });
+    (held, move || reads.lock().next_lines())
 }
 
 /// The lines of a source read a piece at a time by `read` (see
@@ -1297,6 +1378,27 @@ impl<R: FnMut(&mut [u8]) -> std::io::Result<usize>> LineReads<R> {
             ended: false,
             given: 0,
             looked: 0,
+        }
+    }
+
+    /// The line `line`, taken whole without a read, its `\n` or
+    /// `\r\n` with it if it has one: as [`LineReads::next_lines`] gives
+    /// it. A line that is no UTF-8 ends the lines.
+    fn held_line(&mut self, line: &[u8]) -> Value {
+        let line = match line.strip_suffix(b"\n") {
+            Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
+            // (The last line: a `\r` at its end is its own.)
+            None => line,
+        };
+        match line_text(line) {
+            Ok(line) => {
+                self.given += 1;
+                ok(Value::string(line))
+            }
+            Err(_) => {
+                self.ended = true;
+                bad_line(self.given + 1, "stdin")
+            }
         }
     }
 
@@ -1820,7 +1922,7 @@ builtins! {
         };
         let path = path.to_string();
         let mut file: Option<std::fs::File> = None;
-        reading(vm, "stream.file_chunks", ON_A_FILE, one_a_read(move || {
+        reading(vm, "stream.file_chunks", SOURCE, ON_A_FILE, one_a_read(move || {
             use std::io::{Read, Seek};
             if file.is_none() {
                 match std::fs::File::open(&path) {
@@ -1861,7 +1963,7 @@ builtins! {
         let mut read_lines: u64 = 0;
         // The lines of up to READ_AT_ONCE bytes a read, each without its
         // `\n` or `\r\n` (as `BufRead::lines` gives them).
-        reading(vm, "stream.file_lines", ON_A_FILE, move || {
+        reading(vm, "stream.file_lines", SOURCE, ON_A_FILE, move || {
             let mut lines = Vec::new();
             if ended {
                 return lines;
@@ -1911,7 +2013,8 @@ builtins! {
 
     // (Stdin is read as a file is: a read under way is not stopped.)
     fn stdin_lines(vm) -> Result<Step, VmError> {
-        reading(vm, "stream.stdin_lines", ON_A_FILE, stdin_line_reads())
+        let (held, read) = stdin_line_reads();
+        reading_held(vm, "stream.stdin_lines", ASKED, ON_A_FILE, Some(held), read)
     }
 
     #[cfg(feature = "tcp")]
@@ -1927,6 +2030,7 @@ builtins! {
         reading(
             vm,
             "stream.tcp_chunks",
+            SOURCE,
             on,
             one_a_read(move || {
                 let (conn, _reading) = held.for_read()?;
@@ -1959,7 +2063,7 @@ builtins! {
             Err(e) => return Ok(failed_stream(vm, super::tcp::tcp_io_err(super::tcp::Doing::Using, &e))),
         };
         let on = on_held(&held);
-        reading(vm, "stream.tcp_lines", on, tcp_line_reads(held))
+        reading(vm, "stream.tcp_lines", SOURCE, on, tcp_line_reads(held))
     }
 
     // ── Transforms ────────────────────────────────────────────────────────
@@ -2567,6 +2671,7 @@ mod tests {
         let started = reading(
             &mut vm,
             "test.source",
+            SOURCE,
             on,
             one_a_read(move || next.recv().ok()),
         );
@@ -2596,7 +2701,9 @@ mod tests {
             .and_then(|l| std::net::TcpStream::connect(l.local_addr()?))
             .expect("a connection");
         let conn = crate::runtime::handle::TcpStreamHandle::plain(0, stream);
-        let started = reading(&mut vm, "test.source", on_tcp(&conn), || panic!("no read"));
+        let started = reading(&mut vm, "test.source", SOURCE, on_tcp(&conn), || {
+            panic!("no read")
+        });
         let Ok(Step::Done(Value::Channel(out))) = started else {
             panic!("the source did not start");
         };
