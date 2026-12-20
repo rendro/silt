@@ -2629,7 +2629,8 @@ fn test_scheduler_list_fold_with_yielding_callback_string_acc() {
 // `list.fold` and the other builtins of `vm::iterate` call their
 // function for each element in the frame of the last call
 // (`Native::again`): a fold over ten thousand elements makes no frame
-// for each.
+// for each. (One may be made where a slice ends, 2000 steps: a few
+// dozen here.)
 
 /// A function `add_score` with a bound, as a fold's function.
 const BOUND_ADD: &str = "trait Score {\n  fn score(self) -> Int\n}\n\
@@ -2673,14 +2674,14 @@ fn a_builtin_calls_its_function_again_in_the_frame_of_the_last_call() {
     ] {
         let (given, made) = frames_made(decls, call);
         assert_eq!(given, value, "{call}");
-        assert!(made < 10, "{call} made {made} frames");
+        assert!(made < 100, "{call} made {made} frames");
     }
     // A function with a bound, whose dictionary comes with each call:
     // the frames are those of its calls of `Score.score`, one a round.
     let (given, made) = frames_made(BOUND_ADD, "list.fold(1..10000, 0, add_score)");
     assert_eq!(given, sum);
     assert!(
-        made < 10_010,
+        made < 10_100,
         "a fold of a function with a bound made {made} frames"
     );
     // (Frames are counted: a recursion makes one for each call.)
@@ -8470,5 +8471,106 @@ fn main() {
             ]))
         );
         assert_eq!(calls, 10, "the constructors called through call_value");
+    }
+}
+
+/// An I/O operation that panics with something other than a text fails
+/// with the text that stands for such a panic's message, as a builtin
+/// or a host function that does (`panic_message`).
+#[test]
+fn an_io_operation_that_panics_with_no_text_says_so_as_a_builtin_does() {
+    fn failure(why: IoFailure<'_>) -> Value {
+        Value::string(why.text())
+    }
+    let vm = Vm::new(HostIo::process());
+    let op = vm
+        .runtime
+        .io_pool
+        .submit(failure, Vec::new(), Leave::RunsOut, |_| {
+            std::panic::panic_any(42_i32)
+        });
+    let wait = op.wait(&vm, Limit::None);
+    let _ = vm
+        .runtime
+        .scheduler
+        .block_thread(wait, crate::scheduler::Blocks::Thread);
+    let text = op.cell.get().cloned().expect("the operation has ended");
+    assert_eq!(text, Value::string(format!("panic: {NO_PANIC_TEXT}")));
+}
+
+/// The thread that runs the program's own code lets go of the feeders
+/// that its takes held back (`Holding`) at the end of each slice, as a
+/// task does, and its slice is a task's: a loop on it that polls for
+/// what a feeder does next waits a slice for it, not a million steps.
+mod program_slice {
+    use super::*;
+    use crate::session::HostModule;
+    use crate::session::testing::compile_given_with;
+    use crate::value::HostCall;
+
+    /// How many channels the program's thread holds back after it took
+    /// a value from a stream whose feeder waits for room, and then
+    /// computed some 25,000 steps without waiting; at the slice
+    /// `slice`, the scheduler's where `None`.
+    fn held_after_a_take(slice: Option<usize>) -> Value {
+        let probe = HostModule::new("probe").function("fn held() -> Int", |_: &HostCall<'_>| {
+            Ok(Value::Int(
+                crate::runtime::sync::channel::held_count() as i64
+            ))
+        });
+        let source = "\
+import channel
+import host
+import probe
+import stream
+import time
+fn spin(n: Int) -> Int {
+  match n {
+    0 -> 0
+    _ -> spin(n - 1)
+  }
+}
+fn wait_for(log: Channel(Int), want: Int) -> () {
+  match channel.receive(log) {
+    Some(n) -> match n >= want {
+      true -> ()
+      false -> wait_for(log, want)
+    }
+    None -> ()
+  }
+}
+fn main() {
+  let log = channel.new(100)
+  let s = stream.unfold(1) { n ->
+    channel.send(log, n)
+    Some((n, n + 1))
+  }
+  let _ = channel.receive(s)
+  wait_for(log, 17)
+  time.sleep(time.ms(50))
+  let _ = channel.receive(s)
+  let _ = spin(5000)
+  host.give(probe.held())
+}
+";
+        let (program, given) =
+            compile_given_with(source, vec![probe]).unwrap_or_else(|e| panic!("{e:?}"));
+        let mut vm = Vm::new(HostIo::process());
+        if let Some(steps) = slice {
+            vm.set_time_slice(steps);
+        }
+        vm.run_program(&program).expect("the program runs");
+        given.last().expect("the program gives the count")
+    }
+
+    #[test]
+    fn the_program_thread_lets_go_of_a_held_feeder_within_a_slice() {
+        // The feeder has filled the 16 places ahead (2 to 17) and waits
+        // for room; the take holds it back. Some 25,000 steps later,
+        // past the end of the slice, it is let go.
+        assert_eq!(held_after_a_take(None), Value::Int(0));
+        // With a slice of a million steps it is still held back then:
+        // so it was held, and the end of the slice let it go.
+        assert_eq!(held_after_a_take(Some(1 << 20)), Value::Int(1));
     }
 }
