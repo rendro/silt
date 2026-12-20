@@ -203,15 +203,17 @@ fn trait_method(q: Option<&Qualify>, f: &FnDecl) -> TraitMethod {
 impl Server {
     /// What hover shows for silt's own type `id`: its declaration as the
     /// registry has it (a builtin module's written as a program names
-    /// it: `json.Value`), and below it its documentation, if it has any
-    /// (no type of the prelude has).
+    /// it: `json.Value`), the line of the impls the workspace writes for
+    /// it, and below them its documentation, if it has any (no type of
+    /// the prelude has).
     pub(super) fn builtin_type_hover_text(&self, doc: &Document, id: TypeId) -> Option<String> {
         let module = doc.module.as_ref()?;
         let def = self.projects.get(&module.project)?.session.defs().get(id.0);
         let name = resolve(def.name);
+        let impls = (self.impls_line(doc, id)).map_or(String::new(), |line| format!("\n\n{line}"));
         let Some(module) = def.module.builtin_name() else {
             return prelude_type_declaration(&name)
-                .map(|text| super::conversions::code_block(&text));
+                .map(|text| super::conversions::code_block(&text) + &impls);
         };
         let registry = crate::builtins::registry::registry();
         let of = registry.modules.iter().find(|m| m.name == module)?;
@@ -228,7 +230,7 @@ impl Server {
                 opaque_declaration(&format!("{module}.{name}"), *arity)
             }
         };
-        let mut value = super::conversions::code_block(&declaration);
+        let mut value = super::conversions::code_block(&declaration) + &impls;
         if let Some(text) = crate::builtins::registry::docs::type_docs()
             .get(&format!("{module}.{name}"))
             .map(|section| below_signature(section))

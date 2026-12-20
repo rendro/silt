@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import json\ntrait Sh { fn sh(self) -> String }\ntrait Sh for json.Value { fn sh(self) -> String { "v" } }\n:doc json.Value\n:quit\n
+-- `:doc` of a type of a builtin module names the impls the entries
+-- write for it, as the editor's hover does (audit R16, RP-5, review).
