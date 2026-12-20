@@ -221,7 +221,7 @@ impl Project {
 
 /// What tells one version of a file from another: its modification time
 /// and size, or nothing when it does not exist.
-type Stamp = Option<(SystemTime, u64)>;
+pub(super) type Stamp = Option<(SystemTime, u64)>;
 
 /// The stamps of the manifest and lockfile in `dir`.
 fn stamps(dir: &Path) -> Vec<Stamp> {
@@ -232,7 +232,7 @@ fn stamps(dir: &Path) -> Vec<Stamp> {
 }
 
 /// The stamp of the file at `path`.
-fn stamp_of(path: &Path) -> Stamp {
+pub(super) fn stamp_of(path: &Path) -> Stamp {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }

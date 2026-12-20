@@ -653,14 +653,15 @@ impl Tables {
         found
     }
 
-    /// Where the impls the session's modules write for the type `ty`
-    /// are: the span of each one's `trait T for U { ... }`.
+    /// The impls the session's modules write: each one's trait, the
+    /// type it is for, and the span of its `trait T for U { ... }`.
     #[cfg(any(feature = "lsp", feature = "repl"))]
-    pub(crate) fn written_impl_spans(&self, ty: crate::defs::TypeId) -> Vec<Span> {
+    pub(crate) fn written_impls(
+        &self,
+    ) -> impl Iterator<Item = (crate::defs::TraitId, crate::defs::TypeId, Span)> + '_ {
         (self.trait_impl_spans.iter())
-            .filter(|((_, of, _), span)| of.id == ty && span.is_in_source())
-            .map(|(_, span)| *span)
-            .collect()
+            .filter(|(_, span)| span.is_in_source())
+            .map(|((tr, of, _), span)| (tr.id, of.id, *span))
     }
 
     /// The fields of the record type `ty`, with their types, in
