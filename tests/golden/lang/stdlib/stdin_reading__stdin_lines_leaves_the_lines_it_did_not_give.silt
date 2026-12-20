@@ -1,0 +1,17 @@
+-- stdin: l1\nl2\nl3\nl4\nl5\n
+-- stream.stdin_lines reads from the process's one stdin buffer only as
+-- far as the lines it gives: after two of them are taken, io.read_line
+-- reads l3 and io.read_stdin the rest. It kept a whole read of what it
+-- had not given, and the later reads found stdin ended (R16 review of
+-- #631).
+import io
+import stream
+fn main() {
+  let first = stream.stdin_lines() |> stream.take(2) |> stream.collect
+  println(first)
+  println(io.read_line())
+  match io.read_stdin() {
+    Ok(rest) -> println("rest {rest}")
+    Err(e) -> println("err {e}")
+  }
+}

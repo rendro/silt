@@ -1,0 +1,6 @@
+-- cmd: repl
+-- stdin: import stream\nstream.stdin_lines() |> stream.take(1) |> stream.collect\ndata1\n1 + 41\n
+-- An entry that takes one line of stdin through stream.stdin_lines takes
+-- that line only: the next entry, 1 + 41, runs. The stream kept the rest
+-- of what it read, and the entries after it were gone (R16 review of
+-- #631).
