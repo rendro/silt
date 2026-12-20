@@ -286,6 +286,37 @@ fn complete_offers_keywords_builtins_and_what_the_text_declares() {
     assert_eq!(kind_of("tcp"), None);
 }
 
+/// Bare, what a program can write without an import: the prelude's
+/// types and traits too, and no module's variant, which needs its
+/// module (`time.Monday`). FAILS on the base: `Monday` and `Get`
+/// offered bare, no `Int`, `Option` or `Display`.
+#[test]
+fn complete_offers_bare_what_the_prelude_holds() {
+    let items = complete("fn main() {\n  1\n}\n");
+    let kind_of = |label: &str| {
+        items
+            .iter()
+            .find(|item| item.label == label)
+            .map(|item| item.kind)
+    };
+    for (label, kind) in [
+        ("Int", "type"),
+        ("Option", "type"),
+        ("Display", "type"),
+        ("Some", "constructor"),
+        ("println", "function"),
+    ] {
+        assert_eq!(kind_of(label), Some(kind), "{label}");
+    }
+    for bare in ["Monday", "Get", "Message"] {
+        assert_eq!(kind_of(bare), None, "{bare}");
+    }
+    assert_eq!(kind_of("time.Monday"), Some("constructor"));
+    // Each name once.
+    let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(labels.iter().filter(|l| **l == "println").count(), 1);
+}
+
 /// What the text sees is offered as the REPL offers it: an item it
 /// imports, an enum's variant under its type, each name a destructuring
 /// `let` binds.
