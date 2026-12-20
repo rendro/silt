@@ -1,0 +1,27 @@
+-- cmd: check
+-- requires-feature: postgres
+-- exit: 0
+-- stderr-not-contains: is not a declared type
+-- A program's own trait may be implemented for an opaque type of a
+-- builtin module, a postgres handle as `tcp.TcpStream`: the module's
+-- registry says the type and the number of its type arguments. (The
+-- handles were told they are no declared type.)
+import postgres
+trait Greet {
+  fn greet(self) -> String
+}
+trait Greet for postgres.PgPool {
+  fn greet(self) -> String { "pool" }
+}
+trait Greet for postgres.PgTx {
+  fn greet(self) -> String { "tx" }
+}
+trait Greet for postgres.PgCursor(a) {
+  fn greet(self) -> String { "cursor" }
+}
+fn hello(pool: postgres.PgPool) -> String {
+  Greet.greet(pool)
+}
+fn main() {
+  println("ok")
+}

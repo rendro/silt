@@ -33,43 +33,13 @@ pub(crate) const PAST_LIMIT: usize = 1024;
 
 impl TypeChecker {
     /// Whether the definition of the record or enum type `head` gives
-    /// it ever larger type arguments (`decoding::grows_from`). Asked once.
+    /// it ever larger type arguments (`decoding::grows`). Asked once.
     pub(super) fn type_grows(&self, head: TypeRef) -> bool {
         if let Some(&known) = self.growing_types.borrow().get(&head.id) {
             return known;
         }
-        // (Of the type `at`'s parameter `i`, each place `(type, j)` a
-        // field puts it in, and whether inside another type there.)
-        let edges = |at: TypeRef| -> Vec<(usize, (TypeRef, usize), bool)> {
-            fn walk(ty: &Type, params: &[TyVar], out: &mut Vec<(usize, (TypeRef, usize), bool)>) {
-                match ty {
-                    Type::Generic(u, args) => {
-                        let program = crate::defs::builtin_types()
-                            .get(u.id.0.0 as usize)
-                            .is_none();
-                        for (j, arg) in args.iter().enumerate() {
-                            if program {
-                                for var in crate::types::free_vars_in(arg) {
-                                    if let Some(i) = params.iter().position(|p| *p == var) {
-                                        out.push((i, (*u, j), *arg != Type::Var(var)));
-                                    }
-                                }
-                            }
-                            walk(arg, params, out);
-                        }
-                    }
-                    Type::Container(c) => c.parts().for_each(|part| walk(part, params, out)),
-                    _ => {}
-                }
-            }
-            let params = self.tables.type_params(at);
-            let mut out = Vec::new();
-            for (field, _) in self.tables.decoded_fields(at, &[]) {
-                walk(&field, &params, &mut out);
-            }
-            out
-        };
-        let grows = crate::builtins::registry::decoding::grows_from(head, |at| at.id, edges);
+        let fields = |at| self.decoded_field_types(at).unwrap_or_default();
+        let grows = crate::builtins::registry::decoding::grows(head.id, &fields);
         self.growing_types.borrow_mut().insert(head.id, grows);
         grows
     }

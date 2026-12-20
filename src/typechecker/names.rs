@@ -163,6 +163,20 @@ impl ModuleScope {
     }
 }
 
+/// The names a program sees without an import, for an editor to offer:
+/// the prelude's values and types, each with the definition it names.
+#[cfg(any(feature = "lsp", feature = "repl", feature = "playground"))]
+pub(crate) fn prelude_names() -> Vec<(Symbol, DefId)> {
+    let (_, scopes) = builtins();
+    let prelude = &scopes.prelude;
+    (prelude.values.iter().chain(&prelude.types))
+        .filter_map(|(name, binding)| match binding {
+            Binding::Def(id) => Some((*name, *id)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// What an import of a module names, for the resolver.
 #[derive(Clone, Copy)]
 pub(crate) enum Imported<'a> {

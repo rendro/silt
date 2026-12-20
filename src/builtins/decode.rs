@@ -749,6 +749,12 @@ impl Keys {
         self.0.is_empty()
     }
 
+    /// The key a field `name` of the document's own record is read from
+    /// (a CSV row's: it has no record below it).
+    pub(crate) fn column<'k>(&'k self, name: &'k str) -> &'k str {
+        self.0.get(name).map_or(name, std::string::String::as_str)
+    }
+
     /// The keys `map`, given to `caller` for values of `expected`,
     /// says; `written`: the slot of the `json.Decode` impl the program
     /// wrote for a type at its arguments, if one. A path that is no field's, one into
@@ -952,11 +958,11 @@ pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
 // then put in, document after document.
 
 /// What a decoder reads with: the runtime, and the impls a program wrote
-/// for the types it decodes, if it honours them (json does).
+/// for the types it decodes.
 pub(crate) struct Reader<'a> {
     rt: &'a Runtime,
     /// The slot of the `decode` the program wrote for a type.
-    impls: Option<Impls<'a>>,
+    impls: Impls<'a>,
 }
 
 /// Where a reader finds the impls a program wrote.
@@ -1016,17 +1022,19 @@ impl std::ops::Deref for Reader<'_> {
 }
 
 impl<'a> Reader<'a> {
-    /// A reader that decodes every type by its structure.
+    /// A reader of a program that wrote no impl: it decodes every type
+    /// by its structure.
     #[cfg(test)]
     pub(crate) fn new(rt: &'a Runtime) -> Reader<'a> {
-        Reader { rt, impls: None }
+        static NONE: fn(TypeId, &dyn Arguments) -> Impl = |_, _| Impl::None;
+        Reader::with_written(rt, &NONE)
     }
 
     /// A reader that honours the impls the program of `table` wrote.
     pub(crate) fn with_impls(rt: &'a Runtime, table: &'a crate::bytecode::Globals) -> Reader<'a> {
         Reader {
             rt,
-            impls: Some(Impls::Table(table)),
+            impls: Impls::Table(table),
         }
     }
 
@@ -1035,7 +1043,7 @@ impl<'a> Reader<'a> {
     pub(crate) fn with_written(rt: &'a Runtime, written: &'a Written<'a>) -> Reader<'a> {
         Reader {
             rt,
-            impls: Some(Impls::Written(written)),
+            impls: Impls::Written(written),
         }
     }
 
@@ -1043,10 +1051,9 @@ impl<'a> Reader<'a> {
     /// arguments `args`.
     pub(crate) fn written(&self, id: TypeId, args: &dyn Arguments) -> Impl {
         match self.impls {
-            None => Impl::None,
-            Some(Impls::Table(table)) => table.decoded(id, args),
+            Impls::Table(table) => table.decoded(id, args),
             #[cfg(any(test, feature = "postgres", feature = "test-hooks"))]
-            Some(Impls::Written(written)) => written(id, args),
+            Impls::Written(written) => written(id, args),
         }
     }
 
@@ -1055,8 +1062,9 @@ impl<'a> Reader<'a> {
     /// (`Impl::Unfit`): as the checker says it (`Lack::NoImpl`).
     fn unfit(&self, id: TypeId, args: Vec<FieldType>) -> Lack {
         let table = match self.impls {
-            Some(Impls::Table(table)) => Some(table),
-            _ => None,
+            Impls::Table(table) => Some(table),
+            #[cfg(any(test, feature = "postgres", feature = "test-hooks"))]
+            Impls::Written(_) => None,
         };
         let patterns = (table.into_iter()).flat_map(|table| table.decoded_patterns(id));
         let impls: Vec<std::string::String> = patterns
@@ -1087,13 +1095,11 @@ pub(crate) fn at_part(error: &Value, at: &str) -> Value {
     }
     let ended = |text: &Value| match text {
         Value::String(s, _) => {
-            let head = match path_start(s) {
-                Some(start) if start >= AT.len() => &s[..start - AT.len()],
-                _ => s,
-            };
-            let path = match path_start(s) {
-                Some(start) if start >= AT.len() => joined(at, &s[start..]),
-                _ => at.to_string(),
+            let (head, path) = match path_start(text) {
+                Some(start) if start >= AT.len() => {
+                    (&s[..start - AT.len()], joined(at, &s[start..]))
+                }
+                _ => (&**s, at.to_string()),
             };
             made(format!("{head}{AT}{path}"), head.len() + AT.len())
         }
@@ -1102,7 +1108,7 @@ pub(crate) fn at_part(error: &Value, at: &str) -> Value {
     let mut fields = variant.fields().to_vec();
     if variant.is(bv::JSON_MISSING_FIELD) {
         if let Some(Value::String(field, _)) = fields.first() {
-            let path = match path_start(field) {
+            let path = match path_start(&fields[0]) {
                 Some(0) => joined(at, field),
                 _ => key_path(at, field),
             };
@@ -1122,62 +1128,63 @@ pub(crate) fn at_part(error: &Value, at: &str) -> Value {
 /// What a message says before the path it ends with.
 const AT: &str = " at ";
 
-/// The texts of errors a decoder made that end with a path (or, of a
-/// `MissingField`, are one), by the address of the text: the text, and
-/// the byte its path starts at. A text is known by its allocation, which
-/// a value passed on as it is keeps, not by what it says: a text an impl
-/// writes is a new one, whatever it says. An entry whose text is gone is
-/// dropped when the table grows.
-static MADE: std::sync::Mutex<Made> = std::sync::Mutex::new(Made {
-    texts: None,
-    prune_at: 64,
-});
-
-struct Made {
-    /// By the address of the text.
-    texts: Option<std::collections::HashMap<usize, (std::sync::Weak<str>, usize)>>,
-    /// The number of entries at which the texts that are gone are
-    /// dropped.
-    prune_at: usize,
-}
-
-/// The string `text`, a decoder's, whose path starts at the byte
-/// `start`.
+/// The text `text`, a decoder's, whose path starts at the byte
+/// `start` (after a ` at `, or at 0 where the text is a path). The
+/// text is known as a decoder's by the mark of its string
+/// ([`crate::value::Ascii::mark`]), which a value passed on as it is
+/// keeps, not by what it says: a text an impl writes is a new one,
+/// whatever it says. The mark counts the ` at `s from the end of the
+/// text to the one its path starts after, and one more than the text
+/// has where it is a path; a text with more than a mark counts is no
+/// decoder's.
 fn made(text: std::string::String, start: usize) -> Value {
-    let text: Arc<str> = text.into();
-    let mut table = MADE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let prune_at = table.prune_at;
-    let texts = table.texts.get_or_insert_with(Default::default);
-    if texts.len() >= prune_at {
-        texts.retain(|_, (text, _)| text.strong_count() > 0);
-        let left = texts.len();
-        table.prune_at = (left * 2).max(64);
+    let ats = ats(&text).take_while(|at| at + AT.len() >= start).count();
+    let ascii = crate::value::Ascii::of(&text);
+    match u8::try_from(ats + usize::from(start == 0)) {
+        Ok(mark) if mark < REFUSAL => Value::String(text.into(), ascii.marked(mark)),
+        _ => Value::String(text.into(), ascii),
     }
-    let texts = table.texts.get_or_insert_with(Default::default);
-    // (A text at the address of one that is gone takes its entry.)
-    texts.insert(address(&text), (Arc::downgrade(&text), start));
-    Value::string(text)
 }
 
 /// The byte the path of `text` starts at, where `text` is a decoder's
 /// ([`made`]).
-fn path_start(text: &Arc<str>) -> Option<usize> {
-    let table = MADE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (made, start) = table.texts.as_ref()?.get(&address(text))?;
-    // (A text that is gone left its entry to one an impl wrote since at
-    // its address, which is no decoder's.)
-    let alive = made.upgrade()?;
-    Arc::ptr_eq(&alive, text).then_some(*start)
+fn path_start(text: &Value) -> Option<usize> {
+    let Value::String(text, ascii) = text else {
+        return None;
+    };
+    let before = match ascii.mark() {
+        0 | REFUSAL => return None,
+        mark => usize::from(mark - 1),
+    };
+    Some(ats(text).nth(before).map_or(0, |at| at + AT.len()))
 }
 
-/// The address of the text `text`, which no other text has while it
-/// lives.
-fn address(text: &Arc<str>) -> usize {
-    Arc::as_ptr(text).cast::<u8>() as usize
+/// The mark of the text of a decoder's refusal of a type
+/// ([`Error::Refused`]); a mark below it is one of a text with a path
+/// ([`made`]).
+const REFUSAL: u8 = crate::value::Ascii::MARK_MOST;
+
+/// The message of `error`, where it is a decoder's refusal of a type
+/// ([`Error::Refused`]) that an impl gave back.
+pub(crate) fn refused_message(error: &Value) -> Option<&str> {
+    let Value::Variant(variant) = error else {
+        return None;
+    };
+    match variant.fields().first() {
+        Some(Value::String(text, ascii)) if ascii.mark() == REFUSAL => Some(&**text),
+        _ => None,
+    }
+}
+
+/// Where each ` at ` of `text` starts, from its end (one may start at
+/// the last space of the one after it).
+fn ats(text: &str) -> impl Iterator<Item = usize> + '_ {
+    let mut end = text.len();
+    std::iter::from_fn(move || {
+        let at = text[..end].rfind(AT)?;
+        end = at + 1;
+        Some(at)
+    })
 }
 
 /// The text `text` of a decoder's error of a value at `at`: where it
@@ -1319,7 +1326,7 @@ struct Seen {
 // wherever it comes from; the checker keeps them of a type written at a
 // decoder's call.)
 use crate::builtins::registry::decoding::{
-    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Instances, Kind, Typed, Types, grows_from,
+    ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Instances, Kind, Typed, Types,
 };
 
 impl Seen {
@@ -1480,62 +1487,14 @@ pub(crate) fn counted(field_type: &FieldType) -> (usize, usize, bool) {
 }
 
 /// Whether the definition of the type `id` gives it ever larger type
-/// arguments (`decoding::grows_from`), as the checker judges it
+/// arguments (`decoding::grows`), as the checker judges it
 /// (`TypeChecker::type_grows`). Asked once per walk.
 fn type_grows(rt: &Reader, seen: &mut Seen, id: TypeId) -> bool {
     if let Some(&known) = seen.growing.get(&id) {
         return known;
     }
-    // (Of the type `at`'s parameter `i`, each place `(type, j)` a field
-    // puts it in, and whether inside another type there.)
-    let edges = |at: TypeId| -> Vec<(usize, (TypeId, usize), bool)> {
-        fn params_in(ty: &FieldType, out: &mut Vec<u16>) {
-            match ty {
-                FieldType::Param(i) => out.push(*i),
-                FieldType::KeyedMap(i, t) => {
-                    out.push(*i);
-                    params_in(t, out)
-                }
-                FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => params_in(t, out),
-                FieldType::Tuple(ts) | FieldType::Applied(_, ts) => {
-                    ts.iter().for_each(|t| params_in(t, out))
-                }
-                _ => {}
-            }
-        }
-        fn walk(ty: &FieldType, out: &mut Vec<(usize, (TypeId, usize), bool)>) {
-            match ty {
-                FieldType::Applied(u, args) => {
-                    for (j, arg) in args.iter().enumerate() {
-                        let mut found = Vec::new();
-                        params_in(arg, &mut found);
-                        for i in found {
-                            out.push((usize::from(i), (*u, j), *arg != FieldType::Param(i)));
-                        }
-                        walk(arg, out);
-                    }
-                }
-                FieldType::List(t)
-                | FieldType::Option(t)
-                | FieldType::Map(t)
-                | FieldType::KeyedMap(_, t) => walk(t, out),
-                FieldType::Tuple(ts) => ts.iter().for_each(|t| walk(t, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        if let Some(info) = rt.type_info(at) {
-            match &info.shape {
-                Shape::Record(fields) => fields.iter().for_each(|(_, field)| walk(field, &mut out)),
-                Shape::Enum(variants) => (variants.iter())
-                    .flat_map(|v| v.fields.iter())
-                    .for_each(|field| walk(field, &mut out)),
-                Shape::Opaque | Shape::Applied(_) => {}
-            }
-        }
-        out
-    };
-    let grows = grows_from(id, |at| at, edges);
+    let fields = |at| field_types(rt, at).unwrap_or_default();
+    let grows = crate::builtins::registry::decoding::grows(id, &fields);
     seen.growing.insert(id, grows);
     grows
 }
@@ -1683,17 +1642,9 @@ impl Types for Walked<'_> {
         let read = match seen.read.get(&id) {
             Some(read) => read.clone(),
             None => {
-                let fields = |at: TypeId| {
-                    if seen.written(rt, at, &[]) != Impl::None {
-                        return None;
-                    }
-                    let info = rt.type_info(at)?;
-                    Some(
-                        fields_of(&info)
-                            .into_iter()
-                            .map(|(_, f)| f.clone())
-                            .collect(),
-                    )
+                let fields = |at: TypeId| match seen.written(rt, at, &[]) {
+                    Impl::None => field_types(rt, at),
+                    _ => None,
                 };
                 let read: std::rc::Rc<[bool]> =
                     crate::builtins::registry::decoding::read_params(id, args.len(), &fields)
@@ -1744,6 +1695,17 @@ impl Types for Walked<'_> {
         };
         (self.with_info(id, unfilled)).expect("a type with fields")
     }
+}
+
+/// The types of the fields of the record or enum type `at` ([`fields_of`]).
+fn field_types(rt: &Runtime, at: TypeId) -> Option<Vec<FieldType>> {
+    let info = rt.type_info(at)?;
+    Some(
+        fields_of(&info)
+            .into_iter()
+            .map(|(_, f)| f.clone())
+            .collect(),
+    )
 }
 
 /// The fields of the record or enum type `ty`, each by its name or by its
@@ -1887,37 +1849,17 @@ fn record_judged(rt: &Reader, family: Family, ty: &TypeInfo, args: &[FieldType])
         let refusal = refusal_of(found, || shown_at(rt, &seen, ty, &args));
         Judged { refusal, written }
     };
-    // (Walked once per type and family: see `Runtime::refusals`; with
-    // the impls a program wrote, or at a generic type's arguments, once
-    // per type at them, family and impls: `Runtime::value_refusals`.)
-    if rt.impls.is_some() || !args.is_empty() {
-        let at = match (args.is_empty(), &ty.shape) {
-            (false, _) => FieldType::Applied(ty.id, args.to_vec()),
-            (true, Shape::Enum(_)) => FieldType::Enum(ty.id),
-            (true, _) => FieldType::Record(ty.id),
-        };
-        return known(rt, (at, family, rt.impls.is_some()), decide);
-    }
-    let (at, of) = (ty.id.0.0 as usize, family as usize);
-    if let Some(Some(refusal)) = rt.refusals.read().get(at).map(|known| &known[of]) {
-        let refusal = refusal.clone();
-        return Judged {
-            refusal,
-            written: false,
-        };
-    }
-    let found = decide();
-    let mut refusals = rt.refusals.write();
-    if refusals.len() <= at {
-        refusals.resize(at + 1, Default::default());
-    }
-    refusals[at][of] = Some(found.refusal.clone());
-    found
+    let at = match (args.is_empty(), &ty.shape) {
+        (false, _) => FieldType::Applied(ty.id, args.to_vec()),
+        (true, Shape::Enum(_)) => FieldType::Enum(ty.id),
+        (true, _) => FieldType::Record(ty.id),
+    };
+    known(rt, (at, family), decide)
 }
 
 /// What the decoders found of the type of `key` (`Runtime::value_refusals`),
 /// `decide`d the first time.
-fn known(rt: &Reader, key: (FieldType, Family, bool), decide: impl FnOnce() -> Judged) -> Judged {
+fn known(rt: &Reader, key: (FieldType, Family), decide: impl FnOnce() -> Judged) -> Judged {
     if let Some(found) = rt.value_refusals.read().get(&key) {
         return found.clone();
     }
@@ -1944,10 +1886,9 @@ pub(crate) fn judged(rt: &Reader, family: Family, target: &Target) -> Judged {
         };
         return record_judged(rt, family, &info, args);
     }
-    // (Walked once per type and family, and with or without the impls
-    // the program wrote, which are its own until a program is taken in
-    // anew.)
-    known(rt, (field_type.clone(), family, rt.impls.is_some()), || {
+    // (Walked once per type and family, with the impls the program
+    // wrote, which are its own until a program is taken in anew.)
+    known(rt, (field_type.clone(), family), || {
         let mut seen = Seen::default();
         let id = seen.at(field_type, &[]);
         match lacking(rt, family, id, &mut seen) {
@@ -1964,7 +1905,7 @@ pub(crate) fn judged(rt: &Reader, family: Family, target: &Target) -> Judged {
             {
                 Judged {
                     refusal: None,
-                    written: rt.impls.is_some(),
+                    written: true,
                 }
             }
             (found, written) => Judged {
@@ -1982,11 +1923,10 @@ pub(crate) fn refusal(rt: &Reader, family: Family, target: &Target) -> Option<st
     judged(rt, family, target).refusal
 }
 
-/// What the decoders decided of the types given to them that are no
-/// record or enum type without parameters, or with the impls a program
-/// wrote (`Runtime::value_refusals`): of each type, with its family and
-/// whether the decoder had the impls, what it found.
-pub(crate) type KnownRefusals = std::collections::HashMap<(FieldType, Family, bool), Judged>;
+/// What the decoders decided of the types given to them, with the impls
+/// a program wrote (`Runtime::value_refusals`): of each type, with its
+/// family, what it found.
+pub(crate) type KnownRefusals = std::collections::HashMap<(FieldType, Family), Judged>;
 
 /// The error a decoder of the format of `rules` gives for `target`, if
 /// a field no decoder fills is in the type ([`refusal`]).
@@ -1998,7 +1938,7 @@ pub(crate) fn refused(rt: &Reader, rules: &Rules, target: &Target) -> Option<Val
 /// The error a decoder of the format of `rules` gives for a type it
 /// refuses with `message`.
 pub(crate) fn refused_by(rules: &Rules, message: std::string::String) -> Value {
-    result(rules, Err(Error::Other(message, Where::default())))
+    result(rules, Err(Error::Refused(message)))
 }
 
 /// Whether a decoder of `family` decodes a value of `field_type`, in the
@@ -2088,6 +2028,11 @@ pub(crate) enum Error {
     /// The error a written `json.Decode` impl gave for a part, as the
     /// format's error variant; where is the part.
     Given(Value, Where),
+    /// `Other(message)` of a decoder's refusal of the type it is given,
+    /// before it reads anything ([`refused_by`]): about the type, so of
+    /// no place in the document, also where an impl gives it back for a
+    /// part.
+    Refused(std::string::String),
 }
 
 impl From<VmError> for Error {
@@ -2115,7 +2060,7 @@ impl Error {
             | Error::Other(_, at)
             | Error::UnknownField(_, _, at)
             | Error::Given(_, at) => Some(at),
-            Error::Unsupported(_) => None,
+            Error::Unsupported(_) | Error::Refused(_) => None,
         }
     }
 
@@ -2191,6 +2136,11 @@ impl Error {
                     fields(vec![string(format!("unknown field {path}"))], &at),
                 ),
             },
+            Error::Refused(message) => {
+                let ascii = crate::value::Ascii::of(&message);
+                let message = Value::String(message.into(), ascii.marked(REFUSAL));
+                Value::variant(other, fields(vec![message], &Where::default()))
+            }
             // An impl's error is placed at its part: what offset, line
             // and column the impl gave, it read no text.
             Error::Given(error, at) => match &error {
@@ -2547,6 +2497,7 @@ mod tests {
             Err(Error::UnknownField(at, _, _)) => format!("UnknownField {at}"),
             Err(Error::Unsupported(declared)) => format!("Unsupported {declared}"),
             Err(Error::Given(error, _)) => format!("Given {error}"),
+            Err(Error::Refused(message)) => format!("Refused {message}"),
         }
     }
 
@@ -2600,8 +2551,8 @@ mod tests {
     /// arguments of 2,047 types, the type of the golden
     /// `a_type_at_the_decoders_bounds_is_checked_in_a_moment`) it costs
     /// about what it costs at arguments of 31 types, where giving every
-    /// instance its arguments afresh cost seconds. So with the impls a
-    /// program wrote too, which it asks of each instance at its arguments
+    /// instance its arguments afresh cost seconds, though it asks the
+    /// impls a program wrote of each instance at its arguments
     /// (`json.parse` reads with them, whether the program wrote any).
     #[test]
     fn a_walk_at_the_decoders_bounds_costs_what_it_costs_at_small_arguments() {
@@ -2630,8 +2581,6 @@ mod tests {
             rt.types.lock().insert(ty);
         }
         let doubled = |depth| (0..depth).fold(F::Int, |t, _| F::Tuple(vec![t.clone(), t]));
-        let none = |_, _: &dyn Arguments| Impl::None;
-        let with_impls = &Reader::with_written(&vm.runtime, &none);
         let cost = |rt: &Reader, depth| {
             let target = Target::Value(F::Applied(top, vec![doubled(depth)]));
             (0..3)
@@ -2644,13 +2593,11 @@ mod tests {
                 .min()
                 .expect("three walks")
         };
-        for rt in [rt, with_impls] {
-            let (small, large) = (cost(rt, 4), cost(rt, 10));
-            assert!(
-                large < small * 4,
-                "{large:?} at arguments of 2,047 types, {small:?} at 31"
-            );
-        }
+        let (small, large) = (cost(rt, 4), cost(rt, 10));
+        assert!(
+            large < small * 4,
+            "{large:?} at arguments of 2,047 types, {small:?} at 31"
+        );
     }
 
     /// A written impl's pattern fits the walk's view of an instance's
@@ -2977,8 +2924,20 @@ mod tests {
             ),
             (Error::other("bad", &k).variant(rules), "bad at p[1].k"),
             (
+                Error::other("seen at", &k).variant(rules),
+                "seen at at p[1].k",
+            ),
+            (
+                Error::other("seen at at", &m).variant(rules),
+                r#"seen at at at p[1].m["a at b"]"#,
+            ),
+            (
                 Error::MissingField("a.b".into(), Where::default()).variant(rules),
                 "missing field: p[1].a.b",
+            ),
+            (
+                Error::MissingField(r#"m["a at b"]"#.into(), Where::default()).variant(rules),
+                r#"missing field: p[1].m["a at b"]"#,
             ),
         ];
         for (error, ends) in made {
@@ -3027,6 +2986,28 @@ mod tests {
             shown(&at_part(&mismatch("string at k"), "")),
             "json type mismatch: expected Int, got string at k"
         );
+    }
+
+    /// A decoder's text is known as one by the mark of its string, not
+    /// by a table: nothing but the error holds it, so it goes with the
+    /// error.
+    #[test]
+    fn a_decoder_s_text_is_held_by_its_error_alone() {
+        let rules = &crate::builtins::json::RULES;
+        let at = At::Top.key("k");
+        for error in [
+            Error::other("bad", &at).variant(rules),
+            Error::MissingField("a.b".into(), Where::default()).variant(rules),
+        ] {
+            let Value::Variant(variant) = &error else {
+                panic!("no variant: {error}")
+            };
+            let Some(Value::String(text, _)) = variant.fields().first() else {
+                panic!("no message: {error}")
+            };
+            assert!(path_start(&variant.fields()[0]).is_some(), "{text}");
+            assert_eq!((Arc::strong_count(text), Arc::weak_count(text)), (1, 0));
+        }
     }
 
     /// An empty `actual` of an impl's `TypeMismatch` is the kind of its

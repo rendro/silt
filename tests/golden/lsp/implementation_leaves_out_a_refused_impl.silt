@@ -1,0 +1,20 @@
+-- cmd: lsp
+-- lsp: implementation 6:7
+-- The checker refuses the second impl of `Shown` for `A`: it is no
+-- impl of the program, so implementation lists the two that are, as
+-- the hover of `A` names one impl (audit R16, CS-RP-11).
+trait Shown { fn shown(self) -> String }
+
+type A { n: Int }
+
+trait Shown for A {
+  fn shown(self) -> String { "a" }
+}
+
+trait Shown for A {
+  fn shown(self) -> String { "again" }
+}
+
+trait Shown for Int {
+  fn shown(self) -> String { "int" }
+}

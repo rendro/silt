@@ -100,6 +100,66 @@ pub(crate) fn grows_from<T: Copy>(
     })
 }
 
+/// Whether the definition of the record or enum type `head` gives it
+/// ever larger type arguments ([`grows_from`]): `fields(at)`, the types
+/// of the fields of the type `at`, each of its parameters a
+/// `FieldType::Param` (none of a type with no fields). The one walk of
+/// the checker and the run-time decoder, each over its own types.
+pub(crate) fn grows(
+    head: crate::defs::TypeId,
+    fields: &dyn Fn(crate::defs::TypeId) -> Vec<FieldType>,
+) -> bool {
+    use crate::defs::TypeId;
+    // (The parameters a type holds anywhere.)
+    fn params_in(ty: &FieldType, out: &mut Vec<u16>) {
+        match ty {
+            FieldType::Param(i) => out.push(*i),
+            FieldType::KeyedMap(i, t) => {
+                out.push(*i);
+                params_in(t, out)
+            }
+            FieldType::List(t) | FieldType::Option(t) | FieldType::Map(t) => params_in(t, out),
+            FieldType::Tuple(ts) | FieldType::Applied(_, ts) | FieldType::NoDecoder(_, ts) => {
+                ts.iter().for_each(|t| params_in(t, out))
+            }
+            _ => {}
+        }
+    }
+    // (Of the type's parameter `i`, each place `(type, j)` a field puts
+    // it in, and whether inside another type there: at an argument of a
+    // type of the program; a function's parts are no place.)
+    fn walk(ty: &FieldType, out: &mut Vec<(usize, (TypeId, usize), bool)>) {
+        let program = |id: &TypeId| crate::defs::builtin_types().get(id.0.0 as usize).is_none();
+        match ty {
+            FieldType::Applied(u, args) | FieldType::NoDecoder(u, args) if program(u) => {
+                for (j, arg) in args.iter().enumerate() {
+                    let mut found = Vec::new();
+                    params_in(arg, &mut found);
+                    for i in found {
+                        out.push((usize::from(i), (*u, j), *arg != FieldType::Param(i)));
+                    }
+                    walk(arg, out);
+                }
+            }
+            FieldType::NoDecoder(u, _) if *u == crate::types::TypeRef::builtin("Fn").id => {}
+            FieldType::List(t)
+            | FieldType::Option(t)
+            | FieldType::Map(t)
+            | FieldType::KeyedMap(_, t) => walk(t, out),
+            FieldType::Tuple(ts) | FieldType::NoDecoder(_, ts) => {
+                ts.iter().for_each(|t| walk(t, out))
+            }
+            _ => {}
+        }
+    }
+    let edges = |at| {
+        let mut out = Vec::new();
+        fields(at).iter().for_each(|field| walk(field, &mut out));
+        out
+    };
+    grows_from(head, |at| at, edges)
+}
+
 /// Of each of the `count` parameters of the record or enum type `head`,
 /// whether a decoder of it reads what the parameter is given: whether a
 /// field puts it where a decoder reads it (itself, in a list, an option,
@@ -893,7 +953,8 @@ impl Decoded for &FieldType {
 }
 
 impl Family {
-    /// Every family, in the order of their numbers (`family as usize`).
+    /// Every family.
+    #[cfg(test)]
     pub const ALL: [Family; 4] = [Family::Json, Family::Toml, Family::Postgres, Family::Csv];
 
     /// The leaves the family decodes, in the order of [`Leaf::ALL`].
@@ -1251,15 +1312,6 @@ mod tests {
     use crate::builtins::registry::{Row, registry};
     use crate::builtins::typed::Type;
     use crate::typeinfo::{TypeInfo, ty};
-
-    /// A family's number is its place in `Family::ALL`, by which a
-    /// runtime keeps what the family decodes.
-    #[test]
-    fn a_family_s_number_is_its_place() {
-        for (at, family) in Family::ALL.into_iter().enumerate() {
-            assert_eq!(family as usize, at, "{family:?}");
-        }
-    }
 
     /// A type in a decoder's refusal is written in full up to
     /// `FULL_TYPE` characters (`List(List(List(Bytes)))`), a longer one

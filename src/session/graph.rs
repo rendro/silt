@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::ast::{self, Decl};
 use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{Symbol, intern, resolve};
-use crate::lexer::{Lexer, Token};
+use crate::lexer::Lexer;
 use crate::manifest::display_path;
 use crate::module;
 use crate::parser::Parser;
@@ -320,12 +320,13 @@ impl ModuleGraph {
         let parsed = module.problems.is_empty();
         let mut problems = Vec::new();
         let at_start = Span::point(file, 0);
-        if !is_module_name(&host.name) {
+        if !module::is_module_name(&host.name) {
             problems.push(Diagnostic::error(
                 Code::HostModuleCollision,
                 at_start,
                 format!(
-                    "the host module `{}` cannot be imported: its name is not an identifier",
+                    "the host module `{}` cannot be imported: its name is not a module's name \
+                     (lowercase letters, digits and `_`, not starting with a digit, no keyword)",
                     host.name
                 ),
             ));
@@ -1166,22 +1167,6 @@ fn plural(n: usize, word: &str) -> String {
     } else {
         format!("{n} {word}s")
     }
-}
-
-/// Whether `name` can be written after `import`: one identifier.
-fn is_module_name(name: &str) -> bool {
-    let Ok(tokens) = Lexer::new(FileId::default(), name).tokenize().checked() else {
-        return false;
-    };
-    let mut tokens = tokens
-        .tokens
-        .iter()
-        .map(|tok| &tok.kind)
-        .filter(|t| !matches!(t, Token::Eof));
-    matches!(
-        (tokens.next(), tokens.next()),
-        (Some(Token::Ident(s)), None) if resolve(*s) == name
-    )
 }
 
 /// The span of the declaration `decl`.
