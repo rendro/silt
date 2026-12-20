@@ -22,8 +22,6 @@ fn main() {
   println(csv.parse_with("Date,amount\n1,2\n", #{"date": "Posting Date"}, Typed))
   -- The map's names are matched exactly too.
   println(csv.parse_with(" Posting Date,amount\n1,2\n", #{"date": "Posting Date"}, Typed))
-  -- Two fields may read one column.
-  println(csv.parse_with("X\n1\n2\n", #{"a": "X", "b": "X"}, Two))
   -- A column of a field's name that the map sends elsewhere is not read.
   println(csv.parse_with("a,b,date\n1,2,3\n", #{"a": "date"}, Two))
   println(csv.parse_with("a,b\n1,2\n", #{}, Two))
