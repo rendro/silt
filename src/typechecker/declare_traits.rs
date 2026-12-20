@@ -3024,7 +3024,7 @@ impl TypeChecker {
         ti: &TraitImpl,
         self_type: &Type,
         impl_param_map: &HashMap<Symbol, Type>,
-    ) -> Vec<Symbol> {
+    ) -> std::collections::HashSet<Symbol> {
         let mut names = impl_param_map.clone();
         let reported = self.errors.len();
         let mut parts = vec![self.apply(self_type)];
@@ -3033,17 +3033,20 @@ impl TypeChecker {
             parts.push(self.apply(&ty));
         }
         self.errors.truncate(reported);
-        let mut held: Vec<TyVar> = Vec::new();
+        // (A set: an impl may write tens of thousands of variables.)
+        let mut held: std::collections::HashSet<TyVar> = std::collections::HashSet::new();
         let mut error = false;
         for part in &parts {
             part.each(&mut |t| match t {
-                Type::Var(v) => held.push(*v),
+                Type::Var(v) => {
+                    held.insert(*v);
+                }
                 Type::Error => error = true,
                 _ => {}
             });
         }
         if error {
-            return Vec::new();
+            return std::collections::HashSet::new();
         }
         (names.into_iter())
             .filter(|(_, ty)| !matches!(self.apply(ty), Type::Var(v) if held.contains(&v)))
@@ -3059,7 +3062,10 @@ impl TypeChecker {
         wc: &WhereClause,
         impl_trait: TraitKey,
         target_type: TypeRef,
-        (impl_param_map, dropped): (&mut HashMap<Symbol, Type>, &[Symbol]),
+        (impl_param_map, dropped): (
+            &mut HashMap<Symbol, Type>,
+            &std::collections::HashSet<Symbol>,
+        ),
         impl_level_constraints: &mut Vec<Pred>,
     ) {
         let unknown = wc.trait_res == Some(crate::defs::Res::Error)
