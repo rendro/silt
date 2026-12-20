@@ -1,0 +1,12 @@
+-- exit: 1
+-- stderr-contains: error[runtime]
+-- stderr-contains: csv.parse_with: the map names the field `a.b`, and Two has no field at that path
+-- A key of the map is a path of fields, as for every parse_with: a row's
+-- fields hold no record, so a path below one names nothing.
+import csv
+
+type Two { a: String, b: String }
+
+fn main() {
+  println(csv.parse_with("a,b\n1,2\n", #{"a.b": "X"}, Two))
+}
