@@ -1,0 +1,11 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: …' cannot be shown to implement trait 'Display': it is nested too deeply
+import json
+
+type D(x) = (x, x)
+type T15 = D(D(D(D(D(D(D(D(D(D(D(D(D(D(D(Int)))))))))))))))
+
+fn main() {
+  println(json.parse("1", T15))
+}

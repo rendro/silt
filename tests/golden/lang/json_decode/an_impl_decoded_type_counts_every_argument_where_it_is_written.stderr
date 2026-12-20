@@ -13,7 +13,7 @@ error[type]: `json.parse` cannot decode `Q(W^40(Int))`: field `g` has type `Ph(W
     |                                      here
   = help: write a part of it as `json.Value` in a field, and decode that value on its own
 
-error[type]: `json.parse` cannot decode `Q(W^40(Int))`: field `g` has type `Ph(W^40(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+error[type]: `json.parse` cannot decode `List(Q(W^40(Int)))`: `Q(W^40(Int))` is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
  --> an_impl_decoded_type_counts_every_argument_where_it_is_written.silt:35:40
     |
  35 |   println(json.parse("""[{"g": 1}]""", List(Q(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))))))…
@@ -21,7 +21,7 @@ error[type]: `json.parse` cannot decode `Q(W^40(Int))`: field `g` has type `Ph(W
     |                                        here
   = help: write a part of it as `json.Value` in a field, and decode that value on its own
 
-error[type]: `json.parse` cannot decode `Q(W^40(Int))`: field `g` has type `Ph(W^40(Int))`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
+error[type]: `json.parse` cannot decode `(Int, Q(W^40(Int)))`: `Q(W^40(Int))` is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
  --> an_impl_decoded_type_counts_every_argument_where_it_is_written.silt:36:43
     |
  36 |   println(json.parse("""[1, {"g": 1}]""", (Int, Q(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(W(Int)))))))))))))))))))))))))))…

@@ -2271,10 +2271,14 @@ impl<'a> Compiler<'a> {
                     .collect(),
             )
         };
+        let params = (self.units.tables.named_type_params(ty).into_iter())
+            .map(|(_, name)| resolve(name))
+            .collect();
         let info = Arc::new(TypeInfo {
             id,
             name: self.display_type_name(ty),
             shape,
+            params,
         });
         self.types.borrow_mut().insert(info.clone());
         // The record and enum types of its fields, which a decoder builds

@@ -1,1 +1,1 @@
-Err cannot decode `G(W^24(Int))`: field `kids` has type `List(G(List(_)))`, which grows with every level
+Err cannot decode `G(W^24(Int))`: field `kids` has type `List(G(List(a)))`, which grows with every level

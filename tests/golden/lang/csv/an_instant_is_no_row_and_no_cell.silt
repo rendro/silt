@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `csv.parse` cannot decode `time.Instant`: its type argument must be a record type
+-- stderr-not-contains: as the type of a record's field
+import csv
+import time
+fn main() {
+  match csv.parse("epoch_ns\n5", time.Instant) {
+    Ok(v) -> println("Ok {v}")
+    Err(e) -> println("Err {e}")
+  }
+}

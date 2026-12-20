@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `json.parse` cannot decode `Bytes`: its type argument must be
+-- stderr-contains: for bytes, decode base64 text as a `String` and read it with `bytes.from_base64`
+-- stderr-not-contains: declare a record type with a field of the type you want
+import json
+fn main() {
+  println(json.parse("null", Bytes))
+}

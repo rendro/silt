@@ -886,6 +886,13 @@ pub(crate) fn named_leaf(id: crate::defs::TypeId) -> Option<FieldType> {
     })
 }
 
+/// Whether the builtin type `id` is decoded as the record it is written
+/// as: `time.Instant` (`{"epoch_ns": n}`) and `time.Duration` (`{"ns": n}`),
+/// as `json.stringify` writes them.
+pub(crate) fn read_as_record(id: crate::defs::TypeId) -> bool {
+    [crate::typeinfo::ty::INSTANT, crate::typeinfo::ty::DURATION].contains(&id)
+}
+
 /// A field type by its outer form, as a decoder reads it: what
 /// [`Family::lacks`] reads of a [`FieldType`] and of the checker's
 /// types (`typechecker::arena`).

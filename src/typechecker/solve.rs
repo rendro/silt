@@ -1,8 +1,8 @@
 use super::arena::Step;
 use super::inference::*;
 use super::*;
-use crate::builtins::registry::decoding::grows_at;
 pub(super) use crate::builtins::registry::decoding::impls_named;
+use crate::builtins::registry::decoding::{grows_at, shown_short};
 
 /// A predicate a use owes (`TypeChecker::want`), until it is solved:
 /// checked against the impls once its subject is known, or against the
@@ -493,7 +493,10 @@ impl TypeChecker {
     pub(super) fn impls_shown(&self, tr: TraitKey, head: TypeRef) -> Vec<String> {
         let mut shown: Vec<String> = Vec::new();
         for at in self.tables.impl_args_of(tr, head) {
-            match (self.impl_instance(&(tr, head, *at))).map(|ty| self.show_type(&ty)) {
+            let key = (tr, head, *at);
+            // (Each variable of the header by its name there, `Box(List(a))`.)
+            let named = |ty: Type| self.show_type(&self.with_names(&ty, self.impl_names(&key)));
+            match self.impl_instance(&key).map(named) {
                 Some(one) if !shown.contains(&one) => shown.push(one),
                 _ => return Vec::new(),
             }
@@ -1640,6 +1643,14 @@ impl TypeChecker {
             .position(|arg| vars.iter().all(|v| free_vars_in(arg).contains(v)))
     }
 
+    /// The names the header of the impl `key` gives its type variables;
+    /// of an impl of an earlier module or REPL entry, the session's.
+    pub(super) fn impl_names(&self, key: &ImplKey) -> &[(TyVar, Symbol)] {
+        (self.impl_var_names.get(key))
+            .or_else(|| self.tables.impl_var_names.get(key))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// The note of the bound `index` of the header of the impl `key`:
     /// `the impl of 'Functor' for 'Tagged(_, t)' asks `t: Display``.
     pub(super) fn header_note(&self, (key, index): (ImplKey, usize)) -> Option<String> {
@@ -1650,10 +1661,7 @@ impl TypeChecker {
             return None;
         };
         let self_ty = self.tables.impl_self_types.get(&key)?;
-        // (An impl of an earlier module or REPL entry: the session's.)
-        let names =
-            (self.impl_var_names.get(&key)).or_else(|| self.tables.impl_var_names.get(&key));
-        let rigid: Vec<RigidId> = (names.into_iter().flatten())
+        let rigid: Vec<RigidId> = (self.impl_names(&key).iter())
             .map(|&(var, name)| RigidId { var, name })
             .collect();
         let args: Vec<Type> = args.iter().map(|arg| rigidify(arg, &rigid)).collect();
@@ -2098,14 +2106,14 @@ impl TypeChecker {
         if gap.why == Some(TOO_DEEP) {
             return format!(
                 "type '{}' cannot be shown to implement trait '{tr}': {TOO_DEEP}",
-                self.show_type(&self.apply(ty))
+                shown_short(self, &self.apply(ty))
             );
         }
         if gap.why == Some(TOO_MANY) {
             return format!(
                 "type '{}' cannot be shown to implement trait '{tr}': it holds more than {} types \
                  at their arguments, more than the structural traits look into",
-                self.show_type(&self.apply(ty)),
+                shown_short(self, &self.apply(ty)),
                 super::shape::thousands(super::decodable::INSTANCE_LIMIT)
             );
         }

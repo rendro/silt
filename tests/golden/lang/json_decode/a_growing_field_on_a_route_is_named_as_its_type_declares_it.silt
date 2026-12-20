@@ -1,0 +1,21 @@
+-- stdout-contains: field `k` has type `Option(Gr(List(a)))`, which grows with every level
+-- stdout-not-contains: List(_)
+import json
+type Gr(a) { n: Int, k: Option(Gr(List(a))) }
+type W(a) { n: Int }
+trait json.Decode for W(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(_) -> Ok(W { n: 7 })
+      Err(e) -> Err(e)
+    }
+  }
+}
+fn show(r) {
+  match r {
+    Ok(_) -> println("ok")
+    Err(e) -> println("err {e}")
+  }
+}
+fn get(s, t) { json.parse(s, t) }
+fn main() { show(get("1", W(Gr(Int)))) }

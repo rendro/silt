@@ -1,5 +1,5 @@
 err cannot decode `N^40(Int)`: field `v` has type `N^39(Int)`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
-err cannot decode `Gr(Int)`: field `k` has type `Option(Gr(List(_)))`, which grows with every level
-err cannot decode `List(Gr(Int))`: field `k` of `Gr`, a record type nested in it, has type `Option(Gr(List(_)))`, which grows with every level
+err cannot decode `Gr(Int)`: field `k` has type `Option(Gr(List(a)))`, which grows with every level
+err cannot decode `List(Gr(Int))`: field `k` of `Gr`, a record type nested in it, has type `Option(Gr(List(a)))`, which grows with every level
 err cannot decode `N^40(Int)`: field `v` has type `N^39(Int)`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all
 err cannot decode `N^40(Int)`: field `v` has type `N^39(Int)`, which is nested too deeply: a decoder reads type arguments 32 levels deep and 4,096 types in all

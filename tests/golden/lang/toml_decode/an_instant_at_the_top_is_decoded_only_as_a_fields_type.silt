@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `toml.parse` cannot decode `time.Instant`: `time.Instant` is decoded only as a field's type
+-- stderr-contains: help: a decoder decodes a `time.Instant` as the type of a record's field
+-- stderr-not-contains: must be a record type
+import toml
+import time
+fn main() {
+  match toml.parse("epoch_ns = 5", time.Instant) {
+    Ok(v) -> println("Ok {v}")
+    Err(e) -> println("Err {e}")
+  }
+}

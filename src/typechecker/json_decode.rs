@@ -1257,19 +1257,9 @@ impl TypeChecker {
             // A type no type argument names (a function): what a
             // decoder's type argument may be.
             other => {
-                let accepted =
-                    Decoding::JSON.type_arguments(str::to_string, |n| self.written_builtin(n));
-                Some(
-                    Diagnostic::error(
-                        Code::Undecodable,
-                        span,
-                        format!(
-                            "`{builtin}` cannot decode `{}`: its type argument must be {accepted}",
-                            self.show_type(other)
-                        ),
-                    )
-                    .with_help(Decoding::JSON.family.type_argument_help()),
-                )
+                let help = Decoding::JSON.family.type_argument_help().to_string();
+                let shown = self.show_type(other);
+                Some(self.type_argument_refusal(builtin, Decoding::JSON, &shown, None, help, span))
             }
         }
     }
