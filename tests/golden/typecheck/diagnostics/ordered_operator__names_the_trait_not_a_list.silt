@@ -1,0 +1,14 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[type]: operator '<' requires a type with an order (trait `Compare`), got 'Fn(Int) -> Int'
+-- stderr-not-contains: requires Int, Float
+-- The types with an order are those of the trait `Compare`: `()` and
+-- time's types have one, a function has none.
+import time
+fn f(x: Int) -> Int { x }
+fn main() {
+  let _ = () < ()
+  let d = time.date(2026, 1, 1)
+  let _ = d < d
+  let _ = f < f
+}

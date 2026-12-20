@@ -34,7 +34,9 @@ use crate::text::{Distance, folded};
 /// lexicographically to keep the hint deterministic. A candidate that
 /// differs from `typo` only in case and underscores (`Y` and `y`,
 /// `MaxSize` and `max_size`) is the name meant: it wins before any
-/// distance is counted.
+/// distance is counted. Else a lower-case `typo` is not offered a
+/// capitalised name: a value or a function is not a constructor or a
+/// type (`mk` is not `Ok`).
 pub(crate) fn suggest_similar<I, S>(typo: &str, candidates: I) -> Option<String>
 where
     I: IntoIterator<Item = S>,
@@ -43,6 +45,7 @@ where
     let typo_folded = folded(typo);
     let typo_chars: Vec<char> = typo.chars().collect();
     let one_letter = typo_chars.len() < 2;
+    let lower = typo.starts_with(char::is_lowercase);
     let mut best: Option<(usize, String)> = None;
     let mut same: Option<String> = None;
     let (mut distance, mut chars) = (Distance::default(), Vec::new());
@@ -73,7 +76,7 @@ where
             }
             continue;
         }
-        if one_letter {
+        if one_letter || (lower && c.starts_with(char::is_uppercase)) {
             continue;
         }
         chars.clear();
@@ -110,11 +113,16 @@ pub(crate) enum Kind {
     Trait { bound: bool },
     /// The values of the module's top level and the prelude's (the
     /// locals in scope are the caller's to add: `Guesser::guess_with`),
-    /// and for a capitalised name (`types`) the types, which a type
-    /// value names.
-    Value { types: bool },
-    /// The variants a pattern can name bare.
-    Variant,
+    /// but the variants of other than `arguments` fields when the name
+    /// is called, and for a capitalised name (`types`) the types, which
+    /// a type value names: before `.member`, those that have it.
+    Value {
+        types: bool,
+        member: Option<crate::intern::Symbol>,
+        arguments: Option<usize>,
+    },
+    /// The variants of `arity` fields a pattern can name bare.
+    Variant { arity: usize },
     /// The modules and types a pattern's qualifier can name.
     Qualifier,
     /// The modules a qualifier can name.
@@ -159,36 +167,68 @@ impl Guesser {
             None if self.made.len() >= GUESSES => return None,
             _ => {}
         }
-        let offered = match self.offered.entry(kind) {
-            std::collections::hash_map::Entry::Occupied(mut at) => {
-                if at.get().0 != known {
-                    at.insert((known, offer()));
-                }
-                at.into_mut()
-            }
-            std::collections::hash_map::Entry::Vacant(at) => at.insert((known, offer())),
-        };
-        let guess = suggest_similar(name, offered.1.keys()).and_then(|meant| {
+        let offered = self.offered(kind, known, offer);
+        let guess = suggest_similar(name, offered.keys()).and_then(|meant| {
             let same = folded(&meant) == folded(name);
-            Some((same, offered.1.get(&meant)?.clone()))
+            Some((same, offered.get(&meant)?.clone()))
         });
         self.made.insert(key, (known, guess.clone()));
         guess
     }
 
-    /// The guess for `name` among the candidates of `kind` (`guess`)
-    /// and `more`, which change from place to place (the locals in
-    /// scope): the nearest of the two. Each candidate is written as it
-    /// is named.
-    pub(crate) fn guess_with<S: AsRef<str>>(
+    /// Whether a candidate of `kind` (`guess`) is `name` but for case
+    /// and `_`: a rule of what a name means asks it, so not under the cap.
+    pub(crate) fn has_folded(
         &mut self,
         kind: Kind,
         name: &str,
         known: usize,
         offer: impl FnOnce() -> HashMap<String, String>,
+    ) -> bool {
+        let want = folded(name);
+        (self.offered(kind, known, offer).keys()).any(|c| c != name && folded(c) == want)
+    }
+
+    /// The candidates of `kind`, read again where their number `known`
+    /// changed.
+    fn offered(
+        &mut self,
+        kind: Kind,
+        known: usize,
+        offer: impl FnOnce() -> HashMap<String, String>,
+    ) -> &HashMap<String, String> {
+        let at = self
+            .offered
+            .entry(kind)
+            .or_insert_with(|| (usize::MAX, HashMap::new()));
+        if at.0 != known {
+            *at = (known, offer());
+        }
+        &at.1
+    }
+
+    /// The guess for `name` among the candidates of `kind` (`guess`)
+    /// but `except`, and `more`, which change from place to place (the
+    /// locals in scope): the nearest of the two. Each candidate is
+    /// written as it is named. None past `GUESSES` names, as `guess`.
+    pub(crate) fn guess_with<S: AsRef<str>>(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        offer: impl FnOnce() -> HashMap<String, String>,
         more: impl IntoIterator<Item = S>,
+        except: &[String],
     ) -> Option<String> {
-        let found = self.guess(kind, name, known, offer);
+        if self.made.len() >= GUESSES && !self.made.contains_key(&(kind, name.to_string())) {
+            return None;
+        }
+        let mut found = self.guess(kind, name, 0, offer);
+        if let Some((_, shown)) = &found
+            && except.contains(shown)
+        {
+            let others = (self.offered[&kind].1.keys()).filter(|c| !except.contains(c));
+            found = suggest_similar(name, others).map(|meant| (false, meant));
+        }
         let more: Vec<String> = more.into_iter().map(|m| m.as_ref().to_string()).collect();
         // (The nearest of the union is the nearer of the two nearest.)
         match (found, suggest_similar(name, more.iter())) {

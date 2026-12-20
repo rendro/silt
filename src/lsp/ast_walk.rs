@@ -30,9 +30,9 @@ pub(super) fn written_with_letters_after(ty: &Type, first: &[TyVar]) -> Type {
     let mut order = first.to_vec();
     order.extend(free_vars_in(ty).into_iter().filter(|v| !first.contains(v)));
     let letters: std::collections::HashMap<TyVar, Type> = (order.into_iter())
-        .zip(b'a'..=b'z')
+        .zip(crate::types::var_names('a'..='z'))
         .map(|(var, letter)| {
-            let name = intern(&char::from(letter).to_string());
+            let name = intern(&letter);
             (var, Type::Rigid(RigidId { var, name }))
         })
         .collect();

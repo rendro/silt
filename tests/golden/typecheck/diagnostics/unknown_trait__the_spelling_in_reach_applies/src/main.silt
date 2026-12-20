@@ -1,0 +1,16 @@
+-- cmd: check
+-- The help of unknown_trait__the_spelling_in_reach_is_offered applied.
+import geo as g
+import aaa.{ other }
+
+type Box { v: Int }
+
+trait g.Shape for Box {
+  fn area(self) -> Int { 1 }
+}
+
+fn f(x: g.Shape2) -> Int { x.v }
+
+fn main() {
+  println(f(g.Shape2 { v: other() }))
+}

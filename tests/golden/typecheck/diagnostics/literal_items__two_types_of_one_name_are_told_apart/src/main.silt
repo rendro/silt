@@ -1,0 +1,19 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: list elements must have the same type: first element is other.Box, but element 2 is Box
+-- stderr-contains: map values must have the same type: first value is other.Box, but value 2 is Box
+-- stderr-contains: set elements must have the same type: first element is other.Box, but element 2 is Box
+-- The items of a list, a map and a set are of one type, and the error
+-- tells two types of one name apart in each.
+import other
+
+type Box { v: Int }
+
+fn main() {
+  let xs = [other.make(), Box { v: 2 }]
+  let m = #{ 1: other.make(), 2: Box { v: 2 } }
+  let s = #[other.make(), Box { v: 2 }]
+  println(xs)
+  println(m)
+  println(s)
+}

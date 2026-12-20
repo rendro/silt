@@ -6477,13 +6477,7 @@ fn type_param_fix(text: &str, params: impl Iterator<Item = Symbol>) -> String {
 
 /// The first of `a`..`z`, then `a1`.., that `taken` does not hold.
 fn fresh_type_var(taken: &HashSet<Symbol>) -> Symbol {
-    (1..)
-        .flat_map(|n: u32| {
-            ('a'..='z').map(move |c| match n {
-                1 => c.to_string(),
-                _ => format!("{c}{}", n - 1),
-            })
-        })
+    (crate::types::var_names('a'..='z'))
         .map(|name| intern::intern(&name))
         .find(|name| !taken.contains(name))
         .expect("a fresh name")

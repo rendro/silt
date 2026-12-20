@@ -1,0 +1,21 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: did you mean `g.Shape`?
+-- stderr-contains: did you mean `g.Shape2`?
+-- stderr-not-contains: after `import aaa`
+-- Two modules have a trait `Shape`: the one an import here puts in
+-- reach is offered as written, as a type is.
+import geo as g
+import aaa.{ other }
+
+type Box { v: Int }
+
+trait Shap for Box {
+  fn area(self) -> Int { 1 }
+}
+
+fn f(x: Shap2) -> Int { 1 }
+
+fn main() {
+  println(g.Shape2 { v: other() }.v)
+}

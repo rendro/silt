@@ -1,0 +1,5 @@
+pub trait Shape {
+  fn area(self) -> Int
+}
+
+pub type Shape2 { v: Int }
