@@ -285,35 +285,47 @@ fn rename_refusal(client: &mut LspClient, lib_uri: &str) -> Option<String> {
     (resp.pointer("/error/message").and_then(Value::as_str)).map(String::from)
 }
 
-/// A package beside `mdlib` and outside the folder that is made, or
-/// whose manifest comes to depend on `mdlib`, after a rename was
-/// answered is seen by the next one: that rename is refused, not made
-/// half. FAILS on 2094051f2: the packages beside `mdlib` were looked
-/// for once, and the later renames edited `mdlib` alone (audit R16,
-/// review of RP-8).
+/// A package beside `mdlib` and outside the folder that is made (a new
+/// directory, or a manifest in a directory two levels down that was
+/// there before), or whose manifest comes to depend on `mdlib`, after a
+/// rename was answered is seen by the next one: that rename is refused,
+/// not made half. FAILS on 2094051f2: the packages beside `mdlib` were
+/// looked for once, and the later renames edited `mdlib` alone; FAILS
+/// on c25565348 at `grp/deep`, whose missing manifest was not stamped
+/// (audit R16, reviews of RP-8).
 #[test]
 fn a_dependent_made_after_a_rename_is_seen_by_the_next() {
     let base = workspace("late_dependent", APP_ALONE);
     let lib_uri = uri(&base.join("mdlib/src/lib.silt"));
+    // A directory two levels down, not yet a package.
+    fs::create_dir_all(base.join("grp/deep/src")).expect("mkdir");
     let mut client = LspClient::spawn_with_root(Some(&uri(&base.join("mdlib"))));
     client.did_open_and_wait(&lib_uri, LIB);
     assert_eq!(rename_refusal(&mut client, &lib_uri), None);
-    // A new package that depends on `mdlib`.
-    fs::create_dir_all(base.join("late/src")).expect("mkdir");
-    fs::write(
-        base.join("late/silt.toml"),
-        "[package]\nname = \"late\"\nversion = \"0.1.0\"\n\n[dependencies]\nmdlib = { path = \"../mdlib\" }\n",
-    )
-    .expect("write");
-    fs::write(
-        base.join("late/src/main.silt"),
-        "import mdlib\n\nfn main() {\n  println(mdlib.twice())\n}\n",
-    )
-    .expect("write");
-    let refused = rename_refusal(&mut client, &lib_uri).expect("a refusal naming late");
-    assert!(refused.contains("`late`"), "{refused}");
-    fs::remove_dir_all(base.join("late")).expect("rm late");
-    assert_eq!(rename_refusal(&mut client, &lib_uri), None);
+    // A package `name` at `dir` that depends on `mdlib` at `to_lib`.
+    let dependent = |dir: &str, name: &str, to_lib: &str| {
+        fs::create_dir_all(base.join(dir).join("src")).expect("mkdir");
+        fs::write(
+            base.join(dir).join("silt.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\nmdlib = {{ path = \"{to_lib}\" }}\n"),
+        )
+        .expect("write");
+        fs::write(
+            base.join(dir).join("src/main.silt"),
+            "import mdlib\n\nfn main() {\n  println(mdlib.twice())\n}\n",
+        )
+        .expect("write");
+    };
+    for (dir, name, to_lib) in [
+        ("late", "late", "../mdlib"),
+        ("grp/deep", "deep", "../../mdlib"),
+    ] {
+        dependent(dir, name, to_lib);
+        let refused = rename_refusal(&mut client, &lib_uri).expect("a refusal");
+        assert!(refused.contains(&format!("`{name}`")), "{refused}");
+        fs::remove_file(base.join(dir).join("silt.toml")).expect("rm manifest");
+        assert_eq!(rename_refusal(&mut client, &lib_uri), None);
+    }
     // The manifest of `app` comes to depend on `mdlib`.
     fs::write(base.join("app/silt.toml"), APP_DEPENDS).expect("write");
     let refused = rename_refusal(&mut client, &lib_uri).expect("a refusal naming app");

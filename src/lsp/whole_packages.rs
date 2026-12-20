@@ -207,7 +207,7 @@ impl Server {
 }
 
 /// What [`Server::dependents_of`] found for a package, and the stamp of
-/// each directory it listed and each manifest it read.
+/// each directory it listed and each manifest it looked for.
 pub(super) struct Dependents {
     found: Vec<(PathBuf, String)>,
     read: Vec<(PathBuf, Stamp)>,
@@ -215,8 +215,8 @@ pub(super) struct Dependents {
 
 /// The package directories (those with a `silt.toml`) in `dir` and
 /// below it, `depth` levels down; not those the walks of silt skip.
-/// Each directory listed and each manifest found goes to `read` with
-/// its stamp.
+/// Each directory listed and each manifest looked for, there or not,
+/// goes to `read` with its stamp.
 fn packages_under(dir: &Path, depth: usize, read: &mut Vec<(PathBuf, Stamp)>) -> Vec<PathBuf> {
     let mut found = Vec::new();
     read.push((dir.to_path_buf(), stamp_of(dir)));
@@ -230,8 +230,8 @@ fn packages_under(dir: &Path, depth: usize, read: &mut Vec<(PathBuf, Stamp)>) ->
     dirs.sort();
     for sub in dirs {
         let manifest = sub.join("silt.toml");
+        read.push((manifest.clone(), stamp_of(&manifest)));
         if manifest.is_file() {
-            read.push((manifest.clone(), stamp_of(&manifest)));
             found.push(path_key(&sub));
         }
         if depth > 1 {
