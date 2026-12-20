@@ -23,6 +23,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
 
+use crate::builtins::registry::decoding::read_as_record;
 use crate::defs::{DefId, TypeId};
 use crate::value::Value;
 
@@ -35,6 +36,9 @@ pub struct TypeInfo {
     /// (`a.Pt`).
     pub name: String,
     pub shape: Shape,
+    /// The names of a generic type's parameters (`a` of `type Box(a)`),
+    /// which a message writes a field's declared type with.
+    pub(crate) params: Vec<String>,
 }
 
 /// What a type's values are made of.
@@ -79,6 +83,7 @@ impl TypeInfo {
         Arc::new(TypeInfo {
             id,
             name: name.to_string(),
+            params: Vec::new(),
             shape: Shape::Enum(
                 variants
                     .iter()
@@ -123,6 +128,7 @@ impl TypeInfo {
             id: head.id,
             name,
             shape: Shape::Applied(field),
+            params: Vec::new(),
         })
     }
 
@@ -132,6 +138,7 @@ impl TypeInfo {
             id,
             name: name.to_string(),
             shape: Shape::Record(fields),
+            params: Vec::new(),
         })
     }
 
@@ -481,9 +488,7 @@ fn type_value_parts(value: &Value) -> (&str, FieldType) {
                 // arguments (`Applied`, above).
                 (Shape::Record(_), id) if !info.is_builtin() => FieldType::Record(id),
                 // (The records of time a decoder reads back as records.)
-                (Shape::Record(_), id) if id == ty::INSTANT || id == ty::DURATION => {
-                    FieldType::Record(id)
-                }
+                (Shape::Record(_), id) if read_as_record(id) => FieldType::Record(id),
                 (Shape::Enum(_), id) if !info.is_builtin() => FieldType::Enum(id),
                 (_, id) => FieldType::NoDecoder(id, Vec::new()),
             };
@@ -815,17 +820,11 @@ fn builtin_types() -> &'static [Arc<TypeInfo>] {
                     None => match records.get(name) {
                         // An Instant and a Duration are decoded as the
                         // records of one Int they are written as.
-                        Some(fields)
-                            if [ty::INSTANT, ty::DURATION]
-                                .iter()
-                                .any(|id| id.0.0 as usize == k) =>
-                        {
-                            Shape::Record(
-                                (fields.iter())
-                                    .map(|field| ((*field).to_string(), FieldType::Int))
-                                    .collect(),
-                            )
-                        }
+                        Some(fields) if read_as_record(TypeId(DefId(k as u32))) => Shape::Record(
+                            (fields.iter())
+                                .map(|field| ((*field).to_string(), FieldType::Int))
+                                .collect(),
+                        ),
                         Some(fields) => Shape::Record(
                             fields
                                 .iter()
@@ -839,6 +838,7 @@ fn builtin_types() -> &'static [Arc<TypeInfo>] {
                     id: TypeId(DefId(k as u32)),
                     name: (*name).to_string(),
                     shape,
+                    params: Vec::new(),
                 })
             })
             .collect()
@@ -853,6 +853,7 @@ fn marker_types() -> &'static [Arc<TypeInfo>] {
         vec![Arc::new(TypeInfo {
             id: ty::MAP_ERROR,
             name: name.to_string(),
+            params: Vec::new(),
             shape: Shape::Enum(vec![VariantInfo {
                 name: name.to_string(),
                 arity: 0,

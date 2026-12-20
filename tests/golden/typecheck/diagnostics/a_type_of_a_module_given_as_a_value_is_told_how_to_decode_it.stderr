@@ -5,9 +5,9 @@ error[type]: undefined variable 'DateTime'
     |                           ^^^^^^^^ undefined variable 'DateTime'
   = help: did you mean `time.DateTime`? or import the name: `import time.{ DateTime }`
 
-error[type]: `toml.parse` cannot decode `time.Duration`: its type argument must be a record type, json.Value, an enum type that has a variant with fields, or a type with a `json.Decode` impl
+error[type]: `toml.parse` cannot decode `time.Duration`: `time.Duration` is decoded only as a field's type
  --> a_type_of_a_module_given_as_a_value_is_told_how_to_decode_it.silt:16:31
     |
  16 |   let _ = toml.parse("a = 1", time.Duration)
-    |                               ^^^^^^^^^^^^^ here
+    |                               ^^^^^^^^^^^^^ `toml.parse` cannot decode `time.Duration`: `time.Duration` is decoded only as a field's type
   = help: a decoder decodes a `time.Duration` as the type of a record's field: `type R { timeout: time.Duration }`

@@ -126,7 +126,8 @@ given to it is measured as the type of a field is (`List(W(...))` with
 tuple given to it are counted together, as the fields of a record are. A type in a
 type argument that no field reads (`G(Int)` of `Q(G(Int))`, where no
 field of `Q` names its parameter) is not decoded, and none of this is
-asked of it. A field of type `json.Value` can hold such a part, to be
+asked of it; a function type is refused there too, as anywhere in a
+decoded type (`Q(Fn(Int) -> Int)`): no decoder makes a function. A field of type `json.Value` can hold such a part, to be
 decoded on its own.
 
 The checker refuses such a type where it is written at the call
@@ -559,7 +560,8 @@ Its `decode` gives the value of `T` that a `json.Value` is, wherever a
 value of the type is in the document: at the top, as an element of a
 list or a value of a map, in a record's or a
 variant's field, in a list or a map in one. The fields of `T` are then not
-looked into, so `T` may hold a type no decoder has. An `Option` around it
+looked into, so `T` may hold a type no decoder has, but for a function
+type, which is refused anywhere in a decoded type. An `Option` around it
 stays structural (`null` is `None`). The `Err` it returns is the decoder's
 error, with the path of its part appended as to the decoder's own errors:
 `Other("bad tags", ..)` at `posts[1].tags` is `Other("bad tags at
