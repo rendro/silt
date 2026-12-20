@@ -403,7 +403,7 @@ pub(crate) fn decodable_record<'t>(
 ) -> Result<&'t [(std::string::String, FieldType)], VmError> {
     match &ty.shape {
         Shape::Record(fields)
-            if !ty.is_builtin() || [ty::INSTANT, ty::DURATION].contains(&ty.id) =>
+            if !ty.is_builtin() || super::registry::decoding::read_as_record(ty.id) =>
         {
             Ok(fields)
         }
@@ -939,6 +939,7 @@ pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
             id: id.unwrap_or(crate::types::canonical::kind_types().unit),
             name: shown(rt, field_type),
             shape: Shape::Applied(field_type.clone()),
+            params: Vec::new(),
         })),
     }
 }
@@ -1671,7 +1672,13 @@ impl Types for Walked<'_> {
             let (name, declared) = fields_of(info)[field];
             let grows = matches!(why, Lack::Grows);
             let field_type = match grows && !matches!(declared, FieldType::Param(_)) {
-                true => shown_short(&**rt, declared),
+                // (Each parameter by its name, `a` of `type Gr(a)`.)
+                true => {
+                    let names: Vec<FieldType> = (info.params.iter().cloned())
+                        .map(FieldType::Unsupported)
+                        .collect();
+                    shown_short(&**rt, &*declared.instantiated(&names))
+                }
                 false => shown_short(&**rt, &seen.field(ty)),
             };
             Unfilled {

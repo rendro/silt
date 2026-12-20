@@ -14,7 +14,7 @@ use super::decodable::PAST_LIMIT;
 use super::*;
 use crate::builtins::registry::decoding::{
     ARGUMENT_DEPTH_LIMIT, ARGUMENT_SIZE_LIMIT, ByImpl, Family, Kind, Lack, Leaf, Typed, Types,
-    Unfilled, named_leaf, shown_short,
+    Unfilled, named_leaf, read_as_record, shown_short,
 };
 use crate::defs::TypeId;
 use crate::typeinfo::{FieldType, Fitted, Shaped};
@@ -127,7 +127,7 @@ impl<'a> Fitted<'a> for Fit<'a> {
             }
             Node::Generic(head, args) if args.is_empty() => match *head {
                 id if let Some(leaf) = named_leaf(id) => whole(leaf),
-                id if id == bt::INSTANT || id == bt::DURATION => whole(FieldType::Record(id)),
+                id if read_as_record(id) => whole(FieldType::Record(id)),
                 id if program(&id) && tables.declares_non_generic(arena.refs[&id]) => {
                     match tables.is_enum(arena.refs[&id]) {
                         true => whole(FieldType::Enum(id)),
@@ -743,7 +743,7 @@ impl TypeChecker {
                 id if let Some(leaf) = named_leaf(id).as_ref().and_then(Leaf::of) => {
                     Kind::Leaf(leaf)
                 }
-                id if id == bt::INSTANT || id == bt::DURATION => Kind::Record,
+                id if read_as_record(id) => Kind::Record,
                 id if program(id) && self.tables.declares_non_generic(arena.refs[&id]) => {
                     match self.tables.is_enum(arena.refs[&id]) {
                         true => Kind::Enum,

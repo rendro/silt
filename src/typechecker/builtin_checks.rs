@@ -14,7 +14,7 @@ use super::solve::Origin;
 use super::*;
 use crate::builtins::registry::decoding::{
     ByImpl, Decoding, Family, JSON_VALUE_ELSEWHERE, Lack, MAP_KEY, OPTION_IN_OPTION, ROW_TYPE_HELP,
-    Types, Unfilled, shown_short,
+    Types, Unfilled, named_leaf, read_as_record, shown_short,
 };
 use crate::types::canonical::canonicalize;
 
@@ -537,18 +537,19 @@ impl TypeChecker {
                 // (`type K(a) = Int`), written alone: a generic type
                 // alone, as `L` of `type L(a) = List(a)` is.
                 None => {
-                    let accepted =
-                        decoding.type_arguments(str::to_string, |n| self.written_builtin(n));
                     let help = match decoding.primitives {
                         true => decoding.family.help(|n| self.written_builtin(n)),
                         false => decoding.family.type_argument_help().to_string(),
                     };
-                    let message = format!(
-                        "`{shown_builtin}` cannot decode `{name}`: its type argument must be {accepted}"
-                    );
-                    return Some(
-                        Diagnostic::error(Code::Undecodable, span, message).with_help(help),
-                    );
+                    let name = resolve(name);
+                    return Some(self.type_argument_refusal(
+                        builtin_name,
+                        decoding,
+                        &name,
+                        None,
+                        help,
+                        span,
+                    ));
                 }
             }
         }
@@ -598,18 +599,16 @@ impl TypeChecker {
             }
             // A tuple of types (`json.parse(text, (Int, String))`).
             Type::Container(Container::Tuple(_)) => {
-                let accepted = decoding.type_arguments(str::to_string, |n| self.written_builtin(n));
-                return Some(
-                    Diagnostic::error(
-                        Code::Undecodable,
-                        span,
-                        format!(
-                            "`{shown_builtin}` cannot decode `{}`: its type argument must be {accepted}",
-                            self.show_type(ty)
-                        ),
-                    )
-                    .with_help(decoding.family.type_argument_help()),
-                );
+                let help = decoding.family.type_argument_help().to_string();
+                let shown = self.show_type(ty);
+                return Some(self.type_argument_refusal(
+                    builtin_name,
+                    decoding,
+                    &shown,
+                    None,
+                    help,
+                    span,
+                ));
             }
             _ => head_ref(ty)?,
         };
@@ -819,19 +818,7 @@ impl TypeChecker {
                 &mut counted.seen,
                 &mut Vec::new(),
             )?;
-            let help = match &found.why {
-                Lack::Part(part, _) if part == OPTION_IN_OPTION => {
-                    OPTION_IN_OPTION_HELP.to_string()
-                }
-                Lack::Deep | Lack::Many => format!(
-                    "write a part of it as `{}` in a field, and decode that value on its own",
-                    self.written_builtin("json.Value")
-                ),
-                Lack::Part(part, _) if part == "Bytes" => {
-                    format!("{decodable_types_help}{}", family.bytes_help())
-                }
-                _ => decodable_types_help.clone(),
-            };
+            let help = self.lack_help(family, &found.why);
             // (A type with a variable of an unannotated function written in
             // it, `T0(t)`: shown whole, its variable by that name below.)
             let names = self.written_names(span);
@@ -891,7 +878,6 @@ impl TypeChecker {
         let is_container = crate::module::BUILTIN_GENERIC_CONTAINER_NAMES.contains(&builtin)
             || head.id == crate::typeinfo::ty::OPTION;
         if is_container || (is_primitive && !decoding.primitives) {
-            let accepted = decoding.type_arguments(str::to_string, |n| self.written_builtin(n));
             // A container type the call gives its arguments by its
             // arguments (`List(Int)`).
             let type_name = match written.is_none()
@@ -915,30 +901,28 @@ impl TypeChecker {
                 }
                 _ => family.type_argument_help().to_string(),
             };
-            let why = match decoding.primitives && map_with_other_keys(ty) {
-                true => MAP_KEY.to_string(),
-                false => format!("its type argument must be {accepted}"),
-            };
-            return refusal(
-                Code::Undecodable,
-                format!("`{shown_builtin}` cannot decode `{type_name}`: {why}"),
-                &help,
-            );
+            let why = (decoding.primitives && map_with_other_keys(ty)).then(|| MAP_KEY.to_string());
+            return Some(self.type_argument_refusal(
+                builtin_name,
+                decoding,
+                &type_name,
+                why,
+                help,
+                span,
+            ));
         }
         // Any other builtin type (`time.DateTime`, `Bytes`, `regex.Regex`)
         // is no type argument of a decoder; a decoder decodes some of
         // them as the type of a record's field.
         if !is_primitive {
-            let accepted = decoding.type_arguments(str::to_string, |n| self.written_builtin(n));
-            // (By the type's own name, `time.DateTime`: the name shown is
-            // the file's, `DateTime` after `import time.{ DateTime }`.)
-            let own = match crate::defs::builtin_types().get(head.id.0.0 as usize) {
-                Some((name, Some(module))) => format!("{module}.{name}"),
-                Some((name, None)) => name.to_string(),
-                None => type_name.clone(),
+            let read_as_record = read_as_record(head.id);
+            let decoded = match named_leaf(head.id) {
+                Some(leaf) => family.lacks(&leaf).is_none(),
+                None => {
+                    let record = crate::typeinfo::FieldType::Record(head.id);
+                    read_as_record && family.lacks(&record).is_none()
+                }
             };
-            let decoded = (family.leaves().iter()).any(|leaf| leaf.name() == own)
-                || [crate::typeinfo::ty::INSTANT, crate::typeinfo::ty::DURATION].contains(&head.id);
             // (A decoder that takes a field's type takes these as it takes
             // them in a part of one, `Option(time.Date)`.)
             if decoded && decoding.primitives {
@@ -956,17 +940,69 @@ impl TypeChecker {
                          `type R {{ {field}: {type_name} }}`"
                     )
                 }
-                false => family.type_argument_help().to_string(),
+                // (A row is a record of its columns.)
+                false if family.rows() => family.type_argument_help().to_string(),
+                // (No field holds it either; bytes are read from text.)
+                false => match self.lack_help(family, &Lack::Part(type_name.clone(), false)) {
+                    help if head.is_builtin("Bytes") && family.bytes_help().is_empty() => format!(
+                        "{help}; for bytes, decode base64 text as a `String` and read it with `{}`",
+                        self.written_builtin("bytes.from_base64")
+                    ),
+                    help => help,
+                },
             };
-            return refusal(
-                Code::Undecodable,
-                format!(
-                    "`{shown_builtin}` cannot decode `{type_name}`: its type argument must be {accepted}"
-                ),
-                &help,
-            );
+            // (Not a record type the program declares, but read as one.)
+            let why = (read_as_record && decoded)
+                .then(|| format!("`{type_name}` is decoded only as a field's type"));
+            return Some(self.type_argument_refusal(
+                builtin_name,
+                decoding,
+                &type_name,
+                why,
+                help,
+                span,
+            ));
         }
         None
+    }
+
+    /// The refusal of the decoder `builtin` given `shown`, a type it
+    /// takes no type argument of: `why`, else what its type argument
+    /// must be (``json.parse` cannot decode `Bytes`: its type argument
+    /// must be ...`), with `help`.
+    pub(super) fn type_argument_refusal(
+        &self,
+        builtin: &str,
+        decoding: Decoding,
+        shown: &str,
+        why: Option<String>,
+        help: String,
+        span: Span,
+    ) -> Diagnostic {
+        let why = why.unwrap_or_else(|| {
+            let accepted = decoding.type_arguments(str::to_string, |n| self.written_builtin(n));
+            format!("its type argument must be {accepted}")
+        });
+        let message = format!(
+            "`{}` cannot decode `{shown}`: {why}",
+            self.written_builtin(builtin)
+        );
+        Diagnostic::error(Code::Undecodable, span, message).with_help(help)
+    }
+
+    /// The help of a refusal of a decoder of `family` for `lack`: what
+    /// to write instead of a part it has no decoder for.
+    fn lack_help(&self, family: Family, lack: &Lack) -> String {
+        let help = family.help(|n| self.written_builtin(n));
+        match lack {
+            Lack::Part(part, _) if part == OPTION_IN_OPTION => OPTION_IN_OPTION_HELP.to_string(),
+            Lack::Deep | Lack::Many | Lack::Nested(_) => format!(
+                "write a part of it as `{}` in a field, and decode that value on its own",
+                self.written_builtin("json.Value")
+            ),
+            Lack::Part(part, _) if part == "Bytes" => format!("{help}{}", family.bytes_help()),
+            _ => help,
+        }
     }
 
     /// The refusal of a use at `span` that gives `builtin_name` the type
@@ -1054,6 +1090,9 @@ impl TypeChecker {
             && matches!(part, Type::Generic(t, _) if !is_builtin_type(*t))
             && walked.past(id).1;
         let lack = match part {
+            // (Past the limits, the part itself: as the run time's walk
+            // measures a part before it looks into it.)
+            Type::Generic(..) if past => Lack::Nested(shown_short(self, part)),
             // A record or enum type of the program, but one with impls for
             // other instantiations only, known in full: no decoder has it.
             // (Nor of an annotation's type variable, `Box(t)`: no bound can
@@ -1067,12 +1106,8 @@ impl TypeChecker {
                         in_option: false,
                         routed: decoding.routed,
                     };
-                    let Some(refusal) =
-                        self.decode_refusal_in(builtin, decoding, None, part, owner, span, counted)
-                    else {
-                        let lack = Lack::Nested(shown_short(self, part));
-                        return past.then(|| self.lacking(builtin, decoding, whole, lack, span));
-                    };
+                    let refusal = self
+                        .decode_refusal_in(builtin, decoding, None, part, owner, span, counted)?;
                     // (Needed in full: the whole type the use gives, its
                     // list too, `List(Box(Option(a)))`.)
                     return match refusal.code == Code::InvalidMethodCall {
@@ -1097,16 +1132,7 @@ impl TypeChecker {
         lack: Lack,
         span: Span,
     ) -> Diagnostic {
-        let family = decoding.family.nested();
-        let help = family.help(|n| self.written_builtin(n));
-        let help = match &lack {
-            Lack::Part(leaf, _) if leaf == "Bytes" => format!("{help}{}", family.bytes_help()),
-            Lack::Nested(_) => format!(
-                "write a part of it as `{}` in a field, and decode that value on its own",
-                self.written_builtin("json.Value")
-            ),
-            _ => help,
-        };
+        let help = self.lack_help(decoding.family.nested(), &lack);
         let message = format!(
             "`{}` cannot decode `{}`: {}",
             self.written_builtin(builtin),

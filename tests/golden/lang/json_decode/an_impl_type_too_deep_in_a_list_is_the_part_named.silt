@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: cannot decode `List(W(N^33(Int)))`: `W(N^33(Int))` is nested too deeply
+import json
+type W(a) { n: Int }
+trait json.Decode for W(a) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    match a.decode(value) {
+      Ok(_) -> Ok(W { n: 7 })
+      Err(e) -> Err(e)
+    }
+  }
+}
+type N(a) { v: a }
+fn main() {
+  println(json.parse("1", List(W(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(N(Int)))))))))))))))))))))))))))))))))))))
+}

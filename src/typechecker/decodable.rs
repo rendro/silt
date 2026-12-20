@@ -300,12 +300,11 @@ impl Tables {
         ty: &Type,
         records: &mut Vec<(TypeRef, Vec<Type>)>,
     ) -> Result<FieldType, Type> {
-        use crate::typeinfo::ty as bt;
         match t.id {
             id if let Some(leaf) = crate::builtins::registry::decoding::named_leaf(id) => Ok(leaf),
             // The records of time that json.stringify writes as records
             // (`{"epoch_ns": n}`, `{"ns": n}`) are read back as records.
-            id if id == bt::INSTANT || id == bt::DURATION => {
+            id if crate::builtins::registry::decoding::read_as_record(id) => {
                 records.push((t, Vec::new()));
                 Ok(FieldType::Record(id))
             }

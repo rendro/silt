@@ -1,0 +1,30 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `Box(String)` has no decoder: the impls are for `Box(Int)` and `Box(List(a))`
+-- stderr-not-contains: List(_)
+import json
+
+type Box(a) {
+  v: a,
+}
+
+trait json.Decode for Box(Int) {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Box { v: 1 })
+  }
+}
+
+trait json.Decode for Box(List(a)) where a: json.Decode {
+  fn decode(value: json.Value) -> Result(Self, json.JsonError) {
+    Ok(Box { v: [] })
+  }
+}
+
+type H(a) {
+  b: Box(a),
+}
+
+fn main() {
+  println(json.parse("""{"b": 1}""", H(String)))
+  println(json.parse("""[1]""", List(H(Bool))))
+}

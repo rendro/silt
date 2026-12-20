@@ -3,7 +3,7 @@ error[type]: `json.parse` cannot decode `Bytes`: its type argument must be Int, 
     |
  15 |   let _ = json.parse("1", Bytes)
     |                           ^^^^^ here
-  = help: declare a record type with a field of the type you want, and decode into the record
+  = help: decodable field types are Int, Float, String, Bool, time.Date, time.Time, time.DateTime, url.Url, json.Value, List(T), Option(T), Map(String, T), tuples, time.Instant, time.Duration, record and enum types (a generic one with its type arguments), types with a `json.Decode` impl, and aliases of these; for bytes, decode base64 text as a `String` and read it with `bytes.from_base64`
 
 error[type]: `json.parse` cannot decode `time.Weekday`: it is a builtin enum type, which has no decoder
  --> a_type_argument_error_is_the_only_error.silt:16:27
