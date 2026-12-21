@@ -146,9 +146,13 @@ the URL's scheme as curl does:
 | `http://` | `http_proxy`, else `HTTP_PROXY`, else `all_proxy`, else `ALL_PROXY` |
 | `https://` | `https_proxy`, else `HTTPS_PROXY`, else `all_proxy`, else `ALL_PROXY` |
 
-Each variable holds a proxy's URL (`http://proxy.example:3128`). One that
-is empty counts as not set, and one that holds no proxy's URL is passed
-over for the next. So `ALL_PROXY` is the proxy of a scheme whose own is
+Each variable holds a proxy's URL (`http://proxy.example:3128`; without
+its scheme it is one of `http://`). One that is empty counts as not set.
+One that holds no proxy's URL (a port that is no number from 1 to 65535,
+a scheme that is no proxy's) refuses the requests it is picked for, as
+`Err(Connect("http_proxy: its value is not the URL of a proxy, ..."))`: they
+are not sent, neither without a proxy nor through a later variable's. So
+`ALL_PROXY` is the proxy of a scheme whose own is
 not set, and with `HTTPS_PROXY` alone an `http://` URL is reached
 without a proxy. A host that `no_proxy` (else `NO_PROXY`) names is
 reached without one: a list separated by commas (the spaces around an

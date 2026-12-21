@@ -463,10 +463,43 @@ struct Proxies {
 #[derive(Debug)]
 enum Picked {
     Proxy(ureq::Proxy),
-    /// A SOCKS proxy (`socks5://`, `socks4://`, `socks://`), named by
-    /// this variable: the client speaks no SOCKS, and a request that
+    /// What this variable holds is no proxy that the client can go
+    /// through, and why ([`SOCKS`], [`NO_PROXY_URL`]): a request that
     /// would go through it is refused, not sent without it.
-    Socks(&'static str),
+    Refused(&'static str, &'static str),
+}
+
+/// A SOCKS proxy (`socks5://`, `socks4://`, `socks://`): the client
+/// speaks no SOCKS.
+const SOCKS: &str = "a socks proxy is not supported";
+
+/// No URL of a proxy. (What is wrong with it is not said: the text of
+/// it, and so of a fault in it, may be a part of the password.)
+const NO_PROXY_URL: &str = "its value is not the URL of a proxy, such as `http://proxy.example:3128` (a port is a number from 1 to 65535)";
+
+impl Picked {
+    /// The proxy that the variable `name` names with `value`: a URL,
+    /// or one without its scheme, which is then `http`, as curl reads
+    /// it. It is read by the program's own reader of URLs, and handed to
+    /// the client in its normal form: the client alone would take a port
+    /// that is no number, or too large, for no port, and send the proxy's
+    /// password to port 80.
+    fn of(name: &'static str, value: &str) -> Picked {
+        let value = match value.contains("://") {
+            true => value.to_string(),
+            false => format!("http://{value}"),
+        };
+        let proxy = crate::url::parse(&value)
+            .ok()
+            .and_then(|url| ureq::Proxy::new(url.as_str()).ok());
+        match proxy {
+            None => Picked::Refused(name, NO_PROXY_URL),
+            Some(proxy) => match proxy.protocol() {
+                ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https => Picked::Proxy(proxy),
+                _ => Picked::Refused(name, SOCKS),
+            },
+        }
+    }
 }
 
 /// An entry of `NO_PROXY`: the hosts it names.
@@ -489,24 +522,14 @@ impl Proxies {
     /// `https` through the first of `https_proxy`, `HTTPS_PROXY`,
     /// `all_proxy` and `ALL_PROXY`: `ALL_PROXY` is for a scheme whose
     /// own is not set. A variable that is empty is not set; one that holds
-    /// no proxy's URL is passed over; one that names a SOCKS proxy is
-    /// taken, and refuses the requests it would carry. `no_proxy` (or
+    /// no proxy's URL, or names a SOCKS proxy, is taken, and refuses the
+    /// requests it would carry ([`Picked::of`]). `no_proxy` (or
     /// `NO_PROXY`) lists the hosts, separated by commas, that are reached
     /// without a proxy.
     fn of(var: impl Fn(&str) -> Option<String>) -> Proxies {
         let set = |name: &str| var(name).filter(|value| !value.trim().is_empty());
         let first = |names: &[&'static str]| {
-            names.iter().find_map(|name| {
-                let proxy = ureq::Proxy::new(set(name)?.trim()).ok()?;
-                let connect = matches!(
-                    proxy.protocol(),
-                    ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https
-                );
-                Some(match connect {
-                    true => Picked::Proxy(proxy),
-                    false => Picked::Socks(name),
-                })
-            })
+            (names.iter()).find_map(|name| Some(Picked::of(name, set(name)?.trim())))
         };
         let direct = set("no_proxy").or_else(|| set("NO_PROXY"));
         let direct = direct.unwrap_or_default();
@@ -542,9 +565,10 @@ impl Proxies {
         }
     }
 
-    /// The proxy that a request to `url` goes through, if any; `Err` of
-    /// the variable that names a SOCKS proxy for it.
-    fn of_url(&self, url: &Url) -> Result<Option<&ureq::Proxy>, &'static str> {
+    /// The proxy that a request to `url` goes through, if any; `Err`,
+    /// with the variable and the reason, where that is none the client can
+    /// go through.
+    fn of_url(&self, url: &Url) -> Result<Option<&ureq::Proxy>, String> {
         let picked = match url.scheme() {
             "http" => self.http.as_ref(),
             "https" => self.https.as_ref(),
@@ -564,15 +588,14 @@ impl Proxies {
         match (direct, picked) {
             (true, _) => Ok(None),
             (false, Picked::Proxy(proxy)) => Ok(Some(proxy)),
-            (false, Picked::Socks(name)) => Err(name),
+            (false, Picked::Refused(name, why)) => Err(format!("{name}: {why}")),
         }
     }
 }
 
-/// The failure of a request that would go through the SOCKS proxy that
-/// the variable `name` names.
-fn socks_refused(name: &str) -> Value {
-    let why = format!("{name}: a socks proxy is not supported");
+/// The failure of a request whose proxy is refused (`why`,
+/// [`Proxies::of_url`]).
+fn proxy_refused(why: String) -> Value {
     Value::variant(
         bv::ERR,
         [Value::variant(bv::HTTP_CONNECT, [Value::string(why)])],
@@ -1292,11 +1315,11 @@ fn request_hops(
         if sent_url.as_str().len() > URL_MAX {
             return invalid_url(cut_short(&url.to_string()));
         }
-        // (A SOCKS proxy is not gone around: the program's traffic would
-        // go where its environment says it must not.)
+        // (A proxy that is refused is not gone around: the program's
+        // traffic would go where its environment says it must not.)
         let proxy = match proxies().of_url(&sent_url) {
             Ok(proxy) => proxy,
-            Err(name) => return socks_refused(name),
+            Err(why) => return proxy_refused(why),
         };
         let result = send_once(agent, call, method, &sent_url, proxy, body, &sent);
         let shown = url.to_string();
@@ -4124,7 +4147,7 @@ mod proxy_tests {
     fn through(proxies: &Proxies, url: &str) -> Option<String> {
         match proxies.of_url(&url_of(url)) {
             Ok(proxy) => proxy.map(|proxy| format!("{}:{}", proxy.host(), proxy.port())),
-            Err(name) => Some(format!("refused by {name}")),
+            Err(why) => Some(why),
         }
     }
 
@@ -4142,22 +4165,74 @@ mod proxy_tests {
         ]);
         assert_eq!(
             through(&socks, "http://a.test/").as_deref(),
-            Some("refused by all_proxy")
+            Some("all_proxy: a socks proxy is not supported")
         );
         assert_eq!(
             through(&socks, "https://a.test/").as_deref(),
-            Some("refused by HTTPS_PROXY")
+            Some("HTTPS_PROXY: a socks proxy is not supported")
         );
         assert_eq!(through(&socks, "http://direct.test/"), None);
         let socks4 = proxies(&[("http_proxy", "socks4://127.0.0.1:1")]);
         assert_eq!(
             through(&socks4, "http://a.test/").as_deref(),
-            Some("refused by http_proxy")
+            Some("http_proxy: a socks proxy is not supported")
         );
         assert_eq!(through(&socks4, "https://a.test/"), None);
         assert_eq!(
-            http_error_tests::failure(&socks_refused("ALL_PROXY")),
-            "Connect(ALL_PROXY: a socks proxy is not supported)"
+            http_error_tests::failure(&proxy_refused("ALL_PROXY: why".to_string())),
+            "Connect(ALL_PROXY: why)"
+        );
+    }
+
+    /// A variable that holds no proxy's URL refuses the requests it would
+    /// carry, a port that is none among them: they go neither to another
+    /// port of the proxy (on 0.62.0 to port 80, with the password) nor to
+    /// a later variable's proxy nor without one. The error says nothing of
+    /// the value. A host that `NO_PROXY` names is reached all the same.
+    #[test]
+    fn a_value_that_is_no_proxy_s_url_refuses_the_requests_it_would_carry() {
+        for value in [
+            "http://user:s3cret@h.test:99999",
+            "http://user:s3cret@h.test:70000",
+            "http://user:s3cret@h.test:x",
+            "http://user:s3cret@h.test:0",
+            "user:s3cret@h.test:",
+            "http://user:s3cret/x@h.test:1",
+            "http://user:12345678/x@h.test:1",
+            "http://",
+            "ftp://h.test:1",
+        ] {
+            let bad = proxies(&[
+                ("http_proxy", value),
+                ("ALL_PROXY", "http://all.test:1"),
+                ("NO_PROXY", "direct.test"),
+            ]);
+            let refused = format!("http_proxy: {NO_PROXY_URL}");
+            assert_eq!(through(&bad, "http://a.test/"), Some(refused), "{value}");
+            assert_eq!(through(&bad, "http://direct.test/"), None, "{value}");
+            let https = through(&bad, "https://a.test/");
+            assert_eq!(https.as_deref(), Some("all.test:1"), "{value}");
+        }
+        for (value, at) in [
+            ("http://h.test:3128", "h.test:3128"),
+            ("http://h.test:3128/", "h.test:3128"),
+            ("HTTP://H.test", "h.test:80"),
+            ("https://h.test", "h.test:443"),
+            ("h.test:3128", "h.test:3128"),
+            ("h.test", "h.test:80"),
+            ("http://[::1]:3128", "[::1]:3128"),
+        ] {
+            let good = proxies(&[("http_proxy", value)]);
+            let through = through(&good, "http://a.test/");
+            assert_eq!(through.as_deref(), Some(at), "{value}");
+        }
+        let named = proxies(&[("http_proxy", "us%40er:p%2Fw@h.test:3128")]);
+        let Ok(Some(proxy)) = named.of_url(&url_of("http://a.test/")) else {
+            panic!("no proxy");
+        };
+        assert_eq!(
+            (proxy.username(), proxy.password()),
+            (Some("us@er"), Some("p/w"))
         );
     }
 
@@ -4178,8 +4253,8 @@ mod proxy_tests {
     /// The proxy of a request is picked by its URL's scheme, as curl
     /// does: `http_proxy` or `HTTP_PROXY` for `http`, `https_proxy` or
     /// `HTTPS_PROXY` for `https`, `all_proxy` or `ALL_PROXY` where the
-    /// scheme's own is not set (empty is not set; no proxy's URL is passed
-    /// over); a host that `no_proxy` or `NO_PROXY` names goes without.
+    /// scheme's own is not set (empty is not set); a host that `no_proxy`
+    /// or `NO_PROXY` names goes without.
     #[test]
     fn the_proxy_is_picked_by_the_scheme_as_curl_does() {
         let none = proxies(&[]);
@@ -4206,13 +4281,12 @@ mod proxy_tests {
             through(&all, "https://a.test/").as_deref(),
             Some("all.test:1")
         );
-        // The lower case first; an empty one is not set, and one that is
-        // no proxy's URL is passed over.
+        // The lower case first; an empty one is not set.
         let cased = proxies(&[
             ("https_proxy", "http://lower.test:1"),
             ("HTTPS_PROXY", "http://upper.test:2"),
             ("http_proxy", ""),
-            ("HTTP_PROXY", "http://"),
+            ("HTTP_PROXY", " "),
             ("all_proxy", "http://all.test:3"),
         ]);
         assert_eq!(
