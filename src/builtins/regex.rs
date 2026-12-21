@@ -178,8 +178,10 @@ builtins! {
 
     // Every character that means something in a pattern gets a `\`,
     // so the pattern matches the text as it is.
-    fn escape(text: &str) -> String {
-        regex_syntax::escape(text)
+    fn escape(text: &str) -> Result<String, VmError> {
+        let escaped = |c: &char| regex_syntax::is_meta_character(*c);
+        text_fits("regex.escape", text.len() + text.chars().filter(escaped).count())?;
+        Ok(regex_syntax::escape(text))
     }
 
     fn is_match(text: &str, re: typed::Regex) -> bool {
