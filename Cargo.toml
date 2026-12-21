@@ -55,6 +55,9 @@ regex = "1"
 # `regex` turns on, so the engine is the same.
 regex-automata = { version = "0.4", default-features = false, features = ["meta"] }
 regex-syntax = "0.8"
+# The search of `bytes.index_of`, `contains` and `split`, linear whatever
+# the bytes; already in the graph through `regex`.
+memchr = "2"
 # The trees long lists, large maps and large sets are stored in
 # (src/value/list.rs, src/value/map.rs).
 imbl = "7"
