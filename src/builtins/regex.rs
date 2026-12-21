@@ -1,7 +1,7 @@
 //! The `regex.*` builtin functions.
 
 use regex_automata::PatternID;
-use regex_automata::meta::{BuildError, Regex};
+use regex_automata::meta::Regex;
 use regex_automata::util::captures::Captures;
 
 use std::ops::Range;
@@ -11,7 +11,7 @@ use super::common::{ok, text_fits};
 use super::typed::{self, Text, builtins, unsound};
 use crate::typeinfo::bv;
 use crate::value::{Compiled, Value};
-use crate::vm::{Step, VmError, iterate, next};
+use crate::vm::{Refusal, Step, VmError, iterate, next};
 
 // ── The functions ───────────────────────────────────────────────────
 
@@ -66,21 +66,21 @@ fn syntax_error(pattern: &str, report: &str) -> (String, usize) {
 }
 
 /// `Err(RegexError)` of the pattern `pattern`, which did not compile:
-/// `TooBig` past the size limit, else what the parser says is wrong
-/// with it (as `regex::Error` sorts the two).
-fn pattern_err(pattern: &str, error: &BuildError) -> Value {
-    let variant = if error.size_limit().is_some() {
-        Value::variant(bv::REGEX_TOO_BIG, [])
-    } else {
-        let report = match error.syntax_error() {
-            Some(syntax) => syntax.to_string(),
-            None => error.to_string(),
-        };
-        let (what, at) = syntax_error(pattern, &report);
-        Value::variant(
-            bv::REGEX_INVALID_PATTERN,
-            [Value::string(what), Value::Int(at as i64)],
-        )
+/// `TooBig` past a limit, else what the parser says is wrong with it.
+fn pattern_err(pattern: &str, refusal: &Refusal) -> Value {
+    let variant = match refusal {
+        Refusal::TooBig => Value::variant(bv::REGEX_TOO_BIG, []),
+        Refusal::Invalid(error) => {
+            let report = match error.syntax_error() {
+                Some(syntax) => syntax.to_string(),
+                None => error.to_string(),
+            };
+            let (what, at) = syntax_error(pattern, &report);
+            Value::variant(
+                bv::REGEX_INVALID_PATTERN,
+                [Value::string(what), Value::Int(at as i64)],
+            )
+        }
     };
     Value::variant(bv::ERR, [variant])
 }
@@ -172,7 +172,7 @@ builtins! {
                 pattern: pattern.into(),
                 re,
             }))),
-            Err(error) => pattern_err(pattern, &error),
+            Err(refusal) => pattern_err(pattern, &refusal),
         }
     }
 

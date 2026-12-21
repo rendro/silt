@@ -886,18 +886,19 @@ impl Runtime {
 ///
 /// A pattern compiles as `regex::Regex::new` compiles it, but to at most
 /// 4 MiB ([`RegexCache::PATTERN_MOST`]; the regex crate's own limit is
-/// 10 MiB); a larger one is `TooBig`. The cache keeps at most [`RegexCache::MAX_ENTRIES`]
-/// patterns and at most [`RegexCache::MOST_BYTES`] bytes of them, each
-/// counted by the heap memory its compiled regex reports plus its text.
+/// 10 MiB), and its text is at most 16 KiB
+/// ([`RegexCache::PATTERN_TEXT_MOST`]); a larger one is `TooBig`. The
+/// cache keeps at most [`RegexCache::MAX_ENTRIES`] patterns and at most
+/// [`RegexCache::MOST_BYTES`] bytes of them, each counted by the heap
+/// memory its compiled regex reports plus its text.
 /// When a new pattern does not fit, the least recently used go first: a
 /// hit keeps a pattern young, so patterns used in turn stay compiled as
 /// long as they fit together. A pattern larger than the whole budget is
 /// compiled, used and not kept.
 ///
 /// A pattern that does not compile is remembered with why
-/// ([`RegexCache::REFUSALS_MOST`] of them, their texts at most
-/// [`RegexCache::REFUSED_TEXT_MOST`] bytes together, the oldest going
-/// first), so it is not compiled again by every `regex.compile` of it.
+/// ([`RegexCache::REFUSALS_MOST`] of them, the oldest going first), so it
+/// is not compiled again by every `regex.compile` of it.
 ///
 /// What a search keeps between calls, the lazy DFA's cache of each
 /// thread that searched with a pattern, is not counted: it grows with
@@ -916,11 +917,19 @@ pub(crate) struct RegexCache {
     most_bytes: usize,
     /// The patterns that did not compile, with why; the oldest first in
     /// `refused_order`.
-    refused: HashMap<String, BuildError>,
+    refused: HashMap<String, Refusal>,
     refused_order: VecDeque<String>,
-    refused_bytes: usize,
     /// How many patterns were compiled ([`RegexCache::get`]).
     compiled: u64,
+}
+
+/// Why a pattern does not compile.
+#[derive(Clone, Debug)]
+pub(crate) enum Refusal {
+    /// Its text is longer than [`RegexCache::PATTERN_TEXT_MOST`], or it
+    /// compiles to more than [`RegexCache::PATTERN_MOST`].
+    TooBig,
+    Invalid(BuildError),
 }
 
 impl RegexCache {
@@ -931,11 +940,12 @@ impl RegexCache {
     /// The largest automaton one pattern may compile to, in bytes (the
     /// regex crate's `size_limit`; its default is 10 MiB).
     pub(crate) const PATTERN_MOST: usize = 4 << 20;
+    /// The longest pattern text, in bytes. The limit above is asked while
+    /// the automaton is built; what the parser makes of the text before
+    /// that has none, and takes up to 9 KB for a byte (`\W`).
+    pub(crate) const PATTERN_TEXT_MOST: usize = 16 << 10;
     /// The most refused patterns remembered.
     pub(crate) const REFUSALS_MOST: usize = 64;
-    /// The most bytes of refused pattern texts remembered together; a
-    /// longer text is not remembered.
-    pub(crate) const REFUSED_TEXT_MOST: usize = 1 << 20;
 
     pub(super) fn new() -> Self {
         Self::with_bounds(Self::MAX_ENTRIES, Self::MOST_BYTES)
@@ -952,14 +962,13 @@ impl RegexCache {
             most_bytes,
             refused: HashMap::new(),
             refused_order: VecDeque::new(),
-            refused_bytes: 0,
             compiled: 0,
         }
     }
 
     /// Compile `pattern` as `regex::Regex::new` does, with
     /// [`RegexCache::PATTERN_MOST`] as its size limit.
-    pub(crate) fn compile(pattern: &str) -> Result<Regex, BuildError> {
+    pub(crate) fn compile(pattern: &str) -> Result<Regex, Refusal> {
         regex_automata::meta::Builder::new()
             .configure(
                 Regex::config()
@@ -970,14 +979,22 @@ impl RegexCache {
             )
             .syntax(regex_automata::util::syntax::Config::new().utf8(true))
             .build(pattern)
+            .map_err(|error| match error.size_limit() {
+                Some(_) => Refusal::TooBig,
+                None => Refusal::Invalid(error),
+            })
     }
 
     /// The compiled `pattern` from `cache`, or compiled (outside the
-    /// lock) and kept there; why it does not compile, remembered.
+    /// lock) and kept there; why it does not compile, remembered. (A text
+    /// that is too long is refused before anything reads it.)
     pub(crate) fn get(
         cache: &parking_lot::Mutex<RegexCache>,
         pattern: &str,
-    ) -> Result<Arc<Regex>, BuildError> {
+    ) -> Result<Arc<Regex>, Refusal> {
+        if pattern.len() > Self::PATTERN_TEXT_MOST {
+            return Err(Refusal::TooBig);
+        }
         if let Some(found) = cache.lock().lookup(pattern) {
             return found;
         }
@@ -987,7 +1004,7 @@ impl RegexCache {
 
     /// The kept `pattern`, made the most recently used, or why it did
     /// not compile; `None` when it is neither.
-    pub(crate) fn lookup(&mut self, pattern: &str) -> Option<Result<Arc<Regex>, BuildError>> {
+    pub(crate) fn lookup(&mut self, pattern: &str) -> Option<Result<Arc<Regex>, Refusal>> {
         if let Some(why) = self.refused.get(pattern) {
             return Some(Err(why.clone()));
         }
@@ -1009,8 +1026,8 @@ impl RegexCache {
     pub(crate) fn insert(
         &mut self,
         pattern: &str,
-        compiled: Result<Regex, BuildError>,
-    ) -> Result<Arc<Regex>, BuildError> {
+        compiled: Result<Regex, Refusal>,
+    ) -> Result<Arc<Regex>, Refusal> {
         self.compiled += 1;
         if let Some(found) = self.lookup(pattern) {
             return found;
@@ -1044,22 +1061,14 @@ impl RegexCache {
     }
 
     /// Remember that `pattern` does not compile, and why.
-    fn refuse(&mut self, pattern: &str, why: &BuildError) {
-        if pattern.len() > Self::REFUSED_TEXT_MOST {
-            return;
-        }
-        while self.refused_order.len() >= Self::REFUSALS_MOST
-            || self.refused_bytes + pattern.len() > Self::REFUSED_TEXT_MOST
+    fn refuse(&mut self, pattern: &str, why: &Refusal) {
+        if self.refused_order.len() >= Self::REFUSALS_MOST
+            && let Some(oldest) = self.refused_order.pop_front()
         {
-            let Some(oldest) = self.refused_order.pop_front() else {
-                break;
-            };
             self.refused.remove(&oldest);
-            self.refused_bytes -= oldest.len();
         }
         self.refused.insert(pattern.to_string(), why.clone());
         self.refused_order.push_back(pattern.to_string());
-        self.refused_bytes += pattern.len();
     }
 
     /// How many patterns are kept, the bytes they take, how many
