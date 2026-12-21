@@ -45,6 +45,15 @@
 //! its checkout must have that checksum (`package_graph`). A path
 //! dependency has no checksum: its sources change as you work on them.
 //!
+//! A package that a git dependency names by a path is in the checkout of
+//! that dependency, and its entry says so: the same `git`, `branch` or
+//! `tag` and `rev`, the package's directory in the repository as
+//! `path`, and a checksum of its own:
+//!
+//! ```toml
+//! source = { git = "https://example.com/r.git", branch = "main", rev = "<40-hex>", path = "inner" }
+//! ```
+//!
 //! # Why not `toml::to_string`?
 //!
 //! We render the lockfile manually rather than reaching for a TOML
@@ -125,11 +134,14 @@ pub enum LockedSource {
     /// path made absolute against the manifest's directory; it and the
     /// user's chosen `ref_spec` are preserved so `silt update` can
     /// re-resolve branch/tag deps; `resolved_sha` is the full commit id
-    /// pinned at lock time.
+    /// pinned at lock time. `path` is the directory in the repository,
+    /// with `/` between its parts, of a package that the one at the root
+    /// names by a path; `None` for the one at the root.
     Git {
         url: String,
         ref_spec: GitRef,
         resolved_sha: String,
+        path: Option<String>,
     },
     // Future: Registry { name, version }.
 }
@@ -206,6 +218,15 @@ impl Lockfile {
 }
 
 impl LockedSource {
+    /// The directory in its repository of a package that came in the
+    /// checkout of another; `None` for every other package.
+    pub(crate) fn directory(&self) -> Option<&str> {
+        match self {
+            LockedSource::Git { path, .. } => path.as_deref(),
+            LockedSource::Local | LockedSource::Path { .. } => None,
+        }
+    }
+
     /// The text that orders the entries of one name
     /// ([`LockedPackage::order`]).
     fn order_text(&self) -> String {
@@ -213,8 +234,14 @@ impl LockedSource {
             LockedSource::Local => String::new(),
             LockedSource::Path { path } => format!("path {}", path.to_string_lossy()),
             LockedSource::Git {
-                url, resolved_sha, ..
-            } => format!("git {url} {resolved_sha}"),
+                url,
+                resolved_sha,
+                path,
+                ..
+            } => format!(
+                "git {url} {resolved_sha} {}",
+                path.as_deref().unwrap_or_default()
+            ),
         }
     }
 }
@@ -452,6 +479,7 @@ pub(crate) fn render_lockfile(lock: &Lockfile) -> String {
                 url,
                 ref_spec,
                 resolved_sha,
+                path,
             } => {
                 // Schema rules for branch/tag/rev:
                 //   - Rev(x): one `rev = x` field (the user's input *is* the
@@ -473,6 +501,9 @@ pub(crate) fn render_lockfile(lock: &Lockfile) -> String {
                         parts.push_str(&format!(", tag = {}", toml_escape_str(name)));
                         parts.push_str(&format!(", rev = {}", toml_escape_str(resolved_sha)));
                     }
+                }
+                if let Some(path) = path {
+                    parts.push_str(&format!(", path = {}", toml_escape_str(path)));
                 }
                 out.push_str(&format!("source = {{ {parts} }}\n"));
                 out.push_str(&format!("checksum = {}\n", toml_escape_str(&pkg.checksum)));
@@ -633,11 +664,8 @@ pub(crate) fn parse_lockfile(text: &str, base: &Path) -> Result<Lockfile, LockPa
                     let src_table = src.as_table().ok_or_else(|| {
                         bad(format!("[[package]] `{name}` `source` must be a table"))
                     })?;
-                    if let Some(p) = src_table.get("path").and_then(|v| v.as_str()) {
-                        LockedSource::Path {
-                            path: PathBuf::from(p),
-                        }
-                    } else if let Some(url) = src_table.get("git").and_then(|v| v.as_str()) {
+                    let path = src_table.get("path").and_then(|v| v.as_str());
+                    if let Some(url) = src_table.get("git").and_then(|v| v.as_str()) {
                         if git::host_part_ends_early(url) {
                             return Err(LockParseError {
                                 span: source_value_span(index, "git"),
@@ -692,6 +720,11 @@ pub(crate) fn parse_lockfile(text: &str, base: &Path) -> Result<Lockfile, LockPa
                             url: url.to_string(),
                             ref_spec,
                             resolved_sha,
+                            path: path.map(str::to_string),
+                        }
+                    } else if let Some(path) = path {
+                        LockedSource::Path {
+                            path: PathBuf::from(path),
                         }
                     } else {
                         return Err(bad(format!(
@@ -1106,6 +1139,7 @@ mod tests {
                     url: "https://example.com/r.git".into(),
                     ref_spec: GitRef::Branch("main".into()),
                     resolved_sha: rev,
+                    path: None,
                 }
             );
         }

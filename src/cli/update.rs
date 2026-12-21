@@ -190,21 +190,30 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
 
 /// Whether `old` and `new` come from one place: one directory, or one
 /// repository (at any commit) however its URL is written, a local one
-/// from the directory of the lock (`root`).
+/// from the directory of the lock (`root`), and one directory in it.
 fn same_origin(old: &LockedSource, new: &LockedSource, root: &Path) -> bool {
     let repository = |url: &str| crate::lockfile::repository_from(url, root);
     match (old, new) {
         (LockedSource::Git { url: a, .. }, LockedSource::Git { url: b, .. }) => {
-            repository(a) == repository(b)
+            repository(a) == repository(b) && old.directory() == new.directory()
         }
         (a, b) => a == b,
     }
 }
 
 /// Where a package of a lock comes from, in words: its directory or its
-/// repository.
+/// repository, with the directory in it of one that is not at its root.
 fn place(source: &LockedSource) -> String {
     match source {
+        LockedSource::Git {
+            url,
+            path: Some(path),
+            ..
+        } => format!(
+            "{}, directory {}",
+            crate::git::display_url(url),
+            escape_for_display(path)
+        ),
         LockedSource::Git { url, .. } => crate::git::display_url(url),
         _ => pin(source),
     }
@@ -236,11 +245,13 @@ fn change(old: &LockedPackage, new: &LockedPackage) -> Option<String> {
                     url: old_url,
                     ref_spec: old_ref,
                     resolved_sha: old_sha,
+                    ..
                 },
                 LockedSource::Git {
                     url: new_url,
                     ref_spec: new_ref,
                     resolved_sha: new_sha,
+                    ..
                 },
             ) if old_url == new_url && old_ref == new_ref => {
                 let moved = match new_ref {
@@ -260,11 +271,13 @@ fn change(old: &LockedPackage, new: &LockedPackage) -> Option<String> {
                     url: old_url,
                     ref_spec: old_ref,
                     resolved_sha: old_sha,
+                    ..
                 },
                 LockedSource::Git {
                     url: new_url,
                     ref_spec: new_ref,
                     resolved_sha: new_sha,
+                    ..
                 },
             ) if old_url != new_url => {
                 // The URL that changed, then the pin: once when it is the
