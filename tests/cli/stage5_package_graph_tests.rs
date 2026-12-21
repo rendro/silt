@@ -55,6 +55,11 @@ fn isolate_git(cmd: &mut Command, ws: &Path) {
 
 /// Run `silt <args>` in `cwd` with the checkout cache in `ws`.
 fn silt(ws: &Path, cwd: &Path, args: &[&str]) -> Output {
+    silt_with(ws, cwd, args, &[])
+}
+
+/// [`silt`] with the variables `env` set.
+fn silt_with(ws: &Path, cwd: &Path, args: &[&str], env: &[(&str, &Path)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_silt"));
     cmd.args(args)
         .current_dir(cwd)
@@ -62,6 +67,7 @@ fn silt(ws: &Path, cwd: &Path, args: &[&str]) -> Output {
         .env("LOCALAPPDATA", ws.join("cache"))
         .env("NO_COLOR", "1");
     isolate_git(&mut cmd, ws);
+    cmd.envs(env.iter().copied());
     cmd.output().expect("failed to spawn silt binary")
 }
 
@@ -2472,5 +2478,124 @@ fn a_git_dependency_may_name_a_path_inside_its_checkout() {
     let out = silt(&ws, &app, &["run"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out), "PRIVATE\n");
+    let _ = fs::remove_dir_all(&ws);
+}
+
+// ── The environment and the configuration of the user's git ───────────
+
+/// The checkouts in the cache of `ws`.
+fn checkouts(ws: &Path) -> Vec<PathBuf> {
+    fs::read_dir(git_cache(ws))
+        .unwrap()
+        .flatten()
+        .flat_map(|repository| fs::read_dir(repository.path()).unwrap().flatten())
+        .map(|checkout| checkout.path())
+        .collect()
+}
+
+/// silt run by a git hook, or by `git rebase --exec`, acts on the
+/// repositories it fetches and never on the one the hook is of, which
+/// git names in the environment: the user's branch, index and files are
+/// as they were. FAILS on the base: silt's own `git checkout` wrote the
+/// dependency's files into the user's index and detached the HEAD (the
+/// staged change was lost), or the fetch failed.
+#[test]
+fn silt_in_a_git_hook_leaves_the_user_s_repository_alone() {
+    if !git_installed() {
+        return;
+    }
+    // Each with the variables git sets there, by their place in the
+    // app's repository.
+    let cases: [(&str, &[(&str, &str)]); 6] = [
+        (
+            "linked_worktree",
+            &[("GIT_DIR", ".git"), ("GIT_INDEX_FILE", ".git/index")],
+        ),
+        ("commit_all", &[("GIT_INDEX_FILE", ".git/index")]),
+        ("work_tree", &[("GIT_DIR", ".git"), ("GIT_WORK_TREE", ".")]),
+        (
+            "objects",
+            &[
+                ("GIT_OBJECT_DIRECTORY", ".git/objects"),
+                ("GIT_COMMON_DIR", ".git"),
+            ],
+        ),
+        ("push", &[("GIT_QUARANTINE_PATH", ".git/objects")]),
+        ("namespace", &[("GIT_NAMESPACE", "elsewhere")]),
+    ];
+    for (tag, set) in cases {
+        let ws = fresh_workspace(&format!("hook_{tag}"));
+        let app = app_with_a_remote_naming(&ws, &[]);
+        fs::write(app.join(".gitignore"), "silt.lock\n").unwrap();
+        commit_all(&ws, &app, "app");
+        fs::write(app.join("notes.txt"), "mine\n").unwrap();
+        git(&ws, &app, &["add", "notes.txt"]);
+        let state = || {
+            [
+                git(&ws, &app, &["symbolic-ref", "HEAD"]),
+                git(&ws, &app, &["rev-parse", "HEAD"]),
+                git(&ws, &app, &["ls-files", "--stage"]),
+                git(&ws, &app, &["status", "--short"]),
+            ]
+        };
+        let before = state();
+        assert_eq!(before[3], "A  notes.txt", "{tag}");
+
+        let places: Vec<(&str, PathBuf)> = set
+            .iter()
+            .map(|(name, place)| match *name {
+                "GIT_NAMESPACE" => (*name, PathBuf::from(place)),
+                _ => (*name, app.join(place)),
+            })
+            .collect();
+        let env: Vec<(&str, &Path)> = places.iter().map(|(n, p)| (*n, p.as_path())).collect();
+        let out = silt_with(&ws, &app, &["run"], &env);
+        assert_eq!(stdout(&out), "from lib\n", "{tag}: {}", stderr(&out));
+        assert_eq!(state(), before, "{tag}");
+        let _ = fs::remove_dir_all(&ws);
+    }
+}
+
+/// A checkout holds the bytes of its commit whatever the user's git
+/// configuration makes of line ends, so its checksum is the same on
+/// every machine. FAILS on the base: with `core.autocrlf = true` (what
+/// Git for Windows proposes) or an attributes file of the user's, "its
+/// checkout does not match the checksum in silt.lock".
+#[test]
+fn a_checkout_is_the_same_bytes_under_any_git_configuration() {
+    if !git_installed() {
+        return;
+    }
+    let ws = fresh_workspace("line_ends");
+    let app = app_with_a_remote_naming(&ws, &[]);
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "from lib\n", "{}", stderr(&out));
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+
+    let attributes = ws.join("attributes");
+    fs::write(&attributes, "* text eol=crlf\n").unwrap();
+    let attributes = attributes.display().to_string().replace('\\', "/");
+    for config in [
+        "[core]\n\tautocrlf = true\n".to_string(),
+        "[core]\n\tautocrlf = true\n\teol = crlf\n".to_string(),
+        format!("[core]\n\tattributesFile = \"{attributes}\"\n"),
+    ] {
+        fs::remove_dir_all(git_cache(&ws)).unwrap();
+        fs::write(ws.join("gitconfig"), &config).unwrap();
+        let out = silt(&ws, &app, &["run"]);
+        assert_eq!(stdout(&out), "from lib\n", "{config}: {}", stderr(&out));
+        let checkout = checkouts(&ws).remove(0);
+        let manifest = fs::read_to_string(checkout.join("silt.toml")).unwrap();
+        assert!(!manifest.contains('\r'), "{config}: {manifest:?}");
+        // A lock made under that configuration is the same lock.
+        fs::remove_file(app.join("silt.lock")).unwrap();
+        let out = silt(&ws, &app, &["check"]);
+        assert!(out.status.success(), "{config}: {}", stderr(&out));
+        assert_eq!(
+            fs::read_to_string(app.join("silt.lock")).unwrap(),
+            lock,
+            "{config}"
+        );
+    }
     let _ = fs::remove_dir_all(&ws);
 }

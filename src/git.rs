@@ -1630,9 +1630,9 @@ pub(crate) fn fetch_rev(url: &str, rev: &str) -> Result<(String, PathBuf), GitEr
     // Full clone (not shallow): the user picked a specific commit and
     // we don't know whether `--depth=1` would include it. The history
     // is needed only to find the commit: the checkout keeps none of it
-    // (`finish_checkout`). `--` ends option parsing so neither the URL
-    // nor the path can be read as an option.
-    let result = run_git(&["clone", "--quiet", "--", url, tmp_str])
+    // (`finish_checkout`, which also writes the files). `--` ends option
+    // parsing so neither the URL nor the path can be read as an option.
+    let result = run_git(&["clone", "--quiet", "--no-checkout", "--", url, tmp_str])
         .and_then(|_| finish_checkout(url, &rev, &tmp, tmp_str));
     // Whatever happened, the temporary directory is this process's own:
     // gone after a rename, removed otherwise.
@@ -1712,7 +1712,10 @@ fn finish_checkout(
 
     // `commit` is a full id here, which git reads as an object id even
     // if a ref of the same name exists.
-    run_git(&["-C", tmp_str, "checkout", "--quiet", "--detach", &commit])?;
+    let mut checkout = vec!["-C", tmp_str];
+    checkout.extend(SAME_BYTES_EVERYWHERE);
+    checkout.extend(["checkout", "--quiet", "--detach", &commit]);
+    run_git(&checkout)?;
     // The checkout is the commit's files and nothing else: a commit not
     // in the cache is cloned again.
     let history = tmp.join(".git");
@@ -1782,6 +1785,49 @@ fn commit_with_prefix(url: &str, prefix: &str, repo: &str) -> Result<String, Git
 
 // ── Subprocess plumbing ────────────────────────────────────────────────
 
+/// What git reads of a repository out of its environment. git sets some of
+/// them for the hooks it runs, and for the commands of `git rebase --exec`:
+/// a git that silt starts there would act on the user's repository, its
+/// index and its worktree, in place of the one it is given. These are the
+/// variables `git rev-parse --local-env-vars` names, but for the
+/// configuration of `git -c` (`GIT_CONFIG_PARAMETERS`,
+/// `GIT_CONFIG_COUNT`), in which a CI job hands over its credentials; and
+/// three more that belong to the repository of a hook: the namespace of
+/// its refs, the tree of its attributes, and the quarantine of a push,
+/// under which git updates no ref.
+const REPOSITORY_VARIABLES: [&str; 15] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_ATTR_SOURCE",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_QUARANTINE_PATH",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+];
+
+/// The configuration a checkout is written with: its files are the bytes
+/// of the commit (and of the `.gitattributes` in it) on every machine,
+/// whatever line ends the user's configuration asks for
+/// (`core.autocrlf = true` is what Git for Windows proposes) or the user's
+/// own attributes file, since silt.lock holds a checksum of them. (git
+/// reads `/dev/null` as an empty file on Windows too.)
+const SAME_BYTES_EVERYWHERE: [&str; 6] = [
+    "-c",
+    "core.autocrlf=false",
+    "-c",
+    "core.eol=lf",
+    "-c",
+    "core.attributesFile=/dev/null",
+];
+
 /// Run `git <args>...`, capture stdout+stderr, and convert any failure
 /// into a structured [`GitError`]. Returns stdout as a UTF-8 string.
 ///
@@ -1790,7 +1836,12 @@ fn commit_with_prefix(url: &str, prefix: &str, repo: &str) -> Result<String, Git
 ///     runs an arbitrary command, whatever the user's git config says;
 ///   - `GIT_TERMINAL_PROMPT=0` makes git fail instead of blocking on a
 ///     username/password prompt (credential helpers and ssh keys still
-///     work).
+///     work);
+///   - the variables that name a repository are taken out of its
+///     environment ([`REPOSITORY_VARIABLES`]): it acts on the one silt
+///     names, also when silt runs in a hook of another;
+///   - `GIT_ATTR_NOSYSTEM=1` leaves out the machine's attributes file,
+///     as [`SAME_BYTES_EVERYWHERE`] does the user's.
 ///
 /// Callers that pass a URL or a path put `--` in front of it.
 ///
@@ -1799,20 +1850,24 @@ fn commit_with_prefix(url: &str, prefix: &str, repo: &str) -> Result<String, Git
 fn run_git(args: &[&str]) -> Result<String, GitError> {
     let mut full_args = vec!["-c", "protocol.ext.allow=never"];
     full_args.extend_from_slice(args);
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .args(&full_args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                GitError::GitNotInstalled
-            } else {
-                GitError::Io {
-                    context: "spawn `git`".into(),
-                    error: e,
-                }
+        .env("GIT_ATTR_NOSYSTEM", "1");
+    for variable in REPOSITORY_VARIABLES {
+        command.env_remove(variable);
+    }
+    let output = command.output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            GitError::GitNotInstalled
+        } else {
+            GitError::Io {
+                context: "spawn `git`".into(),
+                error: e,
             }
-        })?;
+        }
+    })?;
     if !output.status.success() {
         let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         for arg in args {
