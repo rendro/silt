@@ -1724,14 +1724,37 @@ impl Server {
             open.count += 1;
             return Ok(Opened::given(budget));
         }
-        // (A server waits for one room at a time: a newer one replaces
-        // the room it waited for before.)
+        Err(self.room_in(&mut open))
+    }
+
+    /// The room that the server waits for from now on: completed when a
+    /// connection ends. (A server waits for one at a time: a newer one
+    /// replaces the one it waited for before.)
+    fn room_in(&self, open: &mut Open) -> Arc<Cell<()>> {
         let room = Cell::new();
         let me = std::ptr::from_ref(self) as usize;
         open.waiting.retain(|(server, _, _)| *server != me);
         open.waiting
             .push((me, room.clone(), self.scheduler.clone()));
-        Err(room)
+        room
+    }
+
+    /// The room to wait for after an accept that failed. One that found
+    /// no descriptor left (`no_descriptor`) is the limit of connections
+    /// reached early, by what the process may have open: a connection is
+    /// closed to make room, by the same rule. Its place is not handed on
+    /// (nobody has come for it): it is given back when the connection
+    /// ends and its descriptor with it, which completes the room.
+    fn room_after_a_failed_accept(
+        &self,
+        no_descriptor: bool,
+        now: std::time::Instant,
+    ) -> Arc<Cell<()>> {
+        let room = self.room_in(&mut self.budget.open.lock());
+        if no_descriptor {
+            self.budget.close_one(now, false);
+        }
+        room
     }
 
     /// Complete `cell`, of a request that waits: `false` if it is
@@ -1747,8 +1770,9 @@ impl Server {
 /// What the servers of a program share ([`program_budget`]).
 ///
 /// The connections they keep open, together at most `max`
-/// ([`wire::CONNS_MAX`]): each may have an operation of the I/O pool in
-/// flight, so that however many servers the program has, the rest of
+/// ([`wire::CONNS_MAX`], or fewer where the process may have few
+/// descriptors, [`conns_max`]): each may have an operation of the I/O
+/// pool in flight, so that however many servers the program has, the rest of
 /// it keeps its share of the pool. At the limit, a connection that
 /// waits for its next request is closed to make room for a new one, of
 /// any server.
@@ -2003,9 +2027,22 @@ fn stalled((had, last): (bool, std::time::Instant), now: std::time::Instant) -> 
 
 /// The servers of the program share one [`Budget`].
 fn program_budget() -> Arc<Budget> {
-    static BUDGET: std::sync::LazyLock<Arc<Budget>> =
-        std::sync::LazyLock::new(|| Arc::new(Budget::new(wire::CONNS_MAX)));
+    static BUDGET: std::sync::LazyLock<Arc<Budget>> = std::sync::LazyLock::new(|| {
+        let limit = crate::runtime::handle::descriptor_limit();
+        Arc::new(Budget::new(conns_max(limit)))
+    });
     BUDGET.clone()
+}
+
+/// How many connections the servers keep open together in a process that
+/// may have `descriptors` open: [`wire::CONNS_MAX`], and at most three
+/// quarters of them. The rest is for what the program opens itself: a
+/// handler that reads a file does so also while clients hold every
+/// connection they can get.
+fn conns_max(descriptors: Option<usize>) -> usize {
+    descriptors.map_or(wire::CONNS_MAX, |limit| {
+        wire::CONNS_MAX.min(limit - limit / 4).max(1)
+    })
 }
 
 impl Budget {
@@ -2036,6 +2073,13 @@ impl Budget {
     /// the system's buffers filled. So with a client that sends its
     /// body.)
     fn close_one_for_room(&self, now: std::time::Instant) -> Option<bool> {
+        self.close_one(now, true)
+    }
+
+    /// [`Budget::close_one_for_room`]; with `hand` false the place is
+    /// not handed on: the connection gives it back when it ends, as any
+    /// other does.
+    fn close_one(&self, now: std::time::Instant, hand: bool) -> Option<bool> {
         let mut marks = self.marks.lock();
         let first = |pick: &dyn Fn(&Doing) -> bool| {
             (marks.all.iter())
@@ -2072,7 +2116,7 @@ impl Budget {
             .or_else(quiet)?;
         let closed = marks.remove(key)?;
         drop(marks);
-        let handed = !closed.place.swap(true, Ordering::SeqCst);
+        let handed = hand && !closed.place.swap(true, Ordering::SeqCst);
         // (A send fails, as a read does, and the task ends.)
         if answered {
             let _ = closed.stream.write_last_in_turn(&timed_out());
@@ -3451,16 +3495,22 @@ struct Serve {
     token: u64,
     scheduler: std::sync::Weak<crate::scheduler::Scheduler>,
     state: ServeState,
-    /// The accept before this one failed: that is said once.
-    failing: bool,
+    /// When it was last said on stderr that an accept failed: again
+    /// after [`TELL_AGAIN`] at the earliest.
+    told: Option<std::time::Instant>,
 }
+
+/// How long a server says nothing more of accepts that fail after it has
+/// said that one did: a flood of connections that takes every descriptor
+/// writes no line for each.
+const TELL_AGAIN: Duration = Duration::from_secs(60);
 
 enum ServeState {
     Start,
     /// An accept is in flight: the operation of a `tcp.accept`.
     Accepting(crate::vm::IoOp),
-    /// An accept failed: the next one comes after
-    /// [`wire::ACCEPT_RETRY`].
+    /// An accept failed, or there is no room for a connection: the next
+    /// accept comes when one ends, or after [`wire::ACCEPT_RETRY`].
     Retrying,
     /// The listener was closed: the server waits for the requests in
     /// flight to be answered, then returns.
@@ -3521,9 +3571,9 @@ impl Serve {
 
 impl Serve {
     /// The server has as many connections as it keeps, and none waits
-    /// for a request: it accepts again when one ends (`room`), and
-    /// looks again after [`wire::ACCEPT_RETRY`] (a connection may have
-    /// come to wait, or the listener been closed).
+    /// for a request, or an accept failed: it accepts again when one ends
+    /// (`room`), and looks again after [`wire::ACCEPT_RETRY`] (a
+    /// connection may have come to wait, or the listener been closed).
     fn wait_for_room(&mut self, vm: &mut Vm, room: Arc<Cell<()>>) -> Step {
         self.state = ServeState::Retrying;
         let wait = Wait::new(vec![Arm::Cell(room)])
@@ -3585,8 +3635,12 @@ impl crate::vm::Native for Serve {
                         return Ok(Step::park(wait));
                     }
                     // No descriptor left, no thread for the accept: the
-                    // server stays, and tries again in a moment.
-                    if !self.failing {
+                    // server stays, and tries again when a connection has
+                    // ended, or in a moment.
+                    let now = std::time::Instant::now();
+                    let told = (self.told)
+                        .is_some_and(|told| now.saturating_duration_since(told) < TELL_AGAIN);
+                    if !told {
                         let why = match &accepted {
                             Some(Value::Variant(refused)) if refused.fields().len() == 1 => {
                                 vm.display_value(&refused.fields()[0])
@@ -3596,14 +3650,12 @@ impl crate::vm::Native for Serve {
                         vm.runtime.io.err(&format!(
                             "http.serve: cannot accept a connection: {why}; trying again\n"
                         ));
+                        self.told = Some(now);
                     }
-                    self.failing = true;
-                    self.state = ServeState::Retrying;
-                    let wait = Wait::new(vec![])
-                        .deadline(vm.runtime.io.deadline_after(wire::ACCEPT_RETRY));
-                    return Ok(Step::park(wait));
+                    let no_descriptor = self.listener.found_no_descriptor();
+                    let room = self.server.room_after_a_failed_accept(no_descriptor, now);
+                    return Ok(self.wait_for_room(vm, room));
                 };
-                self.failing = false;
                 // At the limit of connections, with none that waits for
                 // a request, the client waits in the listener's queue
                 // until one ends.
@@ -3743,7 +3795,7 @@ builtins! {
             token,
             scheduler: Arc::downgrade(vm.scheduler()),
             state: ServeState::Start,
-            failing: false,
+            told: None,
         })))
     }
 
@@ -4114,7 +4166,7 @@ mod serve_tests {
             token,
             scheduler: Arc::downgrade(vm.scheduler()),
             state: ServeState::Accepting(op),
-            failing: false,
+            told: None,
         };
         // The cancel comes before the task runs again.
         flag.store(true, Ordering::SeqCst);
@@ -4922,6 +4974,51 @@ mod conns_max_tests {
         drop((reading, reading_client));
     }
 
+    /// An accept that found no descriptor left closes the connection that
+    /// the rule of the limit names, though the limit of connections is not
+    /// reached; one that failed otherwise closes none. The place of the
+    /// connection closed stays its own until it ends: that gives it back
+    /// once, and completes the room the server waits for.
+    #[test]
+    fn an_accept_without_a_descriptor_closes_a_connection_that_waits() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 8);
+        let (mut older, _c1) = connection_of(&mut vm, &server);
+        let (mut newer, _c2) = connection_of(&mut vm, &server);
+        for conn in [&mut older, &mut newer] {
+            opened(&server, conn);
+            let step = conn.resume(&mut vm, Value::Unit);
+            assert!(matches!(step, Ok(Step::Park(_))), "it did not wait");
+        }
+        let count = || server.budget.open.lock().count;
+        assert_eq!(count(), 2);
+        let other = server.room_after_a_failed_accept(false, Instant::now());
+        assert!(!older.stream.is_closed() && !newer.stream.is_closed());
+        let room = server.room_after_a_failed_accept(true, Instant::now());
+        assert!(older.stream.is_closed(), "no room was made");
+        assert!(!newer.stream.is_closed(), "the newer one was closed too");
+        assert_eq!(count(), 2, "the place was given back before the descriptor");
+        assert!(room.get().is_none(), "the room was there too early");
+        drop(older);
+        assert_eq!(count(), 1);
+        assert!(room.get().is_some(), "the server was not told of the room");
+        assert!(other.get().is_none(), "the older wait was kept");
+        drop(newer);
+        assert_eq!(count(), 0);
+    }
+
+    /// The servers keep a quarter of the descriptors that the process may
+    /// have for the program.
+    #[test]
+    fn a_process_with_few_descriptors_keeps_some_for_the_program() {
+        assert_eq!(conns_max(None), wire::CONNS_MAX);
+        assert_eq!(conns_max(Some(usize::MAX)), wire::CONNS_MAX);
+        assert_eq!(conns_max(Some(10_240)), wire::CONNS_MAX);
+        assert_eq!(conns_max(Some(1024)), 768);
+        assert_eq!(conns_max(Some(64)), 48);
+        assert_eq!(conns_max(Some(0)), 1);
+    }
+
     /// Wait until the head of the request that `conn` reads is there and
     /// a body follows, and go on with the body, as the task does.
     fn body_comes(vm: &mut Vm, conn: &mut Conn) {
@@ -5208,7 +5305,7 @@ mod conns_max_tests {
             token,
             scheduler: Arc::downgrade(vm.scheduler()),
             state: ServeState::Accepting(op),
-            failing: false,
+            told: None,
         };
         vm.woken = Some(Fired::Arm(0, Outcome::Done));
         let step = serve.resume(&mut vm, Value::Unit);

@@ -109,6 +109,9 @@ pub struct TcpListenerHandle {
     turn: parking_lot::Condvar,
     /// The `http.serve` that has the listener to itself.
     served: Mutex<Option<Served>>,
+    /// An accept found no descriptor left
+    /// ([`TcpListenerHandle::found_no_descriptor`]).
+    no_descriptor: AtomicBool,
 }
 
 /// What an accept on a listener came to.
@@ -157,7 +160,16 @@ impl TcpListenerHandle {
             accepting: Mutex::default(),
             turn: parking_lot::Condvar::new(),
             served: Mutex::new(None),
+            no_descriptor: AtomicBool::new(false),
         }
+    }
+
+    /// Whether an accept has failed, since this was last asked, because
+    /// the process (or the system) had no descriptor left for the
+    /// connection.
+    #[cfg(feature = "http")]
+    pub(crate) fn found_no_descriptor(&self) -> bool {
+        self.no_descriptor.swap(false, AtomicOrdering::SeqCst)
     }
 
     /// The address the listener is bound to.
@@ -362,7 +374,12 @@ impl TcpListenerHandle {
                     // already: this one goes on.
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => break Err(e),
+                Err(e) => {
+                    if is_no_descriptor(&e) {
+                        self.no_descriptor.store(true, AtomicOrdering::SeqCst);
+                    }
+                    break Err(e);
+                }
             }
         };
         if server && matches!(result, Ok(Some(_))) {
@@ -385,13 +402,16 @@ impl TcpListenerHandle {
     /// Accept the connections that are ready, without waiting, and
     /// keep them. Called by the accept that has the turn.
     fn keep_the_ready(&self, socket: &std::net::TcpListener) {
-        /// How many at a time: the accept returns with what it has.
+        /// How many at a time: the accept returns with what it has. (At
+        /// most an eighth of the descriptors the process may have: the
+        /// server counts them only when it takes them.)
         const AT_ONCE: usize = 256;
+        let at_once = descriptor_limit().map_or(AT_ONCE, |limit| AT_ONCE.min(limit / 8));
         if socket.set_nonblocking(true).is_err() {
             return;
         }
         let mut taken = 0;
-        while taken < AT_ONCE {
+        while taken < at_once {
             match socket.accept() {
                 Ok((stream, peer)) => {
                     let mut accepting = self.accepting.lock();
@@ -508,6 +528,37 @@ const WAKE_CONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(1
 /// woken to let go of the socket ([`TcpListenerHandle::close`]). It takes
 /// the time a thread needs to run: more only on a machine that is stuck.
 const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How many descriptors the process may have open at a time, as its
+/// limit is now; `None` where the system has no such limit (Windows) or
+/// does not say.
+pub(crate) fn descriptor_limit() -> Option<usize> {
+    #[cfg(unix)]
+    {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `getrlimit` fills the `rlimit` it is given, or fails.
+        let read = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0;
+        // (A number beyond `usize` is no limit.)
+        read.then(|| usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX))
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+/// Whether `e`, of an accept, says that the process or the system has
+/// no descriptor left (on Windows: no socket, or no memory for one).
+fn is_no_descriptor(e: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    const NONE_LEFT: [i32; 2] = [libc::EMFILE, libc::ENFILE];
+    // (WSAEMFILE, WSAENOBUFS.)
+    #[cfg(not(unix))]
+    const NONE_LEFT: [i32; 2] = [10024, 10055];
+    e.raw_os_error()
+        .is_some_and(|code| NONE_LEFT.contains(&code))
+}
 
 /// What the system took of bytes that are written whole or not at all
 /// ([`TcpStreamHandle::write_whole_in_turn`]).
