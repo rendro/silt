@@ -945,12 +945,19 @@ impl TxConn {
     ///
     /// A transaction for one of whose statements a cancel request was
     /// sent counts as aborted too (`tx_conn`): it is rolled back.
+    ///
+    /// A connection lost after the `COMMIT` was sent and before its answer
+    /// came leaves it open whether the server ran it: `CommitUnknown`,
+    /// which is the one error here that may stand for a transaction that
+    /// was committed.
     fn commit(&mut self) -> Result<(), Value> {
         if self.conn.canceller.was_sent() {
             let _ = self.roll_back();
             return Err(Value::variant(bv::PG_TXN_ABORTED, []));
         }
         self.ended = true;
+        // (On a connection known to be closed nothing is sent.)
+        let sent = !self.conn.client().is_closed();
         let committed = self
             .conn
             .wait_last(self.conn.client().batch_execute("SELECT 1; COMMIT"));
@@ -958,8 +965,26 @@ impl TxConn {
             self.conn.reset_again();
             let _ = self.roll_back();
         }
-        committed.map_err(|e| pg_error_to_variant(&e))
+        committed.map_err(|e| match sent && !refuses_commit(&e) {
+            true => Value::variant(bv::PG_COMMIT_UNKNOWN, []),
+            false => pg_error_to_variant(&e),
+        })
     }
+}
+
+/// Whether `e`, the error of a `COMMIT` that was sent, is the server's
+/// word that the transaction is not committed: an error of the
+/// statement. None came where the connection was lost, and one that ends
+/// the session (`FATAL`, `PANIC`: the server is shut down) may come after
+/// the commit was done.
+fn refuses_commit(e: &tokio_postgres::Error) -> bool {
+    use tokio_postgres::error::Severity;
+    e.as_db_error().is_some_and(|db| {
+        !matches!(
+            db.parsed_severity(),
+            Some(Severity::Fatal | Severity::Panic)
+        )
+    })
 }
 
 impl Drop for TxConn {
@@ -1334,6 +1359,7 @@ pub fn redact_pg_message(s: &str) -> String {
 //   Closed               — connection closed / broken pipe
 //   Timeout              — query canceled / statement timeout
 //   TxnAborted           — 25P02 in_failed_sql_transaction
+//   CommitUnknown        — the connection was lost during COMMIT
 //   Other(msg)         — fallback for shapes we can't classify
 //
 // All message strings are first run through `redact_pg_message` so
@@ -3470,6 +3496,9 @@ pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
         ("Closed", []) => "postgres connection closed".to_string(),
         ("Timeout", []) => "postgres operation timed out".to_string(),
         ("TxnAborted", []) => "postgres transaction aborted; rollback required".to_string(),
+        ("CommitUnknown", []) => "postgres connection lost during COMMIT: whether the \
+                                  transaction was committed is not known"
+            .to_string(),
         ("Other", [Value::String(m, _)]) => m.to_string(),
         _ => return None,
     })
@@ -4062,7 +4091,8 @@ impl Native for Transact {
                     move |_| end_tx(entry, input),
                 );
                 // Not ended at `SILT_IO_TIMEOUT`: an `Err` must never
-                // stand for a transaction that was committed. (A
+                // stand for a transaction that was committed, but for
+                // `CommitUnknown`, which says so. (A
                 // deadline or a cancel does end it; the task then
                 // learns nothing.)
                 let wait = op.wait(vm, Limit::None);

@@ -794,7 +794,7 @@ env.vars() -> List((String, String))
 ### postgres (cargo feature `postgres`)
 
 ```
-type postgres.PostgresError { Connect(String), Tls(String), AuthFailed(String), Query(String, String), TypeMismatch(String, String, String), NoSuchColumn(String), Closed, Timeout, TxnAborted, Other(String) }
+type postgres.PostgresError { Connect(String), Tls(String), AuthFailed(String), Query(String, String), TypeMismatch(String, String, String), NoSuchColumn(String), Closed, Timeout, TxnAborted, CommitUnknown, Other(String) }
 type postgres.Notification { channel: String, payload: String, pid: Int }
 type postgres.PgPool  -- opaque
 type postgres.PgTx  -- opaque
