@@ -3013,7 +3013,7 @@ fn the_walk_for_a_decoded_type_s_variables_meets_a_doubled_type_once() {
 /// Declaring aliases takes the time of reading them, whatever they stand
 /// for: many of a large one, a long chain, each in the next, a long ring.
 /// (R17 SE-1: each alias was written out in full, or the aliases it names
-/// walked, for each one declared: a thousand nested aliases never ended.
+/// walked, for each one declared: a thousand nested aliases took 12 s.
 /// The limit is far above what this takes, a few seconds at worst.)
 #[test]
 fn declaring_aliases_takes_the_time_of_reading_them() {
