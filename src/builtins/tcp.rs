@@ -403,6 +403,18 @@ mod tls {
                         Err(e) => Err(e),
                     }
                 }
+
+                fn say_end(&mut self) {
+                    self.inner.conn.send_close_notify();
+                    if self.inner.sock.0.set_nonblocking(true).is_err() {
+                        return;
+                    }
+                    while self.inner.conn.wants_write() {
+                        if !matches!(self.inner.conn.write_tls(&mut self.inner.sock), Ok(1..)) {
+                            return;
+                        }
+                    }
+                }
             }
         };
     }
@@ -765,7 +777,7 @@ builtins! {
     }
 
     fn close(stream: typed::TcpStream) {
-        stream.shut_down();
+        stream.close();
     }
 
     // Later connects are refused, a waiting accept (an `http.serve`'s

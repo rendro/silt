@@ -53,6 +53,12 @@ pub trait ReadWrite: std::io::Read + std::io::Write + Send {
     fn reads_in_parts(&self) -> bool {
         false
     }
+
+    /// Say to the other end that the stream ends here (TLS's
+    /// `close_notify`), as far as the system takes it at once: the
+    /// connection is shut down next, and its socket may be left
+    /// non-blocking. A plain socket has no such word: its end is one.
+    fn say_end(&mut self) {}
 }
 
 impl ReadWrite for std::net::TcpStream {
@@ -582,6 +588,10 @@ enum TcpIo {
         /// and a write does not wait behind them
         /// ([`TcpStreamHandle::read_tls`]).
         reading: Mutex<()>,
+        /// Held by the task whose write is in flight; whether one has
+        /// failed: the stream is cut then, and has no end to speak of
+        /// ([`TcpStreamHandle::close`]).
+        writing: Mutex<bool>,
         /// Ends a read's wait for the socket when the connection is shut
         /// down, on Windows, where a shutdown of the socket does not end
         /// a wait for it (`TcpStreamHandle::wait_tls_socket`). `None`
@@ -630,6 +640,7 @@ impl TcpStreamHandle {
                 socket: other,
                 shutter: shutter.clone(),
                 reading: Mutex::new(()),
+                writing: Mutex::new(false),
                 // (A descriptor of its own for the life of the connection
                 // took one more of each TLS connection, two on macOS, where
                 // the limit is 256 by default.)
@@ -999,10 +1010,12 @@ impl TcpStreamHandle {
                 }
                 (&*socket).flush()
             }
-            TcpIo::Tls { both, .. } => {
+            TcpIo::Tls { both, writing, .. } => {
+                let mut cut = writing.lock();
                 let mut both = both.lock();
-                both.write_all(buf)?;
-                both.flush()
+                let written = both.write_all(buf).and_then(|()| both.flush());
+                *cut |= written.is_err();
+                written
             }
         }
     }
@@ -1143,14 +1156,42 @@ impl TcpStreamHandle {
         }
     }
 
-    /// Shut the connection down, once: a read or a write that blocks
-    /// on it returns, and later ones are refused. This is `tcp.close`,
-    /// and what ends an operation that nobody waits for any more (its
-    /// task was cancelled, timed out, or dropped at the end of the
-    /// program): the thread that ran it is free again.
+    /// `tcp.close`: the program ends its stream here. A TLS connection
+    /// says so to the other end first (`close_notify`), which can tell
+    /// the stream from one that was cut; then the connection is shut down
+    /// ([`TcpStreamHandle::shut_down`]).
     ///
-    /// A TLS connection gets no `close_notify`: a rough shutdown is
-    /// preferred to a thread that never returns.
+    /// Nothing is said where a write is in flight or has failed: the
+    /// stream is cut then, and must not read as whole. Nor where a read
+    /// holds the TLS library for long, and what the system does not take
+    /// at once is not sent: a close waits for no peer.
+    #[cfg(feature = "tcp")]
+    pub(crate) fn close(&self) {
+        /// How long the close waits at most for a read to let go of the TLS
+        /// library: one holds it while it takes in what has come, not while
+        /// it waits for more (where the system lets it wait outside).
+        const END_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+        let TcpIo::Tls { both, writing, .. } = &self.io else {
+            return self.shut_down();
+        };
+        // (Held to the end: no write comes behind the last word.)
+        let cut = writing.try_lock();
+        if !self.is_closed()
+            && cut.as_deref() == Some(&false)
+            && let Some(mut both) = both.try_lock_for(END_WAIT)
+        {
+            both.say_end();
+        }
+        self.shut_down();
+    }
+
+    /// Shut the connection down, once: a read or a write that blocks
+    /// on it returns, and later ones are refused. This is the end of
+    /// `tcp.close` ([`TcpStreamHandle::close`]), and what ends an
+    /// operation that nobody waits for any more (its task was cancelled,
+    /// timed out, or dropped at the end of the program): the thread that
+    /// ran it is free again. A TLS connection that ends so gets no
+    /// `close_notify`: its stream was cut.
     pub fn shut_down(&self) {
         if self.closed.swap(true, AtomicOrdering::SeqCst) {
             return;

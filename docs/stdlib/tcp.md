@@ -170,7 +170,13 @@ its connection down. (A file and stdin have no such limit.)
 
 `tcp.close(conn)` shuts the connection down: a `read` or `write` that
 another task has in flight on it returns, and later calls fail with
-`Closed`. A closed connection answers nothing: `tcp.peer_addr` and
+`Closed`. A TLS connection says to the other end first that its stream
+ends there (`close_notify`), so that it can tell the end from a connection
+that was cut: its read gives the end, not an error. That is not said where
+the stream is cut: when a write is in flight on the connection, or one
+failed or was given up (see below), when the connection ends without
+`tcp.close`, and when the other end has read so little that the system
+takes nothing more. A closed connection answers nothing: `tcp.peer_addr` and
 `tcp.set_nodelay` give `Err(Closed)` too. Without `tcp.close` the socket is closed when the last
 reference to the connection is gone.
 
@@ -178,7 +184,8 @@ reference to the connection is gone.
 task stops waiting for `tcp.read`, `tcp.read_exact` or `tcp.write`
 (`SILT_IO_TIMEOUT` passed, the task was stopped, for example as the
 function of a `task.deadline` whose time is up, or the program ended), the
-connection is shut down exactly as by `tcp.close`. That is what lets the
+connection is shut down as by `tcp.close` (a TLS connection without
+`close_notify`: its stream was cut). That is what lets the
 blocked operation, and its thread, end. So a read that timed out cannot
 be tried again: the next call on that connection gives `Err(Closed)`.
 So is the connection of an operation whose result arrives in the very
