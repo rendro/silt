@@ -408,8 +408,7 @@ fn json_parse_reads_the_float_nearest_to_the_text() {
         "import json\nfn main() {\n  println(json.parse(\"1887.9235451973186\", Float))\n  println(json.parse(\"-3.2551760159481355e-13\", json.Value))\n}\n",
     );
     assert_eq!(
-        ran.output,
-        "Ok(1887.9235451973186)\nOk(Float(-0.00000000000032551760159481355))\n",
+        ran.output, "Ok(1887.9235451973186)\nOk(Float(-0.00000000000032551760159481355))\n",
         "{ran:?}"
     );
 }
