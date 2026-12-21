@@ -2599,3 +2599,50 @@ fn a_checkout_is_the_same_bytes_under_any_git_configuration() {
     }
     let _ = fs::remove_dir_all(&ws);
 }
+
+/// A pin is a commit of the repository it names: a silt.lock that names
+/// one repository and pins a commit of another, whose checkout is in the
+/// cache, is refused, for a URL of the network and for a local
+/// repository that is there. FAILS on the base: the other repository's
+/// code ran, and nothing was contacted.
+#[test]
+fn a_pin_is_a_commit_of_the_repository_it_names() {
+    if !git_installed() {
+        return;
+    }
+    let ws = fresh_workspace("other_repository");
+    let head = sibling_repository(&ws, "pub fn v() { \"from lib\" }\n");
+    write_package(
+        &ws.join("trusted"),
+        "remote",
+        &[],
+        "lib.silt",
+        "pub fn v() { \"trusted\" }\n",
+    );
+    commit_all(&ws, &ws.join("trusted"), "trusted");
+    let app = ws.join("app");
+    let main = "import remote\nfn main() { println(remote.v()) }\n";
+    let naming = |url: &str| format!("remote = {{ git = \"{url}\", branch = \"main\" }}");
+    write_package(&app, "app", &[&naming("../lib")], "main.silt", main);
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "from lib\n", "{}", stderr(&out));
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+    assert!(lock.contains(&head), "{lock}");
+
+    // (Nothing listens on port 1 of this machine: git cannot fetch.)
+    for url in ["https://127.0.0.1:1/trusted.git", "../trusted"] {
+        write_package(&app, "app", &[&naming(url)], "main.silt", main);
+        fs::write(app.join("silt.lock"), lock.replace("../lib", url)).unwrap();
+        for command in ["run", "disasm"] {
+            let out = silt(&ws, &app, &[command]);
+            assert_eq!(out.status.code(), Some(1), "{url}: {}", stderr(&out));
+            assert_eq!(stdout(&out), "", "{url}");
+            assert!(
+                stderr(&out).contains("git command failed"),
+                "{url}: {}",
+                stderr(&out)
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(&ws);
+}

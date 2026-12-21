@@ -1338,17 +1338,22 @@ pub fn cache_for(url: &str, commit: &str) -> Result<PathBuf, GitError> {
 }
 
 /// The checkout of `url` at the full commit id `commit` in the cache,
-/// when it is there ([`cache_for`]); else, when silt.lock pins its
-/// sources to `checksum`, a checkout of `commit` in the cache with that
-/// checksum, whichever repository's directory holds it. Nothing is
-/// fetched, and nothing is created: the language server, which fetches
-/// nothing, reads the cache with it.
+/// when it is there ([`cache_for`]); else, for a local repository that
+/// is not there now and whose sources silt.lock pins to `checksum`, a
+/// checkout of `commit` in the cache with that checksum, whichever
+/// repository's directory holds it. Nothing is fetched, and nothing is
+/// created: the language server, which fetches nothing, reads the cache
+/// with it.
 ///
 /// The directory of a local repository is found by reading the file
 /// system ([`repository_hash`]): a repository moved, deleted or on a
 /// drive not mounted has another one than when its checkout was fetched.
 /// A commit names its content, and the checksum is what silt.lock pins,
-/// so the checkout taken is the one pinned.
+/// so the checkout taken is the one pinned. A repository that can be
+/// asked (one of the network, a local one that is there) has one
+/// directory, and a pinned commit that is not in it is fetched, which
+/// fails for a commit of another repository: a silt.lock that names one
+/// repository never runs the code of another.
 pub(crate) fn cached_checkout(url: &str, commit: &str, checksum: Option<&str>) -> Option<PathBuf> {
     if !is_full_commit_id(commit) {
         return None;
@@ -1359,6 +1364,9 @@ pub(crate) fn cached_checkout(url: &str, commit: &str, checksum: Option<&str>) -
         return Some(dir);
     }
     let checksum = checksum?;
+    if !crate::package_graph::is_missing_local_repository(url) {
+        return None;
+    }
     let mut others: Vec<PathBuf> = (fs::read_dir(&root).ok()?.flatten())
         .map(|repository| repository.path().join(commit))
         .filter(|dir| dir.is_dir())

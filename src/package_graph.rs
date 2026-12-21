@@ -1210,20 +1210,34 @@ fn and_list(items: &[String]) -> String {
 /// any other without a user and password (`https://ann@host/r.git` is
 /// `https://host/r.git`) and without a `/` at its end.
 pub(crate) fn repository_form(url: &str) -> String {
-    if !git::is_local_git_url(url) {
+    let Some(path) = local_repository_path(url) else {
         return git::without_userinfo(url).trim_end_matches('/').to_string();
-    }
-    let path = match url.strip_prefix("file://") {
-        Some(rest) => file_url_path(rest, cfg!(windows)),
-        None => url.to_string(),
     };
-    let canonical = crate::source::canonical_path_lenient(Path::new(&path));
-    let canonical = git_directory(&canonical).unwrap_or(canonical);
+    let canonical = git_directory(&path).unwrap_or(path);
     let shown = canonical.display().to_string();
     match shown.trim_end_matches(['/', '\\']) {
         "" => shown,
         trimmed => trimmed.to_string(),
     }
+}
+
+/// The canonical path that the local git URL `url` (absolute) names;
+/// `None` for a URL of the network.
+fn local_repository_path(url: &str) -> Option<PathBuf> {
+    if !git::is_local_git_url(url) {
+        return None;
+    }
+    let path = match url.strip_prefix("file://") {
+        Some(rest) => file_url_path(rest, cfg!(windows)),
+        None => url.to_string(),
+    };
+    Some(crate::source::canonical_path_lenient(Path::new(&path)))
+}
+
+/// Whether `url` names a repository on this machine that is not there
+/// (moved, deleted, on a drive not mounted).
+pub(crate) fn is_missing_local_repository(url: &str) -> bool {
+    local_repository_path(url).is_some_and(|path| git_directory(&path).is_none())
 }
 
 /// The git directory that git opens for the local repository at the
