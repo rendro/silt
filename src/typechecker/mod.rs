@@ -1236,11 +1236,14 @@ impl TypeChecker {
     /// A REPL cell takes up what the earlier cells left waiting for a
     /// type still unknown: if the cell decides the type, their checks are
     /// its to pass. (They stay the earlier cells' in the session's
-    /// tables: a cell that fails is forgotten, and the next one takes
+    /// tables: a cell that is refused is forgotten, and the next one takes
     /// them up again.) A check in the body of a definition nothing can
     /// run any more is not taken up: the cell or an earlier one has
-    /// defined its name again, and no definition still in reach refers
-    /// to it.
+    /// defined its name again, and neither a definition still in reach nor
+    /// code that ran (`CellDecl::ran`) refers to it: that code may have
+    /// sent it to a task or kept it in a channel. What refers to a
+    /// function by its name runs the newest: code that ran may be in the one
+    /// that was the newest then, and in each one since.
     fn take_up_waiting(&mut self, program: &Program, earlier: &[(Symbol, crate::defs::DefId)]) {
         // No earlier cell left a check waiting (a session's usual
         // state): nothing to take up, and no walk over the declarations
@@ -1272,28 +1275,29 @@ impl TypeChecker {
             .flat_map(crate::parser::top_level_binders)
             .map(|(name, _, _)| name)
             .collect();
-        let mut live: std::collections::HashSet<crate::defs::DefId> = earlier
-            .iter()
+        let named = (earlier.iter())
             .filter(|(name, _)| !redefined.contains(name))
-            .map(|(_, id)| *id)
-            .collect();
-        live.extend(own.iter().flat_map(|decl| decl.refers.iter().copied()));
-        let decls: Vec<&CellDecl> = (self.tables.waiting.values())
-            .flat_map(|cell| &cell.decls)
-            .collect();
-        in_reach(&mut live, &decls);
-        for (module, waiting) in &self.tables.waiting {
-            if *module == self.module {
-                continue;
+            .map(|(_, id)| *id);
+        let before = (self.tables.waiting.iter()).filter(|(module, _)| **module != self.module);
+        let cells = CellDecls::new(
+            (before.clone())
+                .flat_map(|(module, cell)| cell.decls.iter().map(|decl| (*module, decl)))
+                .chain(own.iter().map(|decl| (self.module, decl)))
+                .collect(),
+        );
+        let mut live = std::collections::HashSet::new();
+        for (module, cell) in before.clone() {
+            for decl in cell.decls.iter().filter(|decl| decl.ran) {
+                cells.reach(&mut live, decl.refers.iter().copied(), *module);
             }
-            // A check outside every definition is of an expression the
-            // cell ran: it waits on.
+        }
+        let refers = own.iter().flat_map(|decl| decl.refers.iter().copied());
+        cells.reach(&mut live, named.chain(refers), self.module);
+        for (_, waiting) in before {
             let waits = |span: &Span| {
-                waiting
-                    .decls
-                    .iter()
-                    .filter(|decl| decl.span.start <= span.start && span.end <= decl.span.end)
-                    .all(|decl| decl.defs.iter().any(|id| live.contains(id)))
+                (waiting.decls.iter())
+                    .filter(|decl| decl.span.contains(span))
+                    .all(|decl| decl.ran || decl.defs.iter().any(|id| live.contains(id)))
             };
             self.wanted.extend(
                 waiting
@@ -1314,9 +1318,15 @@ impl TypeChecker {
         };
         let mut decls = Vec::new();
         for decl in &program.decls {
-            let (span, body) = match decl {
-                Decl::Fn(f) => (f.span, &f.body),
-                Decl::Let { span, value, .. } => (*span, value),
+            let (span, body, function, ran) = match decl {
+                Decl::Fn(f) => {
+                    let statements = crate::program::is_cell_name(&resolve(f.name));
+                    (f.span, &f.body, Some(f.name), statements)
+                }
+                Decl::Let { span, value, .. } => {
+                    let plain = value.is_syntactic_value(Some(defs), &mut |_| {});
+                    (*span, value, None, !plain)
+                }
                 _ => continue,
             };
             let names: Vec<Symbol> = crate::parser::top_level_binders(decl)
@@ -1343,8 +1353,10 @@ impl TypeChecker {
                     start: span.start.min(body.span.start),
                     end: span.end.max(body.span.end),
                 },
+                function,
                 defs: own,
                 refers,
+                ran,
             });
         }
         decls
@@ -1388,14 +1400,11 @@ impl TypeChecker {
             return None;
         };
         let span = w.origin.span;
-        let within = |outer: Span| {
-            outer.file == span.file && outer.start <= span.start && span.end <= outer.end
-        };
         if w.in_scheme
             || !evidence::has_dictionary(*tr)
             || !matches!(self.apply(subject), Type::Var(_))
-            || self.fn_spans.iter().any(|site| within(site.span))
-            || self.closure_spans.iter().any(|(at, _)| within(*at))
+            || self.fn_spans.iter().any(|site| site.span.contains(&span))
+            || self.closure_spans.iter().any(|(at, _)| at.contains(&span))
         {
             return None;
         }
@@ -2832,38 +2841,69 @@ pub(crate) fn cell_walk_steps() -> usize {
     CELL_WALK_STEPS.with(|steps| steps.get())
 }
 
-/// Add to `live` what the declarations `decls` of a definition in it
-/// refer to, through any chain of them (see
-/// `TypeChecker::take_up_waiting`). Each declaration is followed once,
-/// so a session whose functions call one another in a long chain costs
-/// no more than one whose chains are short; the number followed.
-fn in_reach(
-    live: &mut std::collections::HashSet<crate::defs::DefId>,
-    decls: &[&CellDecl],
-) -> usize {
-    let mut decls_of: HashMap<crate::defs::DefId, Vec<usize>> = HashMap::new();
-    for (i, decl) in decls.iter().enumerate() {
-        for id in &decl.defs {
-            decls_of.entry(*id).or_default().push(i);
-        }
-    }
-    let mut followed = vec![false; decls.len()];
-    let mut count = 0;
-    let mut next: Vec<crate::defs::DefId> = live.iter().copied().collect();
-    while let Some(id) = next.pop() {
-        for &i in decls_of.get(&id).into_iter().flatten() {
-            if std::mem::replace(&mut followed[i], true) {
-                continue;
+/// The functions and `let`s of a session's cells, each with its cell, in
+/// the order of the cells.
+struct CellDecls<'a> {
+    decls: Vec<(crate::defs::ModuleId, &'a CellDecl)>,
+    /// The declarations that define each definition.
+    of: HashMap<crate::defs::DefId, Vec<usize>>,
+    /// The definitions of each function's name.
+    functions: HashMap<Symbol, Vec<usize>>,
+}
+
+impl<'a> CellDecls<'a> {
+    fn new(decls: Vec<(crate::defs::ModuleId, &'a CellDecl)>) -> Self {
+        let mut of: HashMap<_, Vec<usize>> = HashMap::new();
+        let mut functions: HashMap<_, Vec<usize>> = HashMap::new();
+        for (i, (_, decl)) in decls.iter().enumerate() {
+            for id in &decl.defs {
+                of.entry(*id).or_default().push(i);
             }
-            count += 1;
-            for refers in &decls[i].refers {
-                if live.insert(*refers) {
-                    next.push(*refers);
-                }
+            if let Some(name) = decl.function {
+                functions.entry(name).or_default().push(i);
             }
         }
+        CellDecls {
+            decls,
+            of,
+            functions,
+        }
     }
-    count
+
+    /// Add to `live` what code that runs from the cell `at` on reaches
+    /// when it refers to `from`: that, what its declarations refer to,
+    /// through any chain of them, and of each function the definition
+    /// its name had at `at` and each one since (see
+    /// `TypeChecker::take_up_waiting`). Code of earlier cells goes first:
+    /// what it reaches a later one need not follow. So each definition is
+    /// followed once, and a session whose functions call one another in a
+    /// long chain costs no more than one whose chains are short; the
+    /// number followed.
+    fn reach(
+        &self,
+        live: &mut std::collections::HashSet<crate::defs::DefId>,
+        from: impl Iterator<Item = crate::defs::DefId>,
+        at: crate::defs::ModuleId,
+    ) -> usize {
+        let mut next: Vec<_> = from.filter(|id| live.insert(*id)).collect();
+        let mut followed = 0;
+        while let Some(id) = next.pop() {
+            for &i in self.of.get(&id).into_iter().flatten() {
+                followed += 1;
+                let decl = self.decls[i].1;
+                let again = decl.function.and_then(|name| {
+                    let all = &self.functions[&name];
+                    let then = all.partition_point(|&k| self.decls[k].0 <= at);
+                    let after = all.partition_point(|&k| k <= i);
+                    all.get(after.max(then.saturating_sub(1)))
+                });
+                let again = again.map_or(&[][..], |&k| &self.decls[k].1.defs);
+                let reached = decl.refers.iter().chain(again).copied();
+                next.extend(reached.filter(|id| live.insert(*id)));
+            }
+        }
+        followed
+    }
 }
 
 #[cfg(test)]

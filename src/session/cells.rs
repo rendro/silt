@@ -10,12 +10,19 @@
 //! impl of a later cell is used from then on where the value was shown
 //! by its structure before.)
 //!
-//! A cell that is not committed (it had an error, or failed when it ran)
-//! is never imported, so it leaves the session as it was. What a cell
-//! that failed when it ran had installed in the VM (its own impls, the
-//! modules it imported) is installed anew, in global slots of its own,
-//! when a later cell declares or imports it again: the session takes
-//! the failed cell's definitions out of its globals (`Cells::compiled`).
+//! A cell that is not committed is never imported: it binds no name. One
+//! that was refused never ran, and leaves the session as it was. One that
+//! failed when it ran has done what it did before: it may have sent a
+//! value into a channel of an earlier cell, whose type its check decided,
+//! or started a task that waits for one. So a cell whose check says
+//! something of a type an earlier cell left open stays whole, only
+//! unnamed (`Cells::keep`): once a cell has begun to run, what its check
+//! decided of earlier cells' types stands. Of any other nothing is left
+//! to know, and it is taken back as a refused one is. What it had
+//! installed in the VM (its own impls, the modules it imported) is
+//! installed anew, in global slots of its own, when a later cell declares
+//! or imports it again: the session takes the failed cell's definitions
+//! out of its globals (`Cells::compiled`).
 //!
 //! A cell's definitions are new ones, with one exception. A name a later
 //! cell binds again shadows the earlier binding for the cells after it,
@@ -225,8 +232,8 @@ impl Cells {
         std::mem::take(&mut self.dropped)
     }
 
-    /// Whether the cell `id` was added and not committed (it had an
-    /// error, or failed when it ran), and what it declared is not
+    /// Whether the cell `id` was added and neither committed nor kept (it
+    /// had an error, or failed when it ran), and what it declared is not
     /// forgotten yet: it is when the next cell is added.
     #[cfg(any(feature = "lsp", feature = "repl"))]
     pub(super) fn is_dropped(&self, id: ModuleId) -> bool {
@@ -886,6 +893,43 @@ impl Cells {
         }
     }
 
+    /// Keep the cell `id`, which failed when it ran, whole and unnamed: its
+    /// definitions, compiled, are the session's, and so are the modules
+    /// of its program (`modules`). Unless the failure was of a module it
+    /// imported, which left a `let` unset (`is_set` tells of a global
+    /// slot): then no code of the cell itself ran. Whether it is kept.
+    pub(super) fn keep(
+        &mut self,
+        id: ModuleId,
+        modules: &[ModuleId],
+        defs: &DefTable,
+        is_set: &dyn Fn(u16) -> bool,
+    ) -> bool {
+        let Some(globals) = &self.compiled else {
+            return false;
+        };
+        let imported = (modules.iter())
+            .filter(|module| !self.info.contains_key(module))
+            .flat_map(|module| defs.of_module(*module))
+            .filter(|def| matches!(defs.get(**def).kind, DefKind::Let))
+            .all(|def| globals.def(*def).is_none_or(is_set));
+        if imported {
+            self.install(id, modules);
+        }
+        imported
+    }
+
+    /// The cell `id`, compiled, and the modules of its program are
+    /// installed: their definitions are the session's.
+    fn install(&mut self, id: ModuleId, modules: &[ModuleId]) {
+        self.dropped.retain(|cell| *cell != id);
+        if let Some(globals) = self.compiled.take() {
+            self.globals = globals;
+        }
+        let modules = modules.iter().filter(|m| !self.info.contains_key(m));
+        self.installed.extend(modules);
+    }
+
     /// The parsed cell `id` will not be checked again, and no later
     /// cell imports it: `program`, its declarations as
     /// [`Cells::prepare`] left them, gives up the names of the import
@@ -956,12 +1000,9 @@ impl Cells {
                 }
             }
         }
-        self.dropped.retain(|cell| *cell != id);
-        if let Some(globals) = self.compiled.take() {
-            self.globals = globals;
-        }
         let wrapper = intern(&info.wrapper());
         let n = info.n;
+        self.install(id, modules);
         let lets = LetFns {
             id,
             defs,
@@ -970,11 +1011,6 @@ impl Cells {
             impl_type: tables.impl_type,
         };
         self.note_nodes(n, own, wrapper, &lets);
-        self.installed.extend(
-            modules
-                .iter()
-                .filter(|module| !self.info.contains_key(module)),
-        );
         self.last.replace(id).filter(|before| *before != id)
     }
 }

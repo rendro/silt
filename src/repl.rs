@@ -638,8 +638,9 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
 /// A REPL session: one compilation session, to which each input is
 /// added as a cell of its own (`<repl:n>`), and the VM that runs the
 /// cells. A cell sees what the cells before it that ran define; a cell
-/// with an error, static or at run time, is dropped and leaves the
-/// session as it was.
+/// with an error, static or at run time, binds no name. One with a static
+/// error leaves the session as it was; one that failed when it ran has
+/// done what it did before that (`Session::fail_cell`).
 pub struct Repl {
     session: Session,
     vm: Vm,
@@ -840,7 +841,11 @@ impl Repl {
             }
             // A `process.exit` ends the session: nothing to report.
             Err(e) if e.exit.is_some() => {}
-            Err(e) => evaluation.diagnostics.push(e.to_diagnostic()),
+            Err(e) => {
+                let is_set = |slot| self.vm.global(slot).is_some();
+                self.session.fail_cell(file, &is_set);
+                evaluation.diagnostics.push(e.to_diagnostic());
+            }
         }
         evaluation
     }
@@ -1946,6 +1951,39 @@ mod tests {
         // The session is what it was.
         assert_eq!(value(&mut repl, "A.m(U(1))"), "a");
         assert_eq!(value(&mut repl, "f(U(2))"), "U(2)");
+    }
+
+    /// An entry that failed when it ran and decided a type an earlier
+    /// entry left open stays whole, unnamed: the type it declared and sent
+    /// is the channel's, with its impl, though no name leads to it.
+    /// (An entry of several declarations, which a terminal does not take.)
+    #[test]
+    fn an_entry_that_failed_when_it_ran_keeps_what_it_decided() {
+        let mut repl = repl();
+        for entry in [
+            "import channel",
+            "trait N { fn n(self) -> String }",
+            "let c = channel.new(4)",
+            "fn read() {\n  match channel.receive(c) {\n    Some(v) -> N.n(v)\n    None -> \"none\"\n  }\n}",
+        ] {
+            assert!(repl.eval(entry).committed, "`{entry}` must run");
+        }
+        let failed = "type P { x: Int }\n\
+             trait N for P { fn n(self) -> String { \"P {self.x}\" } }\n\
+             let sent = channel.send(c, P { x: 7 })\n\
+             let boom = 1 / 0";
+        assert_eq!(errors(&mut repl, failed), ["division by zero"]);
+        for entry in ["sent", "P { x: 1 }"] {
+            assert!(!errors(&mut repl, entry).is_empty(), "`{entry}` is unbound");
+        }
+        assert_eq!(
+            errors(&mut repl, "channel.send(c, \"a\")"),
+            ["type mismatch: expected <repl:5>.P, got String"]
+        );
+        assert_eq!(value(&mut repl, "read()"), "P 7");
+        // The name is free for another type, which is not the channel's.
+        value(&mut repl, "type P { x: Int }");
+        assert!(!errors(&mut repl, "channel.send(c, P { x: 1 })").is_empty());
     }
 
     /// The session keeps the analysis of the last entry that ran, which

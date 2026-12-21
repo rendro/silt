@@ -2587,13 +2587,16 @@ fn the_reach_of_a_cell_follows_a_long_chain_in_one_pass() {
     let decls: Vec<CellDecl> = (0..n)
         .map(|i| CellDecl {
             span: Span::point(crate::source::FileId::BUILTIN, 0),
+            function: None,
             defs: vec![DefId(i)],
             refers: if i == 0 { vec![] } else { vec![DefId(i - 1)] },
+            ran: false,
         })
         .collect();
-    let decls: Vec<&CellDecl> = decls.iter().collect();
-    let mut live: std::collections::HashSet<DefId> = [DefId(n - 1)].into_iter().collect();
-    let followed = in_reach(&mut live, &decls);
+    let cell = crate::defs::ModuleId(1);
+    let cells = CellDecls::new(decls.iter().map(|decl| (cell, decl)).collect());
+    let mut live = std::collections::HashSet::new();
+    let followed = cells.reach(&mut live, [DefId(n - 1)].into_iter(), cell);
     assert_eq!(live.len(), n as usize);
     assert_eq!(followed, n as usize);
 }

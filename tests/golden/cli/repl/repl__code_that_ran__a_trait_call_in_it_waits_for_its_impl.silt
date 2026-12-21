@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nlet ch = channel.new(5)\nlet keep = channel.new(5)\ntrait G { fn g(self) -> String }\ntrait G for Int { fn g(self) -> String { "I" } }\nchannel.send(keep, { -> match channel.receive(ch) {\n  Some(v) -> G.g(v)\n  None -> ""\n} })\nchannel.send(ch, "a")\nchannel.send(ch, 3)\nmatch channel.receive(keep) {\n  Some(g) -> g()\n  None -> ""\n}\n:quit\n
+-- No definition holds the closure, only the channel `keep`: the input
+-- that decides the type still finds the impl its call needs.

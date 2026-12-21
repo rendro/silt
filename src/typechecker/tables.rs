@@ -563,7 +563,7 @@ pub(crate) struct Tables {
     pub(super) statement_units: HashMap<crate::defs::DefId, Vec<(usize, Span)>>,
     /// What the check of each REPL cell left waiting for the type of a
     /// `let` that a later cell may decide (see [`Waiting`]).
-    pub(super) waiting: HashMap<crate::defs::ModuleId, Waiting>,
+    pub(super) waiting: std::collections::BTreeMap<crate::defs::ModuleId, Waiting>,
     /// What each module's check added to the tables, so that it can be
     /// forgotten when the module is checked again.
     pub(super) rows: HashMap<crate::defs::ModuleId, Rows>,
@@ -595,12 +595,20 @@ pub(super) struct Waiting {
 pub(super) struct CellDecl {
     /// Where it is, from its first token to the end of its body.
     pub(super) span: Span,
+    /// The name of a function: a later cell that defines it again
+    /// replaces it for whatever calls it by name.
+    pub(super) function: Option<Symbol>,
     /// What it defines.
     pub(super) defs: Vec<crate::defs::DefId>,
     /// The definitions its body refers to: a cell is bound to what its
     /// names meant when it was entered, so a function an earlier cell
     /// defined runs for as long as one that refers to it does.
     pub(super) refers: Vec<crate::defs::DefId>,
+    /// Whether its body ran with the cell: the cell's statements, or the
+    /// value of a `let` that is made by code (no closure, no name). What
+    /// it handed on, a task it started or a closure it sent away, runs
+    /// for as long as the session does, whatever is bound to its name.
+    pub(super) ran: bool,
 }
 
 /// What one module's check added to the session's [`Tables`].
@@ -984,6 +992,15 @@ impl Tables {
             impl_keys: self.impl_keys.take_added(),
             schemes: self.schemes.take_added(),
         }
+    }
+
+    /// Whether the check of the REPL cell `cell` says something of a type
+    /// an earlier cell left open: it decided one, or left a check waiting
+    /// for one.
+    #[cfg(feature = "repl")]
+    pub(crate) fn bears_on_earlier(&self, cell: crate::defs::ModuleId) -> bool {
+        (self.rows.get(&cell)).is_some_and(|rows| !rows.trail.is_empty())
+            || (self.waiting.get(&cell)).is_some_and(|waiting| !waiting.wanted.is_empty())
     }
 
     /// Forget what the check of `module` added: it is checked again, or

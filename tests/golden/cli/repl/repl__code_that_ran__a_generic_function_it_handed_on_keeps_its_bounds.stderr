@@ -1,0 +1,20 @@
+error[type]: this input gives a value a type an earlier input does not allow: type 'Fn(Int) -> Int' does not implement trait 'Display'
+ --> <repl:5>:1:1
+   |
+ 1 | match channel.receive(keep) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+ ::: <repl:4>:1:20
+   |
+ 1 | channel.send(keep, sh)
+   |                    -- type 'Fn(Int) -> Int' does not implement trait 'Display'
+  = note: this input is dropped; the earlier one stands
+error[type]: this input gives a value a type an earlier input does not allow: type 'Fn(Int) -> Int' does not implement trait 'Equal'
+ --> <repl:9>:1:1
+   |
+ 1 | match channel.receive(k2) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this input gives a value a type an earlier input does not allow: type 'Fn(Int) -> Int' does not implement trait 'Equal'
+ ::: <repl:8>:1:18
+   |
+ 1 | channel.send(k2, eq)
+   |                  -- type 'Fn(Int) -> Int' does not implement trait 'Equal'
+  = note: this input is dropped; the earlier one stands

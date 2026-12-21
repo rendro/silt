@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nlet ch = channel.new(5)\nfn f() { "one" }\nfn g() { f() }\nfn f() { match channel.receive(ch) {\n  Some(v) -> "{v * v}"\n  None -> ""\n} }\nfn f() { "three" }\nchannel.send(ch, "a")\ng()\n:quit\n
+-- The second `f` never ran, and nothing can run it any more: the channel
+-- may carry what it could not take.

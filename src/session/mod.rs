@@ -458,10 +458,8 @@ impl Session {
     pub(crate) fn add_cell(&mut self, text: String) -> FileId {
         // What an earlier cell that was not committed declared is gone.
         for cell in self.cells.take_dropped() {
-            let imports = self.graph.module(cell).imports.iter();
-            (self.cells.refused_imports).extend(imports.map(|import| import.name));
             self.tables.forget(cell);
-            self.release_cell(cell);
+            self.release_unnamed(cell);
         }
         self.cells.count += 1;
         let n = self.cells.count;
@@ -477,10 +475,36 @@ impl Session {
         file
     }
 
+    /// The REPL cell `file` ran and failed (`is_set`: whether the VM has a
+    /// value in a global slot). It binds no name, but what its check
+    /// decided of a type an earlier cell left open stands, and the cell
+    /// with it (`Cells::keep`): a value it sent into an earlier cell's
+    /// channel is there, and a task it started goes on. A cell that says
+    /// nothing of such a type is forgotten when the next one is added, as
+    /// one that was refused is.
+    #[cfg(feature = "repl")]
+    pub(crate) fn fail_cell(&mut self, file: FileId, is_set: &dyn Fn(u16) -> bool) {
+        let id = self.module_of(file);
+        if let Some(result) = self.results.get(&id)
+            && self.tables.bears_on_earlier(id)
+            && (self.cells).keep(id, &result.modules, &self.defs, is_set)
+        {
+            self.release_unnamed(id);
+        }
+    }
+
+    /// Give up the REPL cell `cell`, which binds no name, as
+    /// `release_cell` does, and note the modules it imported.
+    #[cfg(feature = "repl")]
+    fn release_unnamed(&mut self, cell: ModuleId) {
+        let imports = self.graph.module(cell).imports.iter();
+        (self.cells.refused_imports).extend(imports.map(|import| import.name));
+        self.release_cell(cell);
+    }
+
     /// Commit the REPL cell `file`, compiled and run: every cell added
     /// after it sees what it binds, and the modules it imported are
-    /// installed. A cell that is not committed leaves the session as it
-    /// was.
+    /// installed. A cell that is not committed binds nothing.
     #[cfg(feature = "repl")]
     pub(crate) fn commit_cell(&mut self, file: FileId) {
         let id = self.module_of(file);
