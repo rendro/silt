@@ -1,7 +1,7 @@
 //! The `json.*` builtin functions and the typed decoding `toml.*` shares.
 
 use super::data::{self, Data, Format};
-use super::decode::{self, Decoder, I64_MAX_PLUS_ONE, Numbers, Rules};
+use super::decode::{self, Decoder, Numbers, Rules};
 use super::registry::decoding::Family;
 use super::typed::{self, Type, builtins};
 use crate::typeinfo::FieldType;
@@ -115,18 +115,18 @@ fn syntax_offset(err: &serde_json::Error, text: &[u8]) -> usize {
     at.min(text.len())
 }
 
-/// `json`, which is made of data, with every number that is a whole
-/// number in `Int`'s range held as an `i64`, as `json.parse` reads one
-/// of a text.
+/// `json`, which is made of data, with every `f64` that `json.parse` reads
+/// as an `Int` held as that `i64`: decided, as it is there, on the digits
+/// `json.stringify` writes of it, which past 2^53 are rounded
+/// (`1152921504606847000` for 2^60) and can be out of `Int`'s range (-2^63).
 fn whole_numbers(json: &mut serde_json::Value) {
     match json {
         serde_json::Value::Number(n) => {
-            if let Some(f) = n.as_f64()
-                && n.as_i64().is_none()
-                && f.fract() == 0.0
-                && (-I64_MAX_PLUS_ONE..I64_MAX_PLUS_ONE).contains(&f)
+            if n.is_f64()
+                && n.as_f64().is_some_and(|f| f.fract() == 0.0)
+                && let Some(whole) = exact_int(n.to_string().as_bytes())
             {
-                *n = (f as i64).into();
+                *n = whole.into();
             }
         }
         serde_json::Value::Array(items) => items.iter_mut().for_each(whole_numbers),
