@@ -219,10 +219,11 @@ pub(crate) fn table(text: &str) -> Result<Table, Value> {
         });
     }
     let (header, header_at, _, _, header_blank) = next_record(&mut at, &mut line)?;
-    for (k, name) in header.iter().enumerate() {
-        if header[..k].contains(name) {
+    let mut seen = std::collections::HashSet::with_capacity(header.len());
+    for (name, name_at) in header.iter().zip(&header_at) {
+        if !seen.insert(name) {
             let why = format!("the header names the column `{name}` twice");
-            return Err(syntax_at(1, why, start));
+            return Err(syntax_at(1, why, *name_at));
         }
     }
     let (mut rows, mut lines) = (Vec::new(), Vec::new());
@@ -769,7 +770,13 @@ mod tests {
         );
         assert_eq!(
             refused("a,a\n\"1,2\n"),
-            syntax_at(1, "the header names the column `a` twice", 0)
+            syntax_at(1, "the header names the column `a` twice", 2)
+        );
+        // (The byte in the text: a byte order mark counts, and a quoted
+        // name starts at its quote.)
+        assert_eq!(
+            refused("\u{feff}a,\"b\",c,\"b\"\n"),
+            syntax_at(1, "the header names the column `b` twice", 11)
         );
         // A field that is no CSV is still named where it goes wrong.
         assert_eq!(refused("a,b\n1,\"2"), syntax_at(2, UNCLOSED, 6));
