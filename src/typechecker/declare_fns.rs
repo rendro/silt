@@ -305,7 +305,7 @@ impl TypeChecker {
     /// part alone, `apply`).
     pub(super) fn signature_whole(&mut self, ty: &Type, f: &FnDecl) {
         use crate::types::canonical::{EXPANSION_LIMIT, size_within};
-        if !ty.holds_error() && size_within(ty, &HashMap::new()) > EXPANSION_LIMIT {
+        if !ty.holds_error() && size_within(ty) > EXPANSION_LIMIT {
             let message = super::typeexpr::too_large_text();
             (self.errors).push(Diagnostic::error(
                 Code::InvalidTypeAnnotation,

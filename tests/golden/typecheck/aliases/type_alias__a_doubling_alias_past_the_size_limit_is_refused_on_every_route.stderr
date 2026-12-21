@@ -13,10 +13,10 @@ error[type]: type alias 'D' expands here to more than 100,000 parts, the most an
   = help: declare 'D' as a record or enum type, `type D(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'E' expands here to more than 100,000 parts, the most an alias may expand to
- --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:33:17
+ --> type_alias__a_doubling_alias_past_the_size_limit_is_refused_on_every_route.silt:33:29
     |
  33 | type Later { f: E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(E(Int)))))))))))))))))))))) }
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'E' expands here to more than 100,000 parts, the most an alias may expand to
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type alias 'E' expands here to more than 100,000 parts, the most an alias may expand to
   = help: declare 'E' as a record or enum type, `type E(x) { ... }`: a record or enum type is not expanded where it is written
 
 error[type]: type alias 'D' expands here to more than 100,000 parts, the most an alias may expand to

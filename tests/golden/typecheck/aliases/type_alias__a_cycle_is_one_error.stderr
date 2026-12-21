@@ -1,0 +1,5 @@
+error[type]: type alias 'B' forms a cycle: B -> A -> B
+ --> type_alias__a_cycle_is_one_error.silt:6:10
+   |
+ 6 | type B = Option(A)
+   |          ^^^^^^^^^ type alias 'B' forms a cycle: B -> A -> B

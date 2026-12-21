@@ -1,0 +1,11 @@
+-- cmd: check
+-- exit: 1
+-- The help names the record's own parameters, also of a record declared
+-- after the alias.
+type P = Box
+type Q = Pr(Int)
+type Box(item) { v: item }
+type Pr(l, r) { x: l, y: r }
+type S = Box
+type T = Pr(Int)
+fn main() { println(1) }

@@ -1059,21 +1059,13 @@ impl TypeChecker {
                 .then_some(def)
         };
         fn names(te: &TypeExpr, out: &mut Vec<(Option<Res>, Span)>) {
-            match &te.kind {
-                TypeExprKind::Named { name_span, .. } => out.push((te.res, *name_span)),
-                TypeExprKind::Generic {
-                    name_span, args, ..
-                } => {
+            te.each(&mut |te| {
+                if let TypeExprKind::Named { name_span, .. }
+                | TypeExprKind::Generic { name_span, .. } = &te.kind
+                {
                     out.push((te.res, *name_span));
-                    args.iter().for_each(|a| names(a, out));
                 }
-                TypeExprKind::Tuple(elems) => elems.iter().for_each(|e| names(e, out)),
-                TypeExprKind::Function(params, ret) => {
-                    params.iter().for_each(|p| names(p, out));
-                    names(ret, out);
-                }
-                TypeExprKind::SelfType => {}
-            }
+            });
         }
         fn signature(f: &FnDecl, out: &mut Vec<(Option<Res>, Span)>) {
             for te in (f.params.iter().filter_map(|p| p.ty.as_ref())).chain(&f.return_type) {
@@ -1598,7 +1590,12 @@ impl TypeChecker {
                         });
                     }
                     TypeBody::Record(_) => {
-                        self.tables.records.entry(ty).or_default();
+                        // (Its parameters' names, for an alias that
+                        // gives it another number of arguments.)
+                        self.tables.records.entry(ty).or_insert_with(|| RecordInfo {
+                            fields: Vec::new(),
+                            params: td.params.clone(),
+                        });
                         // A generic record's arity is the length of its
                         // parameter vars: placeholders, so a field naming
                         // the record (`kids: List(Tree(a))`) or another
@@ -1613,86 +1610,24 @@ impl TypeChecker {
                         // the local fast-path set so a forward reference
                         // (`type A = B; type B = ...`) doesn't trip the
                         // unknown-type guard in `resolve_type_expr_inner`
-                        // when the second pass resolves the first
-                        // alias's target. The arity is also recorded here
-                        // (final value won't change between this pass and
-                        // the real registration).
+                        // where aliases name each other in a ring. The
+                        // arity is recorded here too.
                         self.tables.type_aliases.insert(ty);
                         self.tables.type_alias_arity.insert(ty, td.params.len());
                     }
                 }
             }
         }
-        // First pass: register all type declarations
-        for decl in &program.decls {
-            if let Decl::Type(td) = decl {
-                self.register_type_decl(td, &mut env);
-            }
-        }
-        // A record's fields and an enum's variants are read from the
+        // First pass: register all type declarations, the aliases first:
+        // a record's fields and an enum's variants are read from the
         // tables wherever a value of the type is used (and a variant's
-        // constructor from its scheme): with every alias of the module
-        // declared, an alias a field's type names (declared before or
-        // after the type) is written out. An alias is judged again first:
-        // one it names may be declared after it.
+        // constructor from its scheme), with every alias written out.
+        self.declare_aliases(&program.decls, &mut env);
         for decl in &program.decls {
             if let Decl::Type(td) = decl
-                && let TypeBody::Alias(target) = &td.body
+                && !matches!(td.body, TypeBody::Alias(_))
             {
-                self.judge_alias_size(self.own_type(td.name), target.span);
-            }
-        }
-        for decl in &program.decls {
-            let Decl::Type(td) = decl else { continue };
-            let ty = self.own_type(td.name);
-            match &td.body {
-                TypeBody::Record(written) => {
-                    if let Some(info) = self.tables.records.get(&ty).cloned() {
-                        let fields = (info.fields.iter())
-                            .map(|(n, t)| {
-                                let at = written.iter().find(|f| f.name == *n);
-                                (*n, self.expanded(t, at.map_or(td.span, |f| f.ty.span)))
-                            })
-                            .collect();
-                        if let Some(info) = self.tables.records.get_mut(&ty) {
-                            info.fields = fields;
-                        }
-                    }
-                }
-                TypeBody::Enum(written) => {
-                    if let Some(info) = self.tables.enums.get(&ty).cloned() {
-                        let variants = (info.variants.iter())
-                            .map(|v| {
-                                let at = written.iter().find(|w| w.name == v.name);
-                                VariantInfo {
-                                    name: v.name,
-                                    field_types: (v.field_types.iter().enumerate())
-                                        .map(|(i, t)| {
-                                            let field = at.and_then(|w| w.fields.get(i));
-                                            self.expanded(t, field.map_or(td.span, |f| f.span))
-                                        })
-                                        .collect(),
-                                }
-                            })
-                            .collect();
-                        if let Some(info) = self.tables.enums.get_mut(&ty) {
-                            info.variants = variants;
-                        }
-                    }
-                    for id in self.variant_resolutions(ty).values() {
-                        let crate::defs::Res::Def(id) = id else {
-                            continue;
-                        };
-                        if let Some(scheme) = self.tables.schemes.get(id).cloned() {
-                            let ty = crate::types::canonical::canonicalize(
-                                &self.tables.resolver,
-                                &scheme.ty,
-                            );
-                            self.tables.schemes.insert(*id, Scheme { ty, ..scheme });
-                        }
-                    }
-                }
-                TypeBody::Alias(_) => {}
+                self.register_type_decl(td, &mut env);
             }
         }
 

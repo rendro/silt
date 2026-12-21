@@ -1,0 +1,23 @@
+-- cmd: check
+-- exit: 1
+-- Each alias is judged after those it names, wherever they stand.
+type A0 = (A1, A1)
+type A1 = (A2, A2)
+type A2 = (A3, A3)
+type A3 = (A4, A4)
+type A4 = (A5, A5)
+type A5 = (A6, A6)
+type A6 = (A7, A7)
+type A7 = (A8, A8)
+type A8 = (A9, A9)
+type A9 = (B0, B0)
+type B0 = (B1, B1)
+type B1 = (B2, B2)
+type B2 = (B3, B3)
+type B3 = (B4, B4)
+type B4 = (B5, B5)
+type B5 = (B6, B6)
+type B6 = (B7, B7)
+type B7 = (B8, B8)
+type B8 = Int
+fn main() { println(1) }

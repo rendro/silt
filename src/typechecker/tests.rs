@@ -3009,3 +3009,45 @@ fn the_walk_for_a_decoded_type_s_variables_meets_a_doubled_type_once() {
         );
     }
 }
+
+/// Declaring aliases takes the time of reading them, whatever they stand
+/// for: many of a large one, a long chain, each in the next, a long ring.
+/// (R17 SE-1: each alias was written out in full, or the aliases it names
+/// walked, for each one declared: a thousand nested aliases never ended.
+/// The limit is far above what this takes, a few seconds at worst.)
+#[test]
+fn declaring_aliases_takes_the_time_of_reading_them() {
+    let lines = |n: usize, line: &dyn Fn(usize) -> String| -> String {
+        (1..n).map(line).collect::<Vec<_>>().join("\n")
+    };
+    let doubled = lines(16, &|i| format!("type A{i} = (A{0}, A{0})", i - 1));
+    let programs = [
+        format!(
+            "type A0 = Int\n{doubled}\n{}",
+            lines(400, &|i| format!("type B{i} = A15"))
+        ),
+        format!(
+            "type A0 = Int\n{}",
+            lines(3000, &|i| format!("type A{i} = A{}", i - 1))
+        ),
+        format!(
+            "type A0(x) = Option(x)\n{}",
+            lines(3000, &|i| format!("type A{i}(x) = A{}(x)", i - 1))
+        ),
+        format!(
+            "type A0 = Int\n{}",
+            lines(3000, &|i| format!("type A{i} = Option(A{})", i - 1))
+        ),
+    ];
+    let start = std::time::Instant::now();
+    for program in &programs {
+        assert_no_errors(program);
+    }
+    let ring = format!(
+        "type A0 = A2999\n{}",
+        lines(3000, &|i| format!("type A{i} = A{}", i - 1))
+    );
+    assert_eq!(check_errors(&ring).len(), 1);
+    let took = start.elapsed();
+    assert!(took.as_secs() < 60, "{took:?}");
+}
