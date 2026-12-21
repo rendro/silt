@@ -225,7 +225,7 @@ fn a_stale_lock_entry_is_an_error_when_the_lock_is_read_only() {
             "error[package]: silt.lock is out of date for dependency `x`: \
              it pins another source than this one"
         ) && err.contains(" --> silt.toml:6:5")
-            && err.contains("help: run `silt update`"),
+            && err.contains("help: run `silt check` to write silt.lock again"),
         "{err}"
     );
     assert_eq!(fs::read_to_string(app.join("silt.lock")).unwrap(), before);
@@ -250,7 +250,8 @@ fn an_invalid_lockfile_is_a_diagnostic_in_it() {
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(
         err.starts_with("error[package]: invalid lockfile: [[package]] `app` missing `version`")
-            && err.contains(" --> silt.lock:4:1"),
+            && err.contains(" --> silt.lock:4:1")
+            && err.contains("help: restore silt.lock, or run `silt update` to write it again"),
         "{err}"
     );
     let _ = fs::remove_dir_all(&ws);
@@ -2754,6 +2755,8 @@ fn a_changed_package_in_a_git_checkout_is_refused() {
             err.contains(&format!("{commit} so that the commit is fetched again")),
             "{err}"
         );
+        // Nothing is wrong in the repository.
+        assert!(!err.contains("fixed in its repository"), "{err}");
     }
     fs::remove_dir_all(&checkout).unwrap();
     let out = silt(&ws, &app, &["run"]);
@@ -2798,11 +2801,19 @@ fn a_lock_that_names_a_package_in_a_checkout_by_a_path_is_written_again() {
     );
     fs::write(app.join("silt.lock"), lock.replace(&inner, &by_path)).unwrap();
     let out = silt(&ws, &app, &["disasm"]);
+    let err = stderr(&out);
     assert!(
-        stderr(&out).contains("silt.lock is out of date for dependency `inner`"),
-        "{}",
-        stderr(&out)
+        err.contains("silt.lock is out of date for dependency `inner`")
+            && err.contains("help: run `silt check` to write silt.lock again"),
+        "{err}"
     );
+    // Not `silt update`, which would move the pin and run other code; and
+    // nothing is wrong in the repository.
+    assert!(
+        !err.contains("silt update") && !err.contains("fixed in its repository"),
+        "{err}"
+    );
+    // What the help says: the lock is written again with the same commit.
     let out = silt(&ws, &app, &["check"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(
@@ -2810,7 +2821,10 @@ fn a_lock_that_names_a_package_in_a_checkout_by_a_path_is_written_again() {
         "{}",
         stderr(&out)
     );
+    assert!(lock.contains(&old), "{lock}");
     assert_eq!(fs::read_to_string(app.join("silt.lock")).unwrap(), lock);
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "honest\n", "{}", stderr(&out));
 
     let out = silt(&ws, &app, &["update"]);
     assert!(out.status.success(), "{}", stderr(&out));

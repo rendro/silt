@@ -969,7 +969,8 @@ pub(crate) fn render_human_in(view: &dyn SourceView, d: &Diagnostic, c: &Colors)
     }
     // An error found in the code of a fetched dependency, not at run
     // time (where this package's own call can be the cause): the way out
-    // is in a silt.toml or upstream.
+    // is in a silt.toml or upstream. (Not so where silt.lock or the cache is
+    // at fault, at whatever line of a silt.toml.)
     let place_help = located
         .as_ref()
         .and_then(|l| l.shown.as_ref())
@@ -977,6 +978,7 @@ pub(crate) fn render_human_in(view: &dyn SourceView, d: &Diagnostic, c: &Colors)
     if let Some(help) = place_help
         && d.is_error()
         && !runtime
+        && !matches!(d.code(), Code::LockfileStale | Code::LockfileChecksum)
     {
         write_body(&mut out, c, "= help:", &visible_text(help));
     }

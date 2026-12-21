@@ -78,7 +78,7 @@ pub(crate) fn arguments(args: &[String]) -> (Option<String>, Option<usize>) {
 fn disasm_file(path: &str) {
     // Read-only command — never writes `silt.lock`. A lock that no
     // longer matches the manifest is a package error ("silt.lock is out
-    // of date", exit 1); `silt update` rewrites it.
+    // of date", exit 1); `silt check` rewrites it.
     let (mut session, file) = open_entry_or_exit(path, LockPolicy::ReadOnly);
     session.analyze(file);
     let binds_main = session

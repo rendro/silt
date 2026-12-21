@@ -190,7 +190,10 @@ impl Lockfile {
                 span,
                 format!("invalid lockfile: {}", e.message),
             )
-            .with_help("delete silt.lock and run `silt update` to write it again")
+            .with_help(
+                "restore silt.lock, or run `silt update` to write it again, which looks every \
+                 branch and tag up again",
+            )
         })
     }
 

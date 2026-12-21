@@ -701,11 +701,10 @@ impl Resolver<'_> {
         {
             // (A package in the checkout of another goes with all of it:
             // what is fetched again is the commit.)
-            let inside = match &locked {
-                LockedSource::Git { path: Some(_), .. } => self.inside[from.0 as usize],
-                _ => None,
+            let checkout = match (locked.directory(), self.inside[from.0 as usize]) {
+                (Some(_), Some(git)) => &self.nodes[git.0 as usize].root,
+                _ => &root,
             };
-            let checkout = inside.map_or(&root, |git| &self.nodes[git.0 as usize].root);
             let d =
                 checksum_diagnostic(entry.value, key_name, &expected, &checksum, &root, checkout);
             self.diagnostics.push(d);
@@ -1603,17 +1602,24 @@ fn checksum_diagnostic(
     .with_note(format!("found:     {found} in {root}"))
     .with_help(format!(
         "delete {checkout} so that the commit is fetched again; if the checksum still \
-         differs, silt.lock was changed: run `silt update`"
+         differs, silt.lock was changed: restore it, or run `silt update`, which looks \
+         every branch and tag up again"
     ))
 }
 
+/// The lock has no entry for the dependency `key` as the manifests have
+/// it. The way out is a command that writes the lock and keeps its pins,
+/// not `silt update`, which moves them.
 fn stale_diagnostic(at: Span, key: &str, reason: &str) -> Diagnostic {
     Diagnostic::error(
         Code::LockfileStale,
         at,
         format!("silt.lock is out of date for dependency `{key}`: {reason}"),
     )
-    .with_help("run `silt update` to write silt.lock again")
+    .with_help(
+        "run `silt check` to write silt.lock again; every pin in it that silt.toml still \
+         asks for is kept",
+    )
 }
 
 /// The lock pins the dependency `key`'s repository at its ref, its URL
