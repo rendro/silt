@@ -217,7 +217,9 @@ one; an `http.serve` on it answers the requests in flight and returns
 connected but were not yet accepted have their connections closed, and a
 client that connects afterwards is refused at once
 (`Err(Connect(...))`, "connection refused"), instead of waiting for its
-own timeout. The port is free again: `tcp.listen` can bind it. Closing a
+own timeout. Both hold as soon as `tcp.close_listener` returns, which
+waits for the moment an accept in flight needs to end; the port is free
+again: `tcp.listen` can bind it. Closing a
 closed listener does nothing, and `tcp.local_port` still says the port it
 had. Without `tcp.close_listener` a listener listens until the last
 reference to it is gone, also after an `http.serve` on it has ended.

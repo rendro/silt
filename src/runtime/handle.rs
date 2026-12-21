@@ -94,8 +94,8 @@ impl ReadWrite for std::net::TcpStream {
 /// itself while it serves ([`TcpListenerHandle::serve`]).
 ///
 /// A listener that is closed ([`TcpListenerHandle::close`]) accepts
-/// nothing more: its socket is closed as soon as no accept is in the OS
-/// call, and a client that connects then is refused.
+/// nothing more: its socket is closed, and a client that connects then
+/// is refused.
 pub struct TcpListenerHandle {
     pub id: usize,
     /// The socket; `None` once the listener is closed. An accept in the
@@ -177,8 +177,15 @@ impl TcpListenerHandle {
     /// more. An accept that waits returns [`Accepted::Closed`] (the one
     /// in the OS call is woken as one that is given up is), the
     /// connections kept for the next accept are closed, and the socket
-    /// is closed once no accept holds it, so a client that connects
-    /// after that is refused. Closing a closed listener does nothing.
+    /// is closed when this returns, so a client that connects after it is
+    /// refused and the port can be bound. Closing a closed listener does
+    /// nothing.
+    ///
+    /// The accept in the OS call holds the socket until it returns, so
+    /// this waits for it: for the moment its thread needs to wake, at
+    /// most [`CLOSE_WAIT`]. An accept that could not be woken
+    /// ([`TcpListenerHandle::stop`] says when) is not waited for: the
+    /// socket is closed when the next client's connection ends it.
     pub fn close(&self) {
         let mut accepting = self.accepting.lock();
         if self.closed.swap(true, AtomicOrdering::SeqCst) {
@@ -187,14 +194,14 @@ impl TcpListenerHandle {
         // (An accept that is in the OS call holds the socket: it is
         // woken while the socket still listens, and drops it as it
         // returns.)
-        let socket = self.listener.lock().take();
-        if accepting.current.is_some() {
-            self.wake_the_call(&mut accepting);
-        }
-        accepting.kept.clear();
-        drop(accepting);
-        drop(socket);
+        drop(self.listener.lock().take());
         self.turn.notify_all();
+        if accepting.current.is_some() && self.wake_the_call(&mut accepting) {
+            let in_the_call = |accepting: &mut Accepting| accepting.current.is_some();
+            let _ = (self.turn).wait_while_for(&mut accepting, in_the_call, CLOSE_WAIT);
+        }
+        // (After the wait: the accept may have kept some meanwhile.)
+        accepting.kept.clear();
     }
 
     /// The socket, for an accept; `None` once the listener is closed.
@@ -361,11 +368,11 @@ impl TcpListenerHandle {
         if server && matches!(result, Ok(Some(_))) {
             self.keep_the_ready(&socket);
         }
+        // The socket of a closed listener is closed here, before the
+        // close that waits for this accept goes on.
+        drop(socket);
         self.accepting.lock().current = None;
         self.turn.notify_all();
-        // The socket of a closed listener is closed here, if this
-        // accept held it last.
-        drop(socket);
         Ok(match result? {
             None if self.is_closed() => Accepted::Closed,
             Some(stream) => Accepted::Conn(stream),
@@ -461,15 +468,14 @@ impl TcpListenerHandle {
     }
 
     /// Wake the accept that is in the OS call, by a connection that it
-    /// knows by its address and drops.
-    fn wake_the_call(&self, accepting: &mut Accepting) {
+    /// knows by its address and drops: whether that could be made.
+    fn wake_the_call(&self, accepting: &mut Accepting) -> bool {
         let woken = self.wake_addr().and_then(|addr| {
             let conn = std::net::TcpStream::connect_timeout(&addr, WAKE_CONNECT_LIMIT)?;
             conn.local_addr()
         });
-        if let Ok(from) = woken {
-            accepting.wakes.push(from);
-        }
+        accepting.wakes.extend(woken.as_ref().ok());
+        woken.is_ok()
     }
 
     /// Where a connection to this listener from this machine goes.
@@ -497,6 +503,11 @@ struct Current {
 /// How long the connection that wakes an accept may take to be made.
 /// On the loopback interface it is made at once.
 const WAKE_CONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How long the close of a listener waits at most for the accept it has
+/// woken to let go of the socket ([`TcpListenerHandle::close`]). It takes
+/// the time a thread needs to run: more only on a machine that is stuck.
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// What the system took of bytes that are written whole or not at all
 /// ([`TcpStreamHandle::write_whole_in_turn`]).
@@ -2894,6 +2905,33 @@ mod tests {
         let returned = shut.recv_timeout(std::time::Duration::from_secs(10));
         drop(let_go);
         assert!(returned.is_ok(), "the shutdown waited for the flush");
+    }
+
+    /// A listener that was closed is closed when `close` returns, also
+    /// while an accept waits in the system's call: nobody holds its socket
+    /// any more, so a client is refused and the port is free. FAILS on
+    /// 0.62.0 in about one round of three: the accept let go of the socket
+    /// a moment later.
+    #[test]
+    fn a_closed_listener_s_socket_is_closed_when_close_returns() {
+        for round in 0..50 {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let listener = Arc::new(TcpListenerHandle::new(0, listener));
+            let socket = Arc::downgrade(&listener.socket().expect("the socket"));
+            let accepting = listener.clone();
+            let accept = std::thread::spawn(move || {
+                let wanted = Wanted::of_test(Vec::new());
+                accepting.accept(&wanted, round % 2 == 0).expect("accept")
+            });
+            while listener.accepting.lock().current.is_none() {
+                std::thread::yield_now();
+            }
+            // (In the call, most likely; it need not be.)
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            listener.close();
+            assert!(socket.upgrade().is_none(), "round {round}: still open");
+            assert!(matches!(accept.join().expect("joined"), Accepted::Closed));
+        }
     }
 
     /// A task that is cancelled after it started an accept, and
