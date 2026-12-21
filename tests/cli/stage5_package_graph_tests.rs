@@ -2575,11 +2575,29 @@ fn a_checkout_is_the_same_bytes_under_any_git_configuration() {
 
     let attributes = ws.join("attributes");
     fs::write(&attributes, "* text eol=crlf\n").unwrap();
-    let attributes = attributes.display().to_string().replace('\\', "/");
+    // A template of the user's, with an attributes file and a hook; the
+    // hook also by `core.hooksPath`.
+    let template = ws.join("template");
+    let hook = template.join("hooks").join("post-checkout");
+    fs::create_dir_all(template.join("info")).unwrap();
+    fs::create_dir_all(template.join("hooks")).unwrap();
+    fs::copy(&attributes, template.join("info").join("attributes")).unwrap();
+    let shown = |path: &Path| path.display().to_string().replace('\\', "/");
+    let marker = ws.join("hook_ran");
+    let script = format!("#!/bin/sh\necho ran > '{}'\n", shown(&marker));
+    fs::write(&hook, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (attributes, template) = (shown(&attributes), shown(&template));
     for config in [
         "[core]\n\tautocrlf = true\n".to_string(),
         "[core]\n\tautocrlf = true\n\teol = crlf\n".to_string(),
         format!("[core]\n\tattributesFile = \"{attributes}\"\n"),
+        format!("[init]\n\ttemplateDir = \"{template}\"\n"),
+        format!("[core]\n\thooksPath = \"{template}/hooks\"\n"),
     ] {
         fs::remove_dir_all(git_cache(&ws)).unwrap();
         fs::write(ws.join("gitconfig"), &config).unwrap();
@@ -2588,6 +2606,7 @@ fn a_checkout_is_the_same_bytes_under_any_git_configuration() {
         let checkout = checkouts(&ws).remove(0);
         let manifest = fs::read_to_string(checkout.join("silt.toml")).unwrap();
         assert!(!manifest.contains('\r'), "{config}: {manifest:?}");
+        assert!(!marker.exists(), "{config}: a hook of the user's ran");
         // A lock made under that configuration is the same lock.
         fs::remove_file(app.join("silt.lock")).unwrap();
         let out = silt(&ws, &app, &["check"]);

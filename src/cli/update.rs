@@ -205,16 +205,12 @@ fn same_origin(old: &LockedSource, new: &LockedSource, root: &Path) -> bool {
 /// repository, with the directory in it of one that is not at its root.
 fn place(source: &LockedSource) -> String {
     match source {
-        LockedSource::Git {
-            url,
-            path: Some(path),
-            ..
-        } => format!(
-            "{}, directory {}",
-            crate::git::display_url(url),
-            escape_for_display(path)
-        ),
-        LockedSource::Git { url, .. } => crate::git::display_url(url),
+        LockedSource::Git { url, path, .. } => {
+            let directory = path
+                .iter()
+                .map(|p| format!(", directory {}", escape_for_display(p)));
+            crate::git::display_url(url) + &directory.collect::<String>()
+        }
         _ => pin(source),
     }
 }

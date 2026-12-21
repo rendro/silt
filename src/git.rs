@@ -1640,7 +1640,10 @@ pub(crate) fn fetch_rev(url: &str, rev: &str) -> Result<(String, PathBuf), GitEr
     // is needed only to find the commit: the checkout keeps none of it
     // (`finish_checkout`, which also writes the files). `--` ends option
     // parsing so neither the URL nor the path can be read as an option.
-    let result = run_git(&["clone", "--quiet", "--no-checkout", "--", url, tmp_str])
+    // No template: one of the user's (`init.templateDir`) can hold an
+    // attributes file and hooks.
+    let clone = ["clone", "--quiet", "--template=", "--no-checkout", "--"];
+    let result = run_git(&[&clone[..], &[url, tmp_str]].concat())
         .and_then(|_| finish_checkout(url, &rev, &tmp, tmp_str));
     // Whatever happened, the temporary directory is this process's own:
     // gone after a rename, removed otherwise.
@@ -1720,8 +1723,21 @@ fn finish_checkout(
 
     // `commit` is a full id here, which git reads as an object id even
     // if a ref of the same name exists.
+    //
+    // Its files are the bytes of the commit (and of the `.gitattributes` in
+    // it) on every machine, since silt.lock holds a checksum of them:
+    // whatever line ends the user's configuration (`core.autocrlf = true` is
+    // what Git for Windows proposes) or attributes file asks for, and with
+    // no hook of the user's run. (git reads `/dev/null` on Windows too.)
     let mut checkout = vec!["-C", tmp_str];
-    checkout.extend(SAME_BYTES_EVERYWHERE);
+    for setting in [
+        "core.autocrlf=false",
+        "core.eol=lf",
+        "core.attributesFile=/dev/null",
+        "core.hooksPath=/dev/null",
+    ] {
+        checkout.extend(["-c", setting]);
+    }
     checkout.extend(["checkout", "--quiet", "--detach", &commit]);
     run_git(&checkout)?;
     // The checkout is the commit's files and nothing else: a commit not
@@ -1821,21 +1837,6 @@ const REPOSITORY_VARIABLES: [&str; 15] = [
     "GIT_WORK_TREE",
 ];
 
-/// The configuration a checkout is written with: its files are the bytes
-/// of the commit (and of the `.gitattributes` in it) on every machine,
-/// whatever line ends the user's configuration asks for
-/// (`core.autocrlf = true` is what Git for Windows proposes) or the user's
-/// own attributes file, since silt.lock holds a checksum of them. (git
-/// reads `/dev/null` as an empty file on Windows too.)
-const SAME_BYTES_EVERYWHERE: [&str; 6] = [
-    "-c",
-    "core.autocrlf=false",
-    "-c",
-    "core.eol=lf",
-    "-c",
-    "core.attributesFile=/dev/null",
-];
-
 /// Run `git <args>...`, capture stdout+stderr, and convert any failure
 /// into a structured [`GitError`]. Returns stdout as a UTF-8 string.
 ///
@@ -1849,7 +1850,7 @@ const SAME_BYTES_EVERYWHERE: [&str; 6] = [
 ///     environment ([`REPOSITORY_VARIABLES`]): it acts on the one silt
 ///     names, also when silt runs in a hook of another;
 ///   - `GIT_ATTR_NOSYSTEM=1` leaves out the machine's attributes file,
-///     as [`SAME_BYTES_EVERYWHERE`] does the user's.
+///     as `finish_checkout` does the user's.
 ///
 /// Callers that pass a URL or a path put `--` in front of it.
 ///
