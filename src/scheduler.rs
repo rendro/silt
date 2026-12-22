@@ -1058,6 +1058,29 @@ impl Scheduler {
         let _ = self.wait_for(MainWaits::Settling);
     }
 
+    /// What `look` gives, called while every task of the calling
+    /// thread's owner waits and none can go on: `look` must not wait.
+    /// Nothing if they do not come to that within a few milliseconds (a
+    /// task computes). The thread runs no silt code of its own.
+    #[cfg(feature = "repl")]
+    pub(crate) fn while_all_wait<R>(&self, look: impl Fn() -> R) -> Option<R> {
+        let group = self.inner.group(self.inner.current_owner());
+        for wait in 0..20 {
+            run_deferred();
+            let found = self.inner.parking.inspect(|waiting| {
+                let own = waiting
+                    .iter()
+                    .filter(|w| owner_of(w.sleeper) == group.owner);
+                (own.count() == group.live.load(Ordering::SeqCst)).then(&look)
+            });
+            if found.is_some() {
+                return found;
+            }
+            thread::sleep(Duration::from_micros(50 * wait));
+        }
+        None
+    }
+
     /// The calling thread, the program's own, waits for its tasks:
     /// `waits` says for what. Gives the owner's tasks.
     fn wait_for(&self, waits: fn(Arc<ThreadPark>) -> MainWaits) -> Arc<Group> {

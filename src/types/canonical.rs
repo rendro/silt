@@ -56,15 +56,16 @@
 //!   an alias of one name.
 //! - Phase A unit tests in this module continue to pass because they
 //!   exercise built-in types only — no aliases registered.
-//! - The substitution helper for parametric aliases is the existing
-//!   `crate::types::substitute_vars` keyed on a `TyVar -> Type` map.
-//!   The typechecker assigns one fresh `TyVar` per alias parameter at
-//!   registration time so the substitution is straightforward.
+//! - The typechecker assigns one fresh `TyVar` per alias parameter at
+//!   registration time; an expansion puts the arguments in for them
+//!   (`Resolver::written_out`).
 
 use crate::defs::TypeId;
 use crate::intern::Symbol;
 use crate::types::{Container, TyVar, Type, TypeRef};
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Resolved type-alias entry stored in the global alias registry.
 ///
@@ -104,6 +105,53 @@ pub struct AliasInfo {
 #[derive(Debug, Clone, Default)]
 pub struct Resolver {
     aliases: HashMap<TypeId, AliasInfo>,
+    /// The size of each alias's target with its aliases expanded, as
+    /// they were when the alias was registered: the checker registers
+    /// an alias after the aliases its target names
+    /// (`TypeChecker::declare_aliases`). So the size of a type is counted
+    /// in the time it takes to read it, however many parts it has.
+    sizes: HashMap<TypeId, Size>,
+}
+
+/// The parts a type has with its aliases expanded, counted without
+/// expanding one.
+#[derive(Debug, Clone, Default)]
+struct Size {
+    /// The parts that are no type variable.
+    fixed: usize,
+    /// How often each type variable stands in it.
+    vars: HashMap<TyVar, usize>,
+    /// Whether a part of it is refused already (`Type::Error`).
+    holds_error: bool,
+    /// Whether it is an alias past the limit around a part refused
+    /// already: it is `Type::Error` whole, and nothing is told again.
+    refused: bool,
+    /// The first alias in it whose expansion passes the limit.
+    too_large: Option<TypeRef>,
+}
+
+impl Size {
+    fn parts(&self) -> usize {
+        self.vars
+            .values()
+            .fold(self.fixed, |n, k| n.saturating_add(*k))
+    }
+
+    /// Count `part` in, `times` times.
+    fn add(&mut self, mut part: Size, times: usize) {
+        self.fixed = (self.fixed).saturating_add(part.fixed.saturating_mul(times));
+        self.holds_error |= part.holds_error;
+        self.too_large = self.too_large.or(part.too_large);
+        // (The fewer variables into the more: a type nested deep is
+        // counted in the time it takes to read it.)
+        if times == 1 && part.vars.len() > self.vars.len() {
+            std::mem::swap(&mut self.vars, &mut part.vars);
+        }
+        for (var, k) in part.vars {
+            let count = self.vars.entry(var).or_default();
+            *count = count.saturating_add(k.saturating_mul(times));
+        }
+    }
 }
 
 impl Resolver {
@@ -117,7 +165,111 @@ impl Resolver {
     /// at decl-processing time. Registering the same alias again (its
     /// module is checked again) replaces the entry.
     pub fn register_alias(&mut self, alias: TypeRef, info: AliasInfo) {
+        self.sizes.insert(alias.id, self.size_of(&info.target));
         self.aliases.insert(alias.id, info);
+    }
+
+    /// The alias that passes [`EXPANSION_LIMIT`] where the target of
+    /// `alias` is expanded, if one does.
+    pub(crate) fn past_limit(&self, alias: TypeRef) -> Option<TooLarge> {
+        self.sizes.get(&alias.id)?.too_large.map(TooLarge)
+    }
+
+    /// The size of `ty` with its aliases expanded.
+    fn size_of(&self, ty: &Type) -> Size {
+        let (name, args, target, info) = match ty {
+            Type::Var(v) => {
+                return Size {
+                    vars: HashMap::from([(*v, 1)]),
+                    ..Size::default()
+                };
+            }
+            Type::Generic(name, args)
+                if let Some(target) = self.sizes.get(&name.id)
+                    && let Some(info) = self.aliases.get(&name.id) =>
+            {
+                (name, args, target, info)
+            }
+            _ => {
+                let mut size = Size {
+                    fixed: 1,
+                    holds_error: *ty == Type::Error,
+                    ..Size::default()
+                };
+                ty.parts().for_each(|part| size.add(self.size_of(part), 1));
+                return size;
+            }
+        };
+        let args: Vec<Size> = args.iter().map(|arg| self.size_of(arg)).collect();
+        let around_error = args.iter().any(|arg| arg.holds_error);
+        let mut size = Size {
+            fixed: target.fixed,
+            holds_error: target.holds_error,
+            too_large: (args.iter().find_map(|arg| arg.too_large)).or(target.too_large),
+            ..Size::default()
+        };
+        let mut given: HashMap<TyVar, Size> =
+            info.param_var_ids.iter().copied().zip(args).collect();
+        for (&var, &times) in &target.vars {
+            let part = given.remove(&var).unwrap_or_else(|| Size {
+                vars: HashMap::from([(var, 1)]),
+                ..Size::default()
+            });
+            size.add(part, times);
+        }
+        if size.too_large.is_none() && size.parts() > EXPANSION_LIMIT {
+            if around_error {
+                return Size {
+                    fixed: 1,
+                    holds_error: true,
+                    refused: true,
+                    ..Size::default()
+                };
+            }
+            size.too_large = Some(*name);
+        }
+        size
+    }
+
+    /// `ty`, no alias of which passes the limit, with its aliases
+    /// expanded and the variables of `given` as the types they have
+    /// there: each alias as its target, with its arguments, expanded,
+    /// for its parameters. (An alias given fewer arguments than it has
+    /// parameters, a bare name of a generic one, keeps the variables of
+    /// the others.)
+    fn written_out(&self, ty: &Type, given: &[(TyVar, Rc<Type>)]) -> Type {
+        type Given = [(TyVar, Rc<Type>)];
+        fn of(given: &Given, var: TyVar) -> Option<&Rc<Type>> {
+            given.iter().find_map(|(v, ty)| (*v == var).then_some(ty))
+        }
+        let (mut ty, mut given) = (ty, Cow::Borrowed(given));
+        // (An alias of an alias is one more round, not one level deeper.)
+        loop {
+            match ty {
+                Type::Var(v) => {
+                    return of(&given, *v).map_or_else(|| ty.clone(), |ty| Type::clone(ty));
+                }
+                Type::Generic(name, args)
+                    if let Some(info) = self.aliases.get(&name.id)
+                        && let Some(target) = self.sizes.get(&name.id) =>
+                {
+                    if self.size_of(ty).refused {
+                        return Type::Error;
+                    }
+                    // (An argument the target has no place for is not
+                    // written out: the size does not count it.)
+                    let args = (info.param_var_ids.iter().copied().zip(args))
+                        .filter(|(var, _)| target.vars.contains_key(var))
+                        .map(|(var, arg)| match arg {
+                            Type::Var(v) if let Some(ty) = of(&given, *v) => (var, ty.clone()),
+                            _ => (var, Rc::new(self.written_out(arg, &given))),
+                        })
+                        .collect();
+                    (ty, given) = (&info.target, Cow::Owned(args));
+                }
+                _ => return ty.map_parts(|part| self.written_out(part, &given)),
+            }
+        }
     }
 
     /// Look up a registered alias. Returns `None` for a type that is
@@ -126,14 +278,11 @@ impl Resolver {
         self.aliases.get(&alias.id).cloned()
     }
 
-    /// Remove a registered alias by name. Used by the typechecker when
-    /// a cycle is detected closing on an as-yet-unregistered alias:
-    /// any earlier alias on the cycle path was registered with a
-    /// target that referenced the now-known-cyclic target, so leaving
-    /// those entries in the map produces incoherent diagnostics at
-    /// later use sites.
+    /// Remove a registered alias: what its module's check declared is
+    /// forgotten.
     pub fn unregister_alias(&mut self, alias: TypeRef) {
         self.aliases.remove(&alias.id);
+        self.sizes.remove(&alias.id);
     }
 
     /// What the registry holds, for a test that compares two states of
@@ -183,77 +332,27 @@ pub(crate) struct TooLarge(pub(crate) TypeRef);
 /// [`EXPANSION_LIMIT`]. The size of each expansion is counted before
 /// it is built, so nothing larger than the limit is ever built.
 pub(crate) fn expand(resolver: &Resolver, ty: &Type) -> Result<Type, TooLarge> {
-    match ty {
-        // An alias given its arguments, `type Pair(a) = (a, a)` in
-        // `Pair(Int)` (a bare `Bytes` is `Generic(name, [])`): its target,
-        // expanded with its parameters as they are, and the arguments,
-        // expanded, put in for the parameters.
-        Type::Generic(name, args) if resolver.lookup_alias(*name).is_some() => {
-            let info = resolver.lookup_alias(*name).expect("checked just above");
-            let args: Vec<Type> = (args.iter())
-                .map(|t| expand(resolver, t))
-                .collect::<Result<_, _>>()?;
-            let target = expand(resolver, &info.target)?;
-            let sizes: HashMap<TyVar, usize> = (info.param_var_ids.iter().zip(&args))
-                .map(|(&var, arg)| (var, size_within(arg, &HashMap::new())))
-                .collect();
-            if size_within(&target, &sizes) > EXPANSION_LIMIT {
-                // (Past the limit around a part already refused, the
-                // error was told there: the whole is that error.)
-                return match args.iter().any(Type::holds_error) {
-                    true => Ok(Type::Error),
-                    false => Err(TooLarge(*name)),
-                };
-            }
-            Ok(expand_alias(&info, &target, &args))
-        }
-        // ── Every other shape: its parts expanded (a leaf as it is)
-        _ => {
-            let mut too_large = None;
-            let ty = ty.map_parts(|t| {
-                expand(resolver, t).unwrap_or_else(|e| {
-                    too_large.get_or_insert(e);
-                    Type::Error
-                })
-            });
-            too_large.map_or(Ok(ty), Err)
-        }
+    // (Most types name no alias, and apply no type constructor.)
+    if !ty.any(&mut |t| match t {
+        Type::Generic(name, _) => resolver.aliases.contains_key(&name.id),
+        Type::App(..) => true,
+        _ => false,
+    }) {
+        return Ok(ty.clone());
+    }
+    match resolver.size_of(ty).too_large {
+        Some(alias) => Err(TooLarge(alias)),
+        None => Ok(resolver.written_out(ty, &[])),
     }
 }
 
-/// The number of parts of `ty` with each variable of `sizes` counted
-/// as its size there, counted up to one past [`EXPANSION_LIMIT`].
-pub(crate) fn size_within(ty: &Type, sizes: &HashMap<TyVar, usize>) -> usize {
-    let own = match ty {
-        Type::Var(v) => sizes.get(v).copied().unwrap_or(1),
-        _ => 1,
-    };
-    ty.parts()
-        .fold(own, |sum, part| match sum > EXPANSION_LIMIT {
-            true => sum,
-            false => sum + size_within(part, sizes),
-        })
-}
-
-/// Substitute call-site `args` into `target`, an alias's stored target
-/// expanded.
-///
-/// `args.len()` is expected to match `info.params.len()` — the
-/// typechecker enforces alias-arity at the annotation site. If a
-/// caller passes fewer args than params (e.g. the typechecker fell
-/// back to `Type::Generic(name, vec![])` for a bare alias name),
-/// missing params are left as their original `TyVar`s (silt's
-/// inference treats them as fresh polymorphic variables — same outcome
-/// the existing "bare parameterised name" path produces for built-ins
-/// like `List`).
-fn expand_alias(info: &AliasInfo, target: &Type, args: &[Type]) -> Type {
-    let mut mapping: HashMap<TyVar, Type> = HashMap::new();
-    for (i, &var_id) in info.param_var_ids.iter().enumerate() {
-        if let Some(arg) = args.get(i) {
-            mapping.insert(var_id, arg.clone());
-        }
-    }
-    crate::types::substitute_vars(target, &mapping)
+/// The number of parts of `ty`, which names no alias, counted up to one
+/// past [`EXPANSION_LIMIT`].
+pub(crate) fn size_within(ty: &Type) -> usize {
+    ty.parts().fold(1, |sum, part| match sum > EXPANSION_LIMIT {
+        true => sum,
+        false => sum + size_within(part),
+    })
 }
 
 /// Type identity check.
@@ -787,7 +886,7 @@ mod tests {
             },
         );
         let deep = |k: usize| (0..k).fold(Type::Int, |t, _| Type::Generic(name, vec![t]));
-        let size = |t: Type| size_within(&t, &HashMap::new());
+        let size = |t: Type| size_within(&t);
         assert_eq!(expand(&res, &deep(15)).map(size), Ok(65_535));
         assert_eq!(expand(&res, &deep(16)), Err(TooLarge(name)));
         assert_eq!(expand(&res, &deep(60)), Err(TooLarge(name)));
@@ -848,6 +947,60 @@ mod tests {
             TypeRef::builtin("List"),
             "alias name should route to its target's canonical head"
         );
+    }
+
+    /// The size of a type counted by the aliases' own sizes is that of
+    /// the type written out, whatever its parameters are given: one
+    /// written twice, one never written, one alias given to another, a
+    /// bare name of a generic alias.
+    #[test]
+    fn the_counted_size_is_that_of_the_type_written_out() {
+        let mut res = Resolver::new();
+        let [twice, drops, around, short] =
+            ["Twice", "Drops", "Around", "Short"].map(|n| user_type(&format!("CanonTest_{n}")));
+        let pair = |a: Type, b: Type| Type::Container(Container::Tuple(vec![a, b]));
+        let list = |a: Type| Type::Container(Container::List(Box::new(a)));
+        let of = |alias, args: Vec<Type>| Type::Generic(alias, args);
+        let (x, y) = (Type::Var(900_001), Type::Var(900_002));
+        for (alias, vars, target) in [
+            (twice, vec![900_001], pair(x.clone(), x.clone())),
+            (drops, vec![900_001, 900_002], list(y.clone())),
+            (
+                around,
+                vec![900_001, 900_002],
+                of(
+                    twice,
+                    vec![of(drops, vec![y.clone(), pair(x.clone(), y.clone())])],
+                ),
+            ),
+            (short, vec![], of(around, vec![Type::Int])),
+        ] {
+            let info = AliasInfo {
+                params: vars
+                    .iter()
+                    .map(|v| intern::intern(&format!("p{v}")))
+                    .collect(),
+                param_var_ids: vars,
+                target,
+            };
+            res.register_alias(alias, info);
+        }
+        let mut cases = vec![of(short, vec![]), Type::Fun(vec![x.clone()], Box::new(y))];
+        for arg in [
+            Type::Int,
+            x,
+            list(of(short, vec![])),
+            of(twice, vec![Type::Bool]),
+        ] {
+            cases.push(of(twice, vec![arg.clone()]));
+            cases.push(of(drops, vec![of(twice, vec![arg.clone()]), arg.clone()]));
+            cases.push(list(of(around, vec![of(twice, vec![arg.clone()]), arg])));
+        }
+        for ty in cases {
+            let written = expand(&res, &ty).expect("no alias is past the limit");
+            assert_eq!(res.size_of(&ty).parts(), size_within(&written), "{ty:?}");
+            assert_eq!(expand(&res, &written), Ok(written));
+        }
     }
 
     /// Two `Resolver` instances do not share alias state — locks the

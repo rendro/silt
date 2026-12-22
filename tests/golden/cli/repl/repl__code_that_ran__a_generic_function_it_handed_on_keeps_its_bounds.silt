@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nlet keep = channel.new(5)\nfn sh(x) { "<{x}>" }\nchannel.send(keep, sh)\nmatch channel.receive(keep) {\n  Some(g) -> g({ x -> x + 1 })\n  None -> ""\n}\nlet k2 = channel.new(5)\nfn eq(x) { x == x }\nchannel.send(k2, eq)\nmatch channel.receive(k2) {\n  Some(g) -> g({ x -> x + 1 })\n  None -> true\n}\n:quit\n
+-- In a file each `channel.send` is refused for what the channel is made
+-- to carry; in a session the later input that decides it is refused.

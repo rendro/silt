@@ -2577,25 +2577,31 @@ fn test_a_trait_named_like_a_prelude_variant_is_refused() {
     }
 }
 
-/// A REPL session's reach over what earlier cells left waiting follows
-/// each declaration once, however long the chain of calls is: a chain of
-/// functions each calling the one before, all in reach from its last.
+/// The walk over what earlier REPL cells refer to follows each
+/// declaration once, however long the chain of calls is: a chain of
+/// functions each calling the two before, all reached from the last.
+/// (Were each way through it followed, it would not end.)
 #[test]
-fn the_reach_of_a_cell_follows_a_long_chain_in_one_pass() {
+fn what_still_runs_is_found_in_one_pass_over_a_long_chain() {
     use crate::defs::DefId;
-    let n = 2000;
-    let decls: Vec<CellDecl> = (0..n)
+    let n = 20_000;
+    let failed = (0..n)
         .map(|i| CellDecl {
             span: Span::point(crate::source::FileId::BUILTIN, 0),
+            name: None,
+            stays: false,
             defs: vec![DefId(i)],
-            refers: if i == 0 { vec![] } else { vec![DefId(i - 1)] },
+            refers: (i.saturating_sub(2)..i).map(DefId).collect(),
+            hands_on: false,
         })
         .collect();
-    let decls: Vec<&CellDecl> = decls.iter().collect();
-    let mut live: std::collections::HashSet<DefId> = [DefId(n - 1)].into_iter().collect();
-    let followed = in_reach(&mut live, &decls);
-    assert_eq!(live.len(), n as usize);
-    assert_eq!(followed, n as usize);
+    let tables = Tables {
+        failed,
+        ..Tables::default()
+    };
+    let last = [DefId(n - 1)].into_iter();
+    let runs = StillRuns::new(&tables, &[], last.clone(), &HashMap::new());
+    assert_eq!(runs.walk(last, &HashMap::new(), true).len(), n as usize);
 }
 
 // ── Guesses of unknown types ────────────────────────────────────
@@ -3005,4 +3011,67 @@ fn the_walk_for_a_decoded_type_s_variables_meets_a_doubled_type_once() {
             "{inner}: looked for the type c is in {within_large} times at D^12, {within} at D^6"
         );
     }
+}
+
+/// Declaring aliases takes the time of reading them, whatever they stand
+/// for: many of a large one, a long chain, each in the next, a long ring.
+/// (R17 SE-1: each alias was written out in full, or the aliases it names
+/// walked, for each one declared: a thousand nested aliases took 12 s.
+/// The limit is far above what this takes, a few seconds at worst.)
+#[test]
+fn declaring_aliases_takes_the_time_of_reading_them() {
+    let lines = |n: usize, line: &dyn Fn(usize) -> String| -> String {
+        (1..n).map(line).collect::<Vec<_>>().join("\n")
+    };
+    let doubled = lines(16, &|i| format!("type A{i} = (A{0}, A{0})", i - 1));
+    let programs = [
+        format!(
+            "type A0 = Int\n{doubled}\n{}",
+            lines(400, &|i| format!("type B{i} = A15"))
+        ),
+        format!(
+            "type A0 = Int\n{}",
+            lines(3000, &|i| format!("type A{i} = A{}", i - 1))
+        ),
+        format!(
+            "type A0(x) = Option(x)\n{}",
+            lines(3000, &|i| format!("type A{i}(x) = A{}(x)", i - 1))
+        ),
+        format!(
+            "type A0 = Int\n{}",
+            lines(3000, &|i| format!("type A{i} = Option(A{})", i - 1))
+        ),
+    ];
+    let start = std::time::Instant::now();
+    for program in &programs {
+        assert_no_errors(program);
+    }
+    let ring = format!(
+        "type A0 = A2999\n{}",
+        lines(3000, &|i| format!("type A{i} = A{}", i - 1))
+    );
+    assert_eq!(check_errors(&ring).len(), 1);
+    let took = start.elapsed();
+    assert!(took.as_secs() < 60, "{took:?}");
+}
+
+/// An argument that an alias has no place for is not written out where
+/// the alias is used: of aliases that each give two of the one before to
+/// one that names none of its parameters, the last is `Int`, wherever it
+/// is written. (Each was written out in full: 26 of them took 36 s, 40
+/// would take days.)
+#[test]
+fn an_argument_an_alias_leaves_out_is_not_written_out() {
+    let mut source = String::from("type D(x) = Int\ntype K(x, y) = List(y)\ntype A0 = Int\n");
+    for i in 1..40 {
+        source += &format!("type A{i} = D((A{0}, A{0}))\n", i - 1);
+    }
+    source += "type P(a) { x: A39, y: K((A39, A39), a) }\ntype E { V(A39), W(K(A39, A39)) }\n";
+    source += "trait T(a) {\n  fn go(self, x: A39) -> a\n}\n";
+    source +=
+        "trait T(K(A39, A39)) for A39 {\n  fn go(self, x: A39) -> List(A39) { [x + self] }\n}\n";
+    source += "trait T(Int) for K((A39, A39), A39) {\n  fn go(self, x) { x }\n}\n";
+    source += "fn f(x: A39) -> K(A39, Int) {\n  let y: A39 = x + 1\n  [y]\n}\n";
+    source += "fn main() {\n  let p = P { x: 1, y: f(2) }\n  let _ = [V(p.x), W(p.y)]\n}\n";
+    assert_no_errors(&source);
 }

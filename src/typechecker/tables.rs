@@ -563,7 +563,18 @@ pub(crate) struct Tables {
     pub(super) statement_units: HashMap<crate::defs::DefId, Vec<(usize, Span)>>,
     /// What the check of each REPL cell left waiting for the type of a
     /// `let` that a later cell may decide (see [`Waiting`]).
-    pub(super) waiting: HashMap<crate::defs::ModuleId, Waiting>,
+    pub(super) waiting: std::collections::BTreeMap<crate::defs::ModuleId, Waiting>,
+    /// The declarations of REPL cells that failed when they ran and were
+    /// forgotten: code of theirs may be held still (`still_runs`).
+    pub(super) failed: Vec<CellDecl>,
+    /// Each function of a REPL cell that a later cell defined again in
+    /// its place, with the one that did.
+    pub(crate) replaced: HashMap<crate::defs::DefId, crate::defs::DefId>,
+    /// Where the code of the REPL cells is written that a value or a task
+    /// holds (`crate::vm::held`), as the next cell is added.
+    pub(crate) held: Vec<Span>,
+    /// What the committed cells bind to each name then.
+    pub(crate) named: HashMap<Symbol, crate::defs::DefId>,
     /// What each module's check added to the tables, so that it can be
     /// forgotten when the module is checked again.
     pub(super) rows: HashMap<crate::defs::ModuleId, Rows>,
@@ -590,17 +601,24 @@ pub(super) struct Waiting {
     pub(super) wanted: Vec<super::solve::Wanted>,
 }
 
-/// A function or a `let` of a REPL cell.
+/// A function, a `let`, an impl or a trait of a REPL cell.
 #[derive(Clone)]
 pub(super) struct CellDecl {
     /// Where it is, from its first token to the end of its body.
     pub(super) span: Span,
+    /// The name of a function or a `let` (the first).
+    pub(super) name: Option<Symbol>,
+    /// Whether it is an impl or a trait: its code can run for as long as
+    /// the session does.
+    pub(super) stays: bool,
     /// What it defines.
     pub(super) defs: Vec<crate::defs::DefId>,
-    /// The definitions its body refers to: a cell is bound to what its
-    /// names meant when it was entered, so a function an earlier cell
-    /// defined runs for as long as one that refers to it does.
+    /// The definitions its code refers to.
     pub(super) refers: Vec<crate::defs::DefId>,
+    /// Whether its code may hand on something that asks a trait of a type
+    /// and is no code of the session: a builtin or a trait's method used
+    /// as a value, a stream's stage.
+    pub(super) hands_on: bool,
 }
 
 /// What one module's check added to the session's [`Tables`].
@@ -984,6 +1002,32 @@ impl Tables {
             impl_keys: self.impl_keys.take_added(),
             schemes: self.schemes.take_added(),
         }
+    }
+
+    /// Whether the check of the REPL cell `cell` says something of a type
+    /// an earlier cell left open: it decided one, or left a check waiting
+    /// for one.
+    #[cfg(feature = "repl")]
+    pub(crate) fn bears_on_earlier(&self, cell: crate::defs::ModuleId) -> bool {
+        (self.rows.get(&cell)).is_some_and(|rows| !rows.trail.is_empty())
+            || (self.waiting.get(&cell)).is_some_and(|waiting| !waiting.wanted.is_empty())
+    }
+
+    /// The REPL cell `cell` failed when it ran, and is to be forgotten:
+    /// keep what its code refers to, which a value or a task may hold.
+    #[cfg(feature = "repl")]
+    pub(crate) fn note_failed(&mut self, cell: crate::defs::ModuleId) {
+        if let Some(waiting) = self.waiting.get(&cell) {
+            let code = waiting.decls.iter().filter(|decl| !decl.stays).cloned();
+            self.failed.extend(code);
+        }
+    }
+
+    /// Whether a REPL cell left a check waiting: then what still runs of
+    /// the cells' code matters (`Tables::held`).
+    #[cfg(feature = "repl")]
+    pub(crate) fn waits(&self) -> bool {
+        self.waiting.values().any(|cell| !cell.wanted.is_empty())
     }
 
     /// Forget what the check of `module` added: it is checked again, or

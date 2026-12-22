@@ -858,7 +858,10 @@ fn a_session_sets_no_slot_twice() {
     let failed = |error: &str| Err(error.to_string());
     for entry in [
         "import stream\nimport task\nimport channel\nimport io",
-        "let jobs = channel.new(8)\nlet outs = channel.new(8)",
+        // (Of written types: an entry that fails and has decided the type
+        // of what an earlier channel carries stays, and its impls too.)
+        "let jobs: Channel(Fn() -> String) = channel.new(8)\n\
+         let outs: Channel(String) = channel.new(8)",
         "trait N { fn n(self) -> String }\nfn call(v: a) -> String where a: N { N.n(v) }",
         "fn work() {\n  match channel.receive(jobs) {\n    Some(job) -> {\n      \
          channel.send(outs, job())\n      work()\n    }\n    None -> ()\n  }\n}",

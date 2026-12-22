@@ -1,0 +1,3 @@
+-- cmd: repl
+-- stdin: import channel\nlet ch = channel.new(5)\nfn f() { "one" }\nfn g() { f() }\nfn f() { match channel.receive(ch) {\n  Some(v) -> "{v * v}"\n  None -> ""\n} }\nlet f = 5\nchannel.send(ch, "a")\nchannel.send(ch, 3)\ng()\n:quit\n
+-- `g` calls the newest function `f`, though the name is a number's now.
