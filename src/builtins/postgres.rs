@@ -2708,10 +2708,10 @@ impl Helper {
     /// with every row sent (or its stream closed): the error of the row
     /// after them (`Ok`), which the stream ends with; or the failure of
     /// an impl (`Err`), `None` if the program ended first. (It waits for
-    /// the task to have stopped, not for its result: a task that is
-    /// stopped with the program's others has none.)
+    /// the task's stop too: a task that is stopped with the program's
+    /// others has no result.)
     fn ended(scheduler: &Scheduler, handle: &TaskHandle) -> Option<Result<Value, Option<VmError>>> {
-        let wait = Wait::new(vec![Arm::Cell(handle.stopped())]);
+        let wait = Wait::new(vec![Arm::Cell(handle.done()), Arm::Cell(handle.stopped())]);
         let _ = scheduler.block_thread(wait, crate::scheduler::Blocks::Thread);
         match handle.try_get() {
             Some(Ok(Value::Variant(result))) if result.is(bv::OK) => None,

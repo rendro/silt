@@ -2872,10 +2872,15 @@ fn waits_of_the_others(own: &[&Waiting<'_, Sleeper>], main: TaskId) -> Vec<(Stri
         // which comes when the readers let the stream go: no task's
         // doing, not named.
         let feeds = stage.is_none() && waiting.on.iter().any(|s| matches!(s, Source::Demand(..)));
+        // A wait for a task's result is one for its stop too, which has
+        // no name: the task is named once.
+        let named = |s: &Source| matches!(s, Source::Cell(cell) if cell.label().is_some());
+        let names_a_task = waiting.on.iter().any(named);
+        let unsaid = |s: &Source| matches!(s, Source::Cell(cell) if feeds || names_a_task && cell.label().is_none());
         let mut on: Vec<String> = waiting
             .on
             .iter()
-            .filter(|source| !(feeds && matches!(source, Source::Cell(_))))
+            .filter(|source| !unsaid(source))
             .map(|source| match source {
                 // A stream stage receives from its inputs; a channel
                 // that its function receives from is named.
