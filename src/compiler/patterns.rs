@@ -503,7 +503,8 @@ impl Compiler<'_> {
                 // The overall pattern test already succeeded before this
                 // runs, so at least one alternative is guaranteed to match;
                 // the last alternative therefore needs no re-test (it is the
-                // fallthrough).
+                // fallthrough). One whose test cannot fail is the last:
+                // nothing reaches those after it.
                 //
                 // TOS = scrutinee on entry. Save it to a hidden local so each
                 // alternative can fetch a fresh copy for its test+bind.
@@ -542,6 +543,7 @@ impl Compiler<'_> {
                     } else {
                         Vec::new()
                     };
+                    let falls_through = fails.is_empty();
 
                     // Matched: bind this alternative into temporary locals,
                     // then copy each bound value into its shared result slot.
@@ -573,21 +575,23 @@ impl Compiler<'_> {
                     // only the result slots.
                     self.ctx_mut().locals.truncate(baseline_locals);
 
-                    if i < last {
-                        // Success path: skip the remaining alternatives.
-                        let done = self.jump(span)?;
-                        end_jumps.push(done);
-
-                        // Failure path: clean up any destructure
-                        // intermediates (per-depth trampolines), then the
-                        // leftover scrutinee copy, before falling through to
-                        // the next alternative.
-                        self.emit_trampolines(&fails, 0, span)?;
-                        // Depth-0 landing: pop the leftover scrutinee copy
-                        // that the test peeked but did not consume. The next
-                        // alternative's GetLocal follows immediately.
-                        self.emit(Asm::Pop, span)?;
+                    if falls_through {
+                        break;
                     }
+
+                    // Success path: skip the remaining alternatives.
+                    let done = self.jump(span)?;
+                    end_jumps.push(done);
+
+                    // Failure path: clean up any destructure
+                    // intermediates (per-depth trampolines), then the
+                    // leftover scrutinee copy, before falling through to
+                    // the next alternative.
+                    self.emit_trampolines(&fails, 0, span)?;
+                    // Depth-0 landing: pop the leftover scrutinee copy
+                    // that the test peeked but did not consume. The next
+                    // alternative's GetLocal follows immediately.
+                    self.emit(Asm::Pop, span)?;
                 }
 
                 for j in end_jumps {
