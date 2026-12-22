@@ -737,6 +737,25 @@ impl Channel {
         result
     }
 
+    /// Whether a receive would find something: a value, a parked sender's
+    /// value, or the close. (Not one that it would take from the channel
+    /// that the feeder relays.) A channel with nothing is asked for a
+    /// value when `ask` is given, as by a receive that finds nothing.
+    pub(crate) fn has_something(&self, ask: Option<&dyn Wake>) -> bool {
+        let mut wakes = Wakes::default();
+        let mut state = self.state.lock();
+        if !state.is_empty_and_open() || !state.sendq.is_empty() {
+            return true;
+        }
+        if let Some(wake) = ask {
+            state.asked = true;
+            state.wake_feeders(&mut wakes);
+            drop(state);
+            wakes.send(wake);
+        }
+        false
+    }
+
     /// The channel the feeder of this one relays, and whether the feeder
     /// holds a value it took from there ([`Channel::relay_from`]): what
     /// a wait on several channels locks and takes from as
