@@ -148,3 +148,49 @@ fn diagnostics_hover_and_folding_count_a_lone_cr_as_a_line_end() {
         .unwrap_or_else(|| panic!("a fold of main: {folds}"));
     assert_eq!(main["endLine"], 6, "{main}");
 }
+
+/// The changes of one notification are made in their order: of two whole
+/// texts the last stands, and a change of a range is made in the text the
+/// one before it left. FAIL on the base: the first text stood alone.
+#[test]
+fn every_change_of_one_notification_is_made_in_order() {
+    let mut client = LspClient::spawn();
+    let uri = "file:///tmp/silt_two_changes.silt";
+    client.did_open_and_wait(uri, "fn main() { 1 }\n");
+    let mut texts = Vec::new();
+    let changes = [
+        json!([{ "text": "junk" }, { "text": "fn  main() { 2 }\n" }]),
+        json!([
+            { "text": "-- é😀\nfn  main() { 3 }\n" },
+            {
+                "range": {
+                    "start": { "line": 1, "character": 13 },
+                    "end": { "line": 1, "character": 14 }
+                },
+                "text": "45"
+            },
+            {
+                "range": {
+                    "start": { "line": 0, "character": 3 },
+                    "end": { "line": 0, "character": 6 }
+                },
+                "text": "note"
+            }
+        ]),
+    ];
+    for (i, changes) in changes.into_iter().enumerate() {
+        client.send_notification(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": uri, "version": i + 2 },
+                "contentChanges": changes
+            }),
+        );
+        let edits = format(&mut client, uri);
+        texts.push(edits[0]["newText"].as_str().unwrap().to_string());
+    }
+    assert_eq!(
+        texts,
+        ["fn main() {\n  2\n}\n", "-- note\nfn main() {\n  45\n}\n"]
+    );
+}

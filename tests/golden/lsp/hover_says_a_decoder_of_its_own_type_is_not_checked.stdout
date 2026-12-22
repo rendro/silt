@@ -1,2 +1,6 @@
 > hover 10:6
+```silt
+fn decode(value: json.Value) -> Result(Self, json.JsonError)
+```
+
 decode: not checked: trait call

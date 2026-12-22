@@ -37,7 +37,6 @@ mod diagnostic_pull;
 mod diagnostics;
 mod document_highlight;
 mod document_symbols;
-mod fields;
 mod folding;
 mod formatting;
 mod hover;
@@ -53,6 +52,7 @@ mod preload;
 mod project;
 mod references;
 mod rename;
+mod rename_check;
 mod selection_range;
 mod semantic_tokens;
 mod signature_help;
@@ -426,13 +426,27 @@ impl Server {
                 let uri = params.text_document.uri;
                 // A change to a document the editor did not open is not
                 // one to keep.
-                if !self.documents.get(&uri).is_some_and(|doc| doc.open) {
+                let Some(doc) = self.documents.get(&uri).filter(|doc| doc.open) else {
                     return;
+                };
+                // Each change is made to the text the one before it left:
+                // without a range (the server asks for full sync) it is
+                // the whole text.
+                let mut source = doc.source.clone();
+                for change in params.content_changes {
+                    let text = match change.range {
+                        None => change.text,
+                        Some(range) => {
+                            let start = conversions::position_to_offset(&source, &range.start);
+                            let end = conversions::position_to_offset(&source, &range.end);
+                            let mut text = source.text.to_string();
+                            text.replace_range(start..end.max(start), &change.text);
+                            text
+                        }
+                    };
+                    source = crate::source::SourceFile::new(source.path, text.into());
                 }
-                // We use full sync, so the first content change is the full text.
-                if let Some(change) = params.content_changes.into_iter().next() {
-                    self.update_document(uri, change.text);
-                }
+                self.update_document(uri, source.text.to_string());
             }
             DidChangeWatchedFiles::METHOD => {
                 let Ok(params) =

@@ -76,8 +76,11 @@ impl Server {
                 });
                 continue;
             }
-            // Sort innermost-first by extent width (smaller first).
-            ranges.sort_by_key(|e| e.width());
+            // Sort innermost-first by extent width (smaller first); of two
+            // nodes of one extent (a call that is its last argument's
+            // closure) one step.
+            ranges.sort_by_key(|e| (e.width(), e.start));
+            ranges.dedup_by_key(|e| (e.start, e.end));
             let chain = build_chain(&ranges, source);
             results.push(chain);
         }

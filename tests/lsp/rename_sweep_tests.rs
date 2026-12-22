@@ -57,6 +57,7 @@ cases! {
     t18_traits_across_files: "t18", ["main.silt", "shapes.silt", "impls.silt"];
     t19_trait_arguments_and_types: "t19", ["main.silt"];
     t20_record_fields_and_aliases: "t20", ["main.silt", "shapes.silt", "util.silt"];
+    t21_type_variables_closures_and_pins: "t21", ["main.silt"];
     pkg2_dependency_importers: "pkg2", ["main.silt", "mathutil/src/lib.silt"];
 }
 
