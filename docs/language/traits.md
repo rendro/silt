@@ -230,6 +230,11 @@ trait B: A { ... }
 -- error: trait 'A' is its own supertrait: A -> B -> A
 ```
 
+A trait has at most 1,000 supertraits, its supertraits' own among them,
+each counted at each of its arguments: `trait Up(t): Low(List(t)) +
+Low(Option(t))` counts `Low` twice, and a trait above `Up` that does the
+same counts it four times.
+
 Implementing a subtrait without the supertrait fails:
 
 ```silt
@@ -260,6 +265,20 @@ trait Same for Box(a) {}
 ```
 
 `trait Same for Box(a) where a: Equal {}` is the impl.
+
+What a header asks must come to an end. An impl that asks, by itself or
+through other impls, for itself at the same type or at ever larger ones
+gives no type its trait: it is refused where the trait is asked of a
+type, by a use or by the header of another impl. (So is a type nested
+through more than 500 impls that ask one another.)
+
+```silt
+trait Same(t) { fn same(self, x: t) -> Bool { true } }
+trait Same(t) for Int where t: Same(t) {}
+
+fn main() { println(Same.same(1, 2)) }
+-- error: the impl of 'Same(Int)' for 'Int' asks for itself
+```
 
 ## Default Methods
 

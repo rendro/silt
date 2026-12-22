@@ -1,0 +1,5 @@
+error[type]: trait 'A9' has more than 1,000 supertraits, counted at each of their arguments
+ --> supertrait__more_than_a_thousand_are_refused.silt:15:7
+    |
+ 15 | trait A9(t): A8(List(t)) + A8(Option(t)) { fn a9(self) -> Int { 9 } }
+    |       ^^ trait 'A9' has more than 1,000 supertraits, counted at each of their arguments

@@ -1,0 +1,13 @@
+-- `Display` of `Rec` asks `Display` of `Rec`, through the impl for
+-- `Slot(a)`: a trait found by the value holds.
+type Slot(a) { v: List(a) }
+type Rec { f: Slot(Rec), n: Int }
+trait Display for Slot(a) where a: Display { fn display(self) { "s" } }
+trait C: Display { fn c(self) -> String { "c{self}" } }
+trait C for Rec {}
+trait C for Slot(a) where a: Display {}
+trait D: C {}
+trait D for Slot(Rec) {}
+fn go(x: a) -> String where a: D { C.c(x) }
+fn main() { println(C.c(Rec { f: Slot { v: [] }, n: 1 }))
+ println(go(Slot { v: [Rec { f: Slot { v: [] }, n: 1 }] })) }

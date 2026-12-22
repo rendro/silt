@@ -1,0 +1,14 @@
+-- The impl of `P` for `B(a)` asks for itself at ever larger trait
+-- arguments, of ever smaller types: the asks end, in a body and in a
+-- header.
+type B(a) { v: a }
+type T(a) { t: a }
+trait P(t) { fn p(self, x: t) -> Int }
+trait P(t) for Int { fn p(self, x) { 0 } }
+trait P(t) for B(a) where a: P(T(T(T(t)))) { fn p(self, x) { 1 + P.p(self.v, T { t: T { t: T { t: x } } }) } }
+trait C: P(Int) {}
+trait C for B(B(B(B(B(B(B(B(B(B(B(B(Int)))))))))))) {}
+fn go(x: a) -> Int where a: C { P.p(x, 1) }
+fn main() { let x = B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: 1 } } } } } } } } } } } }
+ println(P.p(x, 1))
+ println(go(x)) }

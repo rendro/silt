@@ -1,0 +1,11 @@
+error[type]: type 'B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(L(Fn(Int) -> Int)))))))))))))))))' implements 'C' but does not implement supertrait 'E'
+ --> evidence__a_part_seventeen_deep_lacks_the_trait.silt:12:1
+    |
+ 12 | trait C for B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(L(Fn(Int) -> Int))))))))))))))))) {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+
+error[type]: type 'B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(String)))))))))))))))))' implements 'D' but does not implement supertrait 'E'
+ --> evidence__a_part_seventeen_deep_lacks_the_trait.silt:13:1
+    |
+ 13 | trait D for B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(String))))))))))))))))) {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type 'B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(String)))))))))))))))))' implements 'D' but does not implement supertrait 'E'

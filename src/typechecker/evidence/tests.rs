@@ -339,3 +339,76 @@ fn main() {
     // (A closure used inside itself is the closure: it has them.)
     assert!(param_of("go").is_none(), "{found:?}");
 }
+
+/// `Way`: an impl is asked again at another type or trait argument, and
+/// the asks end at the same ones, at ever larger ones, at a depth and at
+/// a count, each said as that.
+#[test]
+fn the_asks_of_a_header_end() {
+    use super::{ASK_LEVELS, ASK_RISES, ASKS, Again, Way};
+    use crate::defs::ImplArgs;
+    use crate::source::Span;
+    use crate::types::{Container, TraitKey, Type, TypeRef};
+    let of = |name: &str| {
+        (
+            TraitKey::builtin("Display"),
+            TypeRef::builtin(name),
+            ImplArgs::none(),
+        )
+    };
+    let nested = |n: usize| {
+        (0..n).fold(Type::Int, |t, _| {
+            Type::Container(Container::List(Box::new(t)))
+        })
+    };
+    let at = Span::BUILTIN;
+    let mut way = Way::default();
+    let ask = |way: &mut Way, name: &str, arg: usize, ty: usize| {
+        (way.enter(of(name), at, vec![nested(arg)], nested(ty))).map_err(|(again, ..)| again)
+    };
+    // The same type at another argument is another ask; both the same is not.
+    assert_eq!(ask(&mut way, "Int", 1, 1), Ok(()));
+    assert_eq!(ask(&mut way, "Int", 2, 1), Ok(()));
+    assert_eq!(ask(&mut way, "Int", 1, 1), Err(Again::Same));
+    way.leave();
+    way.leave();
+    // The argument grows as the type shrinks: no limit but the depth.
+    for n in 0..50 {
+        assert_eq!(ask(&mut way, "Int", n * 3, 50 - n), Ok(()));
+    }
+    (0..50).for_each(|_| way.leave());
+    // Neither shrinks: the first ask is named.
+    for n in 0..=ASK_RISES {
+        assert_eq!(ask(&mut way, "Int", n, 4), Ok(()));
+    }
+    let (again, (_, args), ty) =
+        (way.enter(of("Int"), at, vec![nested(20)], nested(4))).expect_err("it grows");
+    assert_eq!(
+        (again, args, ty),
+        (Again::Grows, vec![nested(0)], nested(4))
+    );
+    // Another impl, or the same one for another use, has its own rises.
+    assert_eq!(ask(&mut way, "Bool", 20, 4), Ok(()));
+    way.leave();
+    (0..=ASK_RISES).for_each(|_| way.leave());
+    let shrinking = |n: usize| {
+        (
+            of("Int"),
+            at,
+            vec![nested(n % 2)],
+            nested((ASK_LEVELS - n) / 2),
+        )
+    };
+    for n in 0..ASK_LEVELS {
+        let (key, at, args, ty) = shrinking(n);
+        assert!(way.enter(key, at, args, ty).is_ok(), "{n}");
+    }
+    assert_eq!(ask(&mut way, "Bool", 0, 0), Err(Again::Deep));
+    (0..ASK_LEVELS).for_each(|_| way.leave());
+    assert_eq!(ask(&mut way, "Int", 0, 0), Ok(()));
+    for _ in 1..ASKS {
+        assert_eq!(ask(&mut way, "Bool", 0, 0), Ok(()));
+        way.leave();
+    }
+    assert_eq!(ask(&mut way, "Bool", 0, 0), Err(Again::Many));
+}
