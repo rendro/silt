@@ -405,7 +405,7 @@ impl Compiler<'_> {
     /// a `type name` parameter, or a type parameter of the header of the
     /// impl whose method the code is in, if its dictionary carries its
     /// type (or it is the `decode` of a `json.Decode` impl).
-    fn compile_type_var(&mut self, name: Symbol, span: Span) -> Result<(), Diagnostic> {
+    pub(super) fn compile_type_var(&mut self, name: Symbol, span: Span) -> Result<(), Diagnostic> {
         let local = super::type_var_name(name);
         if let Some(slot) = self.resolve_local(local) {
             return self.emit(Asm::GetLocal { slot }, span);
@@ -427,7 +427,7 @@ impl Compiler<'_> {
     /// the code runs (a `type a` parameter, a parameter of the header of
     /// an impl whose dictionary carries its type). Unit if it has none:
     /// the dictionary's type is then its impl's head.
-    fn compile_full_type(
+    pub(super) fn compile_full_type(
         &mut self,
         full: Option<&crate::types::Type>,
         span: Span,
