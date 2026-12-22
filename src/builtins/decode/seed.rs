@@ -2416,6 +2416,68 @@ mod tests {
         doc
     }
 
+    /// A JSON document of the most levels the reader takes (127) is
+    /// read on the stack a thread of the I/O pool has, as the cells of
+    /// a `json` column are, with a quarter of it to spare, in a debug
+    /// build too; and one of a level more is refused there. In each
+    /// shape that has a way of its own down a document.
+    #[test]
+    fn the_deepest_document_is_read_on_a_thread_of_the_io_pool() {
+        const LEVELS: usize = 127;
+        let source = "type O { a: Option(O) }\n\
+                      type L { a: List(L) }\n\
+                      type M { a: Map(String, M) }\n\
+                      type T { a: Option((Int, T)) }\n\
+                      type E { Leaf, Node(Option(E)) }\n";
+        // The type, and what opens and closes `levels` levels of it
+        // around what is at the bottom.
+        let shapes = [
+            ("O", r#"{"a":"#, "}", 1, "null"),
+            ("L", r#"{"a":["#, "]}", 2, ""),
+            ("M", r#"{"a":{"k":"#, "}}", 2, r#"{"a":{}}"#),
+            ("T", r#"{"a":[1,"#, "]}", 2, r#"{"a":null}"#),
+            ("E", r#"{"variant":"Node","fields":["#, "]}", 2, "null"),
+            // (Its name after its fields, which are kept until then.)
+            ("E", r#"{"fields":["#, r#"],"variant":"Node"}"#, 2, "null"),
+            ("json.Value", "[", "]", 1, ""),
+            ("json.Value", r#"{"a":"#, "}", 1, "1"),
+        ];
+        let read = move || {
+            let program = crate::session::testing::compile_decls_str(source)
+                .unwrap_or_else(|e| panic!("the types compile: {}", e[0].message));
+            let vm = crate::vm::Vm::new(crate::vm::HostIo::process());
+            for info in program.types.iter() {
+                vm.runtime.types.lock().insert(info.clone());
+            }
+            let reader = Reader::new(&vm.runtime);
+            for (name, open, close, levels, bottom) in shapes {
+                let ty = match (program.types.iter()).find(|info| info.name == name) {
+                    Some(info) if name == "E" => FieldType::Enum(info.id),
+                    Some(info) => FieldType::Record(info.id),
+                    None => FieldType::JsonValue,
+                };
+                let read = |times: usize| {
+                    let doc = format!("{}{bottom}{}", open.repeat(times), close.repeat(times));
+                    json_text(&reader, &ty, doc.as_bytes(), &NO_KEYS, &Parts::finding())
+                        .map(|outcome| outcome.map(drop).map_err(|e| format!("{e:?}")))
+                        .map_err(|e| e.to_string())
+                };
+                // (The levels of what is at the bottom.)
+                let below = bottom.matches(['{', '[']).count();
+                let most = (LEVELS - below) / levels;
+                assert_eq!(read(most), Ok(Ok(())), "{name}: {open}");
+                let refused = read(LEVELS / levels + 1).expect_err(open);
+                assert!(refused.starts_with("recursion limit exceeded"), "{refused}");
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(crate::vm::IO_POOL_STACK_BYTES / 4 * 3)
+            .spawn(read)
+            .expect("a thread")
+            .join()
+            .expect("the documents are read");
+    }
+
     /// How many parts `read` kept, and that it decoded a variant.
     fn kept(read: impl FnOnce() -> Outcome) -> usize {
         CAPTURED.with(|captured| captured.set(0));
