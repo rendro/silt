@@ -1104,12 +1104,15 @@ impl TypeChecker {
                 fresh
             }
         };
+        let params = (enum_info.param_var_ids.iter().copied())
+            .zip(type_args)
+            .collect();
         let subs = args
             .iter_mut()
             .enumerate()
             .map(|(i, arg)| {
                 let field_ty = match field_types.get(i) {
-                    Some(ft) => substitute_enum_params(ft, &enum_info.param_var_ids, &type_args),
+                    Some(ft) => substitute_vars(ft, &params),
                     None => self.fresh_var(),
                 };
                 self.type_pattern(arg, &field_ty, env, cx)
