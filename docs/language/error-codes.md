@@ -39,7 +39,7 @@ missing belong to codes that are gone.
 | `E0107` | A list, block or call that is not closed where it ends. |
 | `E0108` | Two declarations, or two statements, on one line. |
 | `E0109` | Syntax of another language, or of an older silt, that silt does not have. |
-| `E0110` | A name bound twice at the top level of a file. |
+| `E0110` | A name bound twice at the top level of a file, or written twice in one import. |
 | `E0112` | Expressions, patterns or types nested deeper than the parser follows. |
 | `E0113` | A declaration whose parts are not allowed together (a supertrait on an impl, an annotated `type` parameter, `opaque` on an alias or on a private type, ...). |
 | `E0114` | The count of the lex and parse errors of a file that are not shown, at the last character of the last error that is shown. |
@@ -66,7 +66,7 @@ missing belong to codes that are gone.
 | `E0303` | A constructor that no enum declares. |
 | `E0304` | A record literal or pattern whose type name names no record type. |
 | `E0305` | A field or method that the type at hand does not have: `p.b` on a record without `b`, a field a record literal, update or pattern gives that its type does not declare. |
-| `E0307` | A record literal without a field its type needs. |
+| `E0307` | A record literal without a field its type needs, or a record pattern without `..` that leaves out a field of its type. |
 | `E0308` | A method that the value's type does not have. |
 | `E0309` | A method called in a way it cannot be (a method without `self` on a value). |
 | `E0310` | A method several traits provide. |
@@ -90,7 +90,7 @@ missing belong to codes that are gone.
 | `E0332` | An impl written in a module that declares neither its trait nor its type. |
 | `E0333` | Two declarations of one name. |
 | `E0334` | A record, enum or alias declaration that is not well-formed. |
-| `E0335` | A type annotation or bound that is not well-formed, or a type of more than 100,000 parts (see [Type Aliases](types.md#type-aliases)). |
+| `E0335` | A type annotation or bound that is not well-formed (a bound written twice, a closure's parameter with a type variable no function around it binds, ...), or a type of more than 100,000 parts (see [Type Aliases](types.md#type-aliases)). |
 | `E0336` | A name that hides another one where both are needed. |
 | `E0338` | A field named twice in a record type, literal, pattern or update, or a key written twice as the same constant in a map literal or pattern. |
 | `E0339` | A top-level `let` whose initialiser can reach the `let` itself. |
@@ -105,7 +105,7 @@ missing belong to codes that are gone.
 
 | Code | Meaning |
 |------|---------|
-| `E0401` | An import of a module that is not there. |
+| `E0401` | An import of a module that is not there, or a file that cannot be read. |
 | `E0402` | Modules that import each other in a cycle. |
 | `E0405` | Something the bytecode cannot express: too many constants, locals, arguments, a jump too far. |
 | `E0409` | A defect in silt: the compiler lost track of its own state. |

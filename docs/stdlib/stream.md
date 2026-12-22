@@ -14,7 +14,8 @@ writes to the output channel. A stage waits like any task, so a pipeline
 of many stages holds no thread while it waits. A transform takes a value
 from its input only when its reader asks for one. A sink that reads to the
 end asks for every value, so the stages before it work up to 16 values
-ahead while it reads. A source works ahead of its reader, up to 16 values,
+ahead while it reads. A source works ahead of its reader, up to 16 values
+(`stdin_lines` does not),
 and `stream.buffered(n)` lets the stages before it work up to `n` values
 ahead.
 
@@ -63,9 +64,10 @@ line that is not UTF-8 ends the stream with `Err(InvalidInput(...))` after
 the lines before it, as for `file_lines`; its number counts the lines this
 stream gave. A line of `stdin_lines` or `file_lines` is as long as the input
 makes it, as for `io.read_line` and `io.read_file`; a line of `tcp_lines` is
-at most 10,000,000 bytes, since the peer chooses it (see [tcp](tcp.md)). A stream reads ahead of what it gives: once a program has made one,
-the rest of stdin is its own, and an `io.read_line` or `io.read_stdin` after it
-does not see what the stream has read but not given.
+at most 10,000,000 bytes, since the peer chooses it (see [tcp](tcp.md)).
+`stdin_lines` does not work ahead of its reader: it takes a line only when it
+is asked for one, and the lines after it stay for an `io.read_line` or an
+`io.read_stdin`.
 
 ### Transforms
 
@@ -348,8 +350,11 @@ fn main() {
 - **A pipeline that is cut short stops.** When a stage or a sink ends
   before its input does because the code says so (`take`, `take_while`,
   `first`, a `Stop` of `fold_until`, a `zip` whose other input ended),
-  the stage that feeds it is stopped, and so on up to the source, before
-  the call returns. `channel.close` of a stage's output stops the stages
+  the stage that feeds it is told to stop, and so on up to the source,
+  before the call returns. One that waits ends there; one that computes (a
+  `feed`, a function of `stream.map`) ends within 2,000 steps, so it can
+  run on for a moment (see [Stops](channel-task.md#stops)): put the
+  pipeline in a `task.join` to wait for its end. `channel.close` of a stage's output stops the stages
   that feed it in the same way. So
   `stream.repeat(x) |> stream.take(3)` leaves nothing running, and a
   caller that reads the stream afterwards finds it cut. The output
@@ -1077,7 +1082,7 @@ stream.write_to_file(ch: Channel(Bytes), path: String) -> Result((), io.IoError)
 ```
 
 Writes the bytes of `ch` to the file at `path`, which it creates or empties, until `ch` closes. A failure to write is an `Err`: into a folder that does not
-exist, `Err(FolderNotFound(folder))`, as for `io.write_file`. A write that fails leaves the rest of `ch` to whoever holds it: the values it had not taken are still there for another write.
+exist, `Err(FolderNotFound(folder))`, as for `io.write_file`. A write that fails leaves the rest of `ch` to whoever holds it: the values it had not taken are still there for another write. The file must not be one that the stream still reads, which loses what was not read yet: write to another, and then `fs.rename` it.
 
 ```silt
 import bytes

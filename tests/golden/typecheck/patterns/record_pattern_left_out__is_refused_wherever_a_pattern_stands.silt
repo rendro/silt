@@ -1,0 +1,74 @@
+-- cmd: check
+-- exit: 1
+-- A record pattern that leaves a field out says so with `..`.
+type P {
+  x: Int,
+  y: Int,
+}
+
+type User {
+  name: String,
+  admin: Bool,
+}
+
+type Wide {
+  a: Int,
+  b: Int,
+  c: Int,
+  d: Int,
+  e: Int,
+}
+
+type Box(t) {
+  held: t,
+  size: Int,
+}
+
+type IntBox = Box(Int)
+
+let P { x } = P { x: 1, y: 2 }
+
+fn who(u: User) -> String {
+  match u {
+    User { name: "root" } -> "root"
+    User { name } -> name
+  }
+}
+
+fn param(P { y }: P) -> Int {
+  y
+}
+
+fn any(p: P) -> Int {
+  match p {
+    P {} -> 1
+  }
+}
+
+fn nested(p: Option((P, Int))) -> Int {
+  when let Some((P { x: 1 }, n)) = p else {
+    return 0
+  }
+  n
+}
+
+fn wide(w: Wide, v: Wide) -> Int {
+  let Wide { a, e } = w
+  let Wide { a: b } = v
+  a + e + b
+}
+
+fn alias(b: IntBox) -> Int {
+  let IntBox { held } = b
+  held
+}
+
+fn main() {
+  println(x)
+  println(who(User { name: "ann", admin: true }))
+  let sum = { P { x }, n -> x + n }
+  println(sum(P { x: 1, y: 2 }, 3))
+  println(param(P { x: 1, y: 2 }) + any(P { x: 1, y: 2 }) + nested(None))
+  let w = Wide { a: 1, b: 2, c: 3, d: 4, e: 5 }
+  println(wide(w, w) + alias(Box { held: 1, size: 1 }))
+}

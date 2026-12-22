@@ -1,0 +1,7 @@
+-- The error of a glob pattern that is none, in silt's words.
+import fs
+import list
+
+fn main() {
+  ["a/[b", "[]", "src/a**", "***"] |> list.each { pattern -> println(fs.glob(pattern)) }
+}

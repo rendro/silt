@@ -11,5 +11,12 @@ postgres type mismatch on column `pair`: expected (Int, String), got int4; a fie
 postgres type mismatch on column `metas`: expected List(Meta), got text[]; a field of type `List(Meta)` is filled only from a json or jsonb column or an array of them
 postgres type mismatch on column `metas`: expected List(Option(Meta)), got int4[]; a field of type `List(Option(Meta))` is filled only from a json or jsonb column or an array of them
 postgres type mismatch on column `grid`: expected List(List(Meta)), got int4[]; a field of type `List(List(Meta))` is filled only from a json or jsonb column or an array of them
+postgres type mismatch on column `order`: expected Int, got text; cast it in SQL, for example "order"::bigint
+postgres type mismatch on column `Id`: expected Int, got text; cast it in SQL, for example "Id"::bigint
 postgres type mismatch on column `meta`: expected Meta, got NULL
+postgres type mismatch on column `r`: expected Float, got NaN
+postgres type mismatch on column `r`: expected json.Value, got NaN; cast it in SQL, for example r::text
+postgres type mismatch on column `t`: expected time.Time, got 24:00:00
+postgres type mismatch on column `d`: expected time.Date, got a date out of Date's range
+postgres type mismatch on column `x`: expected List(Int), got int8[] with 2 dimensions
 postgres type mismatch on column `meta`: expected Meta, got jsonb: expected a record at n

@@ -282,8 +282,10 @@ handshake succeeds or not. Do not read or write it from another task
 meanwhile. The result is the only connection to the client:
 
 - `Ok(stream)`: the handshake is done; read and write `stream`.
-- `Err(Tls(msg))`: the cert chain or key does not parse, or the handshake
-  failed (the client speaks no TLS, or gave up). The connection is shut
+- `Err(Tls(msg))`: the cert chain or key does not parse, the key is
+  encrypted (a passphrase cannot be given) or is not that of the chain's
+  first certificate (the server's own, before those that signed it), or
+  the handshake failed (the client speaks no TLS, or gave up). The connection is shut
   down. A connection that speaks TLS already (from `tcp.connect_tls` or
   `tcp.tls_server`) gives `Err(Tls("the connection speaks TLS already"))`.
 - `Err(Closed)`: the connection was closed before the call.

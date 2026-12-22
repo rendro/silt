@@ -1,0 +1,17 @@
+-- The program of the case of this name with what its helps write.
+import list
+
+let top = { x -> x }
+
+fn main() {
+  let f = { x, y -> (x, y) }
+  println(f(1, "a"))
+  println(list.map([1, 2]) { x -> x + 1 })
+  let g = { (x, y) -> y }
+  println(g(("s", 2)))
+  let h: Fn(b, b) -> b = { x, y -> x }
+  println(h(1, 2))
+  let k = { xs, n: Int -> { y -> (xs, n, y) } }
+  println(k([1], 2)("z"))
+  println(top(3))
+}

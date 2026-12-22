@@ -1,0 +1,19 @@
+-- cmd: check
+-- exit: 1
+-- A closure is general in no type variable of its own.
+import list
+
+let top = { x: a -> x }
+
+fn main() {
+  let f = { x: b, y: b -> (x, y) }
+  println(f(1, "a"))
+  println(list.map([1, 2]) { x: b -> x + 1 })
+  let g = { (x, y): (b, Int) -> y }
+  println(g(("s", 2)))
+  let h: Fn(b, b) -> b = { x: b, y -> x }
+  println(h(1, 2))
+  let k = { xs: List(b), n: Int -> { y: c -> (xs, n, y) } }
+  println(k([1], 2)("z"))
+  println(top(3))
+}

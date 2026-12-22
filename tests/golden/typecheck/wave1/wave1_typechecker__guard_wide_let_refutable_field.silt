@@ -23,6 +23,6 @@ fn mk() -> Cfg {
 }
 
 fn main() {
-  let Cfg { f24: Some(n), f01 } = mk()
+  let Cfg { f24: Some(n), f01, .. } = mk()
   println("{f01}{n}")
 }

@@ -120,7 +120,7 @@ impl BufRead for Stdin {
 
 /// A line as read, without its line end: `\n` or `\r\n`. A last line
 /// with no line end is whole.
-fn without_line_end(line: &str) -> &str {
+pub(crate) fn without_line_end(line: &str) -> &str {
     line.strip_suffix('\n')
         .map_or(line, |rest| rest.strip_suffix('\r').unwrap_or(rest))
 }

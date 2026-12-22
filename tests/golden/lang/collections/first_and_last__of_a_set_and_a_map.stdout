@@ -1,0 +1,11 @@
+None None
+None None
+Some(1) Some(3)
+Some(("a", 1)) Some(("b", 2))
+Some(1) Some(10) Some(1) Some(10)
+Some((1, -1)) Some((10, -10)) Some((1, 2)) Some((10, 20))
+Some(1) Some(100) Some(1) Some(100)
+Some((1, -1)) Some((100, -100)) Some((1, 2)) Some((100, 200))
+Some(1) Some(5000) Some(1) Some(5000)
+Some((1, -1)) Some((5000, -5000)) Some((1, 2)) Some((5000, 10000))
+["boil", "salt", "stir"]

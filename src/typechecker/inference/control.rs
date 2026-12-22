@@ -109,11 +109,14 @@ impl TypeChecker {
             }
             _ => (None, None),
         };
+        let alone = params.len() == 1;
         let param_types: Vec<Type> = params
             .iter_mut()
             .enumerate()
             .map(|(i, p)| {
-                let ty = if let Some(te) = &p.ty {
+                let written = (p.ty.as_ref())
+                    .filter(|te| !self.refuse_closure_variable(te, &p.pattern, alone));
+                let ty = if let Some(te) = written {
                     // B2: annotation arity errors carry the
                     // annotation's own span.
                     let prev_type_span = self.current_type_anno_span.replace(te.span);
@@ -209,6 +212,40 @@ impl TypeChecker {
             true => Type::Fun(param_types, Box::new(Type::Error)),
             false => Type::Fun(param_types, Box::new(lambda_ret)),
         }
+    }
+
+    /// Whether `te`, the type written for the parameter `pattern` of a
+    /// closure (`alone`: its only one), has a type variable that no
+    /// function around the closure binds, which is refused: a closure is
+    /// general in no variable of its own, so the variable would only
+    /// stand for some type, which no type written says as well.
+    fn refuse_closure_variable(&mut self, te: &TypeExpr, pattern: &Pattern, alone: bool) -> bool {
+        let mut unbound = None;
+        te.each_type_var(&mut |name, span, applied| {
+            // (`x: int` is a misspelled `Int`, reported as one.)
+            if unbound.is_none()
+                && !self.sig_names.contains_key(&name)
+                && !self.case_mismatched_type_name(&resolve(name), applied)
+            {
+                unbound = Some((name, span));
+            }
+        });
+        let Some((name, span)) = unbound else {
+            return false;
+        };
+        let message = format!(
+            "the type variable `{name}` is bound by no function around this closure, and a \
+             closure has none of its own"
+        );
+        let help = match pattern.kind {
+            PatternKind::Ident(param) if alone => {
+                format!("leave the type out: `{{ {param} -> .. }}`")
+            }
+            PatternKind::Ident(param) => format!("leave the type out: `{param}`"),
+            _ => "leave the type out".to_string(),
+        };
+        self.error_help(Code::InvalidTypeAnnotation, (message, Some(help)), span);
+        true
     }
 
     /// Whether a value the closure `closure` gives as its result, at the

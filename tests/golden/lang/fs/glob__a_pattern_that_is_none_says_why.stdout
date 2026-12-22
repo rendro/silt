@@ -1,0 +1,4 @@
+Err(invalid input: no glob pattern: a `[` that no `]` ends (near character 2))
+Err(invalid input: no glob pattern: a `[` that no `]` ends (near character 0))
+Err(invalid input: no glob pattern: `**` is a whole part of a path, as in `src/**/*.silt` (near character 4))
+Err(invalid input: no glob pattern: `***` is no wildcard: write `*` or `**` (near character 2))

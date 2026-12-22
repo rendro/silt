@@ -20,7 +20,7 @@ fn main() {
       Ok(events) -> {
         let waiter = { ->
           match channel.receive(events) {
-            Some(n) -> println("a notification: {n.payload}")
+            Some(n) -> println("not the end: {n}")
             None -> println("the listener ended with its pool")
           }
         }

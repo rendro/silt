@@ -1,0 +1,18 @@
+-- cmd: check
+-- exit: 1
+-- A module and a function, or a `let`, of one name: that is the one
+-- error. (A use as the module said "module 'url' is not imported", and
+-- one as the function had an error of its type.)
+import list as things
+import url
+
+fn url() -> String { "http://127.0.0.1/" }
+
+let things = 3
+
+fn show(u: url.Url) -> String { url.to_string(u) }
+
+fn main() {
+  println(url())
+  println(things.length([1, things + 1]))
+}

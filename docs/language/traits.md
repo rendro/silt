@@ -185,6 +185,9 @@ trait Printable: Display + Hash {
 }
 ```
 
+A supertrait, like a bound of a `where` clause, is written once:
+`Display + Display` is an error.
+
 ### Constraint expansion
 
 Inside a `where t: Cmp2` body, a value of type `t` is also given to the
@@ -450,7 +453,7 @@ Rules:
   refused, as two impls one use could mean. So silt has no
   specialization: no impl is chosen over another for being more
   specific.
-- **Binders must be distinct.** `trait X for Pair(a, a)` is a parse error.
+- **Binders must be distinct.** `trait X for Pair(a, a)` is an error.
 - **A value's type alone reaches `Display` and `json.Encode`.** A value
   is shown or encoded at any depth by the impl of its type, whatever its
   type arguments: of these traits a type has one impl, for every

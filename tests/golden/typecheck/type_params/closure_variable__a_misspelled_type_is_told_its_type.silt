@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: unknown type 'int'
+-- stderr-contains: did you mean `Int`?
+-- stderr-not-contains: bound by no function
+fn main() {
+  let f = { x: int -> x }
+  println(f(1))
+}

@@ -1,0 +1,21 @@
+error[parse]: 'url' is bound twice at the top level: by the import and by the function here
+ --> top_level_names__uses_of_a_name_bound_twice_are_no_errors.silt:9:4
+   |
+ 9 | fn url() -> String { "http://127.0.0.1/" }
+   |    ^^^ 'url' is bound twice at the top level: by the import and by the function here
+ ::: top_level_names__uses_of_a_name_bound_twice_are_no_errors.silt:7:1
+   |
+ 7 | import url
+   | ---------- first bound here, by the import
+  = note: a top-level name can be bound only once
+
+error[parse]: 'things' is bound twice at the top level: by the import and by the let binding here
+ --> top_level_names__uses_of_a_name_bound_twice_are_no_errors.silt:11:5
+    |
+ 11 | let things = 3
+    |     ^^^^^^ 'things' is bound twice at the top level: by the import and by the let binding here
+ ::: top_level_names__uses_of_a_name_bound_twice_are_no_errors.silt:6:16
+   |
+ 6 | import list as things
+   |                ------ first bound here, by the import
+  = note: a top-level name can be bound only once

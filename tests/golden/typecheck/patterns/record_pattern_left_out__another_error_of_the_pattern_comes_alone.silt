@@ -1,0 +1,19 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: has no field 'nmae'
+-- stderr-contains: duplicate field 'name' in record pattern
+-- stderr-contains: type mismatch
+-- stderr-not-contains: too
+-- What a pattern with another error leaves out is not known.
+type User {
+  name: String,
+  admin: Bool,
+}
+
+fn main() {
+  let u = User { name: "ann", admin: true }
+  let User { nmae: _ } = u
+  let User { name: a, name: b } = u
+  let User { name } = 1
+  println(name)
+}

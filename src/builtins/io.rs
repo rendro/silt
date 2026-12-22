@@ -871,9 +871,20 @@ pub(crate) mod fs {
                 // route to InvalidInput so callers can distinguish
                 // "your pattern was malformed" from fs failures.
                 Err(e) => {
+                    // (The glob crate's three errors, in silt's words.)
+                    let why = match e.msg {
+                        m if m.starts_with("invalid range") => "a `[` that no `]` ends",
+                        m if m.starts_with("recursive") => {
+                            "`**` is a whole part of a path, as in `src/**/*.silt`"
+                        }
+                        _ => "`***` is no wildcard: write `*` or `**`",
+                    };
                     return io_err(Value::variant(
                         bv::IO_INVALID_INPUT,
-                        [Value::string(e.to_string())],
+                        [Value::string(format!(
+                            "no glob pattern: {why} (near character {})",
+                            e.pos
+                        ))],
                     ));
                 }
             };

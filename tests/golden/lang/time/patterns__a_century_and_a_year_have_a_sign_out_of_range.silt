@@ -1,0 +1,21 @@
+-- A year before 0 or after 9999 has a sign and four digits at least, in
+-- a `Date` as shown and by `%Y` and `%F`, and so has its century by
+-- `%C`, two digits at least. (`%C` wrote characters that are no digits
+-- there: `I5`, `<3`.) JSON holds the text shown, and reads it back.
+import json
+import list
+import time
+
+type Day { d: time.Date }
+
+fn main() {
+  [-10000, -100, -5, 0, 1987, 9999, 10000, 12345] |> list.each { year ->
+    let d = time.Date { year: year, month: 1, day: 2 }
+    let written = ["%F", "%Y", "%C", "%-C", "%_C"] |> list.map { p -> time.format_date(d, p) }
+    println("{d} {written}")
+    let at = time.DateTime { date: d, time: time.Time { hour: 3, minute: 4, second: 5, ns: 0 } }
+    println("  {at} {time.format(at, "%C|%y")}")
+    let text = json.stringify(Day { d: d })
+    println("  {text} {json.parse(text, Day) == Ok(Day { d: d })}")
+  }
+}
