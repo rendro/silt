@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nimport stream\nlet ch = channel.new(5)\nlet out = channel.new(5)\nfn g(c) { stream.dedup(c) }\nfn f() { channel.send(out, g(ch)) }\nf()\nfn f() { () }\nfn g(c) { c }\nchannel.send(ch, { x -> x + 1 })\nchannel.send(ch, 1)\nmatch channel.receive(out) {\n  Some(s) -> channel.receive(s)\n  None -> None\n}\n:quit\n
+-- `f` started a stage of `stream.dedup` through `g`, and both are defined
+-- again: the stage still compares what the channel has.

@@ -1,0 +1,6 @@
+error[type]: type alias 'A2' expands here to more than 100,000 parts, the most an alias may expand to
+ --> type_alias__past_the_size_limit_through_later_aliases_is_one_error.silt:5:11
+   |
+ 5 | type A1 = (A2, A2)
+   |           ^^^^^^^^ type alias 'A2' expands here to more than 100,000 parts, the most an alias may expand to
+  = help: declare 'A2' as a record or enum type, `type A2 { ... }`: a record or enum type is not expanded where it is written
