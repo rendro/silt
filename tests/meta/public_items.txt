@@ -969,14 +969,12 @@ src/session/graph.rs: pub struct ModuleGraph
 src/session/graph.rs: pub struct Ordering
 src/session/host.rs: pub arity
 src/session/host.rs: pub call
-src/session/host.rs: pub decl
 src/session/host.rs: pub fn declare_type
 src/session/host.rs: pub fn fn0
 src/session/host.rs: pub fn fn1
 src/session/host.rs: pub fn fn2
 src/session/host.rs: pub fn function
 src/session/host.rs: pub fn new
-src/session/host.rs: pub id
 src/session/host.rs: pub lookup
 src/session/host.rs: pub name
 src/session/host.rs: pub signature
