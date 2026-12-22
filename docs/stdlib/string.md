@@ -72,7 +72,7 @@ fn main() {
 | `last_index_of` | `(String, String) -> Option(Int)` | Character index of last occurrence |
 | `left` | `(a, Int) -> String where a: Display` | The value as Display shows it, padded with spaces on the right to width |
 | `length` | `(String) -> Int` | Length in characters |
-| `lines` | `(String) -> List(String)` | Split on `\n` (strips trailing `\r`, no empty final element) |
+| `lines` | `(String) -> List(String)` | The lines, without their `\n` or `\r\n` (no empty final element) |
 | `pad_left` | `(String, Int, String) -> String` | Pad to width on the left |
 | `pad_right` | `(String, Int, String) -> String` | Pad to width on the right |
 | `repeat` | `(String, Int) -> String` | Repeat string n times |
