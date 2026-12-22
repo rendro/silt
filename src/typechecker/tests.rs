@@ -2120,6 +2120,27 @@ fn an_arm_that_is_no_result_after_a_result_arm_gets_the_ok_wrap_fix() {
     assert_eq!(titles, ["Wrap expression in `Ok(...)`"]);
 }
 
+/// The `Ok(...)` fix writes the variant as the module can: `Result.Ok`
+/// where a type of its own has an `Ok`, and none where `Result` is another
+/// type too.
+#[test]
+fn the_ok_wrap_fix_writes_a_hidden_ok_with_its_type() {
+    let titles = |types: &str| {
+        let errors = check_errors(&format!(
+            "{types}fn checked(n: Int) -> Result(Int, String) {{\n  n\n}}\n"
+        ));
+        let error = errors.iter().find(|e| e.is_error()).expect("an error");
+        (error.fixes.iter())
+            .map(|f| f.title.clone())
+            .collect::<Vec<String>>()
+    };
+    assert_eq!(titles(""), ["Wrap expression in `Ok(...)`"]);
+    assert_eq!(
+        titles("type Mine { Ok(Int), No }\n"),
+        ["Wrap expression in `Result.Ok(...)`"]
+    );
+}
+
 #[test]
 fn a_pattern_of_another_type_than_a_result_gets_no_fix_and_no_help() {
     // The `Ok(...)` fix and the chain help are about an expression: a

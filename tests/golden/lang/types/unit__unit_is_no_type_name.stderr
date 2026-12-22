@@ -3,6 +3,7 @@ error[type]: unknown type 'Unit'
    |
  5 | fn f() -> Unit {
    |           ^^^^ unknown type 'Unit'
+  = help: the type with no value of interest is `()`: write `()`, or leave a function's result type out
 
 error[type]: type mismatch: expected Int, got ()
  --> unit__unit_is_no_type_name.silt:10:16

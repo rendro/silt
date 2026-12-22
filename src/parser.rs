@@ -3885,6 +3885,21 @@ impl<'src> Parser<'src> {
                     .tokens
                     .get(self.pos + 2)
                     .filter(|t| matches!(t.kind, Token::Ident(_)));
+                // (`x :: xs ->` is another language's list pattern.)
+                let arrow = (self.tokens.iter().skip(self.pos + 3))
+                    .find(|t| !matches!(t.kind, Token::RParen))
+                    .is_some_and(|t| t.kind == Token::Arrow);
+                if let (Some(first), Some(rest)) = (name(prev), name(to))
+                    && arrow
+                    && !capital(prev)
+                    && !capital(to)
+                {
+                    let message = format!(
+                        "silt writes a list pattern with brackets, not `::`: `[{first}, ..{rest}]`"
+                    );
+                    let at = cur.span.to(next.expect("a second colon").span);
+                    return Some(Diagnostic::error(Code::UnsupportedSyntax, at, message));
+                }
                 let example = match (name(prev), to.and_then(|t| name(Some(t)))) {
                     (Some(left), Some(right)) => format!("`{left}.{right}`"),
                     _ => "`list.length`".to_string(),

@@ -15,4 +15,4 @@ error[type]: trait `Dec` for `Pair(a)` needs `json.Decode` of each type paramete
     |
  23 | trait Dec for Pair(a) {}
     | ^^^^^^^^^^^^^^^^^^^^^^^^ here
-  = help: write `trait Dec for Pair(a) where a: json.Decode`
+  = help: add `where a: json.Decode` to the impl

@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: add `where b: P(t)`
+-- stderr-contains: help: add `where b: P(Int)`
+trait P(t) { fn p(self) -> t }
+fn f(y: b, type t) -> t { P.p(y) }
+fn g(y: b) -> Int { P.p(y) + 1 }
+fn main() {
+  println(1)
+}

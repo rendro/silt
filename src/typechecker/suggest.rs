@@ -36,7 +36,8 @@ use crate::text::{Distance, folded};
 /// `MaxSize` and `max_size`) is the name meant: it wins before any
 /// distance is counted. Else a lower-case `typo` is not offered a
 /// capitalised name: a value or a function is not a constructor or a
-/// type (`mk` is not `Ok`).
+/// type (`mk` is not `Ok`). (Where only a capitalised name can stand
+/// `Guesser::guess` asks for it.)
 pub(crate) fn suggest_similar<I, S>(typo: &str, candidates: I) -> Option<String>
 where
     I: IntoIterator<Item = S>,
@@ -134,6 +135,13 @@ pub(crate) enum Kind {
     VariantOf(crate::defs::DefId),
 }
 
+impl Kind {
+    /// Whether every name of the kind starts with a capital letter.
+    fn is_capitalised(self) -> bool {
+        !matches!(self, Kind::Value { .. } | Kind::Qualifier | Kind::Module)
+    }
+}
+
 /// The guesses of one module: of every kind, at most `GUESSES` names
 /// (the cap), each name's guess kept while its candidates are the same
 /// (the memo), with the candidates offered.
@@ -168,10 +176,20 @@ impl Guesser {
             _ => {}
         }
         let offered = self.offered(kind, known, offer);
-        let guess = suggest_similar(name, offered.keys()).and_then(|meant| {
-            let same = folded(&meant) == folded(name);
-            Some((same, offered.get(&meant)?.clone()))
-        });
+        // (Only a capitalised name can be a type, a trait or a variant:
+        // `time.durtion` is `Duration` misspelt.)
+        let capital = || {
+            let mut chars = name.chars();
+            let first = chars.next().filter(|_| kind.is_capitalised())?;
+            let name: String = first.to_uppercase().chain(chars).collect();
+            suggest_similar(&name, offered.keys())
+        };
+        let guess = suggest_similar(name, offered.keys())
+            .or_else(capital)
+            .and_then(|meant| {
+                let same = folded(&meant) == folded(name);
+                Some((same, offered.get(&meant)?.clone()))
+            });
         self.made.insert(key, (known, guess.clone()));
         guess
     }

@@ -1,0 +1,10 @@
+-- cmd: check --format json
+-- exit: 1
+-- stderr-not-contains: Wrap expression
+fn first(xs: Option(Int)) -> Result(Int, String) {
+  let x = xs?
+  Ok(x)
+}
+fn main() {
+  println(first(None))
+}
