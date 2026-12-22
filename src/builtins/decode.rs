@@ -919,11 +919,12 @@ impl Walk<'_> {
 pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
     let info = |id| rt.type_info(id).map_or(Value::Unit, Value::TypeDescriptor);
     let head = |name| crate::defs::builtin_type_id(name);
+    let kinds = crate::types::canonical::kind_types();
     let id = match field_type {
-        FieldType::Int => return Value::PrimitiveDescriptor("Int"),
-        FieldType::Float => return Value::PrimitiveDescriptor("Float"),
-        FieldType::String => return Value::PrimitiveDescriptor("String"),
-        FieldType::Bool => return Value::PrimitiveDescriptor("Bool"),
+        FieldType::Int => return info(kinds.int),
+        FieldType::Float => return info(kinds.float),
+        FieldType::String => return info(kinds.string),
+        FieldType::Bool => return info(kinds.bool),
         FieldType::Record(id) | FieldType::Enum(id) => return info(*id),
         FieldType::Date => return info(ty::DATE),
         FieldType::Time => return info(ty::TIME),
@@ -946,7 +947,7 @@ pub(crate) fn descriptor(rt: &Runtime, field_type: &FieldType) -> Value {
         // impl entered later in the REPL may ask with its where clause, is
         // of a type with no impl: its `a.decode(v)` is the decoders' `Err`.)
         (id, _) => Value::TypeDescriptor(Arc::new(TypeInfo {
-            id: id.unwrap_or(crate::types::canonical::kind_types().unit),
+            id: id.unwrap_or(kinds.unit),
             name: shown(rt, field_type),
             shape: Shape::Applied(field_type.clone()),
             params: Vec::new(),

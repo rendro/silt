@@ -31,7 +31,7 @@
 //! `trait_impl_set`: function-shaped values (`Fn`), `Channel`,
 //! `TcpListener` / `TcpStream` (opaque network resources left explicitly
 //! unprintable, src/typechecker/mod.rs ~7878), and the reflective
-//! descriptor values (`TypeDescriptor` / `PrimitiveDescriptor`).
+//! descriptor values (`TypeDescriptor`).
 //! The Display-able set (Int/String/List/record) is exactly what it
 //! accepts. Both halves are asserted here so the runtime and compile-time
 //! layers cannot drift apart.
@@ -102,13 +102,10 @@ fn value_implements_display_predicate_covers_every_no_display_value() {
             .expect("List")
             .clone(),
     );
-    let prim_desc = Value::PrimitiveDescriptor("Int");
-    for v in [&type_desc, &prim_desc] {
-        assert!(
-            !Vm::value_implements_display(v),
-            "no-Display value must be rejected by the predicate: {v:?}"
-        );
-    }
+    assert!(
+        !Vm::value_implements_display(&type_desc),
+        "no-Display value must be rejected by the predicate"
+    );
     // Accepted: the printable built-ins still pass.
     for v in [
         Value::Int(1),

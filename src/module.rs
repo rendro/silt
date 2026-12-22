@@ -83,7 +83,7 @@ pub(crate) fn needs_feature(what: &str, feature: &str) -> String {
 /// Names of the built-in primitive type descriptors (uppercase) usable
 /// as `type a` arguments and for static-style trait dispatch
 /// (`Int.parse(...)`, etc.). The compiler emits each one, used as a
-/// value, as a `Value::PrimitiveDescriptor("<Name>")` constant; the
+/// value, as a `Value::TypeDescriptor` constant of the builtin type; the
 /// typechecker binds each as `TypeOf(<inner>)`.
 pub const BUILTIN_PRIMITIVE_NAMES: &[&str] = &["Int", "Float", "String", "Bool"];
 

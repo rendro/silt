@@ -71,14 +71,8 @@ pub enum Value {
     HostFn(Arc<HostFn>),
     /// The constructor of a variant with fields, as a value.
     VariantConstructor(Tag),
-    /// Runtime token for a record or enum type, or a builtin container
-    /// type, passed as a `type a` argument. Keeps `type T`-style values
-    /// distinct from primitives (see `PrimitiveDescriptor`).
+    /// Runtime token of a type passed as a `type a` argument.
     TypeDescriptor(Arc<TypeInfo>),
-    /// The token of a primitive type (`Int`, `Float`, `String`, `Bool`)
-    /// passed as a `type a` argument: its name, one of
-    /// `crate::module::BUILTIN_PRIMITIVE_NAMES`.
-    PrimitiveDescriptor(&'static str),
     Channel(Arc<Channel>),
     /// Immutable byte sequence. Structural equality and hashing — two
     /// `Bytes` values are equal iff they hold the same bytes. Forward-
@@ -278,7 +272,6 @@ impl Value {
             Value::HostFn(_) => "HostFn",
             Value::VariantConstructor(..) => "VariantConstructor",
             Value::TypeDescriptor(_) => "TypeDescriptor",
-            Value::PrimitiveDescriptor(_) => "PrimitiveDescriptor",
             Value::Channel(_) => "Channel",
             Value::Bytes(_) => "Bytes",
             Value::TcpListener(_) => "TcpListener",

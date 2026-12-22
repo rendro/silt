@@ -26,7 +26,6 @@ use crate::bytecode::{
 };
 use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{Symbol, intern, resolve};
-use crate::module;
 use crate::source::Span;
 use crate::typechecker::decodable::shown;
 use crate::typeinfo::{Shape, Tag, TypeInfo, TypeTable, VariantInfo};
@@ -2544,16 +2543,6 @@ impl<'a> Compiler<'a> {
 
     /// The descriptor of the type `ty`, its value.
     pub(super) fn type_descriptor(&self, ty: crate::types::TypeRef) -> Value {
-        let name = resolve(ty.name);
-        if crate::defs::builtin_types()
-            .get(ty.id.0.0 as usize)
-            .is_some()
-            && let Some(primitive) = module::BUILTIN_PRIMITIVE_NAMES
-                .iter()
-                .find(|primitive| **primitive == name)
-        {
-            return Value::PrimitiveDescriptor(primitive);
-        }
         Value::TypeDescriptor(self.type_info(ty.id))
     }
 
