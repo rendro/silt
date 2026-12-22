@@ -43,6 +43,14 @@ impl Server {
         let uri = params.text_document.uri.clone();
         self.documents.get(&uri)?;
         let mut out: Vec<CodeActionOrCommand> = Vec::new();
+        // (A client that asks for other kinds only gets none; the empty
+        // kind holds every kind.)
+        let wanted = |only: &Vec<CodeActionKind>| {
+            (only.iter()).any(|kind| *kind == CodeActionKind::QUICKFIX || kind.as_str().is_empty())
+        };
+        if !params.context.only.as_ref().is_none_or(wanted) {
+            return Some(out);
+        }
         for diag in &params.context.diagnostics {
             for fix in stored_fixes(diag) {
                 let edits: Vec<TextEdit> = fix

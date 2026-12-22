@@ -12,7 +12,9 @@ Event.type: String
 Event.when: Int
 ```
 > hover 12:14
-(nothing)
+```silt
+Event.type: String
+```
 > hover 15:35
 ```silt
 Event.when: Int

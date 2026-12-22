@@ -29,8 +29,7 @@ use crate::source::{FileId, SourceFile, SourceMap, SourceName};
 
 use super::Server;
 use super::definitions::build_definitions;
-use super::fields::RecordFields;
-use super::local_bindings::collect_local_bindings;
+use super::local_bindings::{RecordFields, collect_local_bindings};
 use super::panic_message;
 use super::project::{Project, path_key, project_dir};
 use super::state::{Document, ModuleRef};

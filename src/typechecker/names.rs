@@ -2945,7 +2945,7 @@ impl Resolver<'_> {
             | PatternKind::FloatRange(..) => {}
             // `^x`: the value the name has, a local or a top-level one;
             // a name that resolves to nothing as in an expression.
-            PatternKind::Pin(name) => {
+            PatternKind::Pin(name, _) => {
                 pattern.res = Some(match self.lookup_value(*name) {
                     Some(Found::Local) => Res::Local,
                     Some(Found::Binding(binding)) => self.binding_res(&binding),

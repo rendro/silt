@@ -379,3 +379,37 @@ fn code_action_capability_advertised() {
     );
     client.shutdown();
 }
+
+/// A client that asks for some kinds of action only gets those: every
+/// action the server has is a quick fix. FAIL on the base: a request for
+/// refactorings was answered with quick fixes.
+#[test]
+fn only_the_kinds_asked_for_are_offered() {
+    let mut client = LspClient::spawn();
+    let uri = "file:///tmp/silt_ca_only.silt";
+    let source = "fn main() { list.map([1], { x -> x }) }\n";
+    let diags = client.did_open_and_collect_diagnostics(uri, source);
+    let mut offered = |only: Value| {
+        let mut context = json!({ "diagnostics": diags });
+        if !only.is_null() {
+            context["only"] = only;
+        }
+        let resp = client.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 0, "character": 39 }
+                },
+                "context": context
+            }),
+        );
+        !code_actions(&resp).is_empty()
+    };
+    assert!(offered(Value::Null));
+    assert!(offered(json!(["quickfix"])));
+    assert!(offered(json!(["refactor", "quickfix"])));
+    assert!(!offered(json!(["refactor"])));
+    assert!(!offered(json!(["source.organizeImports"])));
+}
