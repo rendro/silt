@@ -1452,15 +1452,15 @@ mod tests {
         );
         assert!(repl.eval("fn on(n: Int) -> Int { on(n + 1) }").committed);
         // (A receive that a task could still answer is no deadlock.)
-        let receives = "fn receives() {\n  let c = channel.new(1)\n  let _ = task.spawn { ->\n    \
+        let receives = "fn receives() {\n  let c = channel.new(1)\n  let late = { ->\n    \
                         time.sleep(time.seconds(1000))\n    channel.send(c, 1)\n  }\n  \
-                        channel.receive(c)\n}";
+                        task.background([late], { -> channel.receive(c) })\n}";
         assert!(repl.eval(receives).committed);
         let scheduler = repl.vm.scheduler().clone();
         let waits = [
             "on(0)",
             "receives()",
-            "task.join(task.spawn { -> on(0) })",
+            "task.map([0], 1, on)",
             "time.sleep(time.seconds(1000))",
         ];
         for entry in waits {

@@ -1243,7 +1243,7 @@ impl Scheduler {
     }
 
     /// Stop the REPL entry that runs, if one does, as a cancel stops a
-    /// task: at its next step, or in its wait. Tasks go on.
+    /// task: at its next step, or in its wait. Its tasks end with it.
     #[cfg(feature = "repl")]
     pub(crate) fn interrupt(&self) {
         let inner = &self.inner;
