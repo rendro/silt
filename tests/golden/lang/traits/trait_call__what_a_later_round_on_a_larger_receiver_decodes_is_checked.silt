@@ -1,0 +1,44 @@
+-- cmd: check
+-- exit: 1
+-- What is decoded only in a late round: in the impl for a type the
+-- receivers grow to (`T7`), and once a type has gone through every
+-- parameter (`Rot`).
+import json
+import toml
+type T1(a) { v: a }
+type T2(a) { v: a }
+type T3(a) { v: a }
+type T4(a) { v: a }
+type T5(a) { v: a }
+type T6(a) { v: a }
+type T7(a) { v: a }
+type T8(a) { v: a }
+trait P { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode }
+trait P for Int { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode { P.p(x, T2 { v: x }, k, T2(b)) } }
+trait P for T1(a) { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode { P.p(x, T3 { v: x }, k, T3(b)) } }
+trait P for T2(a) { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode { P.p(x, T4 { v: x }, k, T4(b)) } }
+trait P for T3(a) { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode { P.p(x, T5 { v: x }, k, T5(b)) } }
+trait P for T4(a) { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode { P.p(x, T6 { v: x }, k, T6(b)) } }
+trait P for T5(a) { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode { P.p(x, T7 { v: x }, k, T7(b)) } }
+trait P for T6(a) { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode { P.p(x, [x], k, List(b)) } }
+trait P for List(a) { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode { "end" } }
+trait P for T7(a) { fn p(self, x: b, k: Int, type b) -> String where b: P + json.Decode { match toml.parse("v = 1", b) { Ok(_) -> "ok"
+ Err(_) -> "err" } } }
+type G(a) { v: a }
+type R { t: Int }
+trait Rot { fn rot(self, k: Int, type a, type b, type c, type d, type e) -> String where a: json.Decode, b: json.Decode, c: json.Decode, d: json.Decode, e: json.Decode }
+trait Rot for G(z) {
+  fn rot(self, k: Int, type a, type b, type c, type d, type e) -> String where a: json.Decode, b: json.Decode, c: json.Decode, d: json.Decode, e: json.Decode {
+    match k {
+      0 -> match toml.parse("t = 1", a) {
+        Ok(_) -> "ok"
+        Err(_) -> "err"
+      }
+      _ -> Rot.rot(G { v: self }, k - 1, b, c, d, e, a)
+    }
+  }
+}
+fn main() {
+  println(P.p(1, T1 { v: 1 }, 5, T1(Int)))
+  println(Rot.rot(G { v: 1 }, 4, R, R, R, R, List(Int)))
+}

@@ -1,0 +1,12 @@
+error[type]: type 'B(B(a))' implements 'Q(List(a))' but does not implement supertrait 'P(List(List(a)))'
+ --> trait_call__a_receiver_that_grows_and_fits_no_impl_is_refused.silt:9:1
+   |
+ 9 | trait Q(List(a)) for B(B(a)) where a: Q(List(a)) {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type 'B(B(a))' implements 'Q(List(a))' but does not implement supertrait 'P(List(List(a)))'
+
+error[type]: type `B(Int)` does not implement trait `Q(List(List(Int)))`: the only impl is for `B(B(_))`
+ --> trait_call__a_receiver_that_grows_and_fits_no_impl_is_refused.silt:10:25
+    |
+ 10 | fn main() { println(P.p(B { v: B { v: 2 } }, [[1]])) }
+    |                         ^^^^^^^^^^^^^^^^^^^ type `B(Int)` does not implement trait `Q(List(List(Int)))`: the only impl is for `B(B(_))`
+  = note: the impl of 'P(t)' for 'B(a)' asks `a: Q(t)`
