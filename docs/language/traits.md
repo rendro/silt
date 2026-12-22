@@ -273,10 +273,17 @@ type, by a use or by the header of another impl. (So is a type nested
 through more than 500 impls that ask one another.)
 
 ```silt
-trait Same(t) { fn same(self, x: t) -> Bool { true } }
+trait Same(t) {
+  fn same(self, x: t) -> Bool {
+    true
+  }
+}
+
 trait Same(t) for Int where t: Same(t) {}
 
-fn main() { println(Same.same(1, 2)) }
+fn main() {
+  println(Same.same(1, 2))
+}
 -- error: the impl of 'Same(Int)' for 'Int' asks for itself
 ```
 
