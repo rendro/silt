@@ -189,5 +189,8 @@ fn every_change_of_one_notification_is_made_in_order() {
         let edits = format(&mut client, uri);
         texts.push(edits[0]["newText"].as_str().unwrap().to_string());
     }
-    assert_eq!(texts, ["fn main() { 2 }\n", "-- note\nfn main() { 45 }\n"]);
+    assert_eq!(
+        texts,
+        ["fn main() {\n  2\n}\n", "-- note\nfn main() {\n  45\n}\n"]
+    );
 }
