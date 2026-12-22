@@ -1,0 +1,17 @@
+-- A line ends at `\n` or `\r\n`: a `\r` at the end of the text, with no
+-- `\n` after it, is a character of the last line, as `io.read_line` and
+-- `stream.file_lines` have it.
+import io
+import list
+import stream
+import string
+
+fn main() {
+  let text = "a\r\r\n\r\nb\r"
+  println(io.inspect(string.lines(text)))
+  println(io.inspect(["\n", "\r\n", "\r", "a\n\nb", ""] |> list.map(string.lines)))
+  match io.write_file("lines.txt", text) {
+    Ok(_) -> println(io.inspect(stream.file_lines("lines.txt") |> stream.collect))
+    Err(e) -> println("{e}")
+  }
+}

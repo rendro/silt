@@ -1,0 +1,5 @@
+Err(postgres type mismatch on column `v`: expected String, got json: json syntax error at line 1, column 8: a \u escape of half a surrogate pair)
+Err(postgres type mismatch on column `v`: expected json.Value, got json: json syntax error at line 1, column 8: a \u escape of half a surrogate pair)
+Err(postgres type mismatch on column `v`: expected String, got jsonb: json syntax error at line 1, column 128: recursion limit exceeded)
+Err(postgres type mismatch on column `v`: expected json.Value, got jsonb: json syntax error at line 1, column 128: recursion limit exceeded)
+Err(postgres type mismatch on column `v`: expected json.Value, got jsonb[]: json syntax error at line 1, column 128: recursion limit exceeded)

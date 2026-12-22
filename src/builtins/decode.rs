@@ -155,10 +155,9 @@ impl std::fmt::Display for At<'_> {
 // ── Dates and times ─────────────────────────────────────────────────
 
 /// `s`, the text of a date or a datetime, as chrono reads it: a year of
-/// five or more digits, which silt writes without a sign
-/// (`12026-01-01`), takes the `+` that chrono's `%Y` wants of one. A
-/// year padded with zeros (`02026`) is no text silt writes, and stays
-/// refused.
+/// five or more digits without a sign (`12026-01-01`), as Postgres's
+/// `to_json` writes it, takes the `+` that chrono's `%Y` wants of one.
+/// A year padded with zeros (`02026`) stays refused.
 fn signed_year(s: &str) -> std::borrow::Cow<'_, str> {
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
     match digits > 4 && !s.starts_with('0') && s.as_bytes().get(digits) == Some(&b'-') {
@@ -169,7 +168,7 @@ fn signed_year(s: &str) -> std::borrow::Cow<'_, str> {
 
 /// The date that the text `s` of a document writes: `YYYY-MM-DD`, the
 /// year with more digits or a sign where it has them, as silt shows it
-/// (`12026-01-01`, `-001-01-01`).
+/// (`+12026-01-01`, `-0001-01-01`).
 pub(crate) fn parse_date(s: &str) -> Result<NaiveDate, chrono::ParseError> {
     NaiveDate::parse_from_str(&signed_year(s), DATE)
 }
@@ -2436,7 +2435,7 @@ mod tests {
             Some("2026-10-19 13:14:00")
         );
         assert_eq!(datetime("2026-10-19").as_deref(), None);
-        // A year as silt shows it: five digits without a sign, or a sign.
+        // A year of five digits without a sign, and one with a sign.
         let date = |s: &str| parse_date(s).map(|d| d.to_string()).ok();
         assert_eq!(date("12026-01-02").as_deref(), Some("+12026-01-02"));
         assert_eq!(date("-001-01-02").as_deref(), Some("-0001-01-02"));

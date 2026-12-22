@@ -4,8 +4,9 @@
 use crate::value::{Record, Value};
 
 /// A `Date`'s fields. Shown as the text of a `Date`, the one place it
-/// is decided (a `Date` value displays it too): `2026-10-19`,
-/// `-043-03-15`.
+/// is decided (a `Date` value displays it too): `2026-10-19`, and with
+/// a sign for a year before 0 or after 9999, as ISO 8601 and `%Y` write
+/// it, `-0043-03-15`, `+12026-01-01`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Date {
     pub(crate) year: i64,
@@ -60,7 +61,11 @@ impl Time {
 impl std::fmt::Display for Date {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Date { year, month, day } = self;
-        write!(f, "{year:04}-{month:02}-{day:02}")
+        match year {
+            0..=9999 => write!(f, "{year:04}")?,
+            _ => write!(f, "{year:+05}")?,
+        }
+        write!(f, "-{month:02}-{day:02}")
     }
 }
 

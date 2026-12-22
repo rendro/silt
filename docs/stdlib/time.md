@@ -49,6 +49,7 @@ type Weekday {
 ```
 
 `Date`, `Time`, and `DateTime` display as ISO 8601 in string interpolation,
+a year before 0 or after 9999 with a sign (`-0043-03-15`, `+12026-01-01`),
 a fraction of a second only when the value has one, in groups of three
 digits (`12:30:00.250`, `12:30:00.250001`, `12:30:00.250000001`).
 `Duration` displays in human-readable form (`2h30m15s`, `500ms`, `42ns`):
@@ -327,7 +328,9 @@ A second 60, a leap second, is out of range too:
 
 A numeric field also reads fewer digits than it writes: `%m`, `%d`, `%H`,
 `%M` and `%S` take one digit as well as two (`"2025-1-5"` by `"%Y-%m-%d"`
-is 2025-01-05), and `%Y` takes a year of fewer than four digits.
+is 2025-01-05), and `%Y` takes a year of fewer than four digits. `%y`, a year
+of two digits, reads `00` to `69` as 2000 to 2069 and `70` to `99` as 1970 to
+1999.
 
 The fraction of a second has four specifiers. Each reads the digits as the
 digits after a decimal point (`5` is half a second, `123` is 123

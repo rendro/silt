@@ -1,0 +1,52 @@
+-- A listener whose connection ends in the server (a restart, here
+-- `pg_terminate_backend`) gives the notifications that came, then
+-- `Err(Closed)`, then the end: its reader can tell that from its own
+-- `postgres.close` or `channel.close`, which are the end alone, and
+-- listen again.
+import channel
+import env
+import postgres
+import task
+import time
+
+fn url() -> String {
+  match env.get("SILT_TEST_POSTGRES_URL") {
+    Some(url) -> url
+    None -> ""
+  }
+}
+
+fn next(ch: Channel(Result(postgres.Notification, postgres.PostgresError))) -> String {
+  match task.deadline(time.ms(10000)) { -> channel.receive(ch) } {
+    Some(Some(Ok(n))) -> "a notification: {n.payload}"
+    Some(Some(Err(postgres.Closed))) -> "the connection was lost"
+    Some(Some(Err(e))) -> "another error: {e}"
+    Some(None) -> "the end"
+    None -> "nothing came in time"
+  }
+}
+
+fn main() -> Result((), postgres.PostgresError) {
+  let boss = postgres.connect(url())?
+  let db = postgres.connect(url())?
+  let lost = postgres.listen(db, "silt_lost")?
+  postgres.notify(boss, "silt_lost", "one")?
+  println(next(lost))
+  let ended = postgres.execute(
+    boss,
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = 'LISTEN \"silt_lost\"' AND pid <> pg_backend_pid()",
+    (),
+  )?
+  println("sessions ended: {ended}")
+  println(next(lost))
+  println(next(lost))
+  -- The pool serves on, and a new listener hears.
+  let again = postgres.listen(db, "silt_lost")?
+  postgres.notify(boss, "silt_lost", "two")?
+  println(next(again))
+  channel.close(again)
+  println(next(again))
+  postgres.close(db)
+  postgres.close(boss)
+  Ok(())
+}

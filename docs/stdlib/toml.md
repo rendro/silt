@@ -320,7 +320,7 @@ that `json.parse` accepts for each of those field types:
 
 | Field type | Accepted formats | Example |
 |------------|-----------------|---------|
-| `Date` | `YYYY-MM-DD`, a year of more digits or with a sign as silt shows it (`12026-01-01`, `-001-01-01`) | `1979-05-27` or `"1979-05-27"` |
+| `Date` | `YYYY-MM-DD`, a year past 9999 or before 0 as silt shows it, with a sign (`+12026-01-01`, `-0001-01-01`), one past 9999 without a sign too | `1979-05-27` or `"1979-05-27"` |
 | `Time` | `HH:MM:SS`, `HH:MM`, `HH:MM:SS.fffffffff` | `07:32:00` or `"07:32:00.5"` |
 | `DateTime` | RFC 3339 / ISO 8601 (`YYYY-MM-DDTHH:MM:SS`, `YYYY-MM-DDTHH:MM`, a fractional second), with optional `Z` or `±HH:MM` offset; the year as for `Date` | `1979-05-27T07:32:00Z` |
 

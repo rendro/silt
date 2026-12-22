@@ -811,7 +811,7 @@ postgres.cursor(tx: postgres.PgTx, sql: String, params: p, batch_size: Int, type
 postgres.cursor_close(cursor: postgres.PgCursor(r)) -> Result((), postgres.PostgresError)
 postgres.cursor_next(cursor: postgres.PgCursor(r)) -> Result(List(r), postgres.PostgresError)
 postgres.execute(conn: a, sql: String, params: p) -> Result(Int, postgres.PostgresError)
-postgres.listen(pool: postgres.PgPool, channel: String) -> Result(Channel(postgres.Notification), postgres.PostgresError)
+postgres.listen(pool: postgres.PgPool, channel: String) -> Result(Channel(Result(postgres.Notification, postgres.PostgresError)), postgres.PostgresError)
 postgres.notify(conn: a, channel: String, payload: String) -> Result((), postgres.PostgresError)
 postgres.query(conn: a, sql: String, params: p, type r) -> Result(List(r), postgres.PostgresError)
 postgres.stream(conn: a, sql: String, params: p, type r) -> Result(Channel(Result(r, postgres.PostgresError)), postgres.PostgresError)

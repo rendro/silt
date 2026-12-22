@@ -22,9 +22,9 @@ GET refused 2
 GET refused 3
   the client: Other: the header x-a is given twice
 GET refused 1
-  the client: Other: the header host is no ASCII text
+  the client: Other: the value of the header host cannot be sent: a header holds printable ASCII characters, spaces and tabs
 GET refused 1
-  the client: Other: the header authorization is no ASCII text
+  the client: Other: the value of the header authorization cannot be sent: a header holds printable ASCII characters, spaces and tabs
 GET once
   A: /echo host the URL's
   the client: 200

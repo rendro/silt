@@ -918,7 +918,7 @@ fn bind_imports(
 ) {
     let mut item_bindings: HashMap<Symbol, (Binding, Span)> = HashMap::new();
     for decl in crate::ast::imports_in_order(&program.decls) {
-        let Decl::Import(target, _) = decl else {
+        let Decl::Import(target, span) = decl else {
             continue;
         };
         let module = target.module();
@@ -936,7 +936,7 @@ fn bind_imports(
         };
         match target {
             ImportTarget::Module(m) => {
-                scope.values.entry(*m).or_insert(module_binding);
+                bind_module(scope, *m, module_binding, *span, defs);
             }
             ImportTarget::Alias(module, alias, alias_span) => {
                 // `list.` always means the builtin `list`, so no other
@@ -954,7 +954,7 @@ fn bind_imports(
                         ),
                     ));
                 }
-                scope.values.entry(*alias).or_insert(module_binding);
+                bind_module(scope, *alias, module_binding, *span, defs);
             }
             ImportTarget::Items(m, items) => {
                 let is_cell = matches!(imported, Imported::Cell(..));
@@ -1286,6 +1286,26 @@ fn refuse_across_entries(
             }
         }
         _ => {}
+    }
+}
+
+/// Bind the module that the import at `span` names. A function or a
+/// `let` of the same file that has the name too is bound twice, which
+/// the parser reports; what a use of the name means is unknown then, and
+/// no further error. (An import of an earlier REPL entry gives way.)
+fn bind_module(
+    scope: &mut ModuleScope,
+    name: Symbol,
+    module: Binding,
+    span: Span,
+    defs: &DefTable,
+) {
+    let held = scope.values.entry(name).or_insert_with(|| module);
+    if let Binding::Def(id) = held {
+        let def = defs.get(*id);
+        if def.span.file == span.file && !matches!(def.kind, DefKind::Variant { .. }) {
+            *held = Binding::Poisoned;
+        }
     }
 }
 

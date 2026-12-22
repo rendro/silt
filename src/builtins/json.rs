@@ -460,17 +460,19 @@ pub(crate) const RULES: Rules = Rules {
 /// The value of the field type `expected` that the JSON text `text` is,
 /// for a decoder of a format that holds JSON documents (postgres's
 /// `json` and `jsonb` columns), read by `r`, its parts of a type with
-/// a written `json.Decode` impl as `parts` says: `Err` of how the
-/// `JsonError` of why there is none is shown, or `None` where the text
-/// is no document.
+/// a written `json.Decode` impl as `parts` says. An `Err` is how the
+/// `JsonError` of why there is none is shown: the outer one where silt
+/// reads no document in the text (half a surrogate pair, more levels
+/// than it reads), before any part is an impl's.
 #[cfg(feature = "postgres")]
 pub(crate) fn decode_field(
     r: &decode::Reader,
     text: &[u8],
     expected: &FieldType,
     parts: &decode::seed::Parts,
-) -> Result<Result<Value, std::string::String>, serde_json::Error> {
-    let decoded = decode::seed::json_text(r, expected, text, &decode::NO_KEYS, parts)?;
+) -> Result<Result<Value, std::string::String>, std::string::String> {
+    let decoded = decode::seed::json_text(r, expected, text, &decode::NO_KEYS, parts)
+        .map_err(|e| message(&json_error_to_variant(&e, text)))?;
     let decoded = located(decoded, text, 0);
     Ok(decoded.map_err(|e| message(&e.variant(&RULES))))
 }

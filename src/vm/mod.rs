@@ -31,6 +31,8 @@ pub(crate) use io::{
     PIECE, Printed, Stream, StreamEnd, drain_process_output, unraised_process_stdout_failure,
 };
 pub(crate) use io::{output_ends_a_line, stderr_ends_a_line, stdout_and_stderr_are_one};
+#[cfg(test)]
+pub(crate) use io_op::IO_POOL_STACK_BYTES;
 pub use io_op::IoFailure;
 pub(crate) use io_op::{ErrFactory, IoOp, Leave, Limit, Wanted};
 pub(crate) use iter::{Flow, Items, after_args, call_then, item_arg, iterate, next, stop};

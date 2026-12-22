@@ -10,7 +10,8 @@
 -- read; a document `null` fills an `Option` with `None`, as json.parse
 -- gives it. An array of more dimensions, or of fewer, than its field's
 -- list has levels is named with its dimensions. The message of a
--- mismatch says to cast the column in SQL, but not for a NULL, and not
+-- mismatch says to cast the column in SQL where its type is the fault:
+-- not for a NULL, not for a value or a number of dimensions, and not
 -- for what a json or jsonb column holds (its actual part begins with
 -- the column's type); a field that only a json document fills (a
 -- record, a map, a tuple) says so, a list of one that an array of them
