@@ -174,6 +174,31 @@ impl Project {
         changed
     }
 
+    /// Another session over this project (at `dir`) with the texts of its
+    /// files that this one has, but those of `texts` for the files they
+    /// name: every module checked here is checked there.
+    pub(super) fn with_texts(&self, dir: &Path, texts: &[(PathBuf, Arc<str>)]) -> Project {
+        let mut of: HashMap<PathBuf, Arc<str>> = self.overlays.clone();
+        of.extend(texts.iter().cloned());
+        let texts: Vec<(PathBuf, Arc<str>)> = of.into_iter().collect();
+        let mut other = Project::new(dir);
+        for (path, text) in (texts.iter()).filter(|(path, _)| project_dir(path) == *dir) {
+            other.set_text(path, text);
+        }
+        // (Twice: a text given for one file can have dropped the check of
+        // another.)
+        let checked = |id| self.session.module_analysis(id).is_some();
+        let modules = self.session.graph().modules();
+        for module in [modules, modules]
+            .into_iter()
+            .flatten()
+            .filter(|m| checked(m.id))
+        {
+            other.check_file(&module.path, &texts);
+        }
+        other
+    }
+
     /// Whether the session has a module for the file at `path`.
     pub(super) fn has_module(&self, path: &Path) -> bool {
         self.session.graph().module_at(path).is_some()

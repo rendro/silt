@@ -23,7 +23,7 @@ use std::path::PathBuf;
 
 use lsp_types::{Location, SymbolInformation, SymbolKind, Uri};
 
-use crate::ast::{Decl, FnDecl, ImportTarget, Program, Selection, TypeBody, TypeDecl};
+use crate::ast::{Decl, FnDecl, ImportTarget, Program, TypeBody, TypeDecl};
 use crate::defs::{DefId, DefKind, ModuleId, Res};
 use crate::intern::{Symbol, resolve as resolve_sym};
 use crate::session::Session;
@@ -237,12 +237,32 @@ struct ModuleUses {
     unplaced: Vec<(Span, DefId, Symbol)>,
 }
 
+/// `locations` by file and position, each once.
+fn sorted_locations(mut locations: Vec<Location>) -> Vec<Location> {
+    locations.sort_by_key(|l| {
+        let start = l.range.start;
+        (l.uri.as_str().to_string(), start.line, start.character)
+    });
+    locations.dedup();
+    locations
+}
+
 /// A place that names a target.
 pub(super) struct Place {
     pub(super) location: Location,
     /// The name is a record field written without its value or pattern
     /// (`P { x }`): a rename writes the field out, `P { x: new }`.
     pub(super) punned: bool,
+}
+
+/// What a place that names a method is.
+#[derive(Clone, Copy, PartialEq)]
+enum MethodPlace {
+    Call,
+    /// Its declaration in the trait.
+    Trait,
+    /// Its definition in an impl.
+    Impl,
 }
 
 /// The 1-based line of byte `at` of `source`.
@@ -267,9 +287,8 @@ impl Server {
         doc: &'a Document,
     ) -> Option<(Names<'a>, &'a Session, ModuleId)> {
         let program = doc.program.as_ref()?;
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
-        Some((Names::of(program, session, module.id), session, module.id))
+        let (session, module) = self.session_of(doc)?;
+        Some((Names::of(program, session, module), session, module))
     }
 
     /// What the name at byte `cursor` of the open document `uri` means,
@@ -298,13 +317,7 @@ impl Server {
         }
         // A method: at a call, or where a trait or an impl writes it.
         if let Some(used) = names.methods.iter().find(|m| holds(m.span, cursor)) {
-            let tr = match used.selection {
-                Selection::Impl { tr, .. }
-                | Selection::Native { tr }
-                | Selection::Dynamic { tr, .. } => tr,
-                Selection::Field | Selection::FieldCall => return None,
-            };
-            let tr = def_key(session, tr.0);
+            let tr = def_key(session, used.tr.0);
             return Some((
                 used.span,
                 Target::Method {
@@ -386,8 +399,7 @@ impl Server {
         let (_, Target::Defs(keys)) = self.target_at(uri, cursor)? else {
             return None;
         };
-        let module = self.documents.get(uri)?.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(self.documents.get(uri)?)?;
         keys.iter().find_map(|key| {
             let id = def_of_key(session, key)?;
             match session.defs().get(id).kind {
@@ -416,8 +428,7 @@ impl Server {
         let (_, Target::Defs(keys)) = self.target_at(uri, cursor)? else {
             return None;
         };
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(doc)?;
         keys.iter().find_map(|key| {
             let scheme = session.tables().scheme_of(def_of_key(session, key)?)?;
             Some(scheme.lettered())
@@ -433,8 +444,7 @@ impl Server {
             return None;
         };
         let doc = self.documents.get(uri)?;
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(doc)?;
         // (The name written there is the trait's own: a method's name at
         // a call is the method, whatever it resolves through.)
         let written = doc.source.text.get(span.start as usize..span.end as usize);
@@ -629,7 +639,7 @@ impl Server {
             Target::Method { tr, name } => self
                 .method_places(tr, *name, true)
                 .into_iter()
-                .filter(|(_, declaration)| *declaration)
+                .filter(|(_, what)| *what != MethodPlace::Call)
                 .map(|(place, _)| place.location)
                 .collect(),
             Target::Field { record, name } => {
@@ -682,13 +692,13 @@ impl Server {
     /// Every place that names the method `name` of the trait `tr` in
     /// the checked modules of every session: its calls, and with
     /// `include_definition` its declaration in the trait and the
-    /// methods of its impls, each with whether it is a declaration.
+    /// methods of its impls, each with what it is.
     fn method_places(
         &self,
         tr: &DefKey,
         name: Symbol,
         include_definition: bool,
-    ) -> Vec<(Place, bool)> {
+    ) -> Vec<(Place, MethodPlace)> {
         let mut places = Vec::new();
         for project in self.projects.values() {
             let session = &project.session;
@@ -704,41 +714,35 @@ impl Server {
                 let (Some(uri), Some(source)) = (self.uri_for_path(&module.path), source) else {
                     continue;
                 };
-                let place = |span: Span, declaration: bool| {
+                let place = |span: Span, what: MethodPlace| {
                     let location = Location::new(uri.clone(), span_to_range(&span, source));
                     let place = Place {
                         location,
                         punned: false,
                     };
-                    (place, declaration)
+                    (place, what)
                 };
                 let names = Names::of(&analysis.ast, session, module.id);
-                for used in names.methods.iter().filter(|m| m.name == name) {
-                    let of = match used.selection {
-                        Selection::Impl { tr, .. }
-                        | Selection::Native { tr }
-                        | Selection::Dynamic { tr, .. } => tr.0,
-                        Selection::Field | Selection::FieldCall => continue,
-                    };
-                    if of == tr {
-                        places.push(place(used.span, false));
-                    }
+                for used in (names.methods.iter()).filter(|m| m.name == name && m.tr.0 == tr) {
+                    places.push(place(used.span, MethodPlace::Call));
                 }
                 if !include_definition {
                     continue;
                 }
                 for decl in &analysis.ast.decls {
-                    let methods = match decl {
+                    let (methods, what) = match decl {
                         Decl::Trait(t)
                             if trait_def.module == module.id && t.name_span == trait_def.span =>
                         {
-                            &t.methods
+                            (&t.methods, MethodPlace::Trait)
                         }
-                        Decl::TraitImpl(ti) if ti.trait_res == Some(Res::Def(tr)) => &ti.methods,
+                        Decl::TraitImpl(ti) if ti.trait_res == Some(Res::Def(tr)) => {
+                            (&ti.methods, MethodPlace::Impl)
+                        }
                         _ => continue,
                     };
                     for m in methods.iter().filter(|m| m.name == name) {
-                        places.push(place(m.name_span, true));
+                        places.push(place(m.name_span, what));
                     }
                 }
             }
@@ -754,12 +758,11 @@ impl Server {
         if matches!(record, DefKey::Builtin(_)) {
             return Some("is a field of a builtin type and cannot be renamed".to_string());
         }
-        let module = self.documents.get(uri)?.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, module) = self.session_of(self.documents.get(uri)?)?;
         let def = session.defs().get(def_of_key(session, record)?);
         let graph = session.graph();
         let home = graph.module(def.module);
-        if home.package == graph.module(module.id).package {
+        if home.package == graph.module(module).package {
             return None;
         }
         let (ty, package) = (resolve_sym(def.name), resolve_sym(home.package_name));
@@ -910,11 +913,7 @@ impl Server {
         let doc = self.documents.get(uri)?;
         let (names, session, _) = self.names_of(doc)?;
         let method = names.methods.iter().find(|m| holds(m.span, cursor))?;
-        let (tr, ty) = match method.selection {
-            Selection::Impl { tr, ty } => (tr, Some(ty)),
-            Selection::Native { tr } | Selection::Dynamic { tr, .. } => (tr, None),
-            Selection::Field | Selection::FieldCall => return None,
-        };
+        let (tr, ty) = (method.tr, method.ty);
         let named = |methods: &[FnDecl]| {
             methods
                 .iter()
@@ -957,8 +956,7 @@ impl Server {
         doc: &Document,
         id: crate::defs::TypeId,
     ) -> Option<(&Session, ModuleId, &TypeDecl)> {
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(doc)?;
         let def = session.defs().get(id.0);
         if def.module.is_builtin() || !def.span.is_in_source() {
             return None;
@@ -978,8 +976,7 @@ impl Server {
         field: Symbol,
     ) -> Option<Location> {
         // (Through an alias, the record it names.)
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(doc)?;
         let id = crate::defs::TypeId(session.defs().through_alias(id.0));
         let (session, module, td) = self.type_decl_of(doc, id)?;
         let TypeBody::Record(fields) = &td.body else {
@@ -1025,8 +1022,7 @@ impl Server {
     /// The definition of the type `id` of the session of the open
     /// document `doc`, as a target.
     pub(super) fn type_target(&self, doc: &Document, id: crate::defs::TypeId) -> Option<Target> {
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(doc)?;
         Some(Target::Defs(vec![def_key(session, id.0)]))
     }
 
@@ -1060,6 +1056,18 @@ impl Server {
         }
     }
 
+    /// The definitions of the method `name` of the trait `tr` in the
+    /// impls that the workspace writes, in the order of their files.
+    pub(super) fn method_impls(&mut self, tr: &DefKey, name: Symbol) -> Vec<Location> {
+        self.check_unopened(writes_an_impl);
+        sorted_locations(
+            (self.method_places(tr, name, true).into_iter())
+                .filter(|(_, what)| *what == MethodPlace::Impl)
+                .map(|(place, _)| place.location)
+                .collect(),
+        )
+    }
+
     /// The impls of the trait among `keys` that the checked modules of
     /// every session write, in the order of their files. The workspace
     /// files with an impl are checked first.
@@ -1089,12 +1097,7 @@ impl Server {
                 }
             }
         }
-        locations.sort_by_key(|l| {
-            let start = l.range.start;
-            (l.uri.as_str().to_string(), start.line, start.character)
-        });
-        locations.dedup();
-        locations
+        sorted_locations(locations)
     }
 
     /// The URI of each file the server has, an open document's first.
@@ -1347,10 +1350,13 @@ impl Server {
                     .collect();
             }
             Target::Method { tr, name } => {
-                return (self.method_places(tr, *name, true).into_iter())
-                    .map(|(place, _)| place.location)
-                    .filter(|location| location.uri == *uri)
-                    .collect();
+                // (Every session that reads the file finds its places.)
+                return sorted_locations(
+                    (self.method_places(tr, *name, true).into_iter())
+                        .map(|(place, _)| place.location)
+                        .filter(|location| location.uri == *uri)
+                        .collect(),
+                );
             }
             Target::Alias { at, name } => return self.alias_places(uri, *at, *name, true),
             Target::Field { record, name } => {

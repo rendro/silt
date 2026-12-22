@@ -1,0 +1,17 @@
+-- cmd: lsp
+-- lsp: rename 7:9 want
+-- lsp: references 9:8
+-- lsp: highlight 10:10
+-- lsp: prepare-rename 11:9
+-- The name of a pin is the name alone, whatever parentheses are around it.
+fn same(x: Int, n: Int, m: Int) -> Bool {
+  match (n, m) {
+    ((^x), 1) -> true
+    ((  ^x  ), 2) -> true
+    (((^x)), _) -> true
+    _ -> false
+  }
+}
+fn main() {
+  println(same(1, 1, 1))
+}

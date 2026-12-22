@@ -26,7 +26,8 @@ fn main() {
           }
         }
         match channel.receive(full) {
-          Some(n) -> println("the first: {n.payload}")
+          Some(Ok(n)) -> println("the first: {n.payload}")
+          Some(Err(e)) -> println("the listener was lost: {e}")
           None -> println("the listener ended")
         }
         let _ = open

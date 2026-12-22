@@ -1,0 +1,28 @@
+-- requires-feature: http
+-- A header whose name is none, or whose value cannot stand in a request,
+-- is refused before anything is sent, by an error with the header's name
+-- and without its value.
+import bytes
+import http
+import list
+import url
+
+fn main() {
+  match url.parse("http://127.0.0.1:9/") {
+    Ok(to) -> [
+      ("x y", "1"),
+      ("", "1"),
+      ("caf\u{e9}", "1"),
+      ("X-Name", "caf\u{e9}"),
+      ("x-line", "secret\nx: 1"),
+      ("Host", "caf\u{e9}.example"),
+      ("content-length", "\u{0}"),
+    ] |> list.each { (name, value) ->
+      match http.request(http.GET, to, bytes.empty(), #{ "x-ok": "a\tb", name: value }) {
+        Ok(_) -> println("sent")
+        Err(e) -> println("{e}")
+      }
+    }
+    Err(e) -> println("{e}")
+  }
+}

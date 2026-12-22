@@ -26,9 +26,8 @@ use std::cell::{Cell, RefCell};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 
-use imbl::Vector;
-
 use super::Value;
+use super::list::Tree;
 use super::map::{Keyed, Stored};
 use super::thin::ThinSlice;
 
@@ -230,10 +229,10 @@ pub(crate) enum LongItems {
     /// changes start from.
     Side {
         items: Box<[Value]>,
-        tree: OnceLock<Vector<Value>>,
+        tree: OnceLock<Tree>,
     },
     /// In a tree, as a list a change made keeps them.
-    Tree(Vector<Value>),
+    Tree(Tree),
 }
 
 impl LongItems {
@@ -248,7 +247,7 @@ impl LongItems {
 
 impl Default for LongItems {
     fn default() -> LongItems {
-        LongItems::Tree(Vector::new())
+        LongItems::Tree(Tree::default())
     }
 }
 

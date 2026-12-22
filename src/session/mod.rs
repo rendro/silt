@@ -85,8 +85,8 @@ pub enum Builtins {
     #[default]
     All,
     /// Only these (`["list", "string", "math"]`): a host that runs
-    /// programs it did not write keeps `fs`, `io`, `env`, `process`,
-    /// `tcp`, `http` and `postgres` from them so.
+    /// programs it did not write keeps `fs`, `io`, `stream`, `env`,
+    /// `process`, `tcp`, `http` and `postgres` from them so.
     Only(Vec<String>),
 }
 
@@ -638,9 +638,10 @@ impl Session {
         self.results.clear();
     }
 
-    /// The module of the file `file`.
+    /// The module of the file `file`, a file of this session.
     pub(crate) fn module_of(&self, file: FileId) -> ModuleId {
-        self.file_modules[&file]
+        let id = self.file_modules.get(&file);
+        *id.expect("the FileId is not one of this session's files")
     }
 
     /// The definitions the session's modules and the builtins declare.

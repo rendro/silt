@@ -1528,3 +1528,21 @@ fn an_unknown_bound_in_a_host_signature_is_reported() {
         "{errors:?}"
     );
 }
+
+/// A `FileId` belongs to the session that gave it.
+#[test]
+#[should_panic(expected = "the FileId is not one of this session's files")]
+fn a_file_id_of_no_file_of_the_session_is_named() {
+    use silt::session::{Builtins, Config, LockPolicy, ProjectSetup, Session};
+    let session = || {
+        Session::new(Config {
+            project: ProjectSetup::None,
+            lock: LockPolicy::ReadOnly,
+            host: vec![],
+            builtins: Builtins::All,
+        })
+    };
+    let main = std::path::Path::new("main.silt");
+    let file = session().set_overlay(main, "fn main() { () }".to_string());
+    session().analyze(file);
+}

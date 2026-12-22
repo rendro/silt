@@ -15,8 +15,9 @@ impl Server {
     // ── Hover ──────────────────────────────────────────────────────
 
     /// The type variables of the signature of the function around byte
-    /// `cursor`, in the order its hover names them `a`, `b`, ...: a
-    /// local's variables are named with the same letters.
+    /// `cursor`, in the order its hover names them `a`, `b`, ..., then those
+    /// of the closures around it, as the hover of the closure names them:
+    /// a local's variables are named with the same letters.
     fn letters_around(
         &self,
         doc: &super::state::Document,
@@ -27,14 +28,23 @@ impl Server {
             (f.span.start as usize..=f.body.span.end as usize).contains(&cursor)
         };
         let top_level = self.checked_module(doc).map(|m| &m.top_level);
-        (program.decls.iter())
+        let mut letters = (program.decls.iter())
             .find_map(|decl| match decl {
                 crate::ast::Decl::Fn(f) => Some(f).filter(around),
                 _ => None,
             })
             .and_then(|f| top_level?.get(&f.name))
             .map(crate::types::free_vars_in)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let closures = (super::ast_walk::exprs_at(program, cursor).into_iter())
+            .filter(|expr| matches!(expr.kind, crate::ast::ExprKind::Lambda { .. }))
+            .filter_map(|expr| expr.ty.as_ref());
+        for var in closures.flat_map(crate::types::free_vars_in) {
+            if !letters.contains(&var) {
+                letters.push(var);
+            }
+        }
+        letters
     }
 
     pub(super) fn hover(&mut self, params: lsp_types::HoverParams) -> Option<Hover> {
@@ -110,6 +120,16 @@ impl Server {
         // A variant's name where its type declares it: as an expression
         // that names it has it, `Fn(ConfigError) -> AppError`.
         if let Some(value) = self.declared_variant_hover(doc, program, cursor) {
+            return Some(markdown(value));
+        }
+
+        // The name of a method or a field where it is declared: the
+        // declaration, as a call through the trait or a read of the
+        // field shows it, and what the recursion check says of it.
+        if let Some((declaration, doc)) = self.member_declaration_hover(doc, cursor) {
+            let mut value = super::conversions::code_block(&declaration);
+            push_verdict(&mut value, program, cursor);
+            push_doc(&mut value, doc);
             return Some(markdown(value));
         }
 
@@ -210,9 +230,7 @@ impl Server {
                 (self.trait_call_methods(doc, tr).into_iter()).find(|m| m.name == method)
         {
             let mut value = super::conversions::code_block(&m.label);
-            if let Some(text) = m.doc.filter(|text| !text.is_empty()) {
-                value.push_str(&format!("\n\n---\n\n{text}"));
-            }
+            push_doc(&mut value, m.doc);
             return Some(markdown(value));
         }
 
@@ -416,7 +434,11 @@ impl Server {
         let Some(Type::Generic(ty, args)) = &record.ty else {
             return None;
         };
-        let fields = self.checked_tables(doc)?.record_fields_at(*ty, args)?;
+        let fields = self
+            .session_of(doc)?
+            .0
+            .tables()
+            .record_fields_at(*ty, args)?;
         let (_, found) = fields.into_iter().find(|(name, _)| *name == field)?;
         Some(found)
             .filter(known)
@@ -441,11 +463,9 @@ impl Server {
             },
             _ => None,
         })?;
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, module) = self.session_of(doc)?;
         let defs = session.defs();
-        let id =
-            (defs.of_module(module.id).iter().copied()).find(|id| defs.get(*id).span == span)?;
+        let id = (defs.of_module(module).iter().copied()).find(|id| defs.get(*id).span == span)?;
         let ty = session.tables().scheme_of(id)?.lettered();
         Some(super::conversions::code_block(
             &self.written_here(doc, &ty).to_string(),
@@ -506,6 +526,13 @@ fn push_verdict(value: &mut String, program: &crate::ast::Program, cursor: usize
         value.push_str("\n\n");
     }
     value.push_str(&format!("{name}: {}", verdict.text()));
+}
+
+/// The documentation `doc`, if there is any, below `value`.
+fn push_doc(value: &mut String, doc: Option<String>) {
+    if let Some(text) = doc.filter(|text| !text.is_empty()) {
+        value.push_str(&format!("\n\n---\n\n{text}"));
+    }
 }
 
 /// `Name.` of the record type `ty`, which a field belongs to; nothing

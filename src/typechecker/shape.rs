@@ -987,7 +987,7 @@ impl<'a, 'd> Walk<'a, 'd> {
             | PatternKind::StringLit(_)
             | PatternKind::Range(..)
             | PatternKind::FloatRange(..)
-            | PatternKind::Pin(_) => {}
+            | PatternKind::Pin(..) => {}
         }
     }
 

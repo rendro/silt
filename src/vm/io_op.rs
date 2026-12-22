@@ -125,8 +125,21 @@ pub(crate) const IO_POOL_THREADS_MAX: usize = 4096;
 pub(crate) const IO_POOL_UNHEARD_MAX: usize = 64;
 
 /// The stack of a thread of the pool. The operations are calls into
-/// the OS and the libraries around it (TLS, HTTP), not silt code.
-const IO_POOL_STACK_BYTES: usize = 512 * 1024;
+/// the OS and the libraries around it (TLS, HTTP), not silt code; but
+/// the rows of a statement are decoded here, and the decoder goes down
+/// a document of a `json` cell on the native stack, to the 127 levels
+/// the reader takes. The most that was measured (a record in an
+/// `Option` field of itself) is 470 KiB, and 1,970 KiB in a debug
+/// build. A stack that ends aborts the process.
+///
+/// It is a reservation of address space: a thread costs the pages it
+/// touched ([`IO_POOL_THREADS_MAX`]). In a release build it stays below
+/// 2 MiB, so that Linux backs no thread's stack with a huge page of
+/// that size where it does so unasked.
+pub(crate) const IO_POOL_STACK_BYTES: usize = match cfg!(debug_assertions) {
+    true => 4 * 1024 * 1024,
+    false => 1536 * 1024,
+};
 
 /// How long a thread of the pool waits for work before it ends.
 const IO_POOL_IDLE: std::time::Duration = std::time::Duration::from_secs(5);

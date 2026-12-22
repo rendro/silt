@@ -305,10 +305,10 @@ impl Value {
         )
     }
 
-    /// Whether the value is a function, or has one inside it: what the
-    /// run time's one gate of `Equal`, `Compare` and `Hash` asks
-    /// (`refuse_fn`, src/vm/arithmetic.rs). A channel, a handle and a
-    /// connection are equal by identity, and are not functions.
+    /// Whether the value is a function, or has one inside it: what
+    /// `Hash.hash` asks (`no_fn`, src/vm/arithmetic.rs). A channel, a
+    /// handle and a connection are equal by identity, and are not
+    /// functions.
     pub(crate) fn contains_fn(&self) -> bool {
         self.find_part(|value| match value.is_fn() {
             true => ControlFlow::Break(()),

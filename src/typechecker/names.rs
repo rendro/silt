@@ -26,6 +26,7 @@
 //! at its import.
 
 use std::cell::RefCell;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -917,7 +918,7 @@ fn bind_imports(
 ) {
     let mut item_bindings: HashMap<Symbol, (Binding, Span)> = HashMap::new();
     for decl in crate::ast::imports_in_order(&program.decls) {
-        let Decl::Import(target, _) = decl else {
+        let Decl::Import(target, span) = decl else {
             continue;
         };
         let module = target.module();
@@ -935,7 +936,7 @@ fn bind_imports(
         };
         match target {
             ImportTarget::Module(m) => {
-                scope.values.entry(*m).or_insert(module_binding);
+                bind_module(scope, *m, module_binding, *span, defs);
             }
             ImportTarget::Alias(module, alias, alias_span) => {
                 // `list.` always means the builtin `list`, so no other
@@ -953,7 +954,7 @@ fn bind_imports(
                         ),
                     ));
                 }
-                scope.values.entry(*alias).or_insert(module_binding);
+                bind_module(scope, *alias, module_binding, *span, defs);
             }
             ImportTarget::Items(m, items) => {
                 let is_cell = matches!(imported, Imported::Cell(..));
@@ -1285,6 +1286,26 @@ fn refuse_across_entries(
             }
         }
         _ => {}
+    }
+}
+
+/// Bind the module that the import at `span` names. A function or a
+/// `let` of the same file that has the name too is bound twice, which
+/// the parser reports; what a use of the name means is unknown then, and
+/// no further error. (An import of an earlier REPL entry gives way.)
+fn bind_module(
+    scope: &mut ModuleScope,
+    name: Symbol,
+    module: Binding,
+    span: Span,
+    defs: &DefTable,
+) {
+    let held = scope.values.entry(name).or_insert_with(|| module);
+    if let Binding::Def(id) = held {
+        let def = defs.get(*id);
+        if def.span.file == span.file && !matches!(def.kind, DefKind::Variant { .. }) {
+            *held = Binding::Poisoned;
+        }
     }
 }
 
@@ -1757,6 +1778,20 @@ impl Resolver<'_> {
             start: range.start,
             end: range.end,
         };
+        // An import that is an error already (a name the module does not
+        // have, a private one, one this build lacks, one bound twice) is
+        // not reported again as unused: the errors, by where they start.
+        let mut errors: Vec<Span> = (self.diagnostics.iter())
+            .filter(|d| d.is_error())
+            .map(|d| d.span)
+            .collect();
+        errors.sort_by_key(|at| at.start);
+        let erred = |at: Span| {
+            let from = errors.partition_point(|error| error.start < at.start);
+            (errors[from..].iter())
+                .take_while(|error| error.start <= at.end)
+                .any(|error| error.file == at.file && error.end <= at.end)
+        };
         for decl in &program.decls {
             let Decl::Import(target, span) = decl else {
                 continue;
@@ -1768,18 +1803,7 @@ impl Resolver<'_> {
             ) {
                 continue;
             }
-            // An import that is an error already (a name the module does
-            // not have, a private one, one this build lacks, one bound
-            // twice) is not reported again as unused.
-            let erred = |at: Span, diagnostics: &[Diagnostic]| {
-                diagnostics.iter().any(|d| {
-                    d.is_error()
-                        && d.span.file == at.file
-                        && d.span.start >= at.start
-                        && d.span.end <= at.end
-                })
-            };
-            if erred(*span, &self.diagnostics) && !matches!(target, ImportTarget::Items(..)) {
+            if !matches!(target, ImportTarget::Items(..)) && erred(*span) {
                 continue;
             }
             let line = format!("import {}", target.written());
@@ -1811,7 +1835,7 @@ impl Resolver<'_> {
                         // (An imported `main` is the file's entry point:
                         // running the file uses it.)
                         let entry = *item == intern(crate::program::ENTRY_POINT);
-                        if used.contains(item) || entry || erred(*item_span, &self.diagnostics) {
+                        if used.contains(item) || entry || erred(*item_span) {
                             continue;
                         }
                         let help = format!("remove `{item}` from the import");
@@ -2489,9 +2513,10 @@ impl Resolver<'_> {
                 for sup in &mut t.supertraits {
                     self.trait_ref(sup);
                 }
-                for wc in &mut t.param_where_clauses {
-                    self.where_clause(wc);
-                }
+                self.refuse_repeated_bounds(
+                    (t.supertraits.iter()).map(|r| (t.name, r.name, r.res, &r.args[..], r.span)),
+                );
+                self.where_clauses(&mut t.param_where_clauses);
                 // (`Self` is a type in a default body: `Self.empty()`.)
                 self.methods_of(vec![intern("Self")], vec![intern("Self")], &mut t.methods);
             }
@@ -2505,9 +2530,7 @@ impl Resolver<'_> {
                 for arg in &mut ti.target_type_args {
                     self.type_expr(arg);
                 }
-                for wc in &mut ti.where_clauses {
-                    self.where_clause(wc);
-                }
+                self.where_clauses(&mut ti.where_clauses);
                 // (The header's type variables are its methods' too, and
                 // `Self` is the type it is for.)
                 let mut given = ti.target_param_names.clone();
@@ -2586,10 +2609,63 @@ impl Resolver<'_> {
         self.header_vars = around_header;
     }
 
-    fn where_clause(&mut self, wc: &mut WhereClause) {
-        wc.trait_res = self.trait_name(wc.trait_module, wc.trait_name, wc.trait_name_span);
-        for arg in &mut wc.trait_args {
-            self.type_expr(arg);
+    fn where_clauses(&mut self, clauses: &mut [WhereClause]) {
+        for wc in &mut *clauses {
+            wc.trait_res = self.trait_name(wc.trait_module, wc.trait_name, wc.trait_name_span);
+            for arg in &mut wc.trait_args {
+                self.type_expr(arg);
+            }
+        }
+        self.refuse_repeated_bounds(clauses.iter().map(|wc| {
+            let args = &wc.trait_args[..];
+            let at = wc.trait_name_span;
+            (wc.type_param, wc.trait_name, wc.trait_res, args, at)
+        }));
+    }
+
+    /// Refuse each of `bounds` (whose it is, a type variable's or a
+    /// trait's; the trait, what that names, its arguments, its place)
+    /// that an earlier one says already, under the same name or another
+    /// (`a: m.Show + Show`): once for each bound, and the first few only
+    /// (a list of thousands may stand on one line, which every error
+    /// shows).
+    fn refuse_repeated_bounds<'b>(
+        &mut self,
+        bounds: impl Iterator<Item = (Symbol, Symbol, Option<Res>, &'b [TypeExpr], Span)>,
+    ) {
+        const REPORTED: usize = 10;
+        let mut reported = 0;
+        // Where each bound is first written, and whether it is reported.
+        let mut seen: HashMap<(Symbol, DefId, Vec<TypePart>), (Span, bool)> = HashMap::new();
+        for (of, name, res, args, span) in bounds {
+            // (A trait that is none is reported where it is written.)
+            let Some(Res::Def(id)) = res else {
+                continue;
+            };
+            let mut parts = Vec::new();
+            type_parts(args, &mut parts);
+            let (first, told) = match seen.entry((of, id, parts)) {
+                Entry::Vacant(place) => {
+                    place.insert((span, false));
+                    continue;
+                }
+                Entry::Occupied(place) => place.into_mut(),
+            };
+            if std::mem::replace(told, true) {
+                continue;
+            }
+            self.error(
+                Diagnostic::error(
+                    Code::InvalidTypeAnnotation,
+                    span,
+                    format!("'{name}' is written twice as a bound of '{of}': write it once"),
+                )
+                .with_label(*first, "first written here"),
+            );
+            reported += 1;
+            if reported == REPORTED {
+                break;
+            }
         }
     }
 
@@ -2617,9 +2693,7 @@ impl Resolver<'_> {
     }
 
     fn fn_decl_inner(&mut self, f: &mut FnDecl) {
-        for wc in &mut f.where_clauses {
-            self.where_clause(wc);
-        }
+        self.where_clauses(&mut f.where_clauses);
         if let Some(ret) = &mut f.return_type {
             self.type_expr(ret);
         }
@@ -2941,7 +3015,7 @@ impl Resolver<'_> {
             | PatternKind::FloatRange(..) => {}
             // `^x`: the value the name has, a local or a top-level one;
             // a name that resolves to nothing as in an expression.
-            PatternKind::Pin(name) => {
+            PatternKind::Pin(name, _) => {
                 pattern.res = Some(match self.lookup_value(*name) {
                     Some(Found::Local) => Res::Local,
                     Some(Found::Binding(binding)) => self.binding_res(&binding),

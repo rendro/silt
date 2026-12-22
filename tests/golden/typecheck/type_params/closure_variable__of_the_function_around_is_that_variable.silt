@@ -1,0 +1,38 @@
+-- A closure's parameter may name a type variable of the function, the
+-- trait or the impl header around it.
+import list
+
+type Box(t) {
+  held: t,
+}
+
+trait Twice(e) {
+  fn twice(self, f: Fn(e) -> e) -> Self
+}
+
+trait Twice(t) for Box(t) {
+  fn twice(self, f: Fn(t) -> t) -> Self {
+    let g = { x: t -> f(f(x)) }
+    Box { held: g(self.held) }
+  }
+}
+
+fn twice(x: a, f: Fn(a) -> a) -> a {
+  let g = { x: a -> f(f(x)) }
+  g(x)
+}
+
+fn pairs(xs: List(a), y: b) -> List((a, b)) {
+  list.map(xs) { x: a -> (x, y) }
+}
+
+fn same(xs: List(a), type a) -> List(a) {
+  list.map(xs) { x: a -> x }
+}
+
+fn main() {
+  println(twice(1) { n -> n + 1 })
+  println(pairs([1, 2], "y"))
+  println(same([3], Int))
+  println(Twice.twice(Box { held: 1 }) { n -> n * 3 }.held)
+}

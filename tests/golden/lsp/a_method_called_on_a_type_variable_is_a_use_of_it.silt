@@ -1,0 +1,26 @@
+-- cmd: lsp
+-- lsp: references 13:6
+-- lsp: definition 22:5
+-- lsp: rename 22:5 none
+-- lsp: rename 25:14 none
+-- lsp: references 12:7
+-- lsp: completion 22:5
+-- lsp: completion 25:14
+-- lsp: hover 22:5
+-- `m.zero()` names the method of the bound's trait, `Al.zero()` that of the
+-- type behind the alias: both go with a rename of the method.
+trait Zero {
+  fn zero() -> Self
+  fn plus(self, o: Self) -> Self
+}
+trait Zero for Int {
+  fn zero() -> Int { 0 }
+  fn plus(self, o: Int) -> Int { self + o }
+}
+type Al = Int
+fn start(x: m) -> m where m: Zero {
+  m.zero()
+}
+fn main() {
+  println(Al.zero() + start(1))
+}

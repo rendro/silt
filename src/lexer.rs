@@ -1273,6 +1273,13 @@ impl Lexer {
             if !val.is_finite() {
                 return self.invalid_number(start, "number literal out of range (not finite)");
             }
+            let mantissa = num.split('e').next().unwrap_or_default();
+            if val == 0.0 && mantissa.contains(|c| matches!(c, '1'..='9')) {
+                return self.invalid_number(
+                    start,
+                    "number literal out of range (nearer to 0 than any other Float: write `0.0`)",
+                );
+            }
             (Token::Float(val), start)
         } else {
             match int_magnitude(&num, 10) {

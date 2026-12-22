@@ -15,7 +15,7 @@ use crate::ast::{
     Decl, Expr, ExprKind, FnDecl, ImportTarget, ListElem, Param, Pattern, PatternKind, Program,
     Selection, Stmt, StringPart, TraitRef, TypeBody, TypeExpr, TypeExprKind, WhereClause,
 };
-use crate::defs::{DefId, DefKind, DefTable, ModuleId, Res};
+use crate::defs::{DefId, DefKind, DefTable, ModuleId, Res, TraitId, TypeId};
 use crate::intern::{Symbol, resolve as resolve_sym};
 use crate::session::{ImportResolution, Session};
 use crate::source::Span;
@@ -84,13 +84,16 @@ impl LocalName {
 }
 
 /// A method name at a call through its trait, `Sized.scale(x, 2)`, or
-/// on a type held in a value, `a.empty()`: no name of a definition (a
+/// on a type, `Int.empty()`, `a.empty()`: no name of a definition (a
 /// method has none of its own), but the checker says which method it
 /// is.
 pub(super) struct MethodUse {
     pub(super) span: Span,
     pub(super) name: Symbol,
-    pub(super) selection: Selection,
+    pub(super) tr: TraitId,
+    /// The type whose impl it is of, where that is known before the
+    /// program runs.
+    pub(super) ty: Option<TypeId>,
 }
 
 /// A field name of a record type, with the type: where the type
@@ -241,6 +244,36 @@ impl<'a> Names<'a> {
         match ty {
             Some(crate::types::Type::Generic(ty, _)) => self.record(ty.id.0),
             _ => None,
+        }
+    }
+
+    /// The trait whose method the field access `access` of `receiver`
+    /// names, if it names one, and the type whose impl it is of, if that
+    /// is known: what the checker selected at a call through the trait;
+    /// before a dot, a type (`Int.empty`) or a type variable of the
+    /// signature (`a.empty`, `Self.empty`), which has the method by the
+    /// trait the access resolves to. (`m.Tr` is the trait's own name.)
+    fn method_of(&self, receiver: &Expr, access: &Expr) -> Option<(TraitId, Option<TypeId>)> {
+        match access.sel {
+            Some(Selection::Impl { tr, ty }) => return Some((tr, Some(ty))),
+            Some(Selection::Native { tr } | Selection::Dynamic { tr, .. }) => {
+                return Some((tr, None));
+            }
+            Some(Selection::Field | Selection::FieldCall) | None => {}
+        }
+        let (on, Some(Res::Def(tr))) = (receiver.res, access.res) else {
+            return None;
+        };
+        let DefKind::Trait(tr) = self.table().get(tr).kind else {
+            return None;
+        };
+        match on {
+            Some(Res::Module(_)) => None,
+            Some(Res::Def(on)) => match self.table().get(self.table().through_alias(on)).kind {
+                DefKind::Type(ty) => Some((tr, Some(ty))),
+                _ => Some((tr, None)),
+            },
+            Some(Res::Local | Res::Error) | None => Some((tr, None)),
         }
     }
 
@@ -530,38 +563,15 @@ impl<'a> Names<'a> {
                     Some(Res::Def(id)) => self.table().get(id).is_type(),
                     Some(Res::Local | Res::Error) | None => false,
                 };
-                // `Int.empty`: the method of the trait the checker
-                // selected, of the impl for the type.
-                let through_type = match (receiver.res, expr.res) {
-                    (Some(Res::Def(ty)), Some(Res::Def(tr))) if qualified => {
-                        match (self.table().get(ty).kind, self.table().get(tr).kind) {
-                            (crate::defs::DefKind::Type(ty), crate::defs::DefKind::Trait(tr)) => {
-                                Some(Selection::Impl { tr, ty })
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                };
-                if let Some(selection) = through_type {
+                if let Some((tr, ty)) = self.method_of(receiver, expr) {
                     self.methods.push(MethodUse {
                         span: *field_span,
                         name: *field,
-                        selection,
+                        tr,
+                        ty,
                     });
                 } else if qualified {
                     self.name(*field_span, expr.res);
-                } else if let Some(
-                    selection @ (Selection::Impl { .. }
-                    | Selection::Native { .. }
-                    | Selection::Dynamic { .. }),
-                ) = expr.sel
-                {
-                    self.methods.push(MethodUse {
-                        span: *field_span,
-                        name: *field,
-                        selection,
-                    });
                 } else if let Some(Selection::Field | Selection::FieldCall) = expr.sel
                     && let Some(record) = self.record_of(receiver.ty.as_ref())
                 {
@@ -771,21 +781,12 @@ impl<'a> Names<'a> {
             }
             // `^name` compares with the local `name`: a use of it,
             // behind the `^`.
-            PatternKind::Pin(name) => {
-                let len = resolve_sym(*name).len() as u32;
-                if pattern.span.end >= pattern.span.start + len {
-                    let span = Span {
-                        start: pattern.span.end - len,
-                        ..pattern.span
-                    };
-                    match pattern.res {
-                        Some(res @ Res::Def(_)) => self.name(span, Some(res)),
-                        Some(Res::Local | Res::Module(_) | Res::Error) | None => {
-                            self.local(span, *name, false, false);
-                        }
-                    }
+            PatternKind::Pin(name, span) => match pattern.res {
+                Some(res @ Res::Def(_)) => self.name(*span, Some(res)),
+                Some(Res::Local | Res::Module(_) | Res::Error) | None => {
+                    self.local(*span, *name, false, false);
                 }
-            }
+            },
         }
     }
 

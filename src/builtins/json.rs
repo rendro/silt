@@ -38,9 +38,12 @@ pub(crate) fn json_error_to_variant(err: &serde_json::Error, text: &[u8]) -> Val
             let place = format!(" at line {} column {}", err.line(), err.column());
             let message = full.strip_suffix(&place).unwrap_or(&full);
             // (serde says "leading" of a trailing surrogate with no
-            // leading one too.)
+            // leading one too, and "unexpected end" of a leading one with
+            // no escape after it.)
             let message = match message {
-                "lone leading surrogate in hex escape" => "a \\u escape of half a surrogate pair",
+                "lone leading surrogate in hex escape" | "unexpected end of hex escape" => {
+                    "a \\u escape of half a surrogate pair"
+                }
                 message => message,
             };
             let [offset, line, column] = decode::place(offset, line, column);
@@ -176,7 +179,7 @@ impl serde::Serialize for Json<'_> {
                 map.end()
             }
             Data::Json(content) => Json(content).serialize(to),
-            Data::Hole(_) => Err(S::Error::custom(data::UNFILLED)),
+            Data::Hole(_) | Data::Keyed(_) => Err(S::Error::custom(data::UNFILLED)),
         }
     }
 }
@@ -457,17 +460,19 @@ pub(crate) const RULES: Rules = Rules {
 /// The value of the field type `expected` that the JSON text `text` is,
 /// for a decoder of a format that holds JSON documents (postgres's
 /// `json` and `jsonb` columns), read by `r`, its parts of a type with
-/// a written `json.Decode` impl as `parts` says: `Err` of how the
-/// `JsonError` of why there is none is shown, or `None` where the text
-/// is no document.
+/// a written `json.Decode` impl as `parts` says. An `Err` is how the
+/// `JsonError` of why there is none is shown: the outer one where silt
+/// reads no document in the text (half a surrogate pair, more levels
+/// than it reads), before any part is an impl's.
 #[cfg(feature = "postgres")]
 pub(crate) fn decode_field(
     r: &decode::Reader,
     text: &[u8],
     expected: &FieldType,
     parts: &decode::seed::Parts,
-) -> Result<Result<Value, std::string::String>, serde_json::Error> {
-    let decoded = decode::seed::json_text(r, expected, text, &decode::NO_KEYS, parts)?;
+) -> Result<Result<Value, std::string::String>, std::string::String> {
+    let decoded = decode::seed::json_text(r, expected, text, &decode::NO_KEYS, parts)
+        .map_err(|e| message(&json_error_to_variant(&e, text)))?;
     let decoded = located(decoded, text, 0);
     Ok(decoded.map_err(|e| message(&e.variant(&RULES))))
 }

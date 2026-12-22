@@ -18,6 +18,6 @@ fn mk() -> Cfg {
 
 fn main() {
   match mk() {
-    Cfg { f01, f23 } -> println("{f01}{f23}")
+    Cfg { f01, f23, .. } -> println("{f01}{f23}")
   }
 }

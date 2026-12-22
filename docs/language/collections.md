@@ -95,7 +95,8 @@ for the full argument.
 
 Key functions: `map.get`, `map.set`, `map.remove`, `map.contains`,
 `map.keys`, `map.values`, `map.entries`, `map.from_entries`, `map.length`,
-`map.merge`, `map.filter`, `map.map`, `map.each`, `map.update`.
+`map.merge`, `map.filter`, `map.map`, `map.each`, `map.update`,
+`map.first`, `map.last`.
 
 The [map reference](../stdlib/map.md) has every function of `map`, each
 with an example; an editor shows the same text when you hover a `map.*`
@@ -120,7 +121,7 @@ println(#[1, 2, 3] == #[3, 2, 1]) -- true
 Key functions: `set.from_list`, `set.to_list`, `set.contains`,
 `set.insert`, `set.remove`, `set.length`, `set.union`, `set.intersection`,
 `set.difference`, `set.is_subset`, `set.map`, `set.filter`, `set.each`,
-`set.fold`.
+`set.fold`, `set.first`, `set.last`.
 
 The [set reference](../stdlib/set.md) has every function of `set`, each
 with an example; an editor shows the same text when you hover a `set.*`

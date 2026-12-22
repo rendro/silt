@@ -169,24 +169,28 @@ pub(super) fn ordering(a: &Value, b: &Value) -> Result<Ordering, VmError> {
     }
 }
 
-/// [`ordering`] of operands that are not two Ints: two [`operands`]
-/// of `Compare`, ordered as `Value::cmp` orders them (src/value/key.rs:
+/// [`ordering`] of operands that are not two Ints, ordered as `Value::cmp` orders them (src/value/key.rs:
 /// a Float by its value, a String, Bytes and a URL by their text,
 /// `false` before `true`, a list, a tuple, a record and a variant part
 /// by part).
 fn other_ordering(a: &Value, b: &Value) -> Result<Ordering, VmError> {
-    operands(a, b, "Compare")?;
-    Ok(a.cmp(b))
+    one_kind(a, b)?;
+    a.asked_cmp(b).ok_or_else(|| no_fn("Compare"))
+}
+
+/// Whether `a` and `b` are equal, for `==` and `!=` of operands that
+/// are not two Ints.
+pub(super) fn other_equal(a: &Value, b: &Value) -> Result<bool, VmError> {
+    one_kind(a, b)?;
+    a.asked_eq(b).ok_or_else(|| no_fn("Equal"))
 }
 
 // ── Type compatibility ────────────────────────────────────────
 
-/// Check that `a` and `b` can be compared, by `==` and `!=` (`trait_name`
-/// `Equal`) or by `<` and `Compare.compare` (`Compare`): they are of one
-/// kind, and neither is, or holds, a function ([`refuse_fn`]). Two
-/// functions are of one kind, whatever made them (a closure, a builtin,
-/// a host function, a constructor): to a program each is an `Fn`.
-pub(super) fn operands(a: &Value, b: &Value, trait_name: &str) -> Result<(), VmError> {
+/// Check that `a` and `b`, which a program compares, are of one kind.
+/// Two functions are, whatever made them (a closure, a builtin, a host
+/// function, a constructor): to a program each is an `Fn`.
+fn one_kind(a: &Value, b: &Value) -> Result<(), VmError> {
     if std::mem::discriminant(a) != std::mem::discriminant(b) && !(a.is_fn() && b.is_fn()) {
         return Err(VmError::type_confusion(format!(
             "unsupported operation: cannot compare {} and {}",
@@ -194,29 +198,21 @@ pub(super) fn operands(a: &Value, b: &Value, trait_name: &str) -> Result<(), VmE
             b.kind()
         )));
     }
-    refuse_fn(trait_name, [a, b])
+    Ok(())
 }
 
-/// The one run-time gate of the structural traits a function lacks:
-/// an error if one of `values` is, or holds, a function
-/// (`Value::contains_fn`). The checker refuses `==`, `<`,
-/// `Compare.compare` and `Hash.hash` on such a value (`Equal`,
-/// `Compare` and `Hash` are decided by structure), so this is met only
-/// where the checker is wrong: without it `Value::cmp` would order two
-/// closures by where they are, and `Hash for Value` give every closure
-/// one hash (src/value/key.rs). What the collection builtins compare
-/// or hash, the checker has decided the same way, and they do not ask
+/// The error of a function where the structural trait `trait_name` is
+/// asked for. The checker refuses `==`, `<`, `Compare.compare` and
+/// `Hash.hash` on a value that is or holds one (`Equal`, `Compare` and
+/// `Hash` are decided by structure), so this is met only where the
+/// checker is wrong: by a comparison that comes to one
+/// (`Value::asked_eq`, src/value/key.rs), and by `Hash.hash`, which
+/// reads all of a value and looks for one first
+/// (`Value::contains_fn`). What the collection builtins compare or
+/// hash, the checker has decided the same way, and they do not ask
 /// again.
-pub(super) fn refuse_fn<'a>(
-    trait_name: &str,
-    values: impl IntoIterator<Item = &'a Value>,
-) -> Result<(), VmError> {
-    match values.into_iter().any(Value::contains_fn) {
-        true => Err(VmError::type_confusion(format!(
-            "type 'Fn' does not implement {trait_name}"
-        ))),
-        false => Ok(()),
-    }
+pub(super) fn no_fn(trait_name: &str) -> VmError {
+    VmError::type_confusion(format!("type 'Fn' does not implement {trait_name}"))
 }
 
 #[cfg(test)]

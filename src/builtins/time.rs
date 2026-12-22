@@ -724,6 +724,30 @@ fn enough(pattern: &str, of: Of) -> Result<(), String> {
     }
 }
 
+/// `items` with the century of `year` written in the place of a `%C`:
+/// chrono writes one before 0 or after 99 with characters that are no
+/// digits. Such a century has a sign, as the year of `%Y` has.
+fn with_century<'i>(
+    items: &'i [chrono::format::Item<'static>],
+    year: i32,
+) -> std::borrow::Cow<'i, [chrono::format::Item<'static>]> {
+    use chrono::format::{Item, Numeric, Pad};
+    let century = year.div_euclid(100);
+    let is_century = |item: &Item| matches!(item, Item::Numeric(Numeric::YearDiv100, _));
+    if (0..=99).contains(&century) || !items.iter().any(is_century) {
+        return items.into();
+    }
+    let signed = |item: &Item<'static>| match item {
+        Item::Numeric(Numeric::YearDiv100, pad) => Item::OwnedLiteral(match pad {
+            Pad::Zero => format!("{century:+03}").into(),
+            Pad::Space => format!("{century:+3}").into(),
+            Pad::None => format!("{century:+}").into(),
+        }),
+        item => item.clone(),
+    };
+    items.iter().map(signed).collect()
+}
+
 /// `Ok(text)` of what `shown` writes, a value that `name` formats by a
 /// pattern that [`fits`] it; the text is stopped where it would be longer
 /// than a string may be.
@@ -1181,7 +1205,7 @@ builtins! {
         match &*ready(pattern, Use::Format(Of::DateTime)) {
             Ok(ready) => written(
                 "time.format",
-                datetime.format_with_items(ready.items.iter()),
+                datetime.format_with_items(with_century(&ready.items, datetime.year()).iter()),
                 pattern,
             ),
             Err(why) => Ok(invalid_format_err(why.clone())),
@@ -1193,7 +1217,7 @@ builtins! {
         match &*ready(pattern, Use::Format(Of::Date)) {
             Ok(ready) => written(
                 "time.format_date",
-                date.format_with_items(ready.items.iter()),
+                date.format_with_items(with_century(&ready.items, date.year()).iter()),
                 pattern,
             ),
             Err(why) => Ok(invalid_format_err(why.clone())),

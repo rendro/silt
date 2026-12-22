@@ -1,0 +1,31 @@
+-- A `json` or `jsonb` cell that the server takes and silt's reader does
+-- not (more than 127 levels, half a surrogate pair) is a type mismatch
+-- that says why, as json.parse does. (It was called "a value the server
+-- sent malformed".)
+import env
+import json
+import postgres
+
+type Doc { v: String }
+
+type Docs { v: List(json.Value) }
+
+fn url() -> String {
+  match env.get("SILT_TEST_POSTGRES_URL") {
+    Some(url) -> url
+    None -> ""
+  }
+}
+
+fn main() -> Result((), postgres.PostgresError) {
+  let db = postgres.connect(url())?
+  let half = "SELECT '\"\\ud83d\"'::json AS v"
+  println(postgres.query(db, half, (), Doc))
+  println(postgres.query(db, half, (), json.Value))
+  let deep = "SELECT (repeat('[', 128) || repeat(']', 128))::jsonb AS v"
+  println(postgres.query(db, deep, (), Doc))
+  println(postgres.query(db, deep, (), json.Value))
+  println(postgres.query(db, "SELECT ARRAY[(repeat('[', 128) || repeat(']', 128))::jsonb] AS v", (), Docs))
+  postgres.close(db)
+  Ok(())
+}

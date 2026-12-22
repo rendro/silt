@@ -19,11 +19,13 @@ Functions for working with immutable, ordered maps (`Map(k, v)`). Maps use
 | `each` | `(Map(a, b), Fn(a, b) -> ()) -> ()` | Iterate over all entries |
 | `entries` | `(Map(a, b)) -> List((a, b))` | All key-value pairs as tuples |
 | `filter` | `(Map(a, b), Fn(a, b) -> Bool) -> Map(a, b)` | Keep entries matching predicate |
+| `first` | `(Map(a, b)) -> Option((a, b))` | The entry of the least key |
 | `fold` | `(Map(a, b), c, Fn(c, a, b) -> c) -> c` | Reduce to a single value |
 | `from_entries` | `(List((a, b))) -> Map(a, b) where a: Hash` | Build map from tuple list |
 | `get` | `(Map(a, b), a) -> Option(b) where a: Hash` | Look up value by key |
 | `is_empty` | `(Map(a, b)) -> Bool` | True if the map has no entries |
 | `keys` | `(Map(a, b)) -> List(a)` | All keys as a list |
+| `last` | `(Map(a, b)) -> Option((a, b))` | The entry of the greatest key |
 | `length` | `(Map(a, b)) -> Int` | Number of entries |
 | `map` | `(Map(a, b), Fn(a, b) -> (c, d)) -> Map(c, d) where c: Hash` | Transform all entries |
 | `merge` | `(Map(a, b), Map(a, b)) -> Map(a, b) where a: Hash` | Merge two maps (right wins) |
@@ -148,6 +150,25 @@ fn main() {
 ```
 
 
+## `map.first`
+
+```
+map.first(m: Map(a, b)) -> Option((a, b))
+```
+
+Returns `Some` of the entry of the least key, the first in key order, as a
+tuple, or `None` if the map is empty. It does not go through the map.
+
+```silt
+import map
+
+fn main() {
+  println(map.first(#{ "b": 2, "a": 1 })) -- Some(("a", 1))
+  println(map.first(#{})) -- None
+}
+```
+
+
 ## `map.fold`
 
 ```
@@ -241,6 +262,26 @@ import map
 fn main() {
   let ks = map.keys(#{ "b": 2, "a": 1 })
   println(ks) -- ["a", "b"]
+}
+```
+
+
+## `map.last`
+
+```
+map.last(m: Map(a, b)) -> Option((a, b))
+```
+
+Returns `Some` of the entry of the greatest key, the last in key order, as a
+tuple, or `None` if the map is empty. Like `map.first`, it does not go through
+the map.
+
+```silt
+import map
+
+fn main() {
+  println(map.last(#{ "b": 2, "a": 1 })) -- Some(("b", 2))
+  println(map.last(#{})) -- None
 }
 ```
 

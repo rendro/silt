@@ -189,7 +189,7 @@ empty list or map too).
 
 ## Enums
 
-An enum type the program declares, without type parameters, is decoded from
+An enum type the program declares (a generic one with its type arguments) is decoded from
 what `json.stringify` writes of a variant, so a variant written with
 `json.stringify` reads back as the same variant:
 
@@ -266,7 +266,7 @@ json.stringify: the value is nested more than 1000 levels deep
 ```
 
 The parser stops sooner: `json.parse` reads a document whose arrays and objects are nested up to
-127 levels deep, and give a `Syntax` error (`recursion limit exceeded`) for
+127 levels deep, and gives a `Syntax` error (`recursion limit exceeded`) for
 one nested deeper. A value written at more levels than that is valid JSON
 that silt itself does not read back.
 
@@ -831,7 +831,7 @@ stored as UTC:
 
 | Field type | Accepted formats | Example |
 |------------|-----------------|---------|
-| `Date` | `YYYY-MM-DD`, a year of more digits or with a sign as silt shows it (`12026-01-01`, `-001-01-01`) | `"2024-03-15"` |
+| `Date` | `YYYY-MM-DD`, a year past 9999 or before 0 as silt shows it, with a sign (`+12026-01-01`, `-0001-01-01`), one past 9999 without a sign too | `"2024-03-15"` |
 | `Time` | `HH:MM:SS`, `HH:MM`, `HH:MM:SS.fffffffff` | `"14:30:00"`, `"14:30:00.25"` |
 | `DateTime` | `YYYY-MM-DDTHH:MM:SS`, `YYYY-MM-DDTHH:MM`, a fractional second, with optional `Z` or `±HH:MM` offset; the year as for `Date` | `"2024-03-15T09:00:00+09:00"` |
 
@@ -986,7 +986,7 @@ written as follows:
 |-------|------------|
 | `Int`, `Float`, `String`, `Bool` | a number, a string, `true` or `false` |
 | `List(a)`, a tuple | an array: `(1, "a")` is `[1,"a"]` |
-| `Map(k, v)` | an object; a key that is no `String` is written as its shown text (the `Float` key `1.0` reads `"1.0"`); a string inside a key is quoted (`["a", "b"]` reads `"[\"a\", \"b\"]"`); two keys shown as one text (two `Bytes` longer than the 32 bytes their text shows, alike in those) are a runtime error, `json.stringify: two keys of a map show as the same text: bytes(...)` (in `json.encode` too) |
+| `Map(k, v)` | an object; a key that is no `String` is written as its shown text, by the `Display` impl of its type if one is written (the `Float` key `1.0` reads `"1.0"`); a string inside a key is quoted (`["a", "b"]` reads `"[\"a\", \"b\"]"`); two keys shown as one text (two `Bytes` longer than the 32 bytes their text shows, alike in those) are a runtime error, `json.stringify: two keys of a map show as the same text: bytes(...)` (in `json.encode` too) |
 | a record | an object of its fields, in the order the type declares them: `{"name":"Ada","age":36}` |
 | `Some(x)` | `x`, as `x` is written |
 | `None`, `()` | `null` |

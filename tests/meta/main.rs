@@ -17,6 +17,7 @@ mod docs_site_tests;
 mod docs_stdlib_index_tests;
 mod docs_supervisor_snippet_runs_tests;
 mod docs_top_level_order_tests;
+mod editor_grammar_comments_and_braces_tests;
 mod editor_grammar_names_tests;
 mod editor_grammar_number_literals_tests;
 mod editor_grammar_string_escapes_tests;

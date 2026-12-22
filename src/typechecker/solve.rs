@@ -140,6 +140,13 @@ const DEEP: &str = "it is too many types deep";
 /// message names the count (`gap_message`).
 const TOO_MANY: &str = "it holds too many types at their arguments";
 
+#[cfg(test)]
+thread_local! {
+    /// How many types `TypeChecker::canonical` copied: what a test reads
+    /// to lock that a walk through a type does not ask it at each level.
+    pub(super) static CANONICAL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// What one structural judgement has gathered so far.
 #[derive(Default)]
 pub(super) struct Walk {
@@ -434,6 +441,16 @@ impl TypeChecker {
         });
         self.solve_wanted(self.wanted.len() - 1);
         ev
+    }
+
+    /// `ty` as far as it is known, its aliases expanded, at any depth.
+    /// (It copies the whole type: a walk through a type asks it once, at
+    /// the top, not of each part.)
+    pub(super) fn canonical(&self, ty: &Type) -> Type {
+        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
+        #[cfg(test)]
+        CANONICAL.with(|types| types.set(types.get() + super::builtin_needs::type_size(&ty)));
+        ty
     }
 
     /// Check each predicate owed since `from` whose subject is known by

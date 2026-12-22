@@ -1,0 +1,12 @@
+> implementation 9:6
+implementation_of_a_method_is_in_each_impl.silt:12:6-12:10
+implementation_of_a_method_is_in_each_impl.silt:15:6-15:10
+> implementation 12:6
+implementation_of_a_method_is_in_each_impl.silt:12:6-12:10
+implementation_of_a_method_is_in_each_impl.silt:15:6-15:10
+> implementation 18:17
+implementation_of_a_method_is_in_each_impl.silt:12:6-12:10
+implementation_of_a_method_is_in_each_impl.silt:15:6-15:10
+> implementation 8:7
+implementation_of_a_method_is_in_each_impl.silt:11:1-13:2
+implementation_of_a_method_is_in_each_impl.silt:14:1-16:2

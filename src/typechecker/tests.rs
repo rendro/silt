@@ -2983,6 +2983,31 @@ fn a_function_type_given_to_a_decoder_has_no_value_as_a_type_where_an_impl_fits(
     assert_eq!(errors.len(), given.len() + 1, "{errors:#?}");
 }
 
+/// What encoding a type copies of it is in proportion to its depth, not
+/// to the square of it: the walk for an opaque type in it
+/// (`opaque_encoded`) makes the type canonical once, not each part at
+/// each level.
+#[test]
+fn the_walk_for_an_opaque_type_copies_an_encoded_type_once() {
+    let copied = |depth: usize| {
+        let ty = format!("{}Int{}", "Option(List(".repeat(depth), "))".repeat(depth));
+        let source = format!(
+            "import json\nfn text(x: {ty}) -> String {{ json.stringify(x) }}\n\
+             fn main() {{ println(text(None)) }}\n"
+        );
+        super::solve::CANONICAL.set(0);
+        let errors = check_errors(&source);
+        assert!(errors.is_empty(), "{errors:?}");
+        super::solve::CANONICAL.get()
+    };
+    let (small, large) = (copied(10), copied(40));
+    assert!(small > 0);
+    assert!(
+        large < small * 6,
+        "{large} types copied at 80 levels, {small} at 20"
+    );
+}
+
 /// The checker's walk through a decoded type for the type variables in
 /// it (`in_decoded`) walks each instance once at each place of it, and
 /// each argument of a type at the top on a walk of its own once: given

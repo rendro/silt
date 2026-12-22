@@ -5,6 +5,7 @@
   "fileTypes": ["silt"],
   "patterns": [
     { "include": "#comments" },
+    { "include": "#braces" },
     { "include": "#strings" },
     { "include": "#numbers" },
     { "include": "#function-def" },
@@ -45,6 +46,17 @@
             { "include": "#todo" }
           ]
         }
+      ]
+    },
+    "braces": {
+      "comment": "Braces nest: the } of a closure, a record or a map inside an interpolation closes that, and not the interpolation.",
+      "begin": "(#\\{)|\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.collection.silt" }
+      },
+      "patterns": [
+        { "include": "$self" }
       ]
     },
     "todo": {
@@ -183,7 +195,7 @@
     },
     "collection-prefix": {
       "name": "punctuation.definition.collection.silt",
-      "match": "#\\[|#\\{"
+      "match": "#\\["
     },
     "identifiers": {
       "name": "variable.other.silt",
