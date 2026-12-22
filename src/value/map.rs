@@ -329,6 +329,22 @@ impl<E: Keyed> Sorted<E> {
         })
     }
 
+    /// The first in the order of the keys, in a number of steps that
+    /// grows with the logarithm of how many there are.
+    pub(crate) fn first(&self) -> Option<E::Shown<'_>> {
+        self.iter().next()
+    }
+
+    /// The last in the order of the keys, as [`Sorted::first`].
+    pub(crate) fn last(&self) -> Option<E::Shown<'_>> {
+        match self.kept() {
+            Stored::Flat(items) | Stored::Side { items, .. } => {
+                items.last().map(|item| E::shown(item.key(), item.beside()))
+            }
+            Stored::Tree(tree) => tree.get_max().map(|(key, beside)| E::shown(key, beside)),
+        }
+    }
+
     /// Whether this is the one holder of what it keeps, and that is in a
     /// tree: given away, it is changed in place (`Map::put`,
     /// `Set::put`), where a change of one that is held elsewhere too

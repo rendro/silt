@@ -38,9 +38,12 @@ pub(crate) fn json_error_to_variant(err: &serde_json::Error, text: &[u8]) -> Val
             let place = format!(" at line {} column {}", err.line(), err.column());
             let message = full.strip_suffix(&place).unwrap_or(&full);
             // (serde says "leading" of a trailing surrogate with no
-            // leading one too.)
+            // leading one too, and "unexpected end" of a leading one with
+            // no escape after it.)
             let message = match message {
-                "lone leading surrogate in hex escape" => "a \\u escape of half a surrogate pair",
+                "lone leading surrogate in hex escape" | "unexpected end of hex escape" => {
+                    "a \\u escape of half a surrogate pair"
+                }
                 message => message,
             };
             let [offset, line, column] = decode::place(offset, line, column);
@@ -176,7 +179,7 @@ impl serde::Serialize for Json<'_> {
                 map.end()
             }
             Data::Json(content) => Json(content).serialize(to),
-            Data::Hole(_) => Err(S::Error::custom(data::UNFILLED)),
+            Data::Hole(_) | Data::Keyed(_) => Err(S::Error::custom(data::UNFILLED)),
         }
     }
 }

@@ -2451,3 +2451,83 @@ fn the_text_limit_is_a_million_bytes_in_webassembly() {
     assert_eq!(text_limit(false), MAX_COLLECTION_LEN);
     assert_eq!(MAX_TEXT_LEN, text_limit(cfg!(target_arch = "wasm32")));
 }
+
+/// A comparison a program asks for ends at the first difference, and
+/// refuses a function only if it comes to one; values that share their
+/// parts are equal without a look at them.
+#[test]
+fn a_comparison_ends_at_the_first_difference() {
+    let function = || Value::BuiltinFn(crate::defs::BuiltinId(0));
+    let pair = |n: i64| Value::tuple(vec![Value::Int(n), Value::list(vec![function()])]);
+    assert_eq!(pair(1).asked_eq(&pair(2)), Some(false));
+    assert_eq!(pair(1).asked_cmp(&pair(2)), Some(Ordering::Less));
+    assert_eq!(pair(1).asked_eq(&pair(1)), None);
+    assert_eq!(pair(1).asked_cmp(&pair(1)), None);
+    assert_eq!(pair(1).asked_eq(&Value::tuple(vec![])), Some(false));
+
+    // (A function inside would be refused if the parts were looked at.)
+    let shared = [
+        pair(1),
+        Value::list(vec![function()]),
+        Value::list((0..100).map(|_| function()).collect()),
+        Value::map([(Value::Int(1), function())]),
+        Value::set([function()]),
+        Value::test_record([("f", function())]),
+        Value::variant(bv::OK, [function()]),
+    ];
+    for value in shared {
+        assert_eq!(value.asked_eq(&value.clone()), Some(true));
+        assert_eq!(value.asked_cmp(&value.clone()), Some(Ordering::Equal));
+    }
+}
+
+/// Elements put into, or taken out of, one place of a long list again
+/// and again leave its tree at most a few times the leaves of one made
+/// in one go (unpacked, a leaf for each), and copy a bounded number of elements each for it; a list held
+/// on to is packed once, not at each change made from it.
+#[test]
+fn joins_at_one_place_do_not_wear_a_tree() {
+    const LEN: usize = 8_000;
+    const TIMES: usize = 1_500;
+    let put_in = |list: &List, at: usize| {
+        let head = list.slice(0, at).push_back(Value::Int(-1)).expect("short");
+        head.concat(&list.slice(at, list.len())).expect("short")
+    };
+    let mut model: Vec<i64> = (0..LEN as i64).collect();
+    let mut list: List = (0..LEN as i64).map(Value::Int).collect();
+    let copied = copies_of(|| {
+        for _ in 0..TIMES {
+            let at = list.len() / 3;
+            list = put_in(&list, at);
+            model.insert(at, -1);
+        }
+    });
+    assert!(list.iter().eq(model.into_iter().map(Value::Int)));
+    let leaves = list.runs().count();
+    assert!(leaves < list.len() / 64 * 4, "{leaves} leaves");
+    assert!(copied < 100 * TIMES as u64, "{copied} copied");
+
+    let copied = copies_of(|| {
+        for _ in 0..TIMES {
+            list = list.remove_at(LEN / 2).expect("short").expect("there");
+        }
+    });
+    assert_eq!(list.len(), LEN);
+    let leaves = list.runs().count();
+    assert!(leaves < LEN / 64 * 4, "{leaves} leaves");
+    assert!(copied < 100 * TIMES as u64, "{copied} copied");
+
+    // Many lists made from one, as worn as a list gets and less: the one
+    // is packed once at most.
+    for joins in 0..400 {
+        list = put_in(&list, LEN / 2);
+        if joins % 40 == 0 {
+            let copied = copies_of(|| {
+                for at in 0..10 {
+                    put_in(&list, LEN / 2 + at);
+                }
+            });
+            assert!(copied < 2 * LEN as u64, "{copied} copied");
+        }
+    }
+}

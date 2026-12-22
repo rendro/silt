@@ -1,0 +1,30 @@
+-- The least and the greatest key of a set and of a map, however the
+-- set or the map was made: in one go, or by changes.
+import list
+import map
+import set
+
+fn drain(queue: Set((Int, String)), out: List(String)) -> List(String) {
+  match set.first(queue) {
+    Some((minute, what)) -> drain(set.remove(queue, (minute, what)), [..out, what])
+    None -> out
+  }
+}
+
+fn main() {
+  let none: Set(Int) = #[]
+  println("{set.first(none)} {set.last(none)}")
+  let empty: Map(String, Int) = #{}
+  println("{map.first(empty)} {map.last(empty)}")
+  println("{set.first(#[3, 1, 2])} {set.last(#[3, 1, 2])}")
+  println("{map.first(#{ "b": 2, "a": 1 })} {map.last(#{ "b": 2, "a": 1 })}")
+  list.each([10, 100, 5000]) { n ->
+    let made = set.from_list(1..n)
+    let grown = list.fold(1..n, #[]) { s, x -> set.insert(s, n + 1 - x) }
+    println("{set.first(made)} {set.last(made)} {set.first(grown)} {set.last(grown)}")
+    let entries = map.from_entries(list.map(1..n) { x -> (x, -x) })
+    let set_one = list.fold(1..n, #{}) { m, x -> map.set(m, x, x * 2) }
+    println("{map.first(entries)} {map.last(entries)} {map.first(set_one)} {map.last(set_one)}")
+  }
+  println(drain(#[(30, "stir"), (5, "boil"), (12, "salt")], []))
+}

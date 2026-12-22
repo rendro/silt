@@ -1,0 +1,30 @@
+-- A date and time is read with an offset or without in each of its
+-- forms: with seconds or without, and with a year of any length.
+import csv
+import json
+import list
+import time
+import toml
+
+type At { at: time.DateTime }
+
+fn main() {
+  list.each([
+    "2024-03-15T09:00Z",
+    "2024-03-15T09:00+09:00",
+    "2024-03-15T09:00-0130",
+    "2024-03-15T09:00",
+    "2024-03-15 09:00:00Z",
+    "12026-01-01T00:00:00Z",
+    "12026-01-01T00:00Z",
+    "-001-01-01T00:00:00Z",
+    "-001-01-01T00:00:00.5+01:00",
+    "2024-03-15T25:00Z",
+    "2024-03-15T09:00Zulu",
+  ]) { text ->
+    let doc = json.stringify(#{ "at": text })
+    println("{text}: {json.parse(doc, At)}")
+    println("  toml {toml.parse("at = \"{text}\"", At)}")
+    println("  csv {csv.parse("at\n{text}\n", At)}")
+  }
+}

@@ -2,7 +2,7 @@
 
 use std::panic::AssertUnwindSafe;
 
-use super::arithmetic::{ordering, refuse_fn};
+use super::arithmetic::{no_fn, ordering};
 use super::runtime::{Again, Native, Step};
 use super::{Vm, VmError};
 use crate::value::{HostCall, HostFault, HostFn, HostShape, Value, given_type, witness_type};
@@ -174,8 +174,8 @@ impl Vm {
                 })
             })),
             ("hash", []) => {
-                if let Err(error) = refuse_fn("Hash", [receiver]) {
-                    return Some(Err(error));
+                if receiver.contains_fn() {
+                    return Some(Err(no_fn("Hash")));
                 }
                 use std::hash::{Hash, Hasher};
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
