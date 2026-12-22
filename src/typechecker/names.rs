@@ -486,6 +486,23 @@ pub(crate) fn resolve_module(
             scope.types.entry(*name).or_insert(Binding::Poisoned);
         }
     }
+    // `let MAX_SIZE = 10`: refused, and what the name means is unknown.
+    for decl in &program.decls {
+        if let Decl::Let { pattern, .. } = decl
+            && let Some(name) = lone_capital(pattern)
+            && !scope.values.contains_key(&name)
+            && !scope.types.contains_key(&name)
+            && !builtins.prelude.values.contains_key(&name)
+            && !builtins.prelude.types.contains_key(&name)
+            && !imports.values().any(|imported| match imported {
+                Imported::Cell(_, scope) => scope.exports.values.contains_key(&name),
+                _ => false,
+            })
+        {
+            diagnostics.push(capital_value(name, pattern.span));
+            scope.values.insert(name, Binding::Poisoned);
+        }
+    }
     // The trait of an impl that names no trait is reported at the impl;
     // a call through the trait is not reported again.
     for decl in &program.decls {
@@ -690,6 +707,32 @@ pub(super) fn refuse_past_limit(
         let limit = crate::bytecode::ops::Limit { what, count, max };
         diagnostics.push(crate::bytecode::emit::limit_diagnostic(limit, span));
     }
+}
+
+/// The name of a pattern that is a capital name alone, `MAX_SIZE`: a
+/// variant without fields, or a value's name with the wrong letter.
+fn lone_capital(pattern: &Pattern) -> Option<Symbol> {
+    match &pattern.kind {
+        PatternKind::Constructor {
+            qualifier,
+            name,
+            args,
+            ..
+        } if qualifier.is_empty() && args.is_empty() && pattern.res.is_none() => Some(*name),
+        _ => None,
+    }
+}
+
+/// The error of a `let` or a parameter at `span` whose whole pattern is
+/// the capital name `name`, no variant in scope.
+fn capital_value(name: Symbol, span: Span) -> Diagnostic {
+    let text = resolve(name);
+    Diagnostic::error(
+        Code::NameCase,
+        span,
+        format!("'{text}' starts with a capital: a value's name starts with a lower-case letter"),
+    )
+    .with_help(format!("write `{}`", crate::parser::lower_name(&text)))
 }
 
 /// Enter the definitions of `program` and bind them in `scope`. A type
@@ -2686,7 +2729,7 @@ impl Resolver<'_> {
             if let Some(ty) = &mut param.ty {
                 self.type_expr(ty);
             }
-            self.pattern(&mut param.pattern);
+            self.binding_pattern(&mut param.pattern);
             self.bind_params(&param.pattern);
         }
         self.expr(&mut f.body);
@@ -2933,7 +2976,21 @@ impl Resolver<'_> {
 
     // ── Patterns ──
 
+    /// The pattern of a `let` or of a parameter. A capital name alone that
+    /// is no variant is refused, and binds the value as a name does.
+    fn binding_pattern(&mut self, pattern: &mut Pattern) {
+        if let Some(name) = lone_capital(pattern)
+            && self.lookup_global_value(name).is_none()
+        {
+            self.error(capital_value(name, pattern.span));
+            pattern.kind = PatternKind::Ident(name);
+        }
+        self.pattern(pattern);
+    }
+
     fn pattern(&mut self, pattern: &mut Pattern) {
+        // (The parser refused it: `Some()`.)
+        let refused = pattern.res == Some(Res::Error);
         let span = pattern.span;
         match &mut pattern.kind {
             PatternKind::Constructor {
@@ -2946,7 +3003,7 @@ impl Resolver<'_> {
                 for arg in args {
                     self.pattern(arg);
                 }
-                pattern.res = res;
+                pattern.res = if refused { Some(Res::Error) } else { res };
             }
             PatternKind::Record {
                 module,
@@ -3675,7 +3732,7 @@ impl Resolver<'_> {
                         }
                         _ => self.expr(value),
                     }
-                    self.pattern(pattern);
+                    self.binding_pattern(pattern);
                     self.bind_pattern_locals(pattern);
                 }
                 Stmt::When {
@@ -3827,7 +3884,7 @@ impl Resolver<'_> {
                     if let Some(ty) = &mut param.ty {
                         self.type_expr(ty);
                     }
-                    self.pattern(&mut param.pattern);
+                    self.binding_pattern(&mut param.pattern);
                     self.bind_params(&param.pattern);
                 }
                 self.expr(body);
