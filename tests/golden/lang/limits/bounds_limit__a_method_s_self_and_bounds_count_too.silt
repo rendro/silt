@@ -1,28 +1,52 @@
 -- exit: 1
--- A method's bounds are parameters too, hidden: `self`, `x` and 255
--- bounds are 257.
+-- A method's bounds are parameters too, hidden: `self`, 52 parameters
+-- and 204 bounds are 257.
 -- stderr-contains: error[compile]: too many parameters and bounds of a function: 257 (the limit is 255)
 -- stderr-contains: = help: each bound on a trait the program declares takes one of the 255 places
-trait Tr {
-  fn tr(self) -> Int
+trait T0 {
+  fn t0(self) -> Int
 }
 
-trait Tr for Int {
-  fn tr(self) -> Int { self + 1 }
+trait T0 for Int {
+  fn t0(self) -> Int { self + 1 }
+}
+
+trait T1 {
+  fn t1(self) -> Int
+}
+
+trait T1 for Int {
+  fn t1(self) -> Int { self + 1 }
+}
+
+trait T2 {
+  fn t2(self) -> Int
+}
+
+trait T2 for Int {
+  fn t2(self) -> Int { self + 1 }
+}
+
+trait T3 {
+  fn t3(self) -> Int
+}
+
+trait T3 for Int {
+  fn t3(self) -> Int { self + 1 }
 }
 
 trait Go {
-  fn go(self, x: a) -> Int where a: Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr
+  fn go(self, p0: a0, p1: a1, p2: a2, p3: a3, p4: a4, p5: a5, p6: a6, p7: a7, p8: a8, p9: a9, p10: a10, p11: a11, p12: a12, p13: a13, p14: a14, p15: a15, p16: a16, p17: a17, p18: a18, p19: a19, p20: a20, p21: a21, p22: a22, p23: a23, p24: a24, p25: a25, p26: a26, p27: a27, p28: a28, p29: a29, p30: a30, p31: a31, p32: a32, p33: a33, p34: a34, p35: a35, p36: a36, p37: a37, p38: a38, p39: a39, p40: a40, p41: a41, p42: a42, p43: a43, p44: a44, p45: a45, p46: a46, p47: a47, p48: a48, p49: a49, p50: a50, n: Int) -> Int where a0: T0 + T1 + T2 + T3, a1: T0 + T1 + T2 + T3, a2: T0 + T1 + T2 + T3, a3: T0 + T1 + T2 + T3, a4: T0 + T1 + T2 + T3, a5: T0 + T1 + T2 + T3, a6: T0 + T1 + T2 + T3, a7: T0 + T1 + T2 + T3, a8: T0 + T1 + T2 + T3, a9: T0 + T1 + T2 + T3, a10: T0 + T1 + T2 + T3, a11: T0 + T1 + T2 + T3, a12: T0 + T1 + T2 + T3, a13: T0 + T1 + T2 + T3, a14: T0 + T1 + T2 + T3, a15: T0 + T1 + T2 + T3, a16: T0 + T1 + T2 + T3, a17: T0 + T1 + T2 + T3, a18: T0 + T1 + T2 + T3, a19: T0 + T1 + T2 + T3, a20: T0 + T1 + T2 + T3, a21: T0 + T1 + T2 + T3, a22: T0 + T1 + T2 + T3, a23: T0 + T1 + T2 + T3, a24: T0 + T1 + T2 + T3, a25: T0 + T1 + T2 + T3, a26: T0 + T1 + T2 + T3, a27: T0 + T1 + T2 + T3, a28: T0 + T1 + T2 + T3, a29: T0 + T1 + T2 + T3, a30: T0 + T1 + T2 + T3, a31: T0 + T1 + T2 + T3, a32: T0 + T1 + T2 + T3, a33: T0 + T1 + T2 + T3, a34: T0 + T1 + T2 + T3, a35: T0 + T1 + T2 + T3, a36: T0 + T1 + T2 + T3, a37: T0 + T1 + T2 + T3, a38: T0 + T1 + T2 + T3, a39: T0 + T1 + T2 + T3, a40: T0 + T1 + T2 + T3, a41: T0 + T1 + T2 + T3, a42: T0 + T1 + T2 + T3, a43: T0 + T1 + T2 + T3, a44: T0 + T1 + T2 + T3, a45: T0 + T1 + T2 + T3, a46: T0 + T1 + T2 + T3, a47: T0 + T1 + T2 + T3, a48: T0 + T1 + T2 + T3, a49: T0 + T1 + T2 + T3, a50: T0 + T1 + T2 + T3
 }
 
 type Box { n: Int }
 
 trait Go for Box {
-  fn go(self, x: a) -> Int where a: Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr {
-    Tr.tr(x)
+  fn go(self, p0: a0, p1: a1, p2: a2, p3: a3, p4: a4, p5: a5, p6: a6, p7: a7, p8: a8, p9: a9, p10: a10, p11: a11, p12: a12, p13: a13, p14: a14, p15: a15, p16: a16, p17: a17, p18: a18, p19: a19, p20: a20, p21: a21, p22: a22, p23: a23, p24: a24, p25: a25, p26: a26, p27: a27, p28: a28, p29: a29, p30: a30, p31: a31, p32: a32, p33: a33, p34: a34, p35: a35, p36: a36, p37: a37, p38: a38, p39: a39, p40: a40, p41: a41, p42: a42, p43: a43, p44: a44, p45: a45, p46: a46, p47: a47, p48: a48, p49: a49, p50: a50, n: Int) -> Int where a0: T0 + T1 + T2 + T3, a1: T0 + T1 + T2 + T3, a2: T0 + T1 + T2 + T3, a3: T0 + T1 + T2 + T3, a4: T0 + T1 + T2 + T3, a5: T0 + T1 + T2 + T3, a6: T0 + T1 + T2 + T3, a7: T0 + T1 + T2 + T3, a8: T0 + T1 + T2 + T3, a9: T0 + T1 + T2 + T3, a10: T0 + T1 + T2 + T3, a11: T0 + T1 + T2 + T3, a12: T0 + T1 + T2 + T3, a13: T0 + T1 + T2 + T3, a14: T0 + T1 + T2 + T3, a15: T0 + T1 + T2 + T3, a16: T0 + T1 + T2 + T3, a17: T0 + T1 + T2 + T3, a18: T0 + T1 + T2 + T3, a19: T0 + T1 + T2 + T3, a20: T0 + T1 + T2 + T3, a21: T0 + T1 + T2 + T3, a22: T0 + T1 + T2 + T3, a23: T0 + T1 + T2 + T3, a24: T0 + T1 + T2 + T3, a25: T0 + T1 + T2 + T3, a26: T0 + T1 + T2 + T3, a27: T0 + T1 + T2 + T3, a28: T0 + T1 + T2 + T3, a29: T0 + T1 + T2 + T3, a30: T0 + T1 + T2 + T3, a31: T0 + T1 + T2 + T3, a32: T0 + T1 + T2 + T3, a33: T0 + T1 + T2 + T3, a34: T0 + T1 + T2 + T3, a35: T0 + T1 + T2 + T3, a36: T0 + T1 + T2 + T3, a37: T0 + T1 + T2 + T3, a38: T0 + T1 + T2 + T3, a39: T0 + T1 + T2 + T3, a40: T0 + T1 + T2 + T3, a41: T0 + T1 + T2 + T3, a42: T0 + T1 + T2 + T3, a43: T0 + T1 + T2 + T3, a44: T0 + T1 + T2 + T3, a45: T0 + T1 + T2 + T3, a46: T0 + T1 + T2 + T3, a47: T0 + T1 + T2 + T3, a48: T0 + T1 + T2 + T3, a49: T0 + T1 + T2 + T3, a50: T0 + T1 + T2 + T3 {
+    T0.t0(p0)
   }
 }
 
 fn main() {
-  println(Go.go(Box { n: 1 }, 1))
+  println(Go.go(Box { n: 1 }, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51))
 }

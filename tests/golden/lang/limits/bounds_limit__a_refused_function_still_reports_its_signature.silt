@@ -6,20 +6,32 @@
 -- stderr-contains: error[compile]: too many parameters and bounds of a function: 257 (the limit is 255)
 -- stderr-contains: unknown type 'Nope'
 -- stderr-contains: unknown type 'Strin'
--- stderr-contains: type variable 'b' in the where clause of 'other' is not in its signature
+-- stderr-contains: type variable 'b0' in the where clause of 'other' is not in its signature
 -- stderr-not-contains: of a function: 256
-trait Tr {
-  fn tr(self) -> Int
+trait T0 {
+  fn t0(self) -> Int
 }
 
-fn go(x: a, y: Nope) -> Strin where a: Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr {
+trait T1 {
+  fn t1(self) -> Int
+}
+
+trait T2 {
+  fn t2(self) -> Int
+}
+
+trait T3 {
+  fn t3(self) -> Int
+}
+
+fn go(p0: a0, p1: a1, p2: a2, p3: a3, p4: a4, p5: a5, p6: a6, p7: a7, p8: a8, p9: a9, p10: a10, p11: a11, p12: a12, p13: a13, p14: a14, p15: a15, p16: a16, p17: a17, p18: a18, p19: a19, p20: a20, p21: a21, p22: a22, p23: a23, p24: a24, p25: a25, p26: a26, p27: a27, p28: a28, p29: a29, p30: a30, p31: a31, p32: a32, p33: a33, p34: a34, p35: a35, p36: a36, p37: a37, p38: a38, p39: a39, p40: a40, p41: a41, p42: a42, p43: a43, p44: a44, p45: a45, p46: a46, p47: a47, p48: a48, p49: a49, p50: a50, n: Int, y: Nope) -> Strin where a0: T0 + T1 + T2 + T3, a1: T0 + T1 + T2 + T3, a2: T0 + T1 + T2 + T3, a3: T0 + T1 + T2 + T3, a4: T0 + T1 + T2 + T3, a5: T0 + T1 + T2 + T3, a6: T0 + T1 + T2 + T3, a7: T0 + T1 + T2 + T3, a8: T0 + T1 + T2 + T3, a9: T0 + T1 + T2 + T3, a10: T0 + T1 + T2 + T3, a11: T0 + T1 + T2 + T3, a12: T0 + T1 + T2 + T3, a13: T0 + T1 + T2 + T3, a14: T0 + T1 + T2 + T3, a15: T0 + T1 + T2 + T3, a16: T0 + T1 + T2 + T3, a17: T0 + T1 + T2 + T3, a18: T0 + T1 + T2 + T3, a19: T0 + T1 + T2 + T3, a20: T0 + T1 + T2 + T3, a21: T0 + T1 + T2 + T3, a22: T0 + T1 + T2 + T3, a23: T0 + T1 + T2 + T3, a24: T0 + T1 + T2 + T3, a25: T0 + T1 + T2 + T3, a26: T0 + T1 + T2 + T3, a27: T0 + T1 + T2 + T3, a28: T0 + T1 + T2 + T3, a29: T0 + T1 + T2 + T3, a30: T0 + T1 + T2 + T3, a31: T0 + T1 + T2 + T3, a32: T0 + T1 + T2 + T3, a33: T0 + T1 + T2 + T3, a34: T0 + T1 + T2 + T3, a35: T0 + T1 + T2 + T3, a36: T0 + T1 + T2 + T3, a37: T0 + T1 + T2 + T3, a38: T0 + T1 + T2 + T3, a39: T0 + T1 + T2 + T3, a40: T0 + T1 + T2 + T3, a41: T0 + T1 + T2 + T3, a42: T0 + T1 + T2 + T3, a43: T0 + T1 + T2 + T3, a44: T0 + T1 + T2 + T3, a45: T0 + T1 + T2 + T3, a46: T0 + T1 + T2 + T3, a47: T0 + T1 + T2 + T3, a48: T0 + T1 + T2 + T3, a49: T0 + T1 + T2 + T3, a50: T0 + T1 + T2 + T3 {
   ""
 }
 
-fn other(x: Int) -> Int where b: Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr + Tr {
+fn other(x: Int, y: Int, z: Int, w: Int) -> Int where b0: T0 + T1 + T2 + T3, b1: T0 + T1 + T2 + T3, b2: T0 + T1 + T2 + T3, b3: T0 + T1 + T2 + T3, b4: T0 + T1 + T2 + T3, b5: T0 + T1 + T2 + T3, b6: T0 + T1 + T2 + T3, b7: T0 + T1 + T2 + T3, b8: T0 + T1 + T2 + T3, b9: T0 + T1 + T2 + T3, b10: T0 + T1 + T2 + T3, b11: T0 + T1 + T2 + T3, b12: T0 + T1 + T2 + T3, b13: T0 + T1 + T2 + T3, b14: T0 + T1 + T2 + T3, b15: T0 + T1 + T2 + T3, b16: T0 + T1 + T2 + T3, b17: T0 + T1 + T2 + T3, b18: T0 + T1 + T2 + T3, b19: T0 + T1 + T2 + T3, b20: T0 + T1 + T2 + T3, b21: T0 + T1 + T2 + T3, b22: T0 + T1 + T2 + T3, b23: T0 + T1 + T2 + T3, b24: T0 + T1 + T2 + T3, b25: T0 + T1 + T2 + T3, b26: T0 + T1 + T2 + T3, b27: T0 + T1 + T2 + T3, b28: T0 + T1 + T2 + T3, b29: T0 + T1 + T2 + T3, b30: T0 + T1 + T2 + T3, b31: T0 + T1 + T2 + T3, b32: T0 + T1 + T2 + T3, b33: T0 + T1 + T2 + T3, b34: T0 + T1 + T2 + T3, b35: T0 + T1 + T2 + T3, b36: T0 + T1 + T2 + T3, b37: T0 + T1 + T2 + T3, b38: T0 + T1 + T2 + T3, b39: T0 + T1 + T2 + T3, b40: T0 + T1 + T2 + T3, b41: T0 + T1 + T2 + T3, b42: T0 + T1 + T2 + T3, b43: T0 + T1 + T2 + T3, b44: T0 + T1 + T2 + T3, b45: T0 + T1 + T2 + T3, b46: T0 + T1 + T2 + T3, b47: T0 + T1 + T2 + T3, b48: T0 + T1 + T2 + T3, b49: T0 + T1 + T2 + T3, b50: T0 + T1 + T2 + T3, b51: T0 + T1 + T2 + T3, b52: T0 + T1 + T2 + T3, b53: T0 + T1 + T2 + T3, b54: T0 + T1 + T2 + T3, b55: T0 + T1 + T2 + T3, b56: T0 + T1 + T2 + T3, b57: T0 + T1 + T2 + T3, b58: T0 + T1 + T2 + T3, b59: T0 + T1 + T2 + T3, b60: T0 + T1 + T2 + T3, b61: T0 + T1 + T2 + T3, b62: T0 + T1 + T2 + T3 {
   x
 }
 
 fn main() {
-  println(other(1))
+  println(other(1, 2, 3, 4))
 }

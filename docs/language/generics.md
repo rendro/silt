@@ -100,9 +100,9 @@ fn compose(f: Fn(b) -> c, g: Fn(a) -> b) -> Fn(a) -> c {
 }
 ```
 
-Every lowercase name in a type annotation that is not already bound
-becomes a fresh type variable at the binding point. Subsequent uses of
-the same name refer to the same variable.
+Every lowercase name but `self` in a type annotation that is not already
+bound becomes a fresh type variable at the binding point. Subsequent uses
+of the same name refer to the same variable.
 
 A closure has no type variables of its own: its parameters may name those
 of the function around it, and any other is an error. Leave the type out,

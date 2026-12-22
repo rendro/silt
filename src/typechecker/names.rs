@@ -2482,9 +2482,10 @@ impl Resolver<'_> {
                 for sup in &mut t.supertraits {
                     self.trait_ref(sup);
                 }
-                for wc in &mut t.param_where_clauses {
-                    self.where_clause(wc);
-                }
+                self.refuse_repeated_bounds(
+                    (t.supertraits.iter()).map(|r| (t.name, r.name, r.res, &r.args[..], r.span)),
+                );
+                self.where_clauses(&mut t.param_where_clauses);
                 // (`Self` is a type in a default body: `Self.empty()`.)
                 let around = std::mem::replace(&mut self.type_vars, vec![intern("Self")]);
                 for m in &mut t.methods {
@@ -2502,9 +2503,7 @@ impl Resolver<'_> {
                 for arg in &mut ti.target_type_args {
                     self.type_expr(arg);
                 }
-                for wc in &mut ti.where_clauses {
-                    self.where_clause(wc);
-                }
+                self.where_clauses(&mut ti.where_clauses);
                 // (The header's type variables are its methods' too.)
                 let mut header = ti.target_param_names.clone();
                 for te in ti.trait_args.iter().chain(&ti.target_type_args) {
@@ -2570,10 +2569,47 @@ impl Resolver<'_> {
         }
     }
 
-    fn where_clause(&mut self, wc: &mut WhereClause) {
-        wc.trait_res = self.trait_name(wc.trait_module, wc.trait_name, wc.trait_name_span);
-        for arg in &mut wc.trait_args {
-            self.type_expr(arg);
+    fn where_clauses(&mut self, clauses: &mut [WhereClause]) {
+        for wc in &mut *clauses {
+            wc.trait_res = self.trait_name(wc.trait_module, wc.trait_name, wc.trait_name_span);
+            for arg in &mut wc.trait_args {
+                self.type_expr(arg);
+            }
+        }
+        self.refuse_repeated_bounds(clauses.iter().map(|wc| {
+            let args = &wc.trait_args[..];
+            let at = wc.trait_name_span;
+            (wc.type_param, wc.trait_name, wc.trait_res, args, at)
+        }));
+    }
+
+    /// Refuse each of `bounds` (whose it is, a type variable's or a
+    /// trait's; the trait, what that names, its arguments, its place)
+    /// that an earlier one says already, under the same name or another
+    /// (`a: m.Show + Show`).
+    fn refuse_repeated_bounds<'b>(
+        &mut self,
+        bounds: impl Iterator<Item = (Symbol, Symbol, Option<Res>, &'b [TypeExpr], Span)>,
+    ) {
+        let mut seen: HashMap<(Symbol, DefId), Vec<(&[TypeExpr], Span)>> = HashMap::new();
+        for (of, name, res, args, span) in bounds {
+            // (A trait that is none is reported where it is written.)
+            let Some(Res::Def(id)) = res else {
+                continue;
+            };
+            let earlier = seen.entry((of, id)).or_default();
+            let same = |other: &&(&[TypeExpr], Span)| same_types(other.0, args);
+            match earlier.iter().find(same) {
+                Some((_, first)) => self.error(
+                    Diagnostic::error(
+                        Code::InvalidTypeAnnotation,
+                        span,
+                        format!("'{name}' is written twice as a bound of '{of}': write it once"),
+                    )
+                    .with_label(*first, "first written here"),
+                ),
+                None => earlier.push((args, span)),
+            }
         }
     }
 
@@ -2601,9 +2637,7 @@ impl Resolver<'_> {
     }
 
     fn fn_decl_inner(&mut self, f: &mut FnDecl) {
-        for wc in &mut f.where_clauses {
-            self.where_clause(wc);
-        }
+        self.where_clauses(&mut f.where_clauses);
         if let Some(ret) = &mut f.return_type {
             self.type_expr(ret);
         }

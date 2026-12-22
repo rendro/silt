@@ -471,6 +471,33 @@ impl TypeExpr {
     }
 }
 
+/// Whether the types `a` are the types `b`, as the resolver read them:
+/// two names of one definition are one type.
+pub(crate) fn same_types(a: &[TypeExpr], b: &[TypeExpr]) -> bool {
+    use TypeExprKind::*;
+    let named = |a: &TypeExpr, b: &TypeExpr, x: Symbol, y: Symbol| {
+        a.res == b.res && (x == y || matches!(a.res, Some(Res::Def(_))))
+    };
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| match (&a.kind, &b.kind) {
+            (Named { name: x, .. }, Named { name: y, .. }) => named(a, b, *x, *y),
+            (
+                Generic {
+                    name: x, args: xs, ..
+                },
+                Generic {
+                    name: y, args: ys, ..
+                },
+            ) => named(a, b, *x, *y) && same_types(xs, ys),
+            (Tuple(xs), Tuple(ys)) => same_types(xs, ys),
+            (Function(xs, x), Function(ys, y)) => {
+                same_types(xs, ys) && same_types(std::slice::from_ref(x), std::slice::from_ref(y))
+            }
+            (SelfType, SelfType) => true,
+            _ => false,
+        })
+}
+
 /// The refusal of an impl's target that is no named type (a tuple, a
 /// function type), written or through an alias.
 pub(crate) const IMPL_TARGET_NOT_NAMED: &str =

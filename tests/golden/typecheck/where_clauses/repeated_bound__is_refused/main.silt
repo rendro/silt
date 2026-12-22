@@ -1,0 +1,37 @@
+-- cmd: check
+-- exit: 1
+-- A bound is written once: the same trait with the same arguments,
+-- under whatever name.
+import m
+import m.{ Show, Conv }
+
+type Box(t) {
+  held: t,
+}
+
+trait A: Display + Display {
+  fn a(self) -> Int
+}
+
+trait B(p): Conv(p) + Conv(Int) + m.Conv(p)
+where p: Equal + Equal {
+  fn b(self) -> Int
+}
+
+trait Show for Box(t) where t: Show + m.Show {
+  fn show(self) -> String {
+    Show.show(self.held)
+  }
+}
+
+fn f(x: a, y: b) -> a where a: Equal + Hash + Equal, b: Equal {
+  x
+}
+
+fn g(x: a) -> Int where a: Conv(List(Int)) + Conv(Int) + Conv(List(Int)) {
+  Conv.conv(x)
+}
+
+fn main() {
+  println(f(1, 2))
+}

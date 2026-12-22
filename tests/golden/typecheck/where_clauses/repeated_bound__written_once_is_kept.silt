@@ -1,0 +1,27 @@
+-- One trait with different arguments, and one bound on two variables,
+-- are no repetition.
+trait Conv(a) {
+  fn conv(self) -> a
+}
+
+trait Conv(Int) for Bool {
+  fn conv(self) -> Int {
+    1
+  }
+}
+
+trait Conv(String) for Bool {
+  fn conv(self) -> String {
+    "one"
+  }
+}
+
+fn f(x: a, y: b) -> (Int, String) where a: Conv(Int) + Conv(String) + Equal, b: Equal {
+  let n: Int = Conv.conv(x)
+  let s: String = Conv.conv(x)
+  (n, s)
+}
+
+fn main() {
+  println(f(true, 2))
+}

@@ -1,0 +1,37 @@
+error[parse]: 'map' stands twice in this import: write it once
+ --> written_twice_or_empty__is_refused.silt:4:20
+   |
+ 4 | import list.{ map, map, filter }
+   |                    ^^^ 'map' stands twice in this import: write it once
+ ::: written_twice_or_empty__is_refused.silt:4:15
+   |
+ 4 | import list.{ map, map, filter }
+   |               --- first written here
+
+error[parse]: type parameter 'self' has the name of the value a method is called on
+ --> written_twice_or_empty__is_refused.silt:10:12
+    |
+ 10 | type Named(self) {
+    |            ^^^^ type parameter 'self' has the name of the value a method is called on
+  = help: name it otherwise, `a` say
+
+error[parse]: `self` is a value, the one a trait's method is called on, and names no type
+ --> written_twice_or_empty__is_refused.silt:14:9
+    |
+ 14 | fn f(x: self) -> self {
+    |         ^^^^ `self` is a value, the one a trait's method is called on, and names no type
+  = help: the type of `self` is written `Self`; a type variable has another name, `a` say
+
+error[parse]: `self` is a value, the one a trait's method is called on, and names no type
+ --> written_twice_or_empty__is_refused.silt:18:15
+    |
+ 18 | fn g(xs: List(self)) -> Int {
+    |               ^^^^ `self` is a value, the one a trait's method is called on, and names no type
+  = help: the type of `self` is written `Self`; a type variable has another name, `a` say
+
+error[parse]: a record update without a field changes nothing
+ --> written_twice_or_empty__is_refused.silt:24:13
+    |
+ 24 |   println(p.{})
+    |             ^^ a record update without a field changes nothing
+  = help: leave out the `.{}`, or write the fields to change, as in `p.{ x: 2 }`

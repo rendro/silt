@@ -1,0 +1,10 @@
+-- A trait of another module, for the bounds.
+pub trait Show {
+  fn show(self) -> String
+}
+
+pub trait Conv(a) {
+  fn conv(self) -> a
+}
+
+pub type Num = Int

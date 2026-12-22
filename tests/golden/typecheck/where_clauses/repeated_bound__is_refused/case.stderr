@@ -1,0 +1,59 @@
+error[type]: 'Display' is written twice as a bound of 'A': write it once
+ --> main.silt:12:20
+    |
+ 12 | trait A: Display + Display {
+    |                    ^^^^^^^ 'Display' is written twice as a bound of 'A': write it once
+ ::: main.silt:12:10
+    |
+ 12 | trait A: Display + Display {
+    |          ------- first written here
+
+error[type]: 'Conv' is written twice as a bound of 'B': write it once
+ --> main.silt:16:37
+    |
+ 16 | trait B(p): Conv(p) + Conv(Int) + m.Conv(p)
+    |                                     ^^^^ 'Conv' is written twice as a bound of 'B': write it once
+ ::: main.silt:16:13
+    |
+ 16 | trait B(p): Conv(p) + Conv(Int) + m.Conv(p)
+    |             ---- first written here
+
+error[type]: 'Equal' is written twice as a bound of 'p': write it once
+ --> main.silt:17:18
+    |
+ 17 | where p: Equal + Equal {
+    |                  ^^^^^ 'Equal' is written twice as a bound of 'p': write it once
+ ::: main.silt:17:10
+    |
+ 17 | where p: Equal + Equal {
+    |          ----- first written here
+
+error[type]: 'Show' is written twice as a bound of 't': write it once
+ --> main.silt:21:41
+    |
+ 21 | trait Show for Box(t) where t: Show + m.Show {
+    |                                         ^^^^ 'Show' is written twice as a bound of 't': write it once
+ ::: main.silt:21:32
+    |
+ 21 | trait Show for Box(t) where t: Show + m.Show {
+    |                                ---- first written here
+
+error[type]: 'Equal' is written twice as a bound of 'a': write it once
+ --> main.silt:27:47
+    |
+ 27 | fn f(x: a, y: b) -> a where a: Equal + Hash + Equal, b: Equal {
+    |                                               ^^^^^ 'Equal' is written twice as a bound of 'a': write it once
+ ::: main.silt:27:32
+    |
+ 27 | fn f(x: a, y: b) -> a where a: Equal + Hash + Equal, b: Equal {
+    |                                ----- first written here
+
+error[type]: 'Conv' is written twice as a bound of 'a': write it once
+ --> main.silt:31:58
+    |
+ 31 | fn g(x: a) -> Int where a: Conv(List(Int)) + Conv(Int) + Conv(List(Int)) {
+    |                                                          ^^^^ 'Conv' is written twice as a bound of 'a': write it once
+ ::: main.silt:31:28
+    |
+ 31 | fn g(x: a) -> Int where a: Conv(List(Int)) + Conv(Int) + Conv(List(Int)) {
+    |                            ---- first written here
