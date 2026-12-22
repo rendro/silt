@@ -1,5 +1,5 @@
 text 2.5e-400
-  parse Int:    Err(json type mismatch at line 1, column 1: expected Int, got a number with a fraction)
+  parse Int:    Err(json type mismatch at line 1, column 1: expected Int, got a Float)
   parse Float:  Ok(0.0)
   value:        Float(0.0)
   decode Int:   Err(json type mismatch: expected Int, got a Float)
