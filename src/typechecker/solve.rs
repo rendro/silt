@@ -136,11 +136,6 @@ pub(super) const TOO_DEEP: &str =
 /// number (`gap_message`).
 const DEEP: &str = "it is too many types deep";
 
-/// The judgement's reason for a type whose parts, none of them of a type
-/// it is inside, go on past `STRUCTURE_DEPTH`: its message names the
-/// number (`gap_message`).
-const DEEP: &str = "it is too many types deep";
-
 /// The judgement's reason for a type holding more types at their
 /// arguments than it looks into (`decodable::INSTANCE_LIMIT`): its
 /// message names the count (`gap_message`).
