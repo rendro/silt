@@ -8213,7 +8213,7 @@ deep fn deep(n: Int) -> Int {
         let source = format!("{DEEP}{main}");
         let (program, given) = compile_given(&source).unwrap_or_else(|e| panic!("{e:?}"));
         vm.run_program(&program)?;
-        vm.settle();
+        vm.stop_tasks();
         Ok(given.last().unwrap_or(Value::Unit))
     }
 

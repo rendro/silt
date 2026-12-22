@@ -1,0 +1,8 @@
+error[runtime]: deadlock on main thread: task.join with no progress possible
+ --> r17__a_deadlock_names_the_task_that_is_stuck_before_idle_streams.silt:17:3
+    |
+ 17 |   task.join([..same, { -> channel.send(never, stream.length(channel.new(0))) }])
+    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ deadlock on main thread: task.join with no progress possible
+  = help: a piece of `task.join` at r17__a_deadlock_names_the_task_that_is_stuck_before_idle_streams.silt:16:37 waits to receive from <channel:12> (10 of them)
+  = help: a piece of `task.join` at r17__a_deadlock_names_the_task_that_is_stuck_before_idle_streams.silt:17:22 waits to receive from <channel:13>
+  = help: the `stream.from_range` source at r17__a_deadlock_names_the_task_that_is_stuck_before_idle_streams.silt:13:37 waits for its output to be read (12 of them)

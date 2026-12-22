@@ -893,8 +893,6 @@ src/scheduler.rs: pub failures
 src/scheduler.rs: pub first_at
 src/scheduler.rs: pub mod test_support
 src/scheduler.rs: pub not_shown
-src/scheduler.rs: pub owner
-src/scheduler.rs: pub owner
 src/scheduler.rs: pub stage
 src/scheduler.rs: pub stage_call
 src/scheduler.rs: pub struct NotShown
@@ -1415,11 +1413,9 @@ src/vm/mod.rs: pub fn set_exit
 src/vm/mod.rs: pub fn set_frame_budget
 src/vm/mod.rs: pub fn set_step_budget
 src/vm/mod.rs: pub fn set_time_slice
-src/vm/mod.rs: pub fn settle
 src/vm/mod.rs: pub fn slots_set_again
 src/vm/mod.rs: pub fn stop_tasks
 src/vm/mod.rs: pub fn submit_panicking_io_for_test
-src/vm/mod.rs: pub fn wait_until_idle
 src/vm/mod.rs: pub struct Vm
 src/vm/mod.rs: pub use crate::runtime::handle::WriteMoment
 src/vm/mod.rs: pub use crate::runtime::handle::WriteWatching

@@ -1,0 +1,30 @@
+-- cmd: test
+-- repeat: 3
+-- The stream of the file's top-level code has failed before the second
+-- test reads the failure: what a read has raised is not reported again.
+import channel
+import stream
+import task
+import test
+import time
+
+let about_to_fail: Channel(()) = channel.new(1)
+
+let held = stream.from_list([1])
+  |> stream.map { n ->
+    channel.send(about_to_fail, ())
+    n / 0
+  }
+  |> stream.buffered(1)
+
+fn test_waits_until_the_stream_has_failed() {
+  let _ = channel.receive(about_to_fail)
+  time.sleep(time.ms(500))
+}
+
+fn test_reads_the_failure() {
+  match task.guard { -> channel.receive(held) } {
+    Ok(_) -> panic("no failure")
+    Err(e) -> test.assert_eq(e.message, "division by zero")
+  }
+}

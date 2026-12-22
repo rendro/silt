@@ -261,7 +261,8 @@ impl Canceller {
     }
 
     /// Ask once. The server does not say whether a statement was
-    /// cancelled, and a request that comes when none runs does nothing.
+    /// cancelled, and a request that comes when none runs does nothing
+    /// ([`TxCell::cancel_the_statement`] asks again).
     fn cancel(&self) {
         self.mark();
         if let Ok(runtime) = new_runtime() {
@@ -844,6 +845,28 @@ impl TxCell {
         holder.stream_waits = waits;
         self.changed.notify_all();
         true
+    }
+
+    /// Have the server cancel the statement that holds the connection:
+    /// ask until it has let the connection go. One request is not enough:
+    /// the server does nothing with one that comes before the statement
+    /// does, or between two messages of it, and the statement then ran for
+    /// as long as it liked, with everything that waited for the connection.
+    /// (No request can meet another's statement: the connection is not
+    /// used again, [`Canceller::sent`].)
+    fn cancel_the_statement(&self, canceller: &Canceller) {
+        let mut pause = Duration::from_millis(20);
+        loop {
+            canceller.cancel();
+            let (holder, _) = (self.changed)
+                .wait_timeout_while(self.holder(), pause, |holder| holder.held)
+                .unwrap_or_else(|e| e.into_inner());
+            if !holder.held {
+                return;
+            }
+            drop(holder);
+            pause = (2 * pause).min(Duration::from_secs(1));
+        }
     }
 
     /// Whether the transaction ends.
@@ -2654,9 +2677,11 @@ impl Helper {
     /// Wait for the task `handle` of a batch to end: how it ended if not
     /// with every row sent (or its stream closed): the error of the row
     /// after them (`Ok`), which the stream ends with; or the failure of
-    /// an impl (`Err`), `None` if the program ended first.
+    /// an impl (`Err`), `None` if the program ended first. (It waits for
+    /// the task's stop too: a task that is stopped with the program's
+    /// others has no result.)
     fn ended(scheduler: &Scheduler, handle: &TaskHandle) -> Option<Result<Value, Option<VmError>>> {
-        let wait = Wait::new(vec![Arm::Cell(handle.done())]);
+        let wait = Wait::new(vec![Arm::Cell(handle.done()), Arm::Cell(handle.stopped())]);
         let _ = scheduler.block_thread(wait, crate::scheduler::Blocks::Thread);
         match handle.try_get() {
             Some(Ok(Value::Variant(result))) if result.is(bv::OK) => None,
@@ -3995,7 +4020,7 @@ fn statement_then(
                 }
                 canceller.mark();
                 runtime.io_pool.background(pg_timeout_err, move || {
-                    canceller.cancel();
+                    cell.cancel_the_statement(&canceller);
                     Value::Unit
                 });
             })
@@ -4152,7 +4177,7 @@ fn roll_back_abandoned(entry: TxEntry) {
         Ok(conn) => conn,
         Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         Err(TryLockError::WouldBlock) => {
-            entry.canceller.cancel();
+            entry.cell.cancel_the_statement(&entry.canceller);
             entry.cell.conn.lock().unwrap_or_else(|e| e.into_inner())
         }
     };
@@ -4195,6 +4220,23 @@ fn end_tx(entry: Option<TxEntry>, returned: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The wait for a batch of rows is over when its task has ended
+    /// without a result: one that was stopped, with the program's other
+    /// tasks, before its first slice. (The program never ended.)
+    #[test]
+    fn a_batch_whose_task_was_stopped_has_ended() {
+        let vm = Vm::new(crate::HostIo::buffer(&crate::Buffer::new()));
+        let handle = Arc::new(TaskHandle::with_owner(0, 0));
+        handle.stop(vm.scheduler().wake());
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ended = Helper::ended(vm.scheduler(), &handle);
+            let _ = tell.send(matches!(ended, Some(Err(None))));
+        });
+        let ended = told.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(ended, Ok(true));
+    }
 
     /// The record the module builds has the fields of its type, in the
     /// type's order (`Value::builtin_record` says so in a debug build),

@@ -404,7 +404,7 @@ fn main() {
     let mut vm = Vm::new(HostIo::buffer(&out));
     let first = vm.run_program(&program).expect_err("the exit");
     assert_eq!(first.exit, Some(7));
-    vm.settle();
+    vm.stop_tasks();
     let again = vm.run_program(&program).expect_err("the exit again");
     assert_eq!(again.exit, Some(7));
     drop(vm);

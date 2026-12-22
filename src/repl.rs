@@ -12,6 +12,7 @@ use rustyline::validate::Validator;
 use rustyline::{Context, Editor, Helper};
 
 use crate::builtins::registry::docs::signature_block;
+use crate::cli::println;
 use crate::defs::ModuleId;
 use crate::diagnostic::{Diagnostic, FilesFrom, render_human};
 use crate::intern;
@@ -1323,7 +1324,7 @@ fn report_task_failures(repl: &Repl) {
     for failure in &taken.failures {
         texts.push(repl.render(&failure.report_error().to_diagnostic()));
     }
-    for not_shown in &taken.not_shown {
+    if let Some(not_shown) = &taken.not_shown {
         texts.push(repl.render(&not_shown.diagnostic()));
     }
     crate::scheduler::report(|| {

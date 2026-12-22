@@ -461,6 +461,8 @@ pub(crate) struct HeldProgramFiles {
             (String, Option<crate::diagnostic::ShownPlace>),
         >,
     >,
+    /// How a frame in no file is named, held for the same reason.
+    no_place: std::sync::OnceLock<String>,
 }
 
 impl HeldProgramFiles {
@@ -471,6 +473,7 @@ impl HeldProgramFiles {
             path: path.to_string(),
             sources: program.files.clone(),
             names: Default::default(),
+            no_place: Default::default(),
         })
     }
 }
@@ -492,6 +495,49 @@ impl crate::diagnostic::SourceView for HeldProgramFiles {
     }
 
     fn frame(&self, span: crate::source::Span) -> String {
-        ProgramFiles::new(&self.path, &self.sources).frame(span)
+        let unplaced = || ProgramFiles::new(&self.path, &self.sources).frame(span);
+        match self.locate(span) {
+            Some(located) => located.place(),
+            None => self.no_place.get_or_init(unplaced).clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostic::SourceView;
+    use crate::source::{SourceMap, SourceName, Span};
+
+    /// The place of a report and the frames of its call stack are named
+    /// from one reading of the file system for each file, however many
+    /// errors the program catches: a name that was read is not read
+    /// again. (The names are changed here behind the files' back, which
+    /// a second reading would undo.)
+    #[test]
+    fn a_file_is_named_from_one_reading_for_every_error() {
+        let mut sources = SourceMap::new();
+        let main = sources.add(
+            SourceName::Path("main.silt".into()),
+            "fn main() { 1 }".into(),
+        );
+        let held = HeldProgramFiles {
+            path: "main.silt".to_string(),
+            sources: std::sync::Arc::new(sources),
+            names: Default::default(),
+            no_place: Default::default(),
+        };
+        let span = Span::point(main, 12);
+        assert_eq!(held.frame(span), "main.silt:1:13");
+        assert_eq!(held.frame(Span::BUILTIN), "main.silt:<unknown location>");
+        for (name, _) in held.names.lock().values_mut() {
+            *name = "read once".to_string();
+        }
+        assert_eq!(held.frame(span), "read once:1:13");
+        assert_eq!(
+            held.locate(span).map(|at| at.file).as_deref(),
+            Some("read once")
+        );
+        assert!(held.no_place.get().is_some());
     }
 }

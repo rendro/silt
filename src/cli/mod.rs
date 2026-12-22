@@ -16,6 +16,21 @@
 //!   - `watch` — what `--watch` of `run`, `check`, `test` and `disasm`
 //!     watches.
 
+/// What the commands and the REPL write on stdout goes through [`say`]:
+/// std's macro of the name panics where the write fails (a full disk),
+/// which the `silt` command would tell as a bug in silt.
+macro_rules! print {
+    ($($text:tt)*) => { $crate::cli::say(&format!($($text)*)) };
+}
+
+/// `print!` with a line end.
+macro_rules! println {
+    () => { $crate::cli::say("\n") };
+    ($($text:tt)*) => { $crate::cli::say(&(format!($($text)*) + "\n")) };
+}
+#[cfg(feature = "repl")]
+pub(crate) use println;
+
 pub(crate) mod add;
 pub(crate) mod check;
 pub(crate) mod disasm;
@@ -529,6 +544,33 @@ pub fn feature_gate(
         return Some((0, usage.to_string()));
     }
     (!built).then(|| (1, feature_missing(command)))
+}
+
+/// Write `text` on stdout, for a command: a write that fails ends the
+/// process ([`stdout_failed`]).
+pub(crate) fn say(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        stdout_failed(&e);
+    }
+}
+
+/// The command cannot write what it has to say to stdout: an error on
+/// stderr, exit 1. Where the reader has closed the pipe (`silt disasm
+/// x.silt | head`) it ends quietly, as a death by SIGPIPE.
+pub(crate) fn stdout_failed(e: &std::io::Error) -> ! {
+    if e.kind() == std::io::ErrorKind::BrokenPipe {
+        crate::scheduler::exit_with_status(141);
+    }
+    let command = env::args().nth(1).unwrap_or_default();
+    let command = match COMMANDS.iter().find(|(name, _)| *name == command) {
+        Some((name, _)) => format!("silt {name}"),
+        None => "silt".to_string(),
+    };
+    let why = crate::diagnostic::io_error_text(e);
+    eprintln!("error: {command}: cannot write to stdout: {why}");
+    crate::scheduler::exit_with_status(1);
 }
 
 /// What silt says of a feature that the build does not hold.

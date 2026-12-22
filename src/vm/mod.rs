@@ -551,33 +551,6 @@ impl Vm {
         Ok(())
     }
 
-    /// Wait until the program has ended. [`Vm::run_program`] and
-    /// `Vm::call_test` return when the program's own code (`fn main`,
-    /// the test function) has returned; the stages of the streams that
-    /// the program still holds (a top-level binding holds one) may still
-    /// run. The program has ended when none of them can go on: each
-    /// has ended or waits, and no timer and no I/O operation of theirs
-    /// is pending. The tasks that still wait then are dropped, and the
-    /// failures that nothing read are final.
-    ///
-    /// `silt run` and `silt test` call this before they give the
-    /// program's result, so a stage that fails after `main` has
-    /// returned still makes the run fail, and one that never ends (the
-    /// function of a `stream.from_fn` that loops for ever) keeps the
-    /// program from ending. An
-    /// embedder that wants neither does not call it, and drops the VM
-    /// to end the program where it is.
-    ///
-    /// The tasks waited for are those of the current owner
-    /// (`Vm::set_task_owner`).
-    pub fn settle(&mut self) {
-        // The streams that the code left as it returned are closed
-        // first, as they would be by the next step of a task.
-        crate::scheduler::run_deferred();
-        self.runtime.scheduler.settle();
-        self.report_unread_failures();
-    }
-
     /// From now on, keep the failures that nothing read (a stream
     /// stage's whose output nobody read) for [`Vm::take_unread_failures`],
     /// instead of reporting them on the host's stderr: for a front end
@@ -587,9 +560,9 @@ impl Vm {
         self.runtime.scheduler.collect_unread_failures();
     }
 
-    /// The failures that nothing read and that this VM's tasks have had
-    /// since the last take, each given out once (see
-    /// [`Vm::collect_unread_failures`]).
+    /// The failures that nothing read and that the tasks of the current
+    /// owner ([`Vm::set_task_owner`]) have had since the last take, each
+    /// given out once (see [`Vm::collect_unread_failures`]).
     pub(crate) fn take_unread_failures(&self) -> crate::scheduler::UnreadFailures {
         self.runtime.scheduler.take_unread_failures()
     }
@@ -601,46 +574,37 @@ impl Vm {
     /// tasks spawned under it. 0, the default, means no owner.
     ///
     /// The owner is whose tasks the VM asks about: a deadlock is one
-    /// of the owner's tasks, [`Vm::settle`] waits for them and no
-    /// others, and the report of a task's failure carries the tag
-    /// (`crate::scheduler::UnreadFailure::owner`). `silt test`
-    /// sets one tag per test, and so judges each test by its own
-    /// tasks. The tag is the VM's: two VMs do not see each other's.
+    /// of the owner's tasks, [`Vm::stop_tasks`] stops them and no
+    /// others, and `Vm::take_unread_failures` gives their failures.
+    /// `silt test` sets one tag per test, and so judges each test by its
+    /// own tasks. The tag is the VM's: two VMs do not see each other's.
     pub(crate) fn set_task_owner(&mut self, owner: u64) {
         self.runtime.scheduler.set_owner(owner, 0);
     }
 
     /// [`Vm::set_task_owner`], for code that runs while the tasks of
     /// `outer` are still there and may work for it: a test, and the
-    /// tasks that the top-level code of its file left waiting. Those
-    /// count with the owner's when the VM waits: it is not deadlocked
-    /// while one of them can go on, and [`Vm::settle`] waits for them
-    /// too. They are not dropped with the owner's, and their failures
-    /// stay theirs.
+    /// tasks that the top-level code of its file left. Those count with
+    /// the owner's when the VM waits: it is not deadlocked while one of
+    /// them can go on. They are not stopped with the owner's, and their
+    /// failures stay theirs.
     pub(crate) fn set_task_owner_within(&mut self, owner: u64, outer: u64) {
         self.runtime.scheduler.set_owner(owner, outer);
     }
 
-    /// End the program whose own code has failed: stop its tasks
-    /// where they are, and return when all have ended. One that waits
-    /// is dropped; one that runs ends with the slice it is in. Nothing
-    /// is waited for, as after an error of `main` under `silt run`,
-    /// where the process ends; `silt test` calls this after a test
-    /// that failed, since the VM goes on to the next test.
+    /// End the program whose own code has ended, as `silt run` does.
+    /// [`Vm::run_program`] and `Vm::call_test` return when the program's
+    /// own code (`fn main`, the test function) has returned or failed; the
+    /// stages of the streams that a top-level binding holds may still
+    /// run. This stops them where they are, and returns when all have
+    /// ended: one that waits is dropped, one that runs ends with the slice
+    /// it is in. The failures that nothing read are final then, and are
+    /// reported.
+    ///
+    /// The tasks it stops are those of the current owner
+    /// (`Vm::set_task_owner`).
     pub fn stop_tasks(&mut self) {
-        crate::scheduler::run_deferred();
         self.runtime.scheduler.stop_tasks();
-        self.report_unread_failures();
-    }
-
-    /// Wait as [`Vm::settle`] does, and drop nothing: the tasks that
-    /// wait stay, for code that this VM runs next and that may wake
-    /// them. `silt test` calls this after a file's top-level code, the
-    /// tasks of which may serve the file's tests
-    /// (`Vm::set_task_owner_within`).
-    pub fn wait_until_idle(&mut self) {
-        crate::scheduler::run_deferred();
-        self.runtime.scheduler.wait_until_idle();
         self.report_unread_failures();
     }
 
@@ -970,6 +934,10 @@ impl Vm {
             base_slot: 0,
         }));
         let run = self.run_thread(floor, |vm| vm.run_frames(floor, vm.slice_steps()));
+        // (The program's own code: nothing around it catches the error.)
+        if run.is_err() {
+            self.runtime.scheduler.keep_failures();
+        }
         self.finish_run(run, floor, stack_floor)
     }
 

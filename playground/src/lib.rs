@@ -137,10 +137,9 @@ pub fn run(source: &str, clock: impl Clock + 'static, steps: u64) -> Run {
     let mut exited = None;
     let mut main_err = None;
     let failure = match vm.run_program(&program) {
-        // `main` has returned; the program ends when its tasks can do
-        // no more.
+        // `main` has returned, and the program ends there.
         Ok(()) => {
-            vm.settle();
+            vm.stop_tasks();
             None
         }
         Err(silt::VmError {

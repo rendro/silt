@@ -1,0 +1,11 @@
+error[runtime]: a `stream.buffered` stage failed and its output was never read: division by zero
+ --> r17__a_failed_stage_is_reported_with_the_deadlock_it_causes.silt:16:8
+    |
+ 16 |     |> stream.buffered(4)
+    |        ^^^^^^^^^^^^^^^^^^ a `stream.buffered` stage failed and its output was never read: division by zero
+  = help: read its output, where the failure is raised, or drop the stage if you don't need it
+error[runtime]: deadlock on main thread: channel receive with no counterparty
+ --> r17__a_failed_stage_is_reported_with_the_deadlock_it_causes.silt:18:11
+    |
+ 18 |   println(channel.receive(answers))
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^ deadlock on main thread: channel receive with no counterparty

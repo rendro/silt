@@ -28,8 +28,8 @@ process.exit(code: Int) -> Never
 
 Ends the program at once with the exit code `code`, from `main` or from any
 task. Every other task stops where it is, and nothing is waited for: no
-running task, no sleep, no pending I/O. The failures of tasks that nobody
-joined are not reported. What the program printed before the call is written
+running task, no sleep, no pending I/O. The failures of streams that nobody
+read are not reported. What the program printed before the call is written
 out to stdout and stderr; a file that a task streams to ends where that task
 stopped. A program that must finish its work first lets its calls return,
 then calls `exit`.
@@ -100,10 +100,8 @@ and every channel asked for since the last stop signal gets it.
 The program waits for the channel as for any other: `channel.receive`,
 `channel.select` beside the channels of its work, `channel.try_receive`
 between two jobs. A wait on it is never a deadlock, since a signal may come
-at any time: a `main` that only waits for the stop runs until it is stopped,
-and a task that still waits on it when `main` has returned keeps the program
-running until the signal comes, as one that waits on a `channel.timeout` does
-until its time. So a task that waits for the stop keeps a deadlock of the
+at any time: a `main` that only waits for the stop runs until it is stopped.
+So a task that waits for the stop keeps a deadlock of the
 other tasks from being reported: the program waits for the signal, and
 when it comes reports the deadlock (exit 1). A run that must end by itself
 gives the waits that can get stuck a `task.deadline`.

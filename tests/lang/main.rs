@@ -38,6 +38,7 @@ mod list_flatten_unfold_bounds_tests;
 mod list_zip_bounds_tests;
 mod missing_import_recommends_tests;
 mod module_constants_completion_tests;
+mod nested_vm_tests;
 mod numeric_defaulting_tests;
 #[cfg(any(feature = "http", feature = "tcp-tls"))]
 #[path = "../support/port_file.rs"]

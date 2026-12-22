@@ -31,7 +31,7 @@ fn run(source: &str) -> Option<(Vm, String)> {
         let out = Buffer::new();
         let mut vm = Vm::new(HostIo::buffer(&out));
         let result = vm.run_program(&program).map_err(|e| e.message);
-        vm.settle();
+        vm.stop_tasks();
         assert_eq!(result, Ok(()), "output: {:?}", out.contents());
         let _ = tx.send((vm, out.contents()));
     });

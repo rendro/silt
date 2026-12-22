@@ -495,7 +495,7 @@ fn failures_of(vm: &Vm) -> Vec<TaskFailure> {
             out_of_steps: failure.error.out_of_steps,
         })
         .collect();
-    for not_shown in &taken.not_shown {
+    if let Some(not_shown) = &taken.not_shown {
         failures.push(TaskFailure {
             message: format!("{} more failures", not_shown.count),
             type_confusion: false,
@@ -850,10 +850,7 @@ fn run(program: &Arc<Program>, time: Time, slice: usize, steps: u64) -> Run {
                         whole: format!("{error:?}"),
                     },
                 };
-                match end {
-                    End::Returned => vm.settle(),
-                    _ => vm.stop_tasks(),
-                }
+                vm.stop_tasks();
                 (end, failures_of(&vm))
             }));
             let ended_with =

@@ -6,7 +6,9 @@
 --
 -- The statement waits for an advisory lock that `main` holds in a
 -- transaction of its own, and `main` reads in `pg_locks` that it waits
--- before the deadline passes (a task waits for the deadline's answer).
+-- before the deadline passes (a task waits for the deadline's answer;
+-- the connections are open before, as a statement without one when the
+-- deadline passes is never sent, and the case would wait for ever).
 -- Then `main` waits until no statement waits for the lock, still
 -- holding it: only a statement that the server cancelled stops waiting
 -- then. A deadline whose answer waited for the statement (it waits for
@@ -16,6 +18,7 @@ import channel
 import env
 import json
 import postgres
+import result
 import task
 import time
 
@@ -62,8 +65,15 @@ fn waiting() -> String {
   "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 7304 AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
 }
 
+-- Open the connections that the case needs, so that no statement of it
+-- waits for one to be made while its deadline runs.
+fn opened(pool: postgres.PgPool) -> postgres.PgPool {
+  let _ = task.map([1, 2, 3], 3) { _ -> postgres.execute(pool, "SELECT pg_sleep(0.2)", ()) }
+  pool
+}
+
 fn main() {
-  match postgres.connect(url()) {
+  match postgres.connect(url()) |> result.map(opened) {
     Ok(pool) -> {
       let _ = postgres.execute(pool, "DROP TABLE IF EXISTS silt_database_deadline_tx", ())
       let _ = postgres.execute(pool, "CREATE TABLE silt_database_deadline_tx (said text)", ())
@@ -72,7 +82,7 @@ fn main() {
         println("main holds the lock")
         let ended = channel.new(1)
         let t = { ->
-          let late = task.deadline(time.ms(1000)) { ->
+          let late = task.deadline(time.ms(2000)) { ->
             postgres.transact(pool) { its ->
               let _ = postgres.execute(
                 its,

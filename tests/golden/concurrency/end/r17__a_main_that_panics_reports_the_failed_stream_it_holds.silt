@@ -1,0 +1,24 @@
+-- exit: 1
+-- repeat: 3
+-- stderr-contains: panic: main fails
+-- stderr-contains: a `stream.buffered` stage failed and its output was never read: division by zero
+import channel
+import stream
+import time
+
+fn main() {
+  let about_to_fail: Channel(()) = channel.new(1)
+  let held = stream.from_list([1])
+    |> stream.map { n ->
+      channel.send(about_to_fail, ())
+      n / 0
+    }
+    |> stream.buffered(1)
+  let _ = channel.receive(about_to_fail)
+  time.sleep(time.ms(500))
+  match stream.length(channel.new(0) |> stream.take(0)) {
+    0 -> panic("main fails")
+    _ -> ()
+  }
+  println(channel.receive(held))
+}

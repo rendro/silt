@@ -84,7 +84,7 @@ fn a_panic_of_a_worker_reaches_the_thread_that_waits_for_the_lost_task() {
     assert_eq!(out.contents(), "main waits\n");
 
     let again = "a thread of this VM's runtime has panicked: a panic made for a test: Task(0)";
-    assert_eq!(panic_of(|| vm.settle()), again);
+    assert_eq!(panic_of(|| vm.stop_tasks()), again);
     assert_eq!(
         panic_of(|| {
             let _ = vm.run_program(&program);
