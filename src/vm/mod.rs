@@ -33,7 +33,7 @@ pub use io_op::IoFailure;
 pub(crate) use io_op::{ErrFactory, IoOp, Leave, Limit, Wanted};
 pub(crate) use iter::{Flow, Items, after_args, call_then, item_arg, iterate, next, stop};
 pub(crate) use runtime::Runtime;
-pub(crate) use runtime::{Again, CallFrame, FileView, Frame, Native, Step};
+pub(crate) use runtime::{Again, CallFrame, FileView, Frame, Native, Refusal, Step};
 
 /// Test-only: what a test is told of the writes of a connection that
 /// take their turn, and how it holds one of them in its turn.
@@ -115,7 +115,7 @@ pub fn submit_panicking_io_for_test(vm: &Vm, failure: fn(IoFailure<'_>) -> Value
     op.cell.get().cloned().expect("the operation has ended")
 }
 
-use regex_automata::meta::{BuildError, Regex};
+use regex_automata::meta::Regex;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -1103,7 +1103,7 @@ impl Vm {
 
     /// The compiled `pattern`, from the program's cache or compiled and
     /// kept there ([`RegexCache`]); why it does not compile.
-    pub(crate) fn regex(&self, pattern: &str) -> Result<Arc<Regex>, BuildError> {
+    pub(crate) fn regex(&self, pattern: &str) -> Result<Arc<Regex>, Refusal> {
         RegexCache::get(&self.runtime.regex_cache, pattern)
     }
 

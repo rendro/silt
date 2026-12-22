@@ -1,0 +1,37 @@
+-- `json.parse` gives the `Float` nearest to the text of a number, as a
+-- literal, `float.parse`, toml and csv do, so what `json.stringify` writes of
+-- a `Float` is read back as that `Float`: also one of 16 or 17 digits, in
+-- every place a number can stand in.
+import csv
+import float
+import json
+import list
+import toml
+
+type R { x: Float }
+
+fn main() {
+  println(json.parse("1887.9235451973186", Float))
+  println(json.parse("1887.9235451973186", json.Value))
+  println(json.parse("[-3.2551760159481355e-13]", List(Float)))
+  println(json.parse("""{"x": 1887.9235451973186}""", R))
+  println(json.parse_with("""{"y": 1887.9235451973186}""", #{ "x": "y" }, R))
+  println(toml.parse("x = 1887.9235451973186", R))
+  println(csv.parse("x\n1887.9235451973186\n", R))
+  println(float.parse("1887.9235451973186"))
+  let floats = [
+    1887.9235451973186,
+    -3.2551760159481355e-13,
+    0.1,
+    0.6229016948897019,
+    1.7976931348623157e308,
+    2.2250738585072014e-308,
+    5.0e-324,
+    9007199254740993.5,
+  ]
+  println(json.parse(json.stringify(floats), List(Float)) == Ok(floats))
+  println(list.all(floats) { f -> json.parse(json.stringify(f), Float) == Ok(f) })
+  -- A number that is out of range beside it leaves it as it is.
+  println(json.parse("[1887.9235451973186, 1e400]", json.Value))
+  println(json.parse("""{"y": 1e400, "x": 1887.9235451973186}""", R))
+}

@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use base64::Engine;
+use memchr::memmem;
 
 use super::common::{bytes_fit, cut, nibble_to_hex, ok, text_fits};
 use super::typed::{Bytes, List, builtins, unsound};
@@ -86,18 +87,6 @@ fn hex_nibble(b: u8) -> Option<u8> {
         b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
     }
-}
-
-/// Find the byte offset of the first occurrence of `needle` in `hay`.
-fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(0);
-    }
-    // Simple linear scan — hay.len() small in practice and avoids a
-    // dependency on memchr. Callers with large buffers can layer their
-    // own optimized search on top.
-    hay.windows(needle.len())
-        .position(|window| window == needle)
 }
 
 fn bytes(bytes: Vec<u8>) -> Value {
@@ -243,6 +232,9 @@ builtins! {
     }
 
     // ── Search / prefix / suffix / split ──────────────────────────────
+    //
+    // (The searches take time in the length of the bytes, whatever the
+    // bytes and the needle are: both can be a peer's.)
 
     fn is_empty(b: Bytes) -> bool {
         b.is_empty()
@@ -251,11 +243,11 @@ builtins! {
     // An empty needle is in every byte sequence, as `index_of` finds it
     // at 0.
     fn contains(b: Bytes, needle: Bytes) -> bool {
-        find_subslice(b, needle).is_some()
+        memmem::find(b, needle).is_some()
     }
 
     fn index_of(b: Bytes, needle: Bytes) -> Option<Value> {
-        find_subslice(b, needle).map(|at| Value::Int(at as i64))
+        memmem::find(b, needle).map(|at| Value::Int(at as i64))
     }
 
     fn starts_with(b: Bytes, prefix: Bytes) -> bool {
@@ -276,12 +268,12 @@ builtins! {
         // Mirror Rust's `str::split` / silt's `string.split` on empty input:
         // splitting an empty `b` yields a list with a single empty-bytes element.
         let mut parts: Vec<Value> = Vec::new();
-        let mut rest = b.as_slice();
-        while let Some(at) = find_subslice(rest, sep) {
-            parts.push(bytes(rest[..at].to_vec()));
-            rest = &rest[at + sep.len()..];
+        let mut from = 0;
+        for at in memmem::find_iter(b, sep.as_slice()) {
+            parts.push(bytes(b[from..at].to_vec()));
+            from = at + sep.len();
         }
-        parts.push(bytes(rest.to_vec()));
+        parts.push(bytes(b[from..].to_vec()));
         parts
     }
 }
