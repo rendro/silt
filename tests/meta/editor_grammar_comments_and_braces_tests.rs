@@ -8,6 +8,7 @@
 
 use std::path::PathBuf;
 
+#[cfg(unix)]
 use silt::testing::lexer::{Lexer, Token};
 
 const VIM: &str = "editors/vim/syntax/silt.vim";
@@ -15,6 +16,7 @@ const VSCODE: &str = "editors/vscode/syntaxes/silt.tmLanguage.json";
 
 /// Each line had a wrong colour in one of the grammars, or stands beside
 /// one that had.
+#[cfg(unix)]
 const SAMPLE: &str = r#####"-- a plain comment, "quote
 --no space, and {a brace
 fn main() { -- trailing {x
@@ -44,6 +46,7 @@ fn read(rel: &str) -> String {
 /// What the lexer makes of each byte of `source`: `c` a comment, `s`
 /// a string, `n` a number, `o` an operator, `k` a keyword, `.` the
 /// rest (names, delimiters, spaces, the braces of an interpolation).
+#[cfg(unix)]
 fn lexer_classes(source: &str) -> String {
     let lexed = Lexer::new(Default::default(), source)
         .tokenize()
