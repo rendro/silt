@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 0
+import io
+fn short(e: io.IoError, k: Bool) -> String {
+  match e {
+    io.NotFound(path) -> path
+    io.AlreadyExists(_)
+      | io.InvalidInput(_) -> "again"
+    io.PermissionDenied(_)
+      when k -> "denied"
+    io.FolderNotFound(folder)
+      when folder == "a"
+      -> "folder"
+    _ -> "other"
+  }
+}
+fn main() { println(short(io.NotFound("c"), true)) }
