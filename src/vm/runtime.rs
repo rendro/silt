@@ -942,7 +942,8 @@ impl RegexCache {
     pub(crate) const PATTERN_MOST: usize = 4 << 20;
     /// The longest pattern text, in bytes. The limit above is asked while
     /// the automaton is built; what the parser makes of the text before
-    /// that has none, and takes up to 9 KB for a byte (`\W`).
+    /// that has none: `(?i)` and `\pL` to 16 KiB took some 200 MB, the most
+    /// of the forms measured.
     pub(crate) const PATTERN_TEXT_MOST: usize = 16 << 10;
     /// The most refused patterns remembered.
     pub(crate) const REFUSALS_MOST: usize = 64;

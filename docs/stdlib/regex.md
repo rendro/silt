@@ -51,9 +51,10 @@ fn main() {
 | `TooBig` | — | the pattern is longer than 16 KiB, or compiles to more than 4 MiB |
 
 The text of a pattern is at most 16 KiB (16,384 bytes); a longer one is
-`TooBig` without being read. (Reading a pattern takes up to about 9 KB of
-memory for a byte of it, for one like `\W\W\W`, so one `regex.compile` of a
-pattern given by a user takes some 150 MB at the most.)
+`TooBig` without being read. (Reading a pattern can take thousands of times
+its length in memory: 16 KiB of `(?i)\pL\pL\pL...` were measured at some
+200 MB, before the answer `TooBig`. A program that compiles patterns given
+by its users should allow for that.)
 
 A pattern compiles to at most 4 MiB; a larger one is `TooBig`: the pattern
 is valid, but too large to run. What grows is a class of characters repeated
