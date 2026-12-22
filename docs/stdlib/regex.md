@@ -48,7 +48,13 @@ fn main() {
 | Variant | Fields | Meaning |
 |---------|--------|---------|
 | `InvalidPattern(String, Int)` | what is wrong, and the character of the pattern where: counted from 0, as `string.slice` counts. It is the pattern's length when the fault is that the pattern ends there | the pattern does not parse |
-| `TooBig` | — | the compiled pattern exceeds the size budget |
+| `TooBig` | — | the pattern is longer than 16 KiB, or compiles to more than 4 MiB |
+
+The text of a pattern is at most 16 KiB (16,384 bytes); a longer one is
+`TooBig` without being read. (Reading a pattern can take thousands of times
+its length in memory: 16 KiB of `(?i)\pL\pL\pL...` were measured at some
+200 MB, before the answer `TooBig`. A program that compiles patterns given
+by its users should allow for that.)
 
 A pattern compiles to at most 4 MiB; a larger one is `TooBig`: the pattern
 is valid, but too large to run. What grows is a class of characters repeated
@@ -209,8 +215,8 @@ regex.compile(pattern: String) -> Result(regex.Regex, regex.RegexError)
 
 Checks the pattern and compiles it: `Ok` of the `Regex` that every other
 function takes, or `Err(InvalidPattern(why, at))` for a pattern that does
-not parse and `Err(TooBig)` for one too large to run. Compile a pattern once
-and pass the `Regex` on; `?` gives the error to the caller.
+not parse and `Err(TooBig)` for one too long or too large to run. Compile a
+pattern once and pass the `Regex` on; `?` gives the error to the caller.
 
 ```silt
 import regex

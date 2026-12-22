@@ -1,0 +1,12 @@
+Ok(1887.9235451973186)
+Ok(Float(1887.9235451973186))
+Ok([-0.00000000000032551760159481355])
+Ok(R { x: 1887.9235451973186 })
+Ok(R { x: 1887.9235451973186 })
+Ok(R { x: 1887.9235451973186 })
+Ok([R { x: 1887.9235451973186 }])
+Ok(1887.9235451973186)
+true
+true
+Err(json type mismatch at line 1, column 22: expected json.Value, got a number out of Float's range at [1])
+Ok(R { x: 1887.9235451973186 })

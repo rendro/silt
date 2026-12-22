@@ -724,16 +724,21 @@ fn enough(pattern: &str, of: Of) -> Result<(), String> {
     }
 }
 
-/// `Ok(text)` of what `shown` writes, a value formatted by a pattern
-/// that [`fits`] it.
-fn written(shown: impl std::fmt::Display, pattern: &str) -> Value {
-    use std::fmt::Write;
-
-    let mut text = String::new();
-    match write!(text, "{shown}") {
+/// `Ok(text)` of what `shown` writes, a value that `name` formats by a
+/// pattern that [`fits`] it; the text is stopped where it would be longer
+/// than a string may be.
+fn written(
+    name: &str,
+    shown: chrono::format::DelayedFormat<std::slice::Iter<'_, chrono::format::Item<'static>>>,
+    pattern: &str,
+) -> Result<Value, VmError> {
+    let mut text = super::common::Bounded::default();
+    let wrote = shown.write_to(&mut text);
+    let text = text.text(name, None)?;
+    Ok(match wrote {
         Ok(()) => ok(Value::string(text)),
         Err(_) => invalid_format_err(format!("invalid format specifier in '{pattern}'")),
-    }
+    })
 }
 
 // ── The patterns a thread has seen ──────────────────────────────────
@@ -1173,18 +1178,26 @@ builtins! {
     // for its parse alike ([`fits`]).
     fn format(datetime: DateTime, pattern: &str) -> Result<Value, VmError> {
         let datetime = datetime.naive("time.format")?;
-        Ok(match &*ready(pattern, Use::Format(Of::DateTime)) {
-            Ok(ready) => written(datetime.format_with_items(ready.items.iter()), pattern),
-            Err(why) => invalid_format_err(why.clone()),
-        })
+        match &*ready(pattern, Use::Format(Of::DateTime)) {
+            Ok(ready) => written(
+                "time.format",
+                datetime.format_with_items(ready.items.iter()),
+                pattern,
+            ),
+            Err(why) => Ok(invalid_format_err(why.clone())),
+        }
     }
 
     fn format_date(date: Date, pattern: &str) -> Result<Value, VmError> {
         let date = date.naive("time.format_date")?;
-        Ok(match &*ready(pattern, Use::Format(Of::Date)) {
-            Ok(ready) => written(date.format_with_items(ready.items.iter()), pattern),
-            Err(why) => invalid_format_err(why.clone()),
-        })
+        match &*ready(pattern, Use::Format(Of::Date)) {
+            Ok(ready) => written(
+                "time.format_date",
+                date.format_with_items(ready.items.iter()),
+                pattern,
+            ),
+            Err(why) => Ok(invalid_format_err(why.clone())),
+        }
     }
 
     // A parse also needs fields enough for the value ([`enough`]): a
