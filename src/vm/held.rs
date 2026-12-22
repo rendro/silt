@@ -134,19 +134,34 @@ impl Written {
         let counted = runtime.scheduler.while_all_wait(|| {
             let views = runtime.newest.slots.lock();
             let views: Vec<_> = views.iter().filter_map(Weak::upgrade).collect();
-            let is_put = |code: &Code, view: &[OnceLock<Value>]| {
-                let slot = code
-                    .slot
-                    .and_then(|slot| view.get(usize::from(slot))?.get());
-                matches!(slot, Some(Value::VmClosure(closure))
-                    if std::ptr::eq(Arc::as_ptr(closure), code.closure.as_ptr()))
+            let put_in = |code: &Code, view: &Arc<[OnceLock<Value>]>| match view
+                .get(usize::from(code.slot?))?
+                .get()?
+            {
+                Value::VmClosure(closure)
+                    if std::ptr::eq(Arc::as_ptr(&closure.function), code.function.as_ptr()) =>
+                {
+                    Some(closure.clone())
+                }
+                _ => None,
             };
             let is_held = |code: &Code| {
+                let put: Vec<_> = views.iter().filter_map(|v| put_in(code, v)).collect();
+                // (A `let`'s closure is made from the compiled one when
+                // the `let` runs. Of each closure counted here `put` has
+                // one more.)
                 let compiled = code.closure.strong_count();
                 let within = (code.within.as_ref()).is_some_and(|f| f.strong_count() > 0);
-                let put = views.iter().filter(|view| is_put(code, view)).count();
-                compiled > put + usize::from(within)
-                    || code.function.strong_count() > usize::from(compiled > 0)
+                let made = (put.first())
+                    .filter(|closure| !std::ptr::eq(Arc::as_ptr(closure), code.closure.as_ptr()));
+                let in_slots = match made {
+                    Some(_) => 0,
+                    None => 2 * put.len(),
+                };
+                compiled > in_slots + usize::from(within)
+                    || code.function.strong_count()
+                        > usize::from(compiled > 0) + usize::from(made.is_some())
+                    || made.is_some_and(|closure| Arc::strong_count(closure) > 2 * put.len())
             };
             let held = self.code.iter().filter(|code| is_held(code));
             held.map(|code| code.site).collect()
