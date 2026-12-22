@@ -1,4 +1,3 @@
-17:11 error operator '+' requires Int or Float, got 'String'; build strings with interpolation, e.g. "{a}{b}"
 > hover 12:5
 ```silt
 Fn(a) -> String where a: Display
@@ -15,7 +14,7 @@ Fn(Int) -> Bool
 ```silt
 Fn(Int) -> String
 ```
-> hover 17:23
+> hover 18:13
 ```silt
 fn half(n: Int) -> Int
 ```
