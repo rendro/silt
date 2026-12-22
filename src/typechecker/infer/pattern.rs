@@ -756,35 +756,39 @@ impl TypeChecker {
                     self.bind_unresolved(pattern, env);
                     return Pat::Wild;
                 }
+                let field_types: HashMap<Symbol, &Type> = (declared.iter())
+                    .flat_map(|(_, declared_fields, _)| declared_fields)
+                    .map(|(name, ty)| (*name, ty))
+                    .collect();
                 // (Of a pattern with another error, a field it misspells
                 // say, what it leaves out is not known.)
                 if let Some((rec_ref, declared_fields, _)) = &declared
                     && !*has_rest
                     && self.errors.len() == before
-                    && (fields.iter()).all(|(f, ..)| declared_fields.iter().any(|(n, _)| n == f))
+                    && (fields.iter()).all(|(f, ..)| field_types.contains_key(f))
                 {
+                    let named: std::collections::HashSet<Symbol> =
+                        fields.iter().map(|(f, ..)| *f).collect();
                     let left_out: Vec<Symbol> = (declared_fields.iter().map(|(n, _)| *n))
-                        .filter(|n| !fields.iter().any(|(f, ..)| f == n))
+                        .filter(|n| !named.contains(n))
                         .collect();
                     self.refuse_left_out(*rec_ref, &left_out, fields.is_empty(), pattern_span);
                 }
                 let mut subs: Vec<(Symbol, Pat)> = Vec::with_capacity(fields.len());
                 for (field_name, field_span, sub_pat) in fields.iter_mut() {
                     let field_ty = match &declared {
-                        Some((_, declared_fields, given)) => {
-                            match declared_fields.iter().find(|(n, _)| n == field_name) {
-                                Some((_, ft)) => ft.clone(),
-                                None => {
-                                    self.unknown_field(
-                                        given,
-                                        *field_name,
-                                        declared_fields,
-                                        *field_span,
-                                    );
-                                    self.fresh_var()
-                                }
+                        Some((_, declared_fields, given)) => match field_types.get(field_name) {
+                            Some(ft) => (*ft).clone(),
+                            None => {
+                                self.unknown_field(
+                                    given,
+                                    *field_name,
+                                    declared_fields,
+                                    *field_span,
+                                );
+                                self.fresh_var()
                             }
-                        }
+                        },
                         None => self.fresh_var(),
                     };
                     let sub = match sub_pat {

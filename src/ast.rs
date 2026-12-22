@@ -473,31 +473,43 @@ impl TypeExpr {
     }
 }
 
-/// Whether the types `a` are the types `b`, as the resolver read them:
-/// two names of one definition are one type.
-pub(crate) fn same_types(a: &[TypeExpr], b: &[TypeExpr]) -> bool {
-    use TypeExprKind::*;
-    let named = |a: &TypeExpr, b: &TypeExpr, x: Symbol, y: Symbol| {
-        a.res == b.res && (x == y || matches!(a.res, Some(Res::Def(_))))
-    };
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| match (&a.kind, &b.kind) {
-            (Named { name: x, .. }, Named { name: y, .. }) => named(a, b, *x, *y),
-            (
-                Generic {
-                    name: x, args: xs, ..
-                },
-                Generic {
-                    name: y, args: ys, ..
-                },
-            ) => named(a, b, *x, *y) && same_types(xs, ys),
-            (Tuple(xs), Tuple(ys)) => same_types(xs, ys),
-            (Function(xs, x), Function(ys, y)) => {
-                same_types(xs, ys) && same_types(std::slice::from_ref(x), std::slice::from_ref(y))
+/// A piece of written types, as the resolver read them ([`type_parts`]):
+/// each with how many types it is made of.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum TypePart {
+    Def(crate::defs::DefId, usize),
+    Name(Symbol, usize),
+    Tuple(usize),
+    Function(usize),
+    SelfType,
+}
+
+/// Add the pieces of `types` to `parts`: equal lists of pieces are equal
+/// types, and two names of one definition are one type.
+pub(crate) fn type_parts(types: &[TypeExpr], parts: &mut Vec<TypePart>) {
+    for te in types {
+        let named = |name: Symbol, args: usize| match te.res {
+            Some(Res::Def(id)) => TypePart::Def(id, args),
+            _ => TypePart::Name(name, args),
+        };
+        match &te.kind {
+            TypeExprKind::Named { name, .. } => parts.push(named(*name, 0)),
+            TypeExprKind::Generic { name, args, .. } => {
+                parts.push(named(*name, args.len()));
+                type_parts(args, parts);
             }
-            (SelfType, SelfType) => true,
-            _ => false,
-        })
+            TypeExprKind::Tuple(elems) => {
+                parts.push(TypePart::Tuple(elems.len()));
+                type_parts(elems, parts);
+            }
+            TypeExprKind::Function(params, ret) => {
+                parts.push(TypePart::Function(params.len()));
+                type_parts(params, parts);
+                type_parts(std::slice::from_ref(ret), parts);
+            }
+            TypeExprKind::SelfType => parts.push(TypePart::SelfType),
+        }
+    }
 }
 
 /// The refusal of an impl's target that is no named type (a tuple, a
