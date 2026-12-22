@@ -295,6 +295,7 @@ impl Server {
                 url,
                 ref_spec,
                 resolved_sha,
+                ..
             } => {
                 let asked = match ref_spec {
                     crate::git::GitRef::Tag(tag) => format!("tag {tag}"),
