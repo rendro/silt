@@ -672,3 +672,133 @@ fn tls_handlers_that_give_up_on_silent_clients_leave_nothing_behind() {
     );
     drop(clients);
 }
+
+/// A silt server that accepts one TLS client and then runs `body` (silt
+/// source, with `tls` the connection); `main` gives its value as text.
+fn tls_server_that(port_path: &str, pki: &MtlsPki, body: &str) -> thread::JoinHandle<Value> {
+    let src = format!(
+        r#"
+import bytes
+import io
+import string
+import task
+import tcp
+import time
+
+fn pem(hex: String) -> Bytes {{
+  when let Ok(pem) = bytes.from_hex(hex) else {{ panic("no hex") }}
+  pem
+}}
+
+fn main() {{
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else {{ panic("cannot listen") }}
+  when let Ok(_) = io.write_file("{port_path}", "{{tcp.local_port(listener)}}\n") else {{
+    panic("cannot write the port")
+  }}
+  when let Ok(conn) = tcp.accept(listener) else {{ panic("no client") }}
+  when let Ok(tls) = tcp.tls_server(conn, pem("{cert}"), pem("{key}")) else {{
+    panic("no handshake")
+  }}
+  host.give({body})
+}}
+import host
+"#,
+        cert = hex_encode(pki.server_cert_pem.as_bytes()),
+        key = hex_encode(pki.server_key_pem.as_bytes()),
+    );
+    thread::spawn(move || run(&src))
+}
+
+/// What a TLS client reads, and how that ends.
+fn read_by_a_client(
+    mut client: (ClientConnection, TcpStream),
+) -> (Vec<u8>, std::io::Result<usize>) {
+    use std::io::Read;
+    let mut got = Vec::new();
+    let end = rustls::Stream::new(&mut client.0, &mut client.1).read_to_end(&mut got);
+    (got, end)
+}
+
+/// `tcp.close` of a TLS connection says to the other end that the stream
+/// ends there (`close_notify`): it reads every byte, then the end. FAILS
+/// on 0.62.0: the end was an `UnexpectedEof`, as that of a stream that
+/// was cut. The connection of a task that waits in a read is no other
+/// case: that read holds no write up.
+#[test]
+fn a_closed_tls_connection_says_that_its_stream_ends() {
+    let pki = generate_pki();
+    for body in [
+        r#"{
+    let wrote = tcp.write(tls, bytes.from_string("a word"))
+    tcp.close(tls)
+    "{wrote} {tcp.write(tls, bytes.from_string("more"))}"
+  }"#,
+        r#"{
+    let wrote = task.background([{ ->
+      let _ = tcp.read(tls, 10)
+      ()
+    }]) { ->
+      let wrote = tcp.write(tls, bytes.from_string("a word"))
+      time.sleep(time.ms(50))
+      tcp.close(tls)
+      wrote
+    }
+    "{wrote} {tcp.write(tls, bytes.from_string("more"))}"
+  }"#,
+    ] {
+        let port_file = PortFile::new();
+        let server = tls_server_that(&port_file.path(), &pki, body);
+        let client = tls_client(&format!("127.0.0.1:{}", port_file.wait()), &pki);
+        let (got, end) = read_by_a_client(client);
+        assert_eq!(got, b"a word");
+        assert!(end.is_ok(), "the stream was cut: {end:?}\n{body}");
+        let said = server.join().expect("the server");
+        assert_eq!(
+            said,
+            Value::string("Ok(()) Err(tcp connection or listener closed)")
+        );
+    }
+}
+
+/// A TLS connection whose write was cut has no end: closed by another
+/// task while it writes, or ended by the writer's deadline and closed
+/// then, the other end reads an `UnexpectedEof` after what came, and does
+/// not take a part for the whole.
+#[test]
+fn a_tls_stream_cut_in_a_write_does_not_read_as_whole() {
+    let pki = generate_pki();
+    // (More than the systems of both ends hold.)
+    let big = r#"bytes.from_string(string.repeat("0123456789abcdef", 600_000))"#;
+    for body in [
+        format!(
+            r#"{{
+    let big = {big}
+    task.background([{{ ->
+      let _ = tcp.write(tls, big)
+      ()
+    }}]) {{ ->
+      time.sleep(time.ms(500))
+      tcp.close(tls)
+    }}
+    "closed"
+  }}"#
+        ),
+        format!(
+            r#"{{
+    let big = {big}
+    let _ = task.deadline(time.ms(500)) {{ -> tcp.write(tls, big) }}
+    tcp.close(tls)
+    "closed"
+  }}"#
+        ),
+    ] {
+        let port_file = PortFile::new();
+        let server = tls_server_that(&port_file.path(), &pki, &body);
+        let client = tls_client(&format!("127.0.0.1:{}", port_file.wait()), &pki);
+        // The client reads only once the server has closed.
+        assert_eq!(server.join().expect("the server"), Value::string("closed"));
+        let (got, end) = read_by_a_client(client);
+        assert!(got.len() < 9_600_000, "the write was not cut");
+        assert!(end.is_err(), "a cut stream read as whole\n{body}");
+    }
+}

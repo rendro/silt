@@ -734,8 +734,27 @@ begun, or is rolled back as soon as it is. While it waits for its
 the task does not learn how it ended. `SILT_IO_TIMEOUT` (see the
 concurrency guide) ends the wait for a connection with its `BEGIN` and
 the wait for each statement with `Err(Timeout)`, but not the wait for
-`COMMIT` or `ROLLBACK`: an `Err` from `postgres.transact` never stands
-for a transaction that was committed.
+`COMMIT` or `ROLLBACK`.
+
+An `Err` from `postgres.transact` means that the transaction was not
+committed, with one exception that has a name of its own:
+`Err(CommitUnknown)`. The connection was lost, or the server ended it,
+after the `COMMIT` was sent and before its answer came: the transaction
+may have been committed or not, and only the database can say. So a
+program may run a transaction again after `Err(Closed)`, but after
+`Err(CommitUnknown)` only once it has looked whether the first one is
+there (by a key of its own that the transaction writes, say):
+
+```text
+match postgres.transact(db) { tx -> pay(tx, id) } {
+  Err(postgres.Closed) -> again()
+  Err(postgres.CommitUnknown) -> if_not_there(id, again)
+  answer -> answer
+}
+```
+
+(Outside a transaction each statement commits by itself: one on a pool
+that gives `Err(Closed)` may have run.)
 
 ## Streaming and cursors
 
@@ -864,6 +883,7 @@ fn main() {
       match users(db) {
         Ok(found) -> println("users: {found}")
         Err(postgres.TxnAborted) -> println("rolled back (transaction aborted, retry)")
+        Err(postgres.CommitUnknown) -> println("committed or not: look before a retry")
         Err(e) -> println("rolled back: {e}")
       }
       postgres.close(db)
@@ -1000,6 +1020,7 @@ needed) are:
 | `Closed` | — | Connection dropped, or a pool, transaction or cursor used after it was closed or ended |
 | `Timeout` | — | SQLSTATE `57014`, a server that does not answer a connect, no free connection in the pool's 30 s |
 | `TxnAborted` | — | SQLSTATE `25P02` (in_failed_sql_transaction) |
+| `CommitUnknown` | — | The connection was lost while the `COMMIT` of `postgres.transact` waited for its answer: whether the transaction was committed is not known (every other `Err` of `transact` means it was not) |
 | `Other(msg)` | `String` | Catch-all for shapes we can't classify |
 
 A `PostgresError` is shown as a formatted user-friendly string, so if you

@@ -53,6 +53,12 @@ pub trait ReadWrite: std::io::Read + std::io::Write + Send {
     fn reads_in_parts(&self) -> bool {
         false
     }
+
+    /// Say to the other end that the stream ends here (TLS's
+    /// `close_notify`), as far as the system takes it at once: the
+    /// connection is shut down next, and its socket may be left
+    /// non-blocking. A plain socket has no such word: its end is one.
+    fn say_end(&mut self) {}
 }
 
 impl ReadWrite for std::net::TcpStream {
@@ -88,8 +94,8 @@ impl ReadWrite for std::net::TcpStream {
 /// itself while it serves ([`TcpListenerHandle::serve`]).
 ///
 /// A listener that is closed ([`TcpListenerHandle::close`]) accepts
-/// nothing more: its socket is closed as soon as no accept is in the OS
-/// call, and a client that connects then is refused.
+/// nothing more: its socket is closed, and a client that connects then
+/// is refused.
 pub struct TcpListenerHandle {
     pub id: usize,
     /// The socket; `None` once the listener is closed. An accept in the
@@ -138,7 +144,36 @@ struct Accepting {
     /// Clients' connections that reached an accept which had been
     /// given up: the next accepts take them, oldest first, before
     /// they ask the OS.
-    kept: std::collections::VecDeque<std::net::TcpStream>,
+    kept: std::collections::VecDeque<(std::net::TcpStream, Kept)>,
+}
+
+/// How many connections hold a descriptor that no server counts, in the
+/// whole process: those that listeners keep ([`Kept`]), and those whose
+/// place a server has handed to another connection, until they end. Only
+/// so many: see [`too_many_uncounted`].
+pub(crate) static UNCOUNTED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether there are no fewer of the [`UNCOUNTED`] than an eighth of the
+/// descriptors that the process may have.
+pub(crate) fn too_many_uncounted() -> bool {
+    descriptor_limit().is_some_and(|limit| UNCOUNTED.load(AtomicOrdering::SeqCst) >= limit / 8)
+}
+
+/// One of the [`UNCOUNTED`], for as long as it lives.
+struct Kept;
+
+impl Kept {
+    fn new() -> Kept {
+        UNCOUNTED.fetch_add(1, AtomicOrdering::SeqCst);
+        Kept
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        UNCOUNTED.fetch_sub(1, AtomicOrdering::SeqCst);
+    }
 }
 
 impl TcpListenerHandle {
@@ -152,6 +187,15 @@ impl TcpListenerHandle {
             turn: parking_lot::Condvar::new(),
             served: Mutex::new(None),
         }
+    }
+
+    /// Whether the process (or the system) has no descriptor left for a
+    /// connection: a second one of the socket cannot be made either.
+    #[cfg(feature = "http")]
+    pub(crate) fn no_descriptor_left(&self) -> bool {
+        // (Under the lock: a close takes the socket after it.)
+        let listener = self.listener.lock();
+        (listener.as_ref()).is_some_and(|socket| socket.try_clone().is_err())
     }
 
     /// The address the listener is bound to.
@@ -171,24 +215,30 @@ impl TcpListenerHandle {
     /// more. An accept that waits returns [`Accepted::Closed`] (the one
     /// in the OS call is woken as one that is given up is), the
     /// connections kept for the next accept are closed, and the socket
-    /// is closed once no accept holds it, so a client that connects
-    /// after that is refused. Closing a closed listener does nothing.
+    /// is closed when this returns, so a client that connects after it is
+    /// refused and the port can be bound. Closing a closed listener does
+    /// nothing.
+    ///
+    /// The accept in the OS call holds the socket until it returns, so
+    /// this waits for it: for the moment its thread needs to wake, at
+    /// most [`CLOSE_WAIT`]. An accept that could not be woken
+    /// ([`TcpListenerHandle::stop`] says when) is not waited for: the
+    /// socket is closed when the next client's connection ends it.
     pub fn close(&self) {
         let mut accepting = self.accepting.lock();
-        if self.closed.swap(true, AtomicOrdering::SeqCst) {
-            return;
-        }
+        self.closed.store(true, AtomicOrdering::SeqCst);
         // (An accept that is in the OS call holds the socket: it is
         // woken while the socket still listens, and drops it as it
-        // returns.)
-        let socket = self.listener.lock().take();
-        if accepting.current.is_some() {
-            self.wake_the_call(&mut accepting);
-        }
-        accepting.kept.clear();
-        drop(accepting);
-        drop(socket);
+        // returns. A close that comes while another waits for that does
+        // the same: it must not return before the socket is closed.)
+        drop(self.listener.lock().take());
         self.turn.notify_all();
+        if accepting.current.is_some() && self.wake_the_call(&mut accepting) {
+            let in_the_call = |accepting: &mut Accepting| accepting.current.is_some();
+            let _ = (self.turn).wait_while_for(&mut accepting, in_the_call, CLOSE_WAIT);
+        }
+        // (After the wait: the accept may have kept some meanwhile.)
+        accepting.kept.clear();
     }
 
     /// The socket, for an accept; `None` once the listener is closed.
@@ -286,11 +336,11 @@ impl TcpListenerHandle {
                 if given_up() {
                     return Ok(Accepted::GivenUp);
                 }
-                if let Some(stream) = accepting.kept.pop_front() {
+                if let Some(kept) = accepting.kept.pop_front() {
                     if wanted.claim() {
-                        return Ok(Accepted::Conn(stream));
+                        return Ok(Accepted::Conn(kept.0));
                     }
-                    accepting.kept.push_front(stream);
+                    accepting.kept.push_front(kept);
                     return Ok(Accepted::GivenUp);
                 }
                 if accepting.current.is_none() {
@@ -311,7 +361,7 @@ impl TcpListenerHandle {
             });
         }
         let result = loop {
-            match socket.accept() {
+            match next_client(&socket) {
                 Ok((stream, peer)) => {
                     // Whoever wakes an accept holds this lock until the
                     // address of its connection is noted.
@@ -329,7 +379,7 @@ impl TcpListenerHandle {
                         if given_up() || foreign(self) || !wanted.claim() {
                             // A client's, and this accept is not to
                             // have it: it is the next accept's.
-                            accepting.kept.push_back(stream);
+                            accepting.kept.push_back((stream, Kept::new()));
                             break Ok(None);
                         }
                         break Ok(Some(stream));
@@ -340,7 +390,7 @@ impl TcpListenerHandle {
                     }
                     if let Some(kept) = accepting.kept.pop_front() {
                         if wanted.claim() {
-                            break Ok(Some(kept));
+                            break Ok(Some(kept.0));
                         }
                         accepting.kept.push_front(kept);
                         break Ok(None);
@@ -355,11 +405,11 @@ impl TcpListenerHandle {
         if server && matches!(result, Ok(Some(_))) {
             self.keep_the_ready(&socket);
         }
+        // The socket of a closed listener is closed here, before the
+        // close that waits for this accept goes on.
+        drop(socket);
         self.accepting.lock().current = None;
         self.turn.notify_all();
-        // The socket of a closed listener is closed here, if this
-        // accept held it last.
-        drop(socket);
         Ok(match result? {
             None if self.is_closed() => Accepted::Closed,
             Some(stream) => Accepted::Conn(stream),
@@ -378,7 +428,10 @@ impl TcpListenerHandle {
             return;
         }
         let mut taken = 0;
-        while taken < AT_ONCE {
+        // (With no descriptor free, the clients stay in the system's queue:
+        // see [`next_client`].)
+        let room = || socket.try_clone().is_ok();
+        while taken < AT_ONCE && !too_many_uncounted() && room() {
             match socket.accept() {
                 Ok((stream, peer)) => {
                     let mut accepting = self.accepting.lock();
@@ -391,7 +444,7 @@ impl TcpListenerHandle {
                         // (Where a connection takes after its listener,
                         // it would not wait either.)
                         None if stream.set_nonblocking(false).is_ok() => {
-                            accepting.kept.push_back(stream);
+                            accepting.kept.push_back((stream, Kept::new()));
                             taken += 1;
                         }
                         None => {}
@@ -409,7 +462,7 @@ impl TcpListenerHandle {
     /// one: for a server that has the listener to itself, which takes
     /// them where it runs.
     pub fn take_kept(&self) -> Option<std::net::TcpStream> {
-        self.accepting.lock().kept.pop_front()
+        Some(self.accepting.lock().kept.pop_front()?.0)
     }
 
     /// Keep a client's connection for the next accept: one that an
@@ -419,7 +472,8 @@ impl TcpListenerHandle {
         if self.is_closed() {
             return;
         }
-        self.accepting.lock().kept.push_back(stream);
+        let kept = (stream, Kept::new());
+        self.accepting.lock().kept.push_back(kept);
         self.turn.notify_all();
         // An accept in the OS call does not see it: it is woken as
         // one that is given up is, by a connection it drops, and
@@ -455,15 +509,14 @@ impl TcpListenerHandle {
     }
 
     /// Wake the accept that is in the OS call, by a connection that it
-    /// knows by its address and drops.
-    fn wake_the_call(&self, accepting: &mut Accepting) {
+    /// knows by its address and drops: whether that could be made.
+    fn wake_the_call(&self, accepting: &mut Accepting) -> bool {
         let woken = self.wake_addr().and_then(|addr| {
             let conn = std::net::TcpStream::connect_timeout(&addr, WAKE_CONNECT_LIMIT)?;
             conn.local_addr()
         });
-        if let Ok(from) = woken {
-            accepting.wakes.push(from);
-        }
+        accepting.wakes.extend(woken.as_ref().ok());
+        woken.is_ok()
     }
 
     /// Where a connection to this listener from this machine goes.
@@ -491,6 +544,30 @@ struct Current {
 /// How long the connection that wakes an accept may take to be made.
 /// On the loopback interface it is made at once.
 const WAKE_CONNECT_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How long the close of a listener waits at most for the accept it has
+/// woken to let go of the socket ([`TcpListenerHandle::close`]). It takes
+/// the time a thread needs to run: more only on a machine that is stuck.
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How many descriptors the process may have open at a time, as its
+/// limit is now; `None` where the system has no such limit (Windows) or
+/// does not say.
+pub(crate) fn descriptor_limit() -> Option<usize> {
+    #[cfg(unix)]
+    {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `getrlimit` fills the `rlimit` it is given, or fails.
+        let read = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0;
+        // (A number beyond `usize` is no limit.)
+        read.then(|| usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX))
+    }
+    #[cfg(not(unix))]
+    None
+}
 
 /// What the system took of bytes that are written whole or not at all
 /// ([`TcpStreamHandle::write_whole_in_turn`]).
@@ -582,6 +659,10 @@ enum TcpIo {
         /// and a write does not wait behind them
         /// ([`TcpStreamHandle::read_tls`]).
         reading: Mutex<()>,
+        /// Held by the task whose write is in flight; whether one has
+        /// failed: the stream is cut then, and has no end to speak of
+        /// ([`TcpStreamHandle::close`]).
+        writing: Mutex<bool>,
         /// Ends a read's wait for the socket when the connection is shut
         /// down, on Windows, where a shutdown of the socket does not end
         /// a wait for it (`TcpStreamHandle::wait_tls_socket`). `None`
@@ -630,6 +711,7 @@ impl TcpStreamHandle {
                 socket: other,
                 shutter: shutter.clone(),
                 reading: Mutex::new(()),
+                writing: Mutex::new(false),
                 // (A descriptor of its own for the life of the connection
                 // took one more of each TLS connection, two on macOS, where
                 // the limit is 256 by default.)
@@ -999,10 +1081,12 @@ impl TcpStreamHandle {
                 }
                 (&*socket).flush()
             }
-            TcpIo::Tls { both, .. } => {
+            TcpIo::Tls { both, writing, .. } => {
+                let mut cut = writing.lock();
                 let mut both = both.lock();
-                both.write_all(buf)?;
-                both.flush()
+                let written = both.write_all(buf).and_then(|()| both.flush());
+                *cut |= written.is_err();
+                written
             }
         }
     }
@@ -1143,14 +1227,42 @@ impl TcpStreamHandle {
         }
     }
 
-    /// Shut the connection down, once: a read or a write that blocks
-    /// on it returns, and later ones are refused. This is `tcp.close`,
-    /// and what ends an operation that nobody waits for any more (its
-    /// task was cancelled, timed out, or dropped at the end of the
-    /// program): the thread that ran it is free again.
+    /// `tcp.close`: the program ends its stream here. A TLS connection
+    /// says so to the other end first (`close_notify`), which can tell
+    /// the stream from one that was cut; then the connection is shut down
+    /// ([`TcpStreamHandle::shut_down`]).
     ///
-    /// A TLS connection gets no `close_notify`: a rough shutdown is
-    /// preferred to a thread that never returns.
+    /// Nothing is said where a write is in flight or has failed: the
+    /// stream is cut then, and must not read as whole. Nor where a read
+    /// holds the TLS library for long, and what the system does not take
+    /// at once is not sent: a close waits for no peer.
+    #[cfg(feature = "tcp")]
+    pub(crate) fn close(&self) {
+        /// How long the close waits at most for a read to let go of the TLS
+        /// library: one holds it while it takes in what has come, not while
+        /// it waits for more (where the system lets it wait outside).
+        const END_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+        let TcpIo::Tls { both, writing, .. } = &self.io else {
+            return self.shut_down();
+        };
+        // (Held to the end: no write comes behind the last word.)
+        let cut = writing.try_lock();
+        if !self.is_closed()
+            && cut.as_deref() == Some(&false)
+            && let Some(mut both) = both.try_lock_for(END_WAIT)
+        {
+            both.say_end();
+        }
+        self.shut_down();
+    }
+
+    /// Shut the connection down, once: a read or a write that blocks
+    /// on it returns, and later ones are refused. This is the end of
+    /// `tcp.close` ([`TcpStreamHandle::close`]), and what ends an
+    /// operation that nobody waits for any more (its task was cancelled,
+    /// timed out, or dropped at the end of the program): the thread that
+    /// ran it is free again. A TLS connection that ends so gets no
+    /// `close_notify`: its stream was cut.
     pub fn shut_down(&self) {
         if self.closed.swap(true, AtomicOrdering::SeqCst) {
             return;
@@ -1538,6 +1650,26 @@ fn wait_readable(conn: usize) {
             return;
         }
     }
+}
+
+/// The next client of `socket`: waited for, and taken off the system's
+/// queue only when there is a descriptor for it. On macOS an accept that
+/// finds none has taken the client off the queue already, and closes its
+/// connection. (Linux looks for the descriptor first.) So one is held while
+/// the accept waits, and given back right before the client is taken:
+/// without one, the accept fails before it waits, and the client stays in
+/// the queue. (What is left: another thread that opens a file between the
+/// two calls and takes the last descriptor.)
+fn next_client(
+    socket: &std::net::TcpListener,
+) -> std::io::Result<(std::net::TcpStream, std::net::SocketAddr)> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let held = socket.try_clone()?;
+        wait_readable(held.as_raw_fd() as usize);
+    }
+    socket.accept()
 }
 
 #[cfg(windows)]
@@ -2255,7 +2387,7 @@ mod tests {
         let listener = TcpListenerHandle::new(0, listener);
         // A connection is in the listener's queue when `connect` has
         // returned.
-        let clients: Vec<TcpStream> = (0..40)
+        let clients: Vec<TcpStream> = (0..20)
             .map(|_| TcpStream::connect(addr).expect("connect"))
             .collect();
         let flag = Wanted::of_test(Vec::new());
@@ -2853,6 +2985,41 @@ mod tests {
         let returned = shut.recv_timeout(std::time::Duration::from_secs(10));
         drop(let_go);
         assert!(returned.is_ok(), "the shutdown waited for the flush");
+    }
+
+    /// A listener that was closed is closed when `close` returns, also
+    /// while an accept waits in the system's call: nobody holds its socket
+    /// any more, so a client is refused and the port is free. FAILS on
+    /// 0.62.0 in about one round of three: the accept let go of the socket
+    /// a moment later.
+    #[test]
+    fn a_closed_listener_s_socket_is_closed_when_close_returns() {
+        for round in 0..50 {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+            let listener = Arc::new(TcpListenerHandle::new(0, listener));
+            let socket = Arc::downgrade(&listener.socket().expect("the socket"));
+            let accepting = listener.clone();
+            let accept = std::thread::spawn(move || {
+                let wanted = Wanted::of_test(Vec::new());
+                accepting.accept(&wanted, round % 2 == 0).expect("accept")
+            });
+            while listener.accepting.lock().current.is_none() {
+                std::thread::yield_now();
+            }
+            // (In the call, most likely; it need not be.)
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            // Two closes at once: neither returns before the other's wait
+            // is over.
+            let close = || {
+                listener.close();
+                assert!(socket.upgrade().is_none(), "round {round}: still open");
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(close);
+                close();
+            });
+            assert!(matches!(accept.join().expect("joined"), Accepted::Closed));
+        }
     }
 
     /// A task that is cancelled after it started an accept, and

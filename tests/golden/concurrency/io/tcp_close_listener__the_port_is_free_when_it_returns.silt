@@ -1,0 +1,48 @@
+-- requires-feature: http
+-- `tcp.close_listener` returns when the port is free, also while an
+-- accept or an `http.serve` waits on the listener: `tcp.listen` binds it
+-- at once. (One round of thirty may find that another program of the
+-- machine has taken the port in between.)
+
+import bytes
+import http
+import list
+import task
+import tcp
+import time
+
+fn answer(_: http.Request) -> http.Response {
+  http.Response { status: 200, body: bytes.empty(), headers: #{} }
+}
+
+fn is_free_after_close(waits: Fn(tcp.TcpListener) -> ()) -> Bool {
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else { panic("cannot listen") }
+  let port = tcp.local_port(listener)
+  task.background([{ -> waits(listener) }]) { ->
+    time.sleep(time.ms(3))
+    tcp.close_listener(listener)
+    match tcp.listen("127.0.0.1:{port}") {
+      Ok(again) -> {
+        tcp.close_listener(again)
+        true
+      }
+      Err(_) -> false
+    }
+  }
+}
+
+fn free(waits: Fn(tcp.TcpListener) -> ()) -> String {
+  let rounds = list.map(1..30) { _ -> is_free_after_close(waits) }
+  match list.length(list.filter(rounds) { free -> !free }) {
+    0 | 1 -> "free"
+    n -> "in use in {n} of 30 rounds"
+  }
+}
+
+fn main() {
+  println("an accept waits: {free { listener ->
+    let _ = tcp.accept(listener)
+    ()
+  }}")
+  println("a server runs: {free { listener -> http.serve(listener, answer) }}")
+}

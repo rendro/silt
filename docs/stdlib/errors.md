@@ -133,6 +133,7 @@ in a type of its own (`float.Empty` is not `int.Empty`).
 | `Closed` | — | connection dropped, or a transaction used after it ended |
 | `Timeout` | — | SQLSTATE 57014, a server that does not answer a connect, no free connection in the pool's 30 s |
 | `TxnAborted` | — | SQLSTATE 25P02 — rollback required |
+| `CommitUnknown` | — | connection lost during the `COMMIT` of `postgres.transact`: committed or not is not known |
 | `Other(String)` | message | unclassified pg error |
 
 ### `TimeError` (requires `import time`)
