@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 0
+import list
+fn main() {
+  println(list.map([1], { x -> x + 1 }))
+}

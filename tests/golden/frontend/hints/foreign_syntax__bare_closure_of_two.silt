@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: write `{ x, y -> x + y }`
+fn main() {
+  let f = (x, y) -> x + y
+  println(f(1, 2))
+}

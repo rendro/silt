@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: a guard of a match arm is written `when`, not `if`
+-- stderr-contains: write `x when x > 0 ->`
+fn main() {
+  match 3 {
+    x if x > 0 -> println(x)
+    _ -> ()
+  }
+}

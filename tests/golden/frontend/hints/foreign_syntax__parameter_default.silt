@@ -1,0 +1,5 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: a parameter has no default
+fn f(x: Int = 1) -> Int { x }
+fn main() { println(f(1)) }

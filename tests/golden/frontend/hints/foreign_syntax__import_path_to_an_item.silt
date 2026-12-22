@@ -1,0 +1,5 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: write `import list.{ map }`
+import list::map
+fn main() { println(map([1]) { x -> x }) }

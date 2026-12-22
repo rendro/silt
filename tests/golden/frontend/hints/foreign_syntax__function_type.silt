@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: a function type is written with `Fn`
+-- stderr-contains: write `Fn(Int) -> Int`
+fn f(g: (Int) -> Int) -> Int { g(1) }
+fn main() { println(f({ x -> x })) }

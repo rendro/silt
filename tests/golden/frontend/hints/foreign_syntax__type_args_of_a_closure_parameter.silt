@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: type arguments are written in parentheses: `List(Int)`
+fn main() {
+  let f = { xs: List<Int> -> xs }
+  println(f([1]))
+}

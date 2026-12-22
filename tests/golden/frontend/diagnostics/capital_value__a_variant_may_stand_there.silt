@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 0
+type Unit { Unit }
+type Only { Lone }
+fn f(Lone) -> Int { 1 }
+fn main() {
+  let Unit = Unit
+  println(f(Lone))
+}

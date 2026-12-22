@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: silt has no `?` on a type
+-- stderr-contains: write `Option(Int)`
+fn f(x: Int?) -> Bool { x == None }
+fn main() { println(f(None)) }

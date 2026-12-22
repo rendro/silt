@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: a `\` at the end of a line does not join it to the next
+-- stderr-contains: leave out the `\`: a string may run over lines, and holds the line ends
+-- stderr-contains: silt:7:13
+fn main() {
+  println("a\
+  b")
+}

@@ -484,8 +484,11 @@ impl Renderer {
         let fresh = self.at_line_start || self.line_is_closed;
         self.open_line(indent);
         // The comment and its spaces are left out of the column: the
-        // layout is the same with and without it.
-        if !fresh && !self.out.ends_with([' ', '(', '[', '{']) {
+        // layout is the same with and without it. (A `{` has a space
+        // behind it, comment or not: glued to it, the comment would get
+        // the space on the next pass, which may find it on the line of
+        // what follows it.)
+        if !fresh && !self.out.ends_with([' ', '(', '[']) {
             self.out.push(' ');
         }
         self.out.push_str(text);

@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: an `import` names one module
+-- stderr-contains: write `import list`, `import map`, each on a line of its own
+import list, map
+fn main() { println(list.length(map.keys(#{ "a": 1 }))) }

@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected `for`, found extends
+-- stderr-contains: a supertrait is written behind a `:`, `trait Show: Display { ... }`
+-- stderr-not-contains: has no body
+trait Show extends Display {
+  fn show(self) -> String
+}
+fn main() { println(1) }

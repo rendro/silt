@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: the digits of a binary number are `0` and `1`
+-- stderr-not-contains: write `0b1`
+fn main() {
+  println(0B12)
+}
