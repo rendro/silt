@@ -209,8 +209,9 @@ pub struct Vm {
     /// True for the VM of a task the runtime started.
     pub(crate) spawned: bool,
     /// The cancel flag of the task this is the VM of; `None` for the
-    /// VM that runs the program itself. Set when the task is started
-    /// (`Scheduler::submit`).
+    /// VM that runs the program itself, but while it runs an entry of a
+    /// REPL at a terminal ([`Vm::set_interruptible`]). Set when the task
+    /// is started (`Scheduler::submit`).
     pub(crate) cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// When the task this is the VM of is over (`TaskHandle::deadline`):
     /// the VM of a function that `task.deadline` runs has one. A
@@ -502,6 +503,15 @@ impl Vm {
             self.note_slots();
         }
         result
+    }
+
+    /// From now on (`on`), `Scheduler::interrupt` stops what this VM
+    /// runs, as a cancel stops a task; or no longer. Each time it is a
+    /// flag of its own: what a stopped entry left running stays stopped.
+    #[cfg(feature = "repl")]
+    pub(crate) fn set_interruptible(&mut self, on: bool) {
+        self.cancelled = on.then(Default::default);
+        (self.runtime.scheduler).set_entry(self.cancelled.clone());
     }
 
     fn run_loaded(&mut self, program: &crate::program::Program) -> Result<Value, VmError> {

@@ -4,7 +4,7 @@
 use lsp_types::{DocumentHighlight, DocumentHighlightKind};
 
 use super::Server;
-use super::conversions::position_to_offset;
+use super::conversions::char_offset_at;
 
 impl Server {
     pub(super) fn document_highlight(
@@ -14,7 +14,7 @@ impl Server {
         let uri = &params.text_document_position_params.text_document.uri;
         let pos = params.text_document_position_params.position;
         let doc = self.documents.get(uri)?;
-        let cursor = position_to_offset(&doc.source, &pos);
+        let cursor = char_offset_at(&doc.source, &pos)?;
         let (_, target) = self.target_at(uri, cursor)?;
         // Kind TEXT: a read is not told from a write. Only this document
         // is read: an editor asks whenever the cursor rests.

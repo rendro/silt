@@ -1,8 +1,0 @@
-pub trait Mk {
-  fn mk(self) -> Fn(Int) -> Int
-  fn run(self) -> Fn(Int) -> Int { Mk.mk(self) }
-}
-
-pub fn mkm(x: a) -> Fn(Int) -> Int where a: Mk {
-  Mk.mk(x)
-}

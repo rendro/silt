@@ -312,9 +312,8 @@ impl Server {
             None
         });
 
-        // A generic function, not at a type a use gives it: its
-        // signature, the bounds with it (HK8).
-        // (Its declaration's name too.)
+        // A function, named or where it is declared: as signature help
+        // writes it, `fn m.f(a: Int) -> Int` with its bounds.
         let declared = program.decls.iter().find_map(|decl| match decl {
             crate::ast::Decl::Fn(f)
                 if (f.name_span.start as usize..f.name_span.end as usize).contains(&cursor) =>
@@ -323,23 +322,33 @@ impl Server {
             }
             _ => None,
         });
-        let signature = (def_entry.or(declared))
-            .and_then(|def| (def.signature.as_ref()).map(|s| self.written_signature(doc, s)))
-            .filter(|_| ty.as_ref().is_none_or(has_unresolved_vars));
-        // A function, named or where it is declared: as signature help
-        // writes it, `fn m.f(a: Int) -> Int` with its bounds.
         let fn_label = (def_entry.or(declared))
-            .filter(|def| is_function(def))
-            .and_then(|def| {
+            .and_then(|def| def.signature.as_ref())
+            .map(|signature| {
                 let name = match qualified {
-                    Some((module, member)) => format!("{}.{}", resolve(module), resolve(member)),
-                    None => name_at(doc.tokens(), cursor)?,
+                    Some((module, member)) => format!("fn {module}.{member}"),
+                    // (By the name an import gives it here.)
+                    None => format!(
+                        "fn {}",
+                        name_at(doc.tokens(), cursor).unwrap_or_else(|| resolve(signature.name))
+                    ),
                 };
-                let def = self.written_def(doc, def);
-                Some(super::signature_help::build_signature_from_def(&name, &def).0)
+                self.written_signature(doc, signature, &name, true).0
             });
+        // A generic top-level `let` where it is bound: its type in general,
+        // as `:doc` writes it (`Fn(a) -> String where a: Display`).
+        let general = (program.decls.iter())
+            .any(|decl| match decl {
+                crate::ast::Decl::Let { pattern, .. } => {
+                    (pattern.span.start as usize..pattern.span.end as usize).contains(&cursor)
+                }
+                _ => false,
+            })
+            .then(|| self.let_scheme(doc, &name_at(doc.tokens(), cursor)?))
+            .flatten()
+            .filter(|_| ty.as_ref().is_none_or(has_unresolved_vars));
         // If neither a type nor a doc is available, no hover.
-        if ty.is_none() && doc_text.is_none() && signature.is_none() && fn_label.is_none() {
+        if ty.is_none() && doc_text.is_none() && fn_label.is_none() && general.is_none() {
             let mut value = String::new();
             push_verdict(&mut value, program, cursor);
             return (!value.is_empty()).then(|| markdown(value));
@@ -356,10 +365,8 @@ impl Server {
         // signature already shows the correct `Fn(String) -> Int`, so
         // dropping the broken top block is strictly an improvement.
         let mut value = String::new();
-        if let Some(label) = fn_label {
+        if let Some(label) = fn_label.or(general) {
             value.push_str(&super::conversions::code_block(&label));
-        } else if let Some(signature) = signature {
-            value.push_str(&super::conversions::code_block(&signature));
         } else if let Some(t) = ty {
             // A name the checker could not type at all, and that has no
             // docs, has nothing to describe (not `_`). One whose type is
@@ -542,14 +549,6 @@ fn record_of(ty: &crate::types::Type) -> String {
         crate::types::Type::Generic(record, _) => format!("{}.", resolve(record.name)),
         _ => String::new(),
     }
-}
-
-/// Whether `def` is a function: its type is a function's with one
-/// parameter name for each of its parameters (a `let` has none).
-fn is_function(def: &super::state::DefInfo) -> bool {
-    let ty = def.signature.as_ref().map(|s| &s.ty).or(def.ty.as_ref());
-    def.fields.is_none()
-        && matches!(ty, Some(crate::types::Type::Fun(params, _)) if params.len() == def.params.len())
 }
 
 /// The name whose token holds byte `cursor`.

@@ -43,10 +43,10 @@ pub(super) fn position_to_offset(file: &SourceFile, pos: &Position) -> usize {
     file.offset_of_lsp_position(*pos) as usize
 }
 
-/// The byte offset of the character that hover asks about at `pos`: the
-/// one at `pos`, or the last character of a name that `pos` stands
-/// directly behind (`yy|` at the end of a line or before a space), as
-/// definition and the other requests take a name's end. `None` where
+/// The byte offset of the character that a request about the name at
+/// `pos` (hover, definition, rename, ...) asks about: the one at `pos`,
+/// or the last character of a name that `pos` stands directly behind
+/// (`yy|` at the end of a line or before a space). `None` where
 /// there is no such character: past the last line, past the end of its
 /// line, at the end of a line that ends in no name.
 pub(super) fn char_offset_at(file: &SourceFile, pos: &Position) -> Option<usize> {

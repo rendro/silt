@@ -1,0 +1,13 @@
+-- cmd: repl
+-- stdin: fn p(n: Int) -> Int { n + 400 }\nlet r = { n -> 1 + p(n) } as Fn(Int) -> Int\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> r(n - 1) } }\nr(5)\nfn apply(h: Fn(Int) -> Int, n: Int) -> Int { h(n) }\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> apply(r, n - 1) } }\nr(5)\nfn q(n: Int) -> Int { n + 300 }\nfn q2(n: Int) -> Int { 1 + q(n) }\nlet (h, y) = (q2, 1)\nfn q(n: Int) -> Int { match n { 0 -> 0\n _ -> h(n - 1) } }\nq(5)\n:quit\n
+-- stderr-contains: this call of `p` takes a frame for every round
+-- stderr-contains: `p` and `r` call each other, so they are checked together
+-- stderr-contains: `r` is passed to `apply` as a value, so the compiler cannot see how it is called
+-- stderr-contains: `q` and `q2` call each other, so they are checked together
+-- stdout-contains: 406
+-- stdout-contains: 305
+-- A closure under `as` is a closure, as one without, and `h` of
+-- `let (h, y) = (q2, 1)` is `q2`: a function defined again that calls
+-- one, or hands it on, closes a group with it, which is checked whole,
+-- and the old function stays (r(5) is 406 and q(5) 305 with the old
+-- bodies).

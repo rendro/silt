@@ -20,7 +20,7 @@ use crate::lexer::Lexer;
 use crate::session::{Config, Entry, LockPolicy, ProjectSetup, Session};
 use crate::source::{FileId, SourceMap, Span};
 use crate::typechecker::names::Binding;
-use crate::types::{Pred, Scheme, Type, substitute_vars};
+use crate::types::{Scheme, Type};
 use crate::value::Value;
 use crate::vm::Vm;
 
@@ -428,12 +428,41 @@ fn run_entry(
     }
 }
 
+/// The runtime of the session, whose entry a Ctrl-C stops.
+static RUNTIME: std::sync::Mutex<std::sync::Weak<crate::scheduler::Scheduler>> =
+    std::sync::Mutex::new(std::sync::Weak::new());
+
+/// A stop signal came that no program waits for, while an entry typed at
+/// a terminal ran (`interrupt`: a Ctrl-C): a Ctrl-C stops the entry. The
+/// next one ends the process as the system ends it, for an entry in a
+/// call that does not return. So does the first while a program reads the
+/// terminal: that read cannot be stopped, and would take what is typed at
+/// the prompt.
+fn stop_signal(interrupt: bool) {
+    if !interrupt || crate::builtins::stdin::is_being_read() {
+        crate::scheduler::exit_by_signal(interrupt);
+    }
+    let runtime = RUNTIME.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
+    if let Some(runtime) = runtime {
+        // (The terminal has written `^C`.)
+        crate::scheduler::report(|| eprintln!());
+        runtime.interrupt();
+    }
+}
+
 /// Evaluate the entry `input`, and show its diagnostics and its value.
 fn evaluate(rl: &mut Editor<SiltHelper, DefaultHistory>, repl: &mut Repl, input: &str) {
     if input.is_empty() {
         return;
     }
     let _ = rl.add_history_entry(input);
+    // (A Ctrl-C of an entry before has put the system's way back.)
+    if repl.at_the_prompt {
+        *RUNTIME.lock().unwrap_or_else(|e| e.into_inner()) =
+            std::sync::Arc::downgrade(repl.vm.scheduler());
+        repl.vm.set_interruptible(true);
+        crate::builtins::process::when_untaken(stop_signal);
+    }
     let evaluation = repl.eval(input);
     let errors: Vec<String> = (evaluation.diagnostics.iter())
         .map(|d| repl.render(d))
@@ -442,6 +471,7 @@ fn evaluate(rl: &mut Editor<SiltHelper, DefaultHistory>, repl: &mut Repl, input:
         Some(value) if !matches!(value, Value::Unit) => Some(repl.echo(value)),
         _ => None,
     };
+    repl.vm.set_interruptible(false);
     // (What an entry was told by a runtime that has panicked is not
     // its error: the process is ending.)
     crate::scheduler::report(|| {
@@ -468,61 +498,19 @@ pub(crate) struct Typed {
 #[derive(Debug)]
 pub(crate) struct NotAnExpression;
 
-/// The type `scheme` stands for as `:type` writes it: its type variables
-/// as letters, in the order they first appear, and what it asks of them
-/// (`Fn(List(a)) -> List(a) where a: Compare`), the bounds of one
-/// variable joined by `+` as the reference pages write them (`where a:
-/// Equal + Display`). A type constructor variable is `m`, `n`, ...
-/// (`Fn(m(Int)) -> m(Int) where m: Functor`). A variable the scheme does
-/// not quantify is `_`, as in a diagnostic. A type or trait is written
-/// as `named` says, given its definition and name (`<repl:1>.T` for one
-/// a later entry declared again), else by its name.
+/// The type `scheme` stands for as `:type` writes it
+/// (`typechecker::written_scheme`), a type or trait as `named` says,
+/// given its definition and name (`<repl:1>.T` for one a later entry
+/// declared again), else by its name.
 pub(crate) fn written_scheme(
     scheme: &Scheme,
     named: impl Fn(crate::defs::DefId, intern::Symbol) -> Option<String>,
 ) -> String {
-    let letters = scheme.lettering();
-    let show = |ty: &Type| -> String {
-        Type::show_all(&[ty], |r, _| named(r.id.0, r.name))
-            .pop()
-            .unwrap_or_default()
-    };
-    let mut text = show(&substitute_vars(&scheme.ty, &letters));
-    // Each lettered variable's bounds, in the order of the letters.
-    let mut bounds: Vec<(String, Vec<String>)> = Vec::new();
-    for pred in &scheme.preds {
-        let Pred::Trait {
-            tr, args, subject, ..
-        } = pred
-        else {
-            continue;
-        };
-        let subject = substitute_vars(subject, &letters);
-        if !matches!(subject, Type::Rigid(_)) {
-            continue;
-        }
-        let mut bound = named(tr.id.0, tr.name).unwrap_or_else(|| tr.to_string());
-        if !args.is_empty() {
-            let args: Vec<String> = (args.iter())
-                .map(|arg| show(&substitute_vars(arg, &letters)))
-                .collect();
-            bound.push_str(&format!("({})", args.join(", ")));
-        }
-        let subject = subject.to_string();
-        match bounds.iter_mut().find(|(s, _)| *s == subject) {
-            Some((_, traits)) if traits.contains(&bound) => {}
-            Some((_, traits)) => traits.push(bound),
-            None => bounds.push((subject, vec![bound])),
-        }
-    }
-    bounds.sort_by(|(a, _), (b, _)| a.cmp(b));
-    if !bounds.is_empty() {
-        let bounds: Vec<String> = (bounds.iter())
-            .map(|(subject, traits)| format!("{subject}: {}", traits.join(" + ")))
-            .collect();
-        text.push_str(&format!(" where {}", bounds.join(", ")));
-    }
-    text
+    crate::typechecker::written_scheme(
+        scheme,
+        &|ty| Type::show_all(&[ty], |r, _| named(r.id.0, r.name)).remove(0),
+        &|tr| named(tr.id.0, tr.name).unwrap_or_else(|| tr.to_string()),
+    )
 }
 
 /// What `:doc name` shows of the builtin `name`, a line that states it
@@ -583,15 +571,22 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
         }
         return Some(text);
     }
-    if let Some(line) = docs::type_line(name) {
-        return Some(with_summary(line, docs::type_summary(name)));
-    }
-    if let Some(line) = docs::trait_line(name) {
-        let summary = match name.contains('.') {
-            true => docs::section_summary(name),
-            false => docs::prelude_trait_summary(name),
+    if let Some((text, remark)) = docs::declared_type(name) {
+        // (Of `List`, what the page of its module says first.)
+        let summary = match remark {
+            "  -- builtin" => docs::module_docs()
+                .get(name.to_lowercase().as_str())
+                .cloned(),
+            _ => docs::type_summary(name),
         };
-        return Some(with_summary(line, summary));
+        return Some(with_summary(text + remark, summary));
+    }
+    if let Some((decl, q)) = docs::declared_trait(name) {
+        let summary = docs::trait_summary(name, &decl);
+        return Some(with_summary(
+            docs::trait_declaration(&decl, q.as_ref(), true),
+            summary,
+        ));
     }
     if let Some((line, enum_name)) = docs::variant_enum(name) {
         let variant = name.rsplit('.').next().unwrap_or(name);
@@ -617,23 +612,7 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
         }
         return docs::trait_method_text(owner, member);
     }
-    let builtin = (crate::types::builtins::BUILTIN_TYPES.iter()).find(|t| {
-        t.name == name
-            && t.name.chars().all(char::is_alphabetic)
-            && crate::types::builtins::is_prelude_name(t.name)
-    })?;
-    let params: Vec<String> = (b'a'..)
-        .take(builtin.arity? as usize)
-        .map(|c| char::from(c).to_string())
-        .collect();
-    let line = match params.is_empty() {
-        true => format!("type {name}  -- builtin"),
-        false => format!("type {name}({})  -- builtin", params.join(", ")),
-    };
-    let summary = docs::module_docs()
-        .get(name.to_lowercase().as_str())
-        .cloned();
-    Some(with_summary(line, summary))
+    None
 }
 
 /// A REPL session: one compilation session, to which each input is
@@ -946,14 +925,11 @@ impl Repl {
                 .map(|k| crate::defs::DefId(k as u32)),
             None => crate::defs::builtin_type_id(name).map(|ty| ty.0),
         };
-        let impls = def.and_then(|def| self.impls_line(def));
-        let Some(impls) = impls else {
+        let Some(impls) = def.and_then(|def| self.impls_line(def)) else {
             return Some(text);
         };
-        let declaration = (crate::builtins::registry::docs::type_line(name))
-            .filter(|line| text.starts_with(line.as_str()))
-            .unwrap_or_else(|| text.lines().next().unwrap_or_default().to_string());
-        let (declaration, rest) = text.split_at(declaration.len());
+        let (declaration, remark) = crate::builtins::registry::docs::declared_type(name)?;
+        let (declaration, rest) = text.split_at_checked(declaration.len() + remark.len())?;
         Some(format!("{declaration}\n{impls}{rest}"))
     }
 
@@ -1109,7 +1085,7 @@ impl Repl {
                 })?;
                 let file = session.cell_file(committed)?;
                 let named = |def, name| session.shadowed_cell_name(file, def, name);
-                let text = session.tables().signature_of(def)?.written(
+                let (text, _) = session.tables().signature_of(def)?.written(
                     &format!("fn {name}"),
                     true,
                     &|ty| Type::show_all(&[ty], |r, _| named(r.id.0, r.name)).remove(0),
@@ -1444,38 +1420,68 @@ mod tests {
         Repl::new(ProjectSetup::None)
     }
 
-    /// A value made by code that runs the entries' impls of a trait no
-    /// entry declares (a decoder runs the json.Decode impls) holds those
-    /// impls once, at the first such call its check follows: what the
-    /// check adds grows with the impls, not with their square (it added
-    /// them all again for each impl body that runs such code).
+    /// An entry holds declarations and then statements: a paste of
+    /// several lines is one entry.
     #[test]
-    fn a_value_holds_the_impls_code_outside_runs_once() {
-        const N: usize = 30;
+    fn an_entry_holds_declarations_and_then_statements() {
         let mut repl = repl();
-        assert!(repl.eval("import json").committed);
-        for i in 0..N {
-            let body = match i {
-                0 => "Ok(B0 { h: { x -> x } })".to_string(),
-                _ => format!(
-                    "match json.decode(value, B{}) {{ Ok(b) -> Ok(B{i} {{ h: b.h }})\n Err(e) -> Err(e) }}",
-                    i - 1
-                ),
-            };
-            let entry = format!(
-                "type B{i} {{ h: Fn(Int) -> Int }}\ntrait json.Decode for B{i} {{\n  fn decode(value: json.Value) -> Result(Self, json.JsonError) {{ {body} }}\n}}"
-            );
-            let evaluation = repl.eval(&entry);
-            assert!(evaluation.committed, "`{entry}` must run");
-        }
-        let before = crate::session::reach_steps();
-        let entry = format!("let g = json.parse(\"1\", B{})", N - 1);
-        assert!(repl.eval(&entry).committed, "`{entry}` must run");
-        let steps = crate::session::reach_steps() - before;
+        let evaluation = repl.eval("let a = 1\nfn twice(n: Int) -> Int { n * 2 }\ntwice(a) + 1");
+        assert_eq!(evaluation.value, Some(Value::Int(3)));
+        assert_eq!(repl.eval("twice(a)").value, Some(Value::Int(2)));
+        let evaluation = repl.eval("import list\nlist.sum([1, 2])");
+        assert_eq!(evaluation.value, Some(Value::Int(3)));
+        // One entry: an error in it, or its failure, binds no name.
+        assert!(!repl.eval("let b = 1\nb + \"x\"").committed);
+        assert!(!repl.eval("let c = 1\nc / 0").committed);
+        assert!(!repl.eval("b").committed && !repl.eval("c").committed);
+        // The value's type is `:type`'s, also behind a declaration.
+        let typed = repl.type_of("let d = 1\nd == 1").expect("a value");
+        assert_eq!(typed.ty.as_deref(), Some("Bool"));
+        // Behind a declaration on its line it is no statement.
+        assert!(!repl.eval("let e = 1 e").committed);
+    }
+
+    /// A Ctrl-C stops the entry that runs, computing or waiting, and the
+    /// session goes on.
+    #[test]
+    fn a_ctrl_c_stops_the_entry_that_runs() {
+        let mut repl = repl();
         assert!(
-            (N..3 * N).contains(&steps),
-            "the walk of `g` added {steps} methods for {N} impls"
+            repl.eval("import task\nimport channel\nimport time")
+                .committed
         );
+        assert!(repl.eval("fn on(n: Int) -> Int { on(n + 1) }").committed);
+        // (A receive that a task could still answer is no deadlock.)
+        let receives = "fn receives() {\n  let c = channel.new(1)\n  let late = { ->\n    \
+                        time.sleep(time.seconds(1000))\n    channel.send(c, 1)\n  }\n  \
+                        task.background([late], { -> channel.receive(c) })\n}";
+        assert!(repl.eval(receives).committed);
+        let scheduler = repl.vm.scheduler().clone();
+        let waits = [
+            "on(0)",
+            "receives()",
+            "task.map([0], 1, on)",
+            "time.sleep(time.seconds(1000))",
+        ];
+        for entry in waits {
+            repl.vm.set_interruptible(true);
+            let stopper = {
+                let scheduler = scheduler.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    scheduler.interrupt();
+                })
+            };
+            let evaluation = repl.eval(entry);
+            stopper.join().expect("the stopper ends");
+            repl.vm.set_interruptible(false);
+            assert!(!evaluation.committed, "`{entry}` is stopped");
+            assert_eq!(
+                evaluation.diagnostics.last().map(|d| &*d.message),
+                Some("stopped by Ctrl-C")
+            );
+            assert_eq!(repl.eval("1 + 1").value, Some(Value::Int(2)));
+        }
     }
 
     /// An entry that starts with an operator that goes on with the line

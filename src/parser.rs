@@ -422,10 +422,9 @@ pub struct Parser<'src> {
     /// Whether the text is a host module's declarations (`for_host`):
     /// all public, so `opaque type` is written without `pub`.
     host: bool,
-    /// What a top-level item is called in the same-line error: a
-    /// "declaration" in a file, a "statement" in the REPL, whose entries
-    /// are statements (see `parse_cell`).
-    top_level_item: &'static str,
+    /// Of a REPL entry, the name of the function that holds its
+    /// statements (see `parse_cell`).
+    cell: Option<Symbol>,
     /// The depth of the value of the `when` being parsed (see
     /// `parse_when_value`).
     when_value_depth: Option<i32>,
@@ -522,7 +521,7 @@ impl<'src> Parser<'src> {
             pattern_depth: 0,
             docs: None,
             host: false,
-            top_level_item: "declaration",
+            cell: None,
             signatures: false,
             when_value_depth: None,
             type_decls: std::cell::OnceCell::new(),
@@ -564,29 +563,38 @@ impl<'src> Parser<'src> {
         }
     }
 
-    /// Parse a REPL entry. One that starts with a declaration keyword is
-    /// declarations, parsed as a file is; any other is statements, parsed
-    /// as a function body is, and given as the body of a function named
-    /// `wrapper` (a name no program can write), whose value the REPL
-    /// shows. Either way the entry's top-level items are statements, so
-    /// two on one line get "each statement must start on its own line".
+    /// Parse a REPL entry: declarations, parsed as a file's are, then
+    /// statements, parsed as a function body is, and given as the body of
+    /// a function named `wrapper` (a name no program can write), whose
+    /// value the REPL shows. Either can be missing. The statements start
+    /// at the first line that starts no declaration, and are the rest of
+    /// the entry. Two items on one line get "each statement must start on
+    /// its own line".
     pub(crate) fn parse_cell(&mut self, wrapper: Symbol) -> (Program, Vec<Diagnostic>) {
-        self.top_level_item = "statement";
+        self.cell = Some(wrapper);
         if self.decl_starts_at(self.pos) {
             return self.parse_program_recovering();
         }
-        let start = self.span();
+        let statements = self.parse_cell_statements(wrapper);
+        self.finish(statements.into_iter().collect())
+    }
+
+    /// The statements of a REPL entry, from the current token to its end
+    /// (see `parse_cell`); none, with the error reported, if they do not
+    /// parse.
+    fn parse_cell_statements(&mut self, wrapper: Symbol) -> Option<Decl> {
+        let (first, start) = (self.pos, self.span());
         let stmts = match self.parse_stmt_list(&Token::Eof) {
             Ok(stmts) => stmts,
             Err(e) => {
                 self.skipped = true;
-                self.report(0..self.tokens.len(), e);
-                return self.finish(Vec::new());
+                self.report(first..self.tokens.len(), e);
+                return None;
             }
         };
         let span = self.close(start);
         let body = Expr::new(ExprKind::Block(stmts), span);
-        let wrapper = FnDecl {
+        Some(Decl::Fn(FnDecl {
             name: wrapper,
             params: Vec::new(),
             return_type: None,
@@ -599,8 +607,7 @@ impl<'src> Parser<'src> {
             is_recovery_stub: false,
             is_signature_only: false,
             doc: None,
-        };
-        self.finish(vec![Decl::Fn(wrapper)])
+        }))
     }
 
     /// Delimiter depth of the token at `index` (see `delim_depth`).
@@ -1372,6 +1379,18 @@ impl<'src> Parser<'src> {
                 break;
             }
             let start = self.pos;
+            // (A line of a REPL entry that starts no declaration: the
+            // rest is its statements.)
+            if let Some(wrapper) = self.cell
+                && !self.decl_starts_at(start)
+            {
+                self.pos = item;
+                if self.nl_before() {
+                    decls.extend(self.parse_cell_statements(wrapper));
+                    break;
+                }
+                self.pos = start;
+            }
             let is_fn = self.fn_decl_at(start)
                 || self.at(&Token::Pub) && self.fn_decl_at(start + 1)
                 || self.deep_pub_fn_at(start);
@@ -1632,8 +1651,12 @@ impl<'src> Parser<'src> {
             self.pos.checked_sub(1).and_then(|i| self.tokens.get(i)),
             Some(Tok { kind: Token::Ident(prev), .. }) if Self::foreign_keyword_hint(&intern::resolve(*prev)).is_some()
         );
-        (starts_decl || after_foreign_keyword && Self::starts_statement(self.peek()))
-            .then(|| self.same_line_err(self.top_level_item))
+        (starts_decl || after_foreign_keyword && Self::starts_statement(self.peek())).then(|| {
+            self.same_line_err(match self.cell {
+                Some(_) => "statement",
+                None => "declaration",
+            })
+        })
     }
 
     /// Skip to where the next declaration starts, behind the one that

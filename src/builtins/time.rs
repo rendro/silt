@@ -1081,15 +1081,17 @@ builtins! {
             return Ok(Step::Done(Value::Unit));
         };
         let duration = std::time::Duration::from_nanos(nanos);
-        // The program's own thread asks the clock to sleep (`Clock::sleep`).
+        // The program's own thread asks the clock to sleep (`Clock::sleep`),
+        // but in a REPL entry that a Ctrl-C can stop (its `cancelled`).
         // What its code let go of is stopped first, as before any wait of
         // a task (a stream it left, whose source still runs).
-        if !vm.spawned {
+        if !vm.spawned && vm.cancelled.is_none() {
             crate::scheduler::run_deferred();
             vm.runtime.io.sleep(duration);
             return Ok(Step::Done(Value::Unit));
         }
-        // A task waits for the clock to reach the end of the sleep.
+        // A task, or such an entry, waits for the clock to reach the end
+        // of the sleep.
         let end =
             vm.runtime.io.deadline_after(duration).ok_or_else(|| {
                 VmError::new("cannot start a timer: the duration is out of range".into())

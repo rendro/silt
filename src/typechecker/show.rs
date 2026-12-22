@@ -121,8 +121,7 @@ impl TypeChecker {
             };
             mapping.insert(v, Type::Rigid(id));
         }
-        let named = |t: &Type| self.show_type(&substitute_vars(t, &mapping));
-        let param_names: Vec<(String, bool)> = (f.params.iter())
+        let params: Vec<(String, bool)> = (f.params.iter())
             .map(|param| {
                 let name = match &param.pattern.kind {
                     PatternKind::Ident(n) => resolve(*n),
@@ -131,65 +130,14 @@ impl TypeChecker {
                 (name, matches!(param.kind, ParamKind::Type))
             })
             .collect();
-        let written_params: Vec<String> = (param_names.iter().zip(params))
-            .map(|((name, is_type), ty)| match is_type {
-                true => format!("type {name}"),
-                false => format!("{name}: {}", named(ty)),
-            })
-            .collect();
-        let mut text = format!("fn {}({})", f.name, written_params.join(", "));
-        if !matches!(**ret, Type::Unit) {
-            text.push_str(&format!(" -> {}", named(ret)));
-        }
-        // Each variable's bounds, by the variable's name, as `where`
-        // writes them.
-        let mut bounds: Vec<(String, Vec<String>)> = Vec::new();
-        let mut parts: Vec<(String, Vec<(TraitKey, Vec<Type>)>)> = Vec::new();
-        for pred in &scheme.preds {
-            let Pred::Trait {
-                tr, args, subject, ..
-            } = pred
-            else {
-                continue;
-            };
-            let Type::Rigid(subject) = substitute_vars(&self.apply(subject), &mapping) else {
-                continue;
-            };
-            let args: Vec<Type> = (args.iter())
-                .map(|arg| substitute_vars(&self.apply(arg), &mapping))
-                .collect();
-            let bound = self.show_bound(*tr, &args);
-            let subject = resolve(subject.name);
-            let args: Vec<Type> = args.iter().map(|arg| self.apply(arg)).collect();
-            match bounds.iter_mut().find(|(s, _)| *s == subject) {
-                Some((_, traits)) if traits.contains(&bound) => {}
-                Some((_, traits)) => {
-                    traits.push(bound);
-                    if let Some((_, written)) = parts.iter_mut().find(|(s, _)| *s == subject) {
-                        written.push((*tr, args));
-                    }
-                }
-                None => {
-                    bounds.push((subject.clone(), vec![bound]));
-                    parts.push((subject, vec![(*tr, args)]));
-                }
-            }
-        }
-        if !bounds.is_empty() {
-            let bounds: Vec<String> = (bounds.iter())
-                .map(|(subject, traits)| format!("{subject}: {}", traits.join(" + ")))
-                .collect();
-            text.push_str(&format!(" where {}", bounds.join(", ")));
-        }
         Some(Signature {
-            text,
-            generic,
-            ty: substitute_vars(&ty, &mapping),
-            parts: Box::new(SignatureParts {
-                name: f.name,
-                params: param_names,
-                bounds: parts,
+            name: f.name,
+            params,
+            bounds: bounds_of(&scheme.preds, &|t| {
+                self.apply(&substitute_vars(&self.apply(t), &mapping))
             }),
+            ty: substitute_vars(&ty, &mapping),
+            generic,
         })
     }
 

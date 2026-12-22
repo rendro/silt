@@ -28,6 +28,12 @@ pub(crate) fn stdin() -> MutexGuard<'static, Stdin> {
     STDIN.lock()
 }
 
+/// Whether a reader holds stdin: one that may wait for it.
+#[cfg(feature = "repl")]
+pub(crate) fn is_being_read() -> bool {
+    STDIN.is_locked()
+}
+
 /// How many bytes one read of stdin takes at most (more than the buffer
 /// of `std::io::Stdin`, so its reads go past that buffer, which nothing
 /// fills).

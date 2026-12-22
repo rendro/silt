@@ -1,0 +1,13 @@
+-- cmd: lsp
+-- lsp: type-definition 11:8
+-- lsp: type-definition 11:7
+-- lsp: definition 11:12
+-- A position right behind a name is on the name, for type definition as
+-- for hover and definition. (It answered nothing behind a binder.)
+
+type P { x: Int }
+fn main() {
+  let p = P { x: 1 }
+  let y = p
+  println(y.x)
+}

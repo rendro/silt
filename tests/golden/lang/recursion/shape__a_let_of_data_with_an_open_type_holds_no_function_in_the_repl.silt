@@ -1,22 +1,23 @@
 -- cmd: repl
--- stdin: import list\nimport channel\nfn score(n: Int) -> Int { n * 2 }\nlet e = list.fold([1, 2, 3], []) { acc, x -> match score(x) > 100 { true -> acc\n false -> acc } }\nfn score(n: Int) -> Int { n * 100 + list.length(e) }\nscore(6)\nfn rate(n: Int) -> Int { n * 2 }\nlet r = list.fold([1, 2, 3], Ok(0)) { acc, x -> match acc { Ok(v) -> Ok(v + rate(x))\n Err(e) -> Err(e) } }\nfn rate(n: Int) -> Int { n * 100 + match r { Ok(v) -> v\n Err(_) -> 0 } }\nrate(7)\nfn mark(n: Int) -> Int { n * 2 }\nlet c = list.fold([1], channel.new(4)) { acc, x -> match mark(x) { _ -> acc } }\nfn mark(n: Int) -> Int { n * 100 + match c { _ -> 0 } }\nmark(8)\ntype Box(a) { ch: Channel(a) }\nfn rank(n: Int) -> Int { n * 2 }\nlet bx = list.fold([1], Box { ch: channel.new(4) }) { acc, x -> match rank(x) { _ -> acc } }\nfn rank(n: Int) -> Int { n * 100 + match bx { _ -> 0 } }\nrank(9)\ntype T(a, b) { L, V(T(b, a)), C(Channel(a)) }\nfn tally(n: Int) -> Int { n * 3 }\nfn mkt(c: Channel(b)) -> T(Int, b) { V(C(c)) }\nlet sb = list.fold([1], mkt(channel.new(4))) { acc, x -> match tally(x) { _ -> acc } }\nfn tally(n: Int) -> Int { n * 100 + match sb { _ -> 0 } }\ntally(7)\n:quit\n
--- stdout-contains: 600
--- stdout-contains: 712
+-- stdin: import list\nimport channel\nfn score(n: Int) -> Int { n * 2 }\nlet e = list.fold([1, 2, 3], []) { acc, x -> match score(x) > 100 { true -> acc\n false -> acc } }\nfn score(s: String) -> String { s }\nscore("score")\nfn rate(n: Int) -> Int { n * 2 }\nlet r = list.fold([1, 2, 3], Ok(0)) { acc, x -> match acc { Ok(v) -> Ok(v + rate(x))\n Err(e) -> Err(e) } }\nfn rate(s: String) -> String { s }\nrate("rate")\nfn mark(n: Int) -> Int { n * 2 }\nlet c = list.fold([1], channel.new(4)) { acc, x -> match mark(x) { _ -> acc } }\nfn mark(s: String) -> String { s }\nmark(8)\ntype Box(a) { ch: Channel(a) }\nfn rank(n: Int) -> Int { n * 2 }\nlet bx = list.fold([1], Box { ch: channel.new(4) }) { acc, x -> match rank(x) { _ -> acc } }\nfn rank(s: String) -> String { s }\nrank(9)\ntype T(a, b) { L, V(T(b, a)), C(Channel(a)) }\nfn tally(n: Int) -> Int { n * 3 }\nfn mkt(c: Channel(b)) -> T(Int, b) { V(C(c)) }\nlet sb = list.fold([1], mkt(channel.new(4))) { acc, x -> match tally(x) { _ -> acc } }\nfn tally(s: String) -> String { s }\ntally(7)\n:quit\n
+-- stdout-contains: "score"
+-- stdout-contains: "rate"
 -- stdout-contains: 16
 -- stdout-contains: 18
--- stderr-contains: `rank` and `bx` call each other, so they are checked together
--- stderr-contains: `mark` and `c` call each other, so they are checked together
 -- stdout-contains: 21
--- stderr-contains: `tally` and `sb` call each other, so they are checked together
--- stderr-not-contains: `e` is passed to `list.length` as a value
--- stderr-not-contains: `r` is used here as a value
+-- stderr-contains: function 'mark' is defined again with another type, and 'c' uses it
+-- stderr-contains: function 'rank' is defined again with another type, and 'bx' uses it
+-- stderr-contains: function 'tally' is defined again with another type, and 'sb' uses it
+-- stderr-not-contains: 'e' uses it
+-- stderr-not-contains: 'r' uses it
 -- A `let` of data whose type keeps a variable its entry left open holds no
 -- element of it (`e`, a `List(_)`, is empty; `r`, a `Result(Int, _)`, is an
--- `Ok`): a function defined again that reads it closes no group (score(6) is
--- 600, rate(7) 712). A `Channel(_)` can still be sent a function: `mark`
--- defined again to read `c` is refused, and the old one stays (mark(8) is 16).
--- So is a variable that a field of a declared type puts under a `Channel`:
--- `bx`, a `Box(_)` of `type Box(a) { ch: Channel(a) }` (rank(9) is 18), and
--- one a type puts there with its arguments in the other order: `sb`, a
--- `T(Int, _)` of `type T(a, b) { L, V(T(b, a)), C(Channel(a)) }`, holds
--- `V(C(ch))`, a `Channel(_)` (tally(7) is 21).
+-- `Ok`): the closure that made it ran once, so it uses no function that
+-- closure names, and one of another type takes the name. A `Channel(_)`
+-- can still be sent a function: `c` uses `mark` still, so the new one is
+-- refused and the old one stays (mark(8) is 16). So is a variable that a
+-- field of a declared type puts under a `Channel`: `bx`, a `Box(_)` of
+-- `type Box(a) { ch: Channel(a) }` (rank(9) is 18), and one a type puts
+-- there with its arguments in the other order: `sb`, a `T(Int, _)` of
+-- `type T(a, b) { L, V(T(b, a)), C(Channel(a)) }`, holds `V(C(ch))`, a
+-- `Channel(_)` (tally(7) is 21).

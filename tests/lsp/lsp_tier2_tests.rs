@@ -45,6 +45,39 @@ fn inlay_hints_shows_inferred_types() {
     client.shutdown();
 }
 
+/// A position past the end of its line is on no name, for each request
+/// about a name as for hover (they answered for the line's last name).
+#[test]
+fn a_position_past_the_end_of_a_line_is_on_no_name() {
+    let mut client = LspClient::spawn();
+    let file = "file:///tmp/silt_t2_past.silt";
+    let src = "type P { x: Int }\nfn main() {\n  let p = P { x: 1 }\n  let y = p\n  y.x\n}\n";
+    client.did_open_and_wait(file, src);
+    for method in [
+        "hover",
+        "definition",
+        "typeDefinition",
+        "references",
+        "documentHighlight",
+        "prepareRename",
+    ] {
+        // `p` ends its line at column 11.
+        for (character, answers) in [(11, true), (12, false), (16, false)] {
+            let resp = client.request(
+                &format!("textDocument/{method}"),
+                json!({
+                    "textDocument": { "uri": file },
+                    "position": { "line": 3, "character": character },
+                    "context": { "includeDeclaration": true }
+                }),
+            );
+            let answered = resp.get("result").is_some_and(|r| !r.is_null());
+            assert_eq!(answered, answers, "{method} at {character}: {resp:?}");
+        }
+    }
+    client.shutdown();
+}
+
 #[test]
 fn document_highlight_returns_all_ident_occurrences() {
     let mut client = LspClient::spawn();

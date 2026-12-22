@@ -20,7 +20,7 @@ pub(super) struct DefInfo {
     pub(super) ty: Option<Type>,
     /// The signature hover writes in place of `ty`, for a generic
     /// function (`fn twice(xs: m(Int)) -> m(Int) where m: Functor`).
-    pub(super) signature: Option<crate::typechecker::Signature>,
+    pub(super) signature: Option<Box<crate::typechecker::Signature>>,
     pub(super) params: Vec<String>,
     /// The fields of a variant, as its enum writes them (`Float` and
     /// `Float` of `Rect(Float, Float)`); `None` for any other

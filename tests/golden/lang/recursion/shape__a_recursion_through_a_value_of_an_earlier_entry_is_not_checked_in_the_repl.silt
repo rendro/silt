@@ -1,0 +1,12 @@
+-- cmd: repl
+-- frame-budget: 1
+-- stdin: fn f(n: Int) -> Int { n }\nfn mk() -> Fn(Int) -> Int { { n -> f(n) } }\nlet g = mk()\nfn f(n: Int) -> Int { match n { 0 -> 0\n _ -> 2 + g(n - 1) } }\nf(5)\nf(-1)\n1 + 1\ntype R { run: Fn(Int) -> Int }\nfn p(n: Int) -> Int { n }\nlet R { run } = R { run: { n -> p(n) } }\nfn p(n: Int) -> Int { match n { 0 -> 0\n _ -> 3 + run(n - 1) } }\np(5)\nfn q(n: Int) -> Int { n }\ntrait Mk {\n  fn mk(self) -> Fn(Int) -> Int\n}\ntrait Mk for Int {\n  fn mk(self) -> Fn(Int) -> Int { q }\n}\nlet o = Some({ n -> Mk.mk(1)(n) })\nfn q(n: Int) -> Int { match (n, o) { (0, _) -> 0\n (_, Some(h)) -> 4 + h(n - 1)\n _ -> 0 } }\nq(5)\nfn d(n: Int) -> Int { n }\nfn e(n: Int) -> Int { d(n) }\nfn d(n: Int) -> Int { 1 + e(n) }\nd(7)\n:quit\n
+-- stderr-contains: error[runtime]: stack overflow: call frames take more than 1 MiB
+-- stderr-contains: `d` and `e` call each other, so they are checked together
+-- A function in a value of an earlier entry (one a call made, the field
+-- of a record, one in an Option) is called through the value: the check
+-- does not see such a call, as in a file it sees none through a function
+-- value. A function defined again to call one is accepted and runs
+-- (f(5) is 10, p(5) 15, q(5) 20). A recursion that never ends (f(-1)) is
+-- the run-time error, and the session goes on (2). A direct recursion
+-- over the entries is refused still, and the old `d` stays (d(7) is 7).
