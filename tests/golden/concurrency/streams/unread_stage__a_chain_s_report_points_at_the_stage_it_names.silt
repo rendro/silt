@@ -6,6 +6,7 @@
 -- it to the end, so it is not left): the report names it, and points at
 -- its call, not at the map's function where the failure was.
 import stream
+import time
 
 let s = stream.from_list([1, 2, 3])
   |> stream.map { x -> 10 / (x - 2) }
@@ -13,5 +14,6 @@ let s = stream.from_list([1, 2, 3])
   |> stream.buffered(4)
 
 fn main() {
+  time.sleep(time.ms(200))
   println("done")
 }

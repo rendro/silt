@@ -203,13 +203,14 @@ pub(crate) fn vm_run_file(path: &str) {
     #[cfg(feature = "test-hooks")]
     races_where_a_test_says();
     let run_result = vm.run_program(&program);
-    // `main` has returned; the program ends when its tasks can do no
-    // more. After an error of `main`, raised or returned as `Err`,
-    // nothing is waited for: the program has failed.
+    // `main` has returned: the program has ended, and the streams that
+    // it still holds are stopped, a top-level binding's like `main`'s
+    // own. (After an error of `main`, raised or returned as `Err`, the
+    // end of the process stops them.)
     if run_result.is_ok() {
-        vm.settle();
+        vm.stop_tasks();
     }
-    // The program has ended. What failed is rendered first: the
+    // What failed is rendered first: the
     // failures that nothing read, and `main`'s
     // error or `Err`. (The `Display` of `main`'s `Err` ran in
     // `run_program`: a `process.exit` there ended the process.) A
@@ -217,7 +218,7 @@ pub(crate) fn vm_run_file(path: &str) {
     // its code, and nothing is reported. Then the failure claims the end
     // (`claim_program_failure`): from here an exit is ignored, and the
     // report is written whole, and the run fails.
-    let (task_texts, tasks_failed) = task_failure_texts(&vm, path, &sources);
+    let task_texts = task_failure_texts(&vm, path, &sources);
     // `main`'s error: raised, with its full diagnostic, or returned as
     // `Err(e)`, which is the program's message to its user: the one line
     // `error: <e>`, with no place of silt's (see `Vm::run_program`).
@@ -229,7 +230,7 @@ pub(crate) fn vm_run_file(path: &str) {
             crate::diagnostic::active_colors(),
         )
     });
-    let failed = tasks_failed || main_text.is_some();
+    let failed = !task_texts.is_empty() || main_text.is_some();
     if failed {
         crate::scheduler::claim_program_failure();
     }
@@ -248,18 +249,16 @@ pub(crate) fn vm_run_file(path: &str) {
 }
 
 /// In a build with `test-hooks` only: force the orders of the end of a
-/// program that `SILT_TEST_END_RACE` and `SILT_TEST_STOP_RACE`
-/// (`task-end`, `main-returns`) name (tests/cli/end_race_tests.rs).
+/// program that `SILT_TEST_END_RACE` and `SILT_TEST_STOP_RACE` name
+/// (tests/cli/end_race_tests.rs).
 #[cfg(feature = "test-hooks")]
 fn races_where_a_test_says() {
-    use crate::scheduler::{StopRace, force_the_end_race, force_the_stop_race};
+    use crate::scheduler::{force_the_end_race, force_the_stop_race};
     if std::env::var_os("SILT_TEST_END_RACE").is_some() {
         force_the_end_race();
     }
-    match std::env::var("SILT_TEST_STOP_RACE").as_deref() {
-        Ok("task-end") => force_the_stop_race(StopRace::TaskEnd),
-        Ok("main-returns") => force_the_stop_race(StopRace::MainReturns),
-        _ => {}
+    if std::env::var_os("SILT_TEST_STOP_RACE").is_some() {
+        force_the_stop_race();
     }
 }
 
@@ -295,27 +294,26 @@ pub(crate) fn panic_where_a_test_says(vm: &Vm) {
     }
 }
 
-/// The failures that nothing read and that have happened so far in
-/// `vm`, each rendered like any other runtime error of the program at
-/// `path`, and whether there was one.
-fn task_failure_texts(vm: &Vm, path: &str, sources: &SourceMap) -> (Vec<String>, bool) {
+/// The failures that nothing read and that the tasks of the current
+/// owner of `vm` have had so far, each rendered like any other runtime
+/// error of the program at `path`. `silt test` takes a test's with it.
+pub(crate) fn task_failure_texts(vm: &Vm, path: &str, sources: &SourceMap) -> Vec<String> {
     let failures = vm.take_unread_failures();
     let mut texts: Vec<String> = Vec::new();
     for failure in &failures.failures {
         texts.push(render_runtime_error(&failure.report_error(), path, sources));
     }
-    for not_shown in &failures.not_shown {
+    if let Some(not_shown) = &failures.not_shown {
         let d = not_shown.diagnostic();
         texts.push(render_human(&ProgramFiles::new(path, sources), &d));
     }
-    (texts, !failures.is_empty())
+    texts
 }
 
 /// Render a runtime error of the program at `path`, the way `silt run`
 /// shows it: the header, the location with its source line, in the file
 /// the error's span names, then the call stack when it has more than one
-/// meaningful frame. `silt test` renders the failures of tasks with it as
-/// well.
+/// meaningful frame.
 pub(crate) fn render_runtime_error(e: &VmError, path: &str, sources: &SourceMap) -> String {
     e.diagnostic_text(
         &ProgramFiles::new(path, sources),

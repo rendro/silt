@@ -218,6 +218,10 @@ next test:
     error[runtime]: process.exit(2) was called in a test: a test ends by returning, or by failing an assertion
 ```
 
+A stream that the file's top-level code makes runs beside the tests, and is
+stopped after the last one. If it has failed by then and no test read the
+failure, the file fails.
+
 To test a tool's exit code, test the function that decides it (one that
 returns the code), and let `main` pass it to `process.exit`.
 

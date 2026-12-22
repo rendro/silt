@@ -1,0 +1,43 @@
+-- exit: 1
+-- repeat: 3
+-- The function that fails under `task.guard` lets go of the stream it
+-- holds, and the program goes on: the failure of the stream is
+-- dismissed. So is that of one that main held when it returned `Err`.
+import channel
+import stream
+import task
+import time
+
+fn failing() -> Channel(Int) {
+  let about_to_fail: Channel(()) = channel.new(1)
+  let held = stream.from_list([1])
+    |> stream.map { n ->
+      channel.send(about_to_fail, ())
+      n / 0
+    }
+    |> stream.buffered(1)
+  let _ = channel.receive(about_to_fail)
+  time.sleep(time.ms(100))
+  held
+}
+
+fn main() -> Result((), String) {
+  let caught = task.guard { ->
+    let held = failing()
+    let first: Int = panic("the function fails")
+    println(channel.receive(held))
+    first
+  }
+  match caught {
+    Ok(_) -> println("no failure")
+    Err(e) -> println(e.message)
+  }
+  let held = failing()
+  match caught {
+    Ok(_) -> {
+      println(channel.receive(held))
+      Ok(())
+    }
+    Err(_) -> Err("main gives up")
+  }
+}

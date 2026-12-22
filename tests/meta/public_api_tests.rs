@@ -691,7 +691,7 @@ fn promised_members() -> Vec<(String, String, bool)> {
 }
 
 /// The receivers the guide writes for a value of a promised type, with
-/// the type: `vm.settle()` is Vm's `settle`.
+/// the type: `vm.stop_tasks()` is Vm's `stop_tasks`.
 const RECEIVERS: &[(&str, &str)] = &[
     ("vm", "Vm"),
     ("session", "Session"),
@@ -849,7 +849,7 @@ fn the_member_names_of_a_code_span_are_read() {
     assert_eq!(member_names("print"), Vec::<String>::new());
     assert_eq!(member_names("'mylib.f' panicked"), Vec::<String>::new());
     assert_eq!(member_names("session.graph(a, b)"), ["graph"]);
-    assert_eq!(member_names("let x = vm.settle()"), ["settle"]);
+    assert_eq!(member_names("let x = vm.stop_tasks()"), ["stop_tasks"]);
 }
 
 /// The type a span names a member on is the one asked: a name hidden on

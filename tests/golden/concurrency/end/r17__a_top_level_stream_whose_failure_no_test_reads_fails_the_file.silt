@@ -1,0 +1,20 @@
+-- cmd: test
+-- exit: 1
+-- repeat: 3
+import channel
+import stream
+import time
+
+let about_to_fail: Channel(()) = channel.new(1)
+
+let held = stream.from_list([1])
+  |> stream.map { n ->
+    channel.send(about_to_fail, ())
+    n / 0
+  }
+  |> stream.buffered(1)
+
+fn test_waits_until_the_stream_has_failed() {
+  let _ = channel.receive(about_to_fail)
+  time.sleep(time.ms(200))
+}

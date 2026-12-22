@@ -1,0 +1,27 @@
+-- repeat: 5
+-- stdout-contains: Some(0)
+-- stdout-contains: done
+-- The function of the stream never returns, and another stream computes
+-- for ever: both are stopped as main returns, as main's own would be.
+import channel
+import stream
+import time
+
+fn tick(ch: Channel(Int), n: Int) -> () {
+  channel.send(ch, n)
+  time.sleep(time.ms(1))
+  tick(ch, n + 1)
+}
+
+fn spin(n: Int) -> () {
+  spin(n + 1)
+}
+
+let ticks: Channel(Int) = stream.from_fn { ch -> tick(ch, 0) }
+let busy: Channel(Int) = stream.from_fn { _ -> spin(0) }
+
+fn main() {
+  println(channel.receive(ticks))
+  println("done")
+  let _ = busy
+}

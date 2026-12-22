@@ -260,7 +260,7 @@ fn main() {{
     let out = silt::Buffer::new();
     let mut vm = silt::Vm::new(silt::HostIo::buffer(&out));
     let result = vm.run_program(&program).map_err(|e| e.message);
-    vm.settle();
+    vm.stop_tasks();
     assert_eq!(result, Ok(()), "{:?}", out.contents());
     assert_eq!(out.contents(), "given up\nthe client reads 0 bytes\n");
     // Every thread of the pool that exists is one that is free: none

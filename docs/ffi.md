@@ -429,7 +429,7 @@ started and that called
 does not change the result: `run_program` still says how `main` ended.
 A stage that fails later (one that a top-level binding holds goes on
 after `main`) is reported when the `Vm` is dropped, if it has failed by
-then; `vm.settle()` waits for every task first (see
+then; `vm.stop_tasks()` ends every task first (see
 "The end of a program" below). With `HostIo::process()`, a program
 that writes to a closed stdout pipe ends the process quietly with status
 141; give `HostIo::new` your own `Output` if the process must go on.
@@ -578,20 +578,16 @@ when it passed, its error when it failed.
 **The end of a program.** `run_program` returns when `main` has
 returned; the stages of streams that the program still holds (a
 top-level binding holds one) may still be at work.
-`vm.settle()` waits until the program has ended as `silt run` defines
-it: until none of its tasks can do more (each has ended or waits, and
-no timer and no I/O is pending). It then drops the tasks that still
-wait, and reports on stderr the failures that nothing read (the two
-kinds above). An embedder that wants the exit rule of `silt run` calls it
-after a `run_program` that returned `Ok`.
+`vm.stop_tasks()` ends the program there, as `silt run` does: every task
+is stopped where it is (one that waits is dropped, one that runs ends
+within a slice), and the failures that nothing read by then (the two
+kinds above) are reported on stderr. It returns when all have ended.
 
-Without `settle`, the program's tasks go on for as long as the `Vm`
+Without it, the program's tasks go on for as long as the `Vm`
 lives: a task that waits stays where it is, and a stage that fails is
 reported at the return of the next call into the `Vm`, or when the
 `Vm` is dropped, if it has failed by then; a stage that has not failed
-by then leaves no report. An embedder that must not wait for a
-program's stages (a playground with a time limit) does not call
-`settle`, and drops the `Vm`.
+by then leaves no report.
 
 **`process.exit`** ends the program's run with its code, not your
 process: whatever call into the `Vm` is running (`run_program`,
@@ -628,6 +624,12 @@ another, and share one `Vm`.)
 **Thread safety.** A single `Vm` is **not** `Sync` and must be driven from
 one thread (the scheduler owns its own worker threads internally). To run
 several scripts in parallel from Rust, create one `Vm` per thread.
+
+**A Vm inside a Vm.** A host function may run another program in a `Vm` of
+its own, on the thread that called it. The two programs know nothing of
+each other: each has its own tasks, its own deadlocks and its own end. So
+a stop of the task that made the call (a `task.deadline`) does not reach
+the inner program: the call ends when the inner program does.
 
 ## Limits
 
@@ -680,7 +682,10 @@ one starts, so each thread of the program may run up to one slice more
 than the budget before it ends: 1,999 steps at the scheduler's slice of
 2,000, with which a budget of 1 still runs a short program to its end.
 With `set_time_slice(1)` the count is exact, and a budget of 0 runs
-nothing at any slice. The start
+nothing at any slice. A call of a builtin counts as one step however
+much it does, but for one that calls back into the program (a step for
+each call) and the functions of `stream` (a step or more for each value
+that a stage or a sink takes). The start
 of a wait counts as one step, so tasks that pass a value to and fro for
 ever end too. A wait that never ends is not ended by the budget: that is
 the deadlock check's, or the host drops the `Vm`. `out_of_steps` marks
@@ -747,8 +752,8 @@ that pins an overflow sets a small one. (`silt run`, `silt test` and
   runs the program, on a worker that runs a task, on the timer's thread
   or a thread that does I/O), it comes out of the `Vm` call your thread
   is in, or of the next one it makes, as a Rust panic with the original
-  payload: `run_program`, `call_test`, `settle`, `stop_tasks`,
-  `wait_until_idle` and `show_text` alike. Wrap those calls in
+  payload: `run_program`, `call_test`, `stop_tasks` and
+  `show_text` alike. Wrap those calls in
   `std::panic::catch_unwind` if your process is to survive it. No task
   of the program runs further, every later call on that `Vm` panics
   again, and the `Vm` can only be dropped, which is safe. Your thread

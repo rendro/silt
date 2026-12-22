@@ -1,13 +1,13 @@
 //! `silt test [--filter <pat>] [<path>...]` — discover, compile, and run
 //! `test_*` functions.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::process;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::diagnostic::{Diagnostic, render_human};
+use crate::diagnostic::Diagnostic;
 use crate::session::{Entry, EntryPoint, LockPolicy, TestKind, selected_tests};
 use crate::source::SourceMap;
 use crate::vm::{Exit, Vm};
@@ -17,7 +17,7 @@ use crate::cli::paths::{
     CanonicalFiles, FILE_OR_DIRECTORY, HeldProgramFiles, PathArg, ProblemKey, ProgramFiles,
     cannot_read, open_entry, package_test_files, path_arg, problem_key, refuse_path,
 };
-use crate::cli::run::render_runtime_error;
+use crate::cli::run::{render_runtime_error, task_failure_texts};
 
 /// Dispatch `silt test [--filter <pat>] [<path>...]`.
 pub(crate) fn dispatch(args: &[String]) {
@@ -285,7 +285,6 @@ fn run_tests(given: &[String], filter: Option<String>) {
     let mut total = 0;
     let mut skipped = 0;
     let mut counts = Counts::default();
-    let mut owners = TaskOwners::default();
     // The diagnostics shown so far, each by its problem: the errors and
     // the warnings of a module that several test files import are shown
     // once.
@@ -369,36 +368,32 @@ fn run_tests(given: &[String], filter: Option<String>) {
             unreachable!("a program compiled for its tests has tests as its entry point");
         };
         let sources = session.into_sources();
-        // Tasks that the file's top-level code spawns are the file's.
-        let file_index = owners.add_file(TestFile {
-            path: path.clone(),
-            shown: shown.to_string(),
-            sources,
-        });
-        let setup_owner = owners.add_owner(file_index);
-
         let mut vm = Vm::new(crate::HostIo::process());
         // The failures that nothing read are taken from the VM and
-        // charged to the test whose task (or stage) failed.
+        // charged to the test whose task (or stage) failed, or to the
+        // file's top-level code: each has an owner tag of its own.
         vm.collect_unread_failures();
+        let failures_of = |vm: &mut Vm, owner| {
+            vm.set_task_owner(owner);
+            vm.stop_tasks();
+            task_failure_texts(vm, shown, &sources)
+        };
+        const TOP_LEVEL: u64 = 1;
         // A `process.exit` fails the file's top-level code, or the test
         // it is in: the other files and tests run.
         vm.set_exit(Exit::FailsTestFile);
         vm.name_files(HeldProgramFiles::of(shown, &program));
         #[cfg(feature = "test-hooks")]
         crate::cli::run::panic_where_a_test_says(&vm);
-        vm.set_task_owner(setup_owner);
+        vm.set_task_owner(TOP_LEVEL);
         Progress::now(
             &counts,
             (total, skipped),
             Some(Running::TopLevel(written.clone())),
         );
         let setup = vm.run_program(&program);
-        // The top-level code has ended when its tasks can do no more.
-        // Those that wait then stay: a test may be what they wait for.
-        if setup.is_ok() {
-            vm.wait_until_idle();
-        }
+        // The streams that the top-level code holds run on, beside the
+        // tests: a test may be what they wait for, or may read them.
         Progress::now(&counts, (total, skipped), None);
         // (No report of the command's once a thread of a runtime has
         // panicked and is ending the process: everything it writes
@@ -408,23 +403,21 @@ fn run_tests(given: &[String], filter: Option<String>) {
             // the user typed, as under `silt run`. The header says what
             // the summary counts ("the top-level code of 1 file
             // failed").
-            say(&format!(
+            let mut said = format!(
                 "{written}: the file's top-level code failed:\n{}\n",
-                render_runtime_error(&e, shown, &owners.files[file_index].sources)
-            ));
+                render_runtime_error(&e, shown, &sources)
+            );
+            for report in failures_of(&mut vm, TOP_LEVEL) {
+                said += &format!("{report}\n");
+            }
+            say(&said);
             counts.file_errors.setup += 1;
             continue;
-        }
-        // A failure of the file's top-level code that nothing read (a
-        // stage it holds) fails the file.
-        let setup_failures = owners.take_task_failures(&vm, setup_owner, &mut counts);
-        if !setup_failures.is_empty() {
-            owners.fail_file(setup_owner, setup_failures, &mut counts);
         }
 
         // Run each selected test function
         vm.set_exit(Exit::FailsTest);
-        for test in tests {
+        for (owner, test) in (TOP_LEVEL + 1..).zip(tests) {
             let name = &test.name;
             total += 1;
             if test.kind == TestKind::Skip {
@@ -434,10 +427,9 @@ fn run_tests(given: &[String], filter: Option<String>) {
             }
             // The tasks that this test spawns, and the tasks that those
             // spawn in turn, are the test's: their failures fail it.
-            let owner = owners.add_owner(file_index);
             // The tasks of the file's top-level code are still there,
             // and may work for the test.
-            vm.set_task_owner_within(owner, setup_owner);
+            vm.set_task_owner_within(owner, TOP_LEVEL);
             Progress::now(
                 &counts,
                 (total, skipped),
@@ -445,20 +437,10 @@ fn run_tests(given: &[String], filter: Option<String>) {
             );
             let started = Instant::now();
             let outcome = vm.call_test(test);
-            // The test has ended when its tasks can do no more: one
-            // that fails after the test function has returned fails
-            // this test. Those that still wait are dropped. After an
-            // error of the test function nothing is waited for: its
-            // tasks are stopped where they are.
-            match &outcome {
-                Ok(()) => vm.settle(),
-                // Raised, or returned as `Err`.
-                Err(_) => vm.stop_tasks(),
-            }
-            // The failures of the test's tasks are reported under its
-            // result line: the line and what stands under it are one
-            // report.
-            let task_failures = owners.take_task_failures(&vm, owner, &mut counts);
+            // The test has ended: what it left is stopped where it is,
+            // and what had failed by then is reported under its result
+            // line. The line and what stands under it are one report.
+            let task_failures = failures_of(&mut vm, owner);
             let time = took(started.elapsed());
             let mut said = String::new();
             let test_failed = match outcome {
@@ -483,11 +465,7 @@ fn run_tests(given: &[String], filter: Option<String>) {
                     // Indented under the FAIL header, with the call stack
                     // when the error crosses two or more meaningful
                     // frames, as under `silt run`.
-                    said += &indented(&render_runtime_error(
-                        &e,
-                        shown,
-                        &owners.files[file_index].sources,
-                    ));
+                    said += &indented(&render_runtime_error(&e, shown, &sources));
                     true
                 }
             };
@@ -502,8 +480,19 @@ fn run_tests(given: &[String], filter: Option<String>) {
             }
             Progress::now(&counts, (total, skipped), None);
         }
-        // The file's own tasks: one report for the file.
-        owners.report_file(setup_owner, &mut counts);
+        // The file has run its last test: the streams that its top-level
+        // code holds are stopped. If one of them failed, at any time, and
+        // nothing read the failure, the file has failed: it is said once,
+        // with every report.
+        let failures = failures_of(&mut vm, TOP_LEVEL);
+        if !failures.is_empty() {
+            let path = crate::source::shown_path(path);
+            let mut said =
+                format!("  FAIL {path} (a stream of the file's top-level code failed)\n");
+            said.extend(failures.iter().map(|report| indented(report)));
+            say(&said);
+            counts.file_errors.streams += 1;
+        }
     }
 
     // `--filter` ruled every file out: say so instead of printing a
@@ -681,15 +670,13 @@ struct FileErrors {
     not_compiled: usize,
     /// Files whose top-level code raised an error before any test ran.
     setup: usize,
-    /// Files of which a task spawned by the top-level code failed.
-    tasks: usize,
-    /// Failed tasks that no file can be named for.
-    stray_tasks: usize,
+    /// Files of which a stream that the top-level code made failed.
+    streams: usize,
 }
 
 impl FileErrors {
     fn any(&self) -> bool {
-        self.unreadable + self.not_compiled + self.setup + self.tasks + self.stray_tasks > 0
+        self.unreadable + self.not_compiled + self.setup + self.streams > 0
     }
 
     /// What happened, for the summary line: each kind with its count.
@@ -708,157 +695,12 @@ impl FileErrors {
             let n = self.setup;
             parts.push(format!("the top-level code of {n} {} failed", files(n)));
         }
-        if self.tasks > 0 {
-            let n = self.tasks;
-            parts.push(format!("a top-level task of {n} {} failed", files(n)));
-        }
-        if self.stray_tasks > 0 {
-            let n = self.stray_tasks;
-            let tasks = if n == 1 { "task" } else { "tasks" };
-            parts.push(format!("{n} {tasks} of no test failed"));
+        if self.streams > 0 {
+            let n = self.streams;
+            parts.push(format!("a top-level stream of {n} {} failed", files(n)));
         }
         parts.join(", ")
     }
-}
-
-/// A test file whose code has run, kept to render the failures of the
-/// tasks that its tests spawned.
-struct TestFile {
-    /// As its result lines name it.
-    path: String,
-    /// As its diagnostics name it.
-    shown: String,
-    /// The text of the file and of every module file it imports.
-    sources: SourceMap,
-}
-
-/// What spawned a task: a test, or the top-level code of a file.
-struct TaskOwner {
-    /// Index of the file in `TaskOwners::files`.
-    file: usize,
-    /// For a file's top-level code: the reports of its failures that
-    /// nothing read, until the file is reported.
-    task_failures: Vec<String>,
-}
-
-/// Who spawned the tasks of a `silt test` run, so that the failure of a
-/// task can be charged to the test that spawned it. The owner tag of an
-/// owner, as the scheduler carries it (`Vm::set_task_owner`),
-/// is its index in `owners` plus one; 0 is no owner.
-#[derive(Default)]
-struct TaskOwners {
-    files: Vec<TestFile>,
-    owners: Vec<TaskOwner>,
-}
-
-impl TaskOwners {
-    /// Keep a file, and return its index.
-    fn add_file(&mut self, file: TestFile) -> usize {
-        self.files.push(file);
-        self.files.len() - 1
-    }
-
-    /// A new owner in the file at `file`: a test, or the file's
-    /// top-level code. Returns its owner tag.
-    fn add_owner(&mut self, file: usize) -> u64 {
-        self.owners.push(TaskOwner {
-            file,
-            task_failures: Vec::new(),
-        });
-        self.owners.len() as u64
-    }
-
-    /// Take the failures of the tasks of the owner tagged `current`,
-    /// which has just ended (the scheduler has waited for its tasks),
-    /// each rendered against the owner's file: the caller prints them
-    /// under the owner's result line, and counts it as failed.
-    ///
-    /// The tasks of every earlier test have ended or were dropped with
-    /// it, so a failure of another owner is one of a task of the
-    /// file's top-level code, which was woken by the test: it is kept
-    /// for the report of the file.
-    fn take_task_failures(&mut self, vm: &Vm, current: u64, counts: &mut Counts) -> Vec<String> {
-        let taken = vm.take_unread_failures();
-        // The reports per owner tag, in the order in which the tasks
-        // failed.
-        let mut reports: BTreeMap<u64, Vec<String>> = BTreeMap::new();
-        for failure in &taken.failures {
-            let error = failure.report_error();
-            let rendered = match self.file_of(failure.owner) {
-                Some(file) => render_runtime_error(&error, &file.shown, &file.sources),
-                None => error.to_string(),
-            };
-            reports.entry(failure.owner).or_default().push(rendered);
-        }
-        for not_shown in &taken.not_shown {
-            let d = not_shown.diagnostic();
-            let rendered = match self.file_of(not_shown.owner) {
-                Some(file) => render_human(&ProgramFiles::new(&file.shown, &file.sources), &d),
-                None => render_human(&SourceMap::new(), &d),
-            };
-            reports.entry(not_shown.owner).or_default().push(rendered);
-        }
-        let mut current_reports = Vec::new();
-        for (tag, owner_reports) in reports {
-            if tag == current {
-                current_reports = owner_reports;
-            } else {
-                self.fail_file(tag, owner_reports, counts);
-            }
-        }
-        current_reports
-    }
-
-    /// Keep the failures of tasks of the top-level code tagged `tag`
-    /// for the report of its file ([`TaskOwners::report_file`]).
-    fn fail_file(&mut self, tag: u64, reports: Vec<String>, counts: &mut Counts) {
-        match owner_index(tag).and_then(|index| self.owners.get_mut(index)) {
-            Some(owner) => owner.task_failures.extend(reports),
-            // Every task of the run is spawned under a tag of this
-            // run: this is a failure that nothing can be charged with.
-            None => {
-                let mut said = "  FAIL a task that no test can be named for failed\n".to_string();
-                counts.file_errors.stray_tasks += 1;
-                for report in &reports {
-                    said += &indented(report);
-                }
-                say(&said);
-            }
-        }
-    }
-
-    /// The file whose top-level code is tagged `tag` has run its last
-    /// test: if tasks of the top-level code failed, at any time, and
-    /// nothing read the failures, the file has failed. It is said once, with
-    /// every report.
-    fn report_file(&mut self, tag: u64, counts: &mut Counts) {
-        let Some(owner) = owner_index(tag).and_then(|index| self.owners.get_mut(index)) else {
-            return;
-        };
-        let reports = std::mem::take(&mut owner.task_failures);
-        if reports.is_empty() {
-            return;
-        }
-        let path = crate::source::shown_path(&self.files[owner.file].path);
-        let mut said =
-            format!("  FAIL {path} (a task spawned by the file's top-level code failed)\n");
-        counts.file_errors.tasks += 1;
-        for report in &reports {
-            said += &indented(report);
-        }
-        say(&said);
-    }
-
-    /// The file of the owner tagged `tag`.
-    fn file_of(&self, tag: u64) -> Option<&TestFile> {
-        let owner = self.owners.get(owner_index(tag)?)?;
-        self.files.get(owner.file)
-    }
-}
-
-/// The index in `TaskOwners::owners` of the owner tagged `tag`.
-fn owner_index(tag: u64) -> Option<usize> {
-    usize::try_from(tag.checked_sub(1)?).ok()
 }
 
 /// How long a test took, as its result line shows it: nothing for a
@@ -901,9 +743,7 @@ fn say(text: &str) {
     let mut written = Ok(());
     crate::scheduler::report(|| written = crate::vm::write_report_on_stdout(text));
     if let Err(e) = written {
-        let why = crate::diagnostic::io_error_text(&e);
-        eprintln!("error: silt test: cannot write to stdout: {why}");
-        crate::scheduler::exit_with_status(1);
+        crate::cli::stdout_failed(&e);
     }
 }
 

@@ -332,7 +332,8 @@ fn main() {
   block that binds it ends (the body of its function, its `{ }` block),
   so a program that ends normally says nothing of it. Only
   a program that ends while it still holds the stream (it fails, a
-  deadlock stops it, a REPL session ends) reports it: "a `stream.map`
+  deadlock stops it, a top-level binding holds the stream, a REPL session
+  ends) reports it: "a `stream.map`
   stage failed and its output was never read". A failure that a read
   has raised is not reported again, a stage that nobody asked for a value
   computes nothing and so does not fail, and a pipeline that is cut short

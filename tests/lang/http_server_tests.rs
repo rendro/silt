@@ -182,7 +182,7 @@ fn main() {{
         let running = thread::spawn(move || {
             let mut vm = Vm::new(io);
             let result = vm.run_program(&program).map_err(|e| e.message);
-            vm.settle();
+            vm.stop_tasks();
             result
         });
         let limit = Instant::now() + PATIENCE;
