@@ -185,6 +185,9 @@ trait Printable: Display + Hash {
 }
 ```
 
+A supertrait, like a bound of a `where` clause, is written once:
+`Display + Display` is an error.
+
 ### Constraint expansion
 
 Inside a `where t: Cmp2` body, a value of type `t` is also given to the

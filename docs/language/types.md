@@ -50,7 +50,7 @@ let hundred = 1e2 -- Float(100.0), not Int
 
 Scientific notation always produces a `Float`, even when the value is a whole number.
 A `Float` is always printed with a decimal point and without an exponent, so a whole one ends in `.0`: `println(1e2)` prints `100.0`.
-Non-finite results like `1e999` are rejected at compile time.
+A literal beyond the range of `Float`, `1e999`, is rejected at compile time, and so is one that is not zero and would read as `0.0`, `1e-400`.
 
 ## Numeric Safety
 

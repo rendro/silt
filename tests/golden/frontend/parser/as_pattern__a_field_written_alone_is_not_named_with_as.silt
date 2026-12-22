@@ -1,6 +1,6 @@
 -- exit: 1
 -- stderr-contains: error[parse]: expected '}' or ',' to continue record pattern
--- stderr-contains: help: to bind the field `x` to the name `y`, write `P { x: y }`
+-- stderr-contains: help: to bind the field `x` to the name `y`, write `x: y`
 -- A field written alone is a name already: to give its value another
 -- name, the field takes that name as its pattern.
 type P {

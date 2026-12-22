@@ -1,0 +1,10 @@
+-- A literal of zero, the smallest Float, and a text read at run time.
+import float
+
+fn main() {
+  println(0.0)
+  println(0e-400)
+  println(0.000e5)
+  println(5e-324 > 0.0)
+  println(float.parse("1e-400"))
+}

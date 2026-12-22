@@ -165,7 +165,8 @@ fn main() {
 ```
 
 - Patterns: literals, `_`, names, variants `Some(x)` and `m.Variant(x)`,
-  tuples, records `User { name, .. }`, lists `[a, b]`, `[h, ..t]`,
+  tuples, records `User { name, .. }` (without `..` every field is
+  named), lists `[a, b]`, `[h, ..t]`,
   maps `#{ "k": v }` (with a key: `#{}` is an error), ranges `1..9`, or-patterns `a | b`, guards
   `p when cond`, pins `^x` (equal to the existing `x`), and
   `p as name` (matches `p` and binds the whole value to `name`:
