@@ -1,0 +1,11 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `Self` is given as the type `Box(a)` here, and `a` is known only by its type
+-- stderr-contains: help: an impl with `where a: json.Decode` has the type in full
+import json
+type Box(a) { v: a }
+trait Load { fn load(s: String) -> Result(Self, json.JsonError) }
+trait Load for Box(a) { fn load(s) { json.parse(s, Self) } }
+fn main() {
+  println(1)
+}

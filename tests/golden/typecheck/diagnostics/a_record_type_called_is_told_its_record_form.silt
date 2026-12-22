@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `P` is a record type: a value is written `P { x: 1, y: 2 }`
+-- stderr-contains: `P` is a record type: a value is written `P { x: .., y: .. }`
+type P { x: Int, y: Int }
+fn main() {
+  println(P(1, 2))
+  println(P(1))
+}

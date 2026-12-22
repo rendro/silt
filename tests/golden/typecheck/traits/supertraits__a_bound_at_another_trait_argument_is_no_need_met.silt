@@ -4,7 +4,7 @@
 -- `Sub(Int)` asks `Sup(Int)` of `Box(a)`, whose impl asks `a: Sup(Int)`,
 -- and `where a: Sup(String)` is no such bound.
 -- stderr-contains: error[type]: type 'Box(a)' implements 'Sub(Int)' but does not implement supertrait 'Sup(Int)': 'a' needs 'Sup(Int)'
--- stderr-contains: = help: add `where a: Sup(Int)` to the impl
+-- stderr-contains: = help: write the bounds of the impl as `where a: Sup(String) + Sup(Int)`
 trait Sup(b) { fn sup(self) -> Int }
 trait Sub(b): Sup(b) { fn sub(self) -> Int }
 type Box(a) { Box(a) }

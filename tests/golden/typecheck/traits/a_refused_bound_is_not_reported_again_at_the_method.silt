@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: 'm' is a type, but 'Monad' is a trait of type constructors
+-- stderr-contains: `-> m(Int)`
+-- stderr-not-contains: has no trait constraints
+fn g(type m) where m: Monad { (m.pure(1), 2) }
+fn main() {
+  println(1)
+}

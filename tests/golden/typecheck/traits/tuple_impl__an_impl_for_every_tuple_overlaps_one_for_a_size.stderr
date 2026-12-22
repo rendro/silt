@@ -3,15 +3,27 @@ error[type]: duplicate implementation of trait 'S' for type 'Tuple'
     |
  13 | trait S for Tuple(a, b) {
     | ^^^^^^^^^^^^^^^^^^^^^^^^^ duplicate implementation of trait 'S' for type 'Tuple'
+ ::: tuple_impl__an_impl_for_every_tuple_overlaps_one_for_a_size.silt:9:1
+   |
+ 9 | trait S for Tuple {
+   | ------------------- first written here
 
 error[type]: duplicate implementation of trait 'T' for type 'Tuple'
  --> tuple_impl__an_impl_for_every_tuple_overlaps_one_for_a_size.silt:25:1
     |
  25 | trait T for Tuple {
     | ^^^^^^^^^^^^^^^^^^^ duplicate implementation of trait 'T' for type 'Tuple'
+ ::: tuple_impl__an_impl_for_every_tuple_overlaps_one_for_a_size.silt:21:1
+    |
+ 21 | trait T for Tuple(a, b) {
+    | ------------------------- first written here
 
 error[type]: duplicate implementation of trait 'U' for type '(x, y)'
  --> tuple_impl__an_impl_for_every_tuple_overlaps_one_for_a_size.silt:37:1
     |
  37 | trait U for Tuple(x, y) {
     | ^^^^^^^^^^^^^^^^^^^^^^^^^ duplicate implementation of trait 'U' for type '(x, y)'
+ ::: tuple_impl__an_impl_for_every_tuple_overlaps_one_for_a_size.silt:33:1
+    |
+ 33 | trait U for Tuple(a, b) {
+    | ------------------------- first written here

@@ -1,0 +1,15 @@
+-- stderr-contains: warning[type]: type variable 'item' hides the imported module 'string'
+-- stdout-contains: M { s: "made" }
+-- stdout-contains: [M { s: "made" }]
+-- In a signature that has the type variable `item`, `item` is the variable,
+-- also where the file imports a module by that name.
+import string as item
+trait Mk { fn mk() -> Self }
+type M { s: String }
+trait Mk for M { fn mk() -> Self { M { s: "made" } } }
+trait Mk for List(item) where item: Mk { fn mk() -> Self { [item.mk()] } }
+fn main() {
+  println(M.mk())
+  println(List(M).mk())
+  println(item.length("abc"))
+}
