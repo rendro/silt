@@ -1,0 +1,14 @@
+-- A bound that writes its trait argument as an alias gives the
+-- supertrait at the type.
+type N = Int
+trait Low(t) { fn low(self) -> t }
+trait Mid(t): Low(List(t)) {}
+type U { x: Int }
+trait Low(List(Int)) for U { fn low(self) { [self.x] } }
+trait Mid(Int) for U {}
+type B(a) { v: a }
+trait Name: Low(List(Int)) { fn name(self) -> Int { match Low.low(self) { [x, ..] -> x
+ _ -> 0 } } }
+trait Low(List(Int)) for B(a) where a: Low(List(Int)) { fn low(self) { Low.low(self.v) } }
+trait Name for B(a) where a: Mid(N) {}
+fn main() { println(Name.name(B { v: U { x: 1 } })) }

@@ -1,0 +1,20 @@
+-- cmd: check
+-- exit: 1
+-- Each level asks the one below at two arguments: 2, 6, 14, ... 1,022
+-- supertraits. Said of the first trait past the limit, not of those that
+-- have it as a supertrait.
+trait A0(t) { fn a0(self) -> t }
+trait A1(t): A0(List(t)) + A0(Option(t)) { fn a1(self) -> Int { 1 } }
+trait A2(t): A1(List(t)) + A1(Option(t)) { fn a2(self) -> Int { 2 } }
+trait A3(t): A2(List(t)) + A2(Option(t)) { fn a3(self) -> Int { 3 } }
+trait A4(t): A3(List(t)) + A3(Option(t)) { fn a4(self) -> Int { 4 } }
+trait A5(t): A4(List(t)) + A4(Option(t)) { fn a5(self) -> Int { 5 } }
+trait A6(t): A5(List(t)) + A5(Option(t)) { fn a6(self) -> Int { 6 } }
+trait A7(t): A6(List(t)) + A6(Option(t)) { fn a7(self) -> Int { 7 } }
+trait A8(t): A7(List(t)) + A7(Option(t)) { fn a8(self) -> Int { 8 } }
+trait A9(t): A8(List(t)) + A8(Option(t)) { fn a9(self) -> Int { 9 } }
+trait A10(t): A9(List(t)) + A9(Option(t)) { fn a10(self) -> Int { 10 } }
+trait A11(t): A10(List(t)) + A10(Option(t)) { fn a11(self) -> Int { 11 } }
+trait A12(t): A11(List(t)) + A11(Option(t)) { fn a12(self) -> Int { 12 } }
+fn f(x: a) -> Int where a: A12(Int) { A12.a12(x) }
+fn main() { println(1) }

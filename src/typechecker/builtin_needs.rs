@@ -151,6 +151,11 @@ struct Placing {
 /// the rounds past them ask is not known.
 const MAX_ROUNDS: usize = 1_500;
 
+/// How many rounds of a method calling itself on ever larger receivers are
+/// looked into past those that take each type through its parameters
+/// (`receiver_grows`).
+const RECEIVER_ROUNDS: usize = 4;
+
 /// The keys `TypeChecker::leaves` keeps what it found by.
 pub(crate) type LeafMemo = HashMap<(Symbol, u64), Vec<(TraitKey, Type, Type, Rc<Vec<Leaf>>)>>;
 
@@ -1014,6 +1019,12 @@ impl TypeChecker {
         {
             return Rc::new(Vec::new());
         }
+        // (A method that calls itself on receivers that grow each round
+        // is never on the receiver of a round before.)
+        if outer.is_none() && self.receiver_grows(tr, method, &receiver, &method_ty) {
+            self.leaf_low = 0;
+            return Rc::new(Vec::new());
+        }
         let mut round_of = None;
         if let Some(outer) = outer {
             if !self.leaf_seen.iter().any(|rounds| rounds.outer == outer) {
@@ -1433,6 +1444,48 @@ impl TypeChecker {
             });
             found.then_some(rounds.outer)
         })
+    }
+
+    /// Whether the calls being looked into have come to the impl of `tr`
+    /// the call of `method` on `receiver` reaches at ever larger types,
+    /// receiver and method both, for as many rounds as it takes a type
+    /// that moves from one parameter to the next to have been at each, and
+    /// [`RECEIVER_ROUNDS`] more: what it asks is what those rounds gather.
+    /// (Of one impl: each impl on the way asks its own. Where the receiver
+    /// shrinks the calls end.)
+    fn receiver_grows(
+        &self,
+        tr: TraitKey,
+        method: Symbol,
+        receiver: &Type,
+        method_ty: &Type,
+    ) -> bool {
+        let most = RECEIVER_ROUNDS + parts(method_ty).len();
+        if (self.leaf_busy.iter())
+            .filter(|(t, m, ..)| *t == tr && *m == method)
+            .count()
+            <= most
+        {
+            return false;
+        }
+        let reached = |receiver: &Type, method_ty: &Type| {
+            (self.reached_method(tr, receiver, method, method_ty))
+                .map(|entry| entry.method_type.clone())
+        };
+        let at = reached(receiver, method_ty);
+        let mut rounds: Vec<([usize; 2], usize)> = Vec::new();
+        let on_way = (self.leaf_busy.iter())
+            .filter(|(t, m, r, ty)| *t == tr && *m == method && reached(r, ty) == at)
+            .map(|(_, _, r, ty)| (r, ty));
+        for (r, ty) in on_way.chain([(receiver, method_ty)]) {
+            let sizes = [type_size(r), type_size(ty)];
+            let rises = (rounds.iter())
+                .filter(|(b, _)| *b != sizes && b[0] <= sizes[0] && b[1] <= sizes[1])
+                .map(|(_, rises)| rises + 1)
+                .max();
+            rounds.push((sizes, rises.unwrap_or(0)));
+        }
+        rounds.last().is_some_and(|(_, rises)| *rises > most)
     }
 
     /// The leaves of the trait-method call `via`, gathered into `out`.
@@ -2560,7 +2613,7 @@ fn grown_parts(grown: &[u8], held: &ViaNeed, handed: &ViaNeed) -> Rc<[u8]> {
 }
 
 /// How many types `ty` is made of, itself included.
-fn type_size(ty: &Type) -> usize {
+pub(super) fn type_size(ty: &Type) -> usize {
     1 + ty.parts().map(type_size).sum::<usize>()
 }
 

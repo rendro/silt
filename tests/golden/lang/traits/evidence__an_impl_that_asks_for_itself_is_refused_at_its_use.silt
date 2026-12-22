@@ -1,0 +1,27 @@
+-- cmd: check
+-- exit: 1
+-- The header of an impl that asks, by itself or through another, for the
+-- same impl at the same type, or at ever larger ones: no value of the
+-- type can have the trait.
+trait P1(t) { fn p1(self, x: t) -> Int { 1 } }
+trait P1(t) for Int where t: P1(t) {}
+trait P2(t) { fn p2(self, x: t) -> Int { 1 } }
+trait Q2(t) { fn q2(self, x: t) -> Int { 1 } }
+trait P2(t) for Int where t: Q2(Int) {}
+trait Q2(t) for Int where t: P2(Int) {}
+trait P3 { fn p3(self) -> Int { 1 } }
+trait Q3(t) { fn q3(self, x: t) -> Int { 1 } }
+type B(a) { v: a }
+trait P3 for B(a) where a: Q3(B(a)) {}
+trait Q3(t) for Int where t: P3 {}
+trait P4(t) { fn p4(self, x: t) -> Int { 1 } }
+trait Q4(t) { fn q4(self, x: t) -> Int { 1 } }
+trait P4(t) for Int where t: Q4(B(t)) { fn p4(self, x) { Q4.q4(x, B { v: x }) } }
+trait Q4(u) for Int where u: P4(Int) { fn q4(self, x) { P4.p4(x, 1) } }
+trait P4(t) for B(a) where t: Q4(B(B(a))) {}
+fn main() {
+  println(P1.p1(1, 2))
+  println(P2.p2(1, 2))
+  println(P3.p3(B { v: 1 }))
+  println(P4.p4(1, 2))
+}

@@ -1,0 +1,23 @@
+error[type]: `Display` takes no type arguments: write `Display`
+ --> trait_args__the_bounds_of_a_trait_s_header_are_judged.silt:7:23
+   |
+ 7 | trait One(a) where a: Display(Int) { fn one(self) -> a }
+   |                       ^^^^^^^ `Display` takes no type arguments: write `Display`
+
+error[type]: `Conv` takes 1 type argument here: write a type for it, as in `Conv(Int)`
+ --> trait_args__the_bounds_of_a_trait_s_header_are_judged.silt:8:23
+   |
+ 8 | trait Two(a) where a: Conv { fn two(self) -> a }
+   |                       ^^^^ `Conv` takes 1 type argument here: write a type for it, as in `Conv(Int)`
+
+error[type]: `Conv` takes 1 type argument here: write a type for it, as in `Conv(Int)`
+ --> trait_args__the_bounds_of_a_trait_s_header_are_judged.silt:9:25
+   |
+ 9 | trait Three(a) where a: Conv(Int, Int) { fn three(self) -> a }
+   |                         ^^^^ `Conv` takes 1 type argument here: write a type for it, as in `Conv(Int)`
+
+error[type]: 'a' is a type, but 'Functor' is a trait of type constructors
+ --> trait_args__the_bounds_of_a_trait_s_header_are_judged.silt:10:24
+    |
+ 10 | trait Four(a) where a: Functor { fn four(self) -> a }
+    |                        ^^^^^^^ 'a' is a type, but 'Functor' is a trait of type constructors

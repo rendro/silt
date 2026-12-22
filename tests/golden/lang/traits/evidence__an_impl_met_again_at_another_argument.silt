@@ -1,0 +1,9 @@
+-- The impl of `P` for `Int` asks, through that of `W` for a list,
+-- for itself at another trait argument: the asks end.
+trait P(t) { fn p(self, x: t) -> Int }
+trait W(t) { fn w(self, x: t) -> Int }
+trait P(t) for Int where t: W(Int) { fn p(self, x) { W.w(x, self) } }
+trait W(u) for List(a) where u: P(a) { fn w(self, x) { 1 } }
+trait W(Int) for String { fn w(self, x) { 7 } }
+fn main() { println(P.p(1, ["s"]))
+ println(P.p(1, "s")) }

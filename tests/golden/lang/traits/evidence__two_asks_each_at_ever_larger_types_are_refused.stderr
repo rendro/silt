@@ -1,0 +1,14 @@
+error[type]: type 'Int' implements 'C' but does not implement supertrait 'P(Int)'
+ --> evidence__two_asks_each_at_ever_larger_types_are_refused.silt:14:1
+    |
+ 14 | trait C for Int {}
+    | ^^^^^^^^^^^^^^^^^^ type 'Int' implements 'C' but does not implement supertrait 'P(Int)'
+  = note: the impl of 'P(T^32(Int))' for 'T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(Int))))))))))))))))' asks for itself at ever larger types
+
+error[type]: the impl of 'P(T^32(Int))' for 'T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(Int))))))))))))))))' asks for itself at ever larger types
+ --> evidence__two_asks_each_at_ever_larger_types_are_refused.silt:15:28
+    |
+ 15 | fn main() { println(P.p(1, 2)) }
+    |                            ^ here
+  = note: the impl of 'P(t)' for 'T(a)' asks `a: P(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t)))))))))))))))))`
+  = note: the impl of 'P(t)' for 'Int' asks `t: P(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t)))))))))))))))))`

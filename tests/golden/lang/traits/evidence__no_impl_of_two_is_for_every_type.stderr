@@ -1,0 +1,11 @@
+error[type]: type 'B(V)' implements 'C(t)' but does not implement supertrait 'P((t, Int))'
+ --> evidence__no_impl_of_two_is_for_every_type.silt:13:1
+    |
+ 13 | trait C(t) for B(V) {}
+    | ^^^^^^^^^^^^^^^^^^^^^^ type 'B(V)' implements 'C(t)' but does not implement supertrait 'P((t, Int))'
+
+error[type]: type 'Int' implements 'Q(B(V), u)', whose argument 'B(V)' must implement 'P((u, Int))' (trait 'Q' declares `where t: P((u, Int))`) for every type the impl stands for, but its part 'V' has no impl of 'P((u, Int))'
+ --> evidence__no_impl_of_two_is_for_every_type.silt:15:1
+    |
+ 15 | trait Q(B(V), u) for Int {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ here

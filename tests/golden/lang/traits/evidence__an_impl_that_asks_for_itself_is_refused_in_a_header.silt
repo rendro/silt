@@ -1,0 +1,16 @@
+-- cmd: check
+-- exit: 1
+-- A supertrait whose impl asks for itself, at the same type or at ever
+-- larger ones.
+trait P(t) { fn p(self, x: t) -> Int { 1 } }
+trait P(t) for Int where t: P(t) {}
+trait C: P(Int) {}
+trait C for Int {}
+type T(a) { v: a }
+trait G(t) { fn g(self, x: t) -> Int { 1 } }
+trait G(t) for Int where t: G(T(t)) {}
+trait G(t) for T(a) where t: G(T(T(a))) {}
+trait D: G(Int) {}
+trait D for Int {}
+fn go(x: a) -> Int where a: C { P.p(x, 2) }
+fn main() { println(go(1)) }

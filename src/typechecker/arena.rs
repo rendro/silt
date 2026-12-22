@@ -55,8 +55,8 @@ enum Node {
 /// What a walk counts of a type, from its parts.
 #[derive(Clone, Copy)]
 struct Counts {
-    /// How many types it holds, itself too (`decodable::size_of`), up to
-    /// one past [`ARGUMENT_SIZE_LIMIT`].
+    /// How many types it holds, itself too, up to one past
+    /// [`ARGUMENT_SIZE_LIMIT`].
     size: usize,
     /// How deep it is (`decodable::depth_of`).
     depth: usize,
@@ -512,7 +512,7 @@ impl Arena {
     }
 
     /// How many types `args` hold, up to one past
-    /// [`ARGUMENT_SIZE_LIMIT`] (`decodable::size_of`).
+    /// [`ARGUMENT_SIZE_LIMIT`].
     pub(crate) fn size_of(&self, args: &[Id]) -> usize {
         (args.iter())
             .map(|arg| self.counts[*arg as usize].size)

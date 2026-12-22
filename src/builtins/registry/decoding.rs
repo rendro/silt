@@ -31,6 +31,16 @@ pub(crate) const ARGUMENT_DEPTH_LIMIT: usize = 32;
 /// A type that doubles its argument (`p: Option(T(Pair(a, a)))`) reaches
 /// it in a dozen levels, long before the depth, whose instance would hold
 /// some four billion types.
+///
+/// The decoders' limits (this one, [`ARGUMENT_DEPTH_LIMIT`] and the sizes
+/// [`GROWTH_LIMIT`] compares) count a type as one, with the types it
+/// holds: a list's, an option's, a tuple's parts, a generic type's
+/// arguments, and a map's key and value (`Map(String, Int)` is three).
+/// The checker's walks over interned types (`typechecker::arena`) and the
+/// run-time decoder's walk (`decode::Seen`, over the descriptions of
+/// fields, which drop a map's `String` key and count it) count each type
+/// by this rule from the counts of its parts, so that the run time refuses
+/// every type the checker leaves to it.
 pub(crate) const ARGUMENT_SIZE_LIMIT: usize = 4096;
 
 /// How often a walk through the fields of a type may, on one way down,
@@ -241,40 +251,6 @@ pub(crate) fn read_params(
 /// others at other arguments make twice as many with every level,
 /// though none grows and none is deep.
 pub(crate) const INSTANCE_LIMIT: usize = 4096;
-
-/// How the decoders' limits count a type ([`ARGUMENT_SIZE_LIMIT`],
-/// [`ARGUMENT_DEPTH_LIMIT`], and the sizes [`GROWTH_LIMIT`] compares):
-/// each type counts one, with the types it holds: a list's, an option's,
-/// a tuple's parts, a generic type's arguments, and a map's key and value
-/// (`Map(String, Int)` is three). The checker's walks over interned
-/// types (`typechecker::arena`) and the run-time decoder's walk
-/// (`decode::Seen`, over the descriptions of fields, which drop a map's
-/// `String` key and count it) count each type by this rule from the
-/// counts of its parts, so that the run time refuses every type the
-/// checker leaves to it.
-fn each_part(ty: &crate::types::Type, part: &mut dyn FnMut(&crate::types::Type)) {
-    use crate::types::Type;
-    match ty {
-        Type::Generic(_, ts) => ts.iter().for_each(part),
-        Type::Container(c) => c.parts().for_each(part),
-        _ => {}
-    }
-}
-
-/// How many types `args` hold, up to one past [`ARGUMENT_SIZE_LIMIT`]
-/// (the count ends there).
-pub(crate) fn size_of(args: &[crate::types::Type]) -> usize {
-    fn count(ty: &crate::types::Type, left: &mut usize) {
-        if *left == 0 {
-            return;
-        }
-        *left -= 1;
-        each_part(ty, &mut |part| count(part, left));
-    }
-    let mut left = ARGUMENT_SIZE_LIMIT + 1;
-    args.iter().for_each(|arg| count(arg, &mut left));
-    ARGUMENT_SIZE_LIMIT + 1 - left
-}
 
 /// A field of a decoded type that no decoder fills, as the checker's
 /// refusal and the run time's Err both say it ([`Unfilled::refusal`]),

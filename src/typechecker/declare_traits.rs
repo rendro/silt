@@ -2,10 +2,6 @@ use super::names::{IMPL_BOUNDS, IMPL_TYPE_VARS};
 use super::typeexpr::type_expr_text;
 use super::*;
 
-/// What a trait asks of a type variable for a type to have it: the
-/// variable, the trait and the trait arguments (none: any).
-type Need = (TyVar, TraitKey, Vec<Type>);
-
 /// What `method_where_clause` reads of the impl method it checks a
 /// `where` clause of (`declare_impl_method`).
 #[derive(Clone, Copy)]
@@ -52,8 +48,8 @@ impl TypeChecker {
         let Some(self_ty) = self.tables.impl_self_types.get(&key).cloned() else {
             return false;
         };
-        let mut needs: Vec<Need> = Vec::new();
-        if !self.trait_needs(sup, sup_args, &self_ty, 0, &mut needs) {
+        let header = self.header_gives(Some(key), (sup, sup_args), &self_ty);
+        if let Some(why) = &header.lacks {
             // (A part that is no variable lacks it: the impl's type has no
             // impl of the supertrait. Of the form with trait arguments,
             // the caller says which it has.)
@@ -77,9 +73,10 @@ impl TypeChecker {
                 format!("type '{ty}' implements '{tr}' but does not implement supertrait '{sup}'"),
                 span,
             );
+            self.note_endless(why.as_ref());
             return true;
         }
-        let missing = self.unmet_needs(key, &needs);
+        let missing = header.unmet;
         let Some((var, trait_needed, needed_args)) = missing.first().cloned() else {
             return false;
         };
@@ -186,8 +183,8 @@ impl TypeChecker {
             let bound_args: Vec<Type> = (written_args.iter())
                 .map(|ty| substitute_vars(ty, &at_impl))
                 .collect();
-            let mut needs: Vec<Need> = Vec::new();
-            if !self.trait_needs(*bound, &bound_args, arg, 0, &mut needs) {
+            let header = self.header_gives(Some(key), (*bound, &bound_args), arg);
+            if let Some(why) = &header.lacks {
                 // (A concrete argument without it is reported where the
                 // impl is registered; one built from the impl's variables
                 // has no impl at every type the variables stand for.)
@@ -222,7 +219,7 @@ impl TypeChecker {
                     // part of the argument: the impl of the argument's own
                     // head fits, `Box(a)` inside does not.)
                     let part = self
-                        .lacking_part(*bound, &bound_args, &self.apply(arg), 0)
+                        .lacking_part(*bound, &bound_args, &self.apply(arg))
                         .filter(|part| *part != self.apply(arg));
                     let found = match (part, found.is_empty()) {
                         (Some(part), _) => format!(
@@ -245,11 +242,12 @@ impl TypeChecker {
                         self.show_bound(*bound, &shown(written_args, &declared)),
                     );
                     self.error(Code::MissingTraitImpl, message, span);
+                    self.note_endless(why.as_ref());
                     return true;
                 }
                 continue;
             }
-            let missing = self.unmet_needs(key, &needs);
+            let missing = header.unmet;
             let Some((var, trait_needed, needed_args)) = missing.first().cloned() else {
                 continue;
             };
@@ -309,13 +307,13 @@ impl TypeChecker {
         false
     }
 
-    /// Whether a part of the type of the impl `key` that is no variable
-    /// lacks the supertrait `sup` at `sup_args` (`trait_needs`).
-    fn supertrait_lacking(&self, key: ImplKey, sup: TraitKey, sup_args: &[Type]) -> bool {
-        let Some(self_ty) = self.tables.impl_self_types.get(&key) else {
-            return false;
-        };
-        !self.trait_needs(sup, sup_args, self_ty, 0, &mut Vec::new())
+    /// Say with the last error that an impl it needs asks for itself, if
+    /// that is why.
+    fn note_endless(&mut self, why: Option<&super::evidence::Endless>) {
+        let note = why.map(|why| self.endless_message(why));
+        if let Some(error) = self.errors.last_mut() {
+            error.notes.extend(note);
+        }
     }
 
     /// The types of the impl `key`'s trait arguments (or of any written
@@ -385,48 +383,6 @@ impl TypeChecker {
             .map(|ty| rigidify(&substitute_vars(&canon(ty), &mapping), &rigid))
             .collect();
         self.could_unify(&expected, &actual).is_some()
-    }
-
-    /// Of `needs`, what the header of the impl `key` does not give its
-    /// type variables: each once, in order.
-    fn unmet_needs(&self, key: ImplKey, needs: &[Need]) -> Vec<Need> {
-        // What the header gives, with the supertraits of each bound (at
-        // any trait arguments: those of a bound's supertraits are not
-        // read here).
-        let mut given: Vec<(TyVar, TraitKey, Option<Vec<Type>>)> = Vec::new();
-        for pred in self.tables.impl_preds.get(&key).into_iter().flatten() {
-            if let Pred::Trait {
-                tr: bound,
-                subject: Type::Var(v),
-                args,
-                ..
-            } = pred
-            {
-                given.push((*v, *bound, Some(args.clone())));
-                given.extend((self.supertraits_of(*bound).into_iter()).map(|s| (*v, s, None)));
-            }
-        }
-        // (A bound at other trait arguments gives no need at these: one
-        // impl is no other.)
-        let gives = |(v, t, args): &Need| {
-            (given.iter()).any(|(gv, gt, gargs)| {
-                gv == v
-                    && gt == t
-                    && (args.is_empty()
-                        || gargs.as_ref().is_none_or(|gargs| {
-                            gargs.len() == args.len()
-                                && (gargs.iter().zip(args))
-                                    .all(|(g, a)| self.apply(g) == self.apply(a))
-                        }))
-            })
-        };
-        let mut missing: Vec<Need> = Vec::new();
-        for need in needs.iter().filter(|need| !gives(need)) {
-            if !missing.contains(need) {
-                missing.push(need.clone());
-            }
-        }
-        missing
     }
 
     /// The impl's type variables by the names its header writes
@@ -568,7 +524,7 @@ impl TypeChecker {
         args: &[Type],
         part: &Type,
     ) -> Option<String> {
-        let lacking = self.lacking_part(tr, args, part, 0)?;
+        let lacking = self.lacking_part(tr, args, part)?;
         Some(format!(
             "`{}` does not implement `{}`, which the impl for `{}` asks of it",
             self.show_type(&lacking),
@@ -578,12 +534,10 @@ impl TypeChecker {
     }
 
     /// The innermost part of `ty` (itself, or a type argument of it at
-    /// any depth) that lacks the trait `tr` at `args` (`trait_needs`),
+    /// any depth) that lacks the trait `tr` at `args` (`header_gives`),
     /// for a message to name it. None where `ty` has it.
-    fn lacking_part(&self, tr: TraitKey, args: &[Type], ty: &Type, depth: usize) -> Option<Type> {
-        if depth > 16 || self.trait_needs(tr, args, ty, 0, &mut Vec::new()) {
-            return None;
-        }
+    fn lacking_part(&self, tr: TraitKey, args: &[Type], ty: &Type) -> Option<Type> {
+        self.header_gives(None, (tr, args), ty).lacks?;
         // (A part is looked into only where the impl of the type that
         // fits it asks something of its parts, by its header, or the
         // trait does by structure: `Box(Int)` lacks `Conv(a)` itself when
@@ -603,132 +557,8 @@ impl TypeChecker {
             _ => Vec::new(),
         };
         (parts.into_iter())
-            .find_map(|part| self.lacking_part(tr, args, &self.apply(part), depth + 1))
+            .find_map(|part| self.lacking_part(tr, args, &self.apply(part)))
             .or_else(|| Some(ty.clone()))
-    }
-
-    /// What the trait `tr` at the trait arguments `args` asks of the
-    /// type variables of `ty` for `ty` to have it, gathered into
-    /// `needs`: the variable itself; a part of a type that has the trait
-    /// by its structure; what the header of the impl written for the
-    /// type's head (at those trait arguments) asks, at the type's
-    /// arguments. `false` where a part that is no variable lacks it.
-    fn trait_needs(
-        &self,
-        tr: TraitKey,
-        args: &[Type],
-        ty: &Type,
-        depth: usize,
-        needs: &mut Vec<Need>,
-    ) -> bool {
-        if depth > 16 {
-            return true;
-        }
-        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
-        if let Type::Var(v) = ty {
-            let need = (v, tr, args.to_vec());
-            if !needs.contains(&need) {
-                needs.push(need);
-            }
-            return true;
-        }
-        let Some(head) = self.type_name_for_impl(&ty) else {
-            return true;
-        };
-        if self.by_structure(tr, head) {
-            // (What json decodes is the decoder's to say.)
-            if Self::is_decode(tr) {
-                return true;
-            }
-            let mut walk = super::solve::Walk::default();
-            if self.structure_gap(tr, &ty, &mut walk, 0).is_some() {
-                return false;
-            }
-            for part in walk.open {
-                if let Type::Var(v) = part
-                    && !needs.contains(&(v, tr, Vec::new()))
-                {
-                    needs.push((v, tr, Vec::new()));
-                }
-            }
-            return (walk.written.iter())
-                .all(|part| self.trait_needs(tr, &[], part, depth + 1, needs));
-        }
-        if !self.tables.trait_impl_set.contains(&(tr, head)) {
-            return false;
-        }
-        // (The impl a part's type reaches: of a trait with parameters,
-        // the one at the trait arguments, or the one impl it has for the
-        // type if it has one.)
-        // (Of impls for some instantiations of the type, the one for
-        // every type `ty` stands for: an impl for `Box(Int)` is none for
-        // `Box(a)`.)
-        let key = match self.has_instances(tr, head) {
-            true => {
-                let fitting: Vec<ImplKey> = (self.impls_fitting(tr, head, Some(&ty), args))
-                    .into_iter()
-                    .filter(|key| {
-                        self.impl_instance(key).is_none_or(|instance| {
-                            super::solve::match_one_way(&instance, &ty, &mut HashMap::new())
-                        })
-                    })
-                    .collect();
-                match fitting.as_slice() {
-                    [key] => *key,
-                    _ => return false,
-                }
-            }
-            false => {
-                // (Of a trait with parameters, an impl whose trait
-                // arguments and type do not fit the use's is none: `Get(a)
-                // for Box(a)` at `Box(Int)` is no `Get(String)`.)
-                match self.impls_fitting(tr, head, Some(&ty), args).as_slice() {
-                    [key] => *key,
-                    [] if !args.is_empty() => return false,
-                    _ => match self.tables.one_impl(tr, head) {
-                        Some(key) => key,
-                        None => return true,
-                    },
-                }
-            }
-        };
-        // (That impl at every type `ty` stands for: its trait arguments,
-        // its type matched with `ty`, are the asked ones with the
-        // variables of `ty` each one type. `Conv(a) for Box(a)` is
-        // `Conv(Int)` of `Box(a)` only where `a` is Int: no impl here.)
-        if !args.is_empty() {
-            let written = (self.tables.impl_trait_args.get(&key))
-                .cloned()
-                .unwrap_or_default();
-            if written.len() != args.len() || !self.super_args_hold(key, &ty, args, args, &written)
-            {
-                return false;
-            }
-        }
-        if !self.tables.impl_self_types.contains_key(&key) {
-            return true;
-        }
-        let mapping = self.impl_vars_at(key, &ty, args);
-        (self.tables.impl_preds.get(&key).into_iter().flatten()).all(|pred| match pred {
-            Pred::Trait {
-                tr: bound,
-                subject,
-                args: bound_args,
-                ..
-            } => {
-                let bound_args: Vec<Type> = (bound_args.iter())
-                    .map(|arg| substitute_vars(arg, &mapping))
-                    .collect();
-                self.trait_needs(
-                    *bound,
-                    &bound_args,
-                    &substitute_vars(subject, &mapping),
-                    depth + 1,
-                    needs,
-                )
-            }
-            _ => true,
-        })
     }
 
     /// The type of the impl `key` as a message names it: by its head
@@ -896,7 +726,11 @@ impl TypeChecker {
                 // that impl's header asks, a part of this impl's type lacks:
                 // `Conv(Int) for W(a) where a: Conv(Int)` is no `Conv(Int)`
                 // of `W(Box(Bool))`.)
-                if pos_ok && self.supertrait_lacking(*impl_key, *supertrait, &expected_super_args) {
+                let lacks = (self_type.as_ref()).and_then(|ty| {
+                    let sup = (*supertrait, &expected_super_args[..]);
+                    self.header_gives(Some(*impl_key), sup, ty).lacks
+                });
+                if let Some(why) = lacks.filter(|_| pos_ok) {
                     let ty = self.impl_type_named(*impl_key);
                     let (tr, sup) = {
                         let named = self.impl_args_named(*impl_key);
@@ -912,6 +746,7 @@ impl TypeChecker {
                         ),
                         diag_span,
                     );
+                    self.note_endless(why.as_ref());
                     continue;
                 }
                 if !pos_ok {
@@ -1322,18 +1157,27 @@ impl TypeChecker {
     /// than its trait has parameters (`trait Bad: Holds(Int, String)` for
     /// `trait Holds(a)`).
     pub(super) fn check_trait_arity(&mut self, t: &TraitDecl) {
-        for m in &t.methods {
-            for wc in &m.where_clauses {
-                if let Some(tr) = (self.named_trait(wc.trait_res, wc.trait_name))
-                    .filter(|tr| self.tables.traits.contains_key(tr))
-                {
-                    self.trait_args_fit(
-                        tr,
-                        (wc.trait_module, wc.trait_name),
-                        wc.trait_args.len(),
-                        (m.span, false),
-                    );
-                }
+        let header = (t.param_where_clauses.iter()).map(|wc| (wc, wc.trait_name_span));
+        let methods =
+            (t.methods.iter()).flat_map(|m| m.where_clauses.iter().map(|wc| (wc, m.span)));
+        for (wc, span) in header.chain(methods) {
+            if let Some(tr) = (self.named_trait(wc.trait_res, wc.trait_name))
+                .filter(|tr| self.tables.traits.contains_key(tr))
+            {
+                let written = (wc.trait_module, wc.trait_name);
+                self.trait_args_fit(tr, written, wc.trait_args.len(), (span, false));
+            }
+        }
+        // (No impl of the trait is asked a bound that is an error.)
+        let key = self.own_trait(t.name);
+        if let Some(mut asked) = (self.tables.traits.get_mut(&key))
+            .map(|info| std::mem::take(&mut info.param_where_clauses))
+        {
+            asked.retain(|(_, bound, args)| {
+                (self.tables.traits.get(bound)).is_none_or(|info| info.params.len() == args.len())
+            });
+            if let Some(info) = self.tables.traits.get_mut(&key) {
+                info.param_where_clauses = asked;
             }
         }
         let own: std::collections::HashSet<Symbol> = t.params.iter().copied().collect();
@@ -1465,49 +1309,34 @@ impl TypeChecker {
             let outer_signature = std::mem::replace(&mut self.resolving_signature, true);
             let mut param_types = Vec::new();
             for param in &m.params {
-                let ty = match param.kind {
-                    ParamKind::Type => {
-                        let name = match &param.pattern.kind {
-                            PatternKind::Ident(n) => *n,
-                            _ => {
-                                unreachable!("parser guarantees `type` params use an Ident pattern")
-                            }
-                        };
-                        let var = self.type_param_var(&mut param_map, name, param.pattern.span);
-                        if let Type::Var(v) = var {
-                            self.valued_vars.insert(v);
-                        }
-                        Type::type_of(var)
+                let ty = match self.written_param_type(param, &mut param_map) {
+                    Some(ty) => ty,
+                    // Bare `self` is `Self`.
+                    None if matches!(&param.pattern.kind,
+                        PatternKind::Ident(n) if *n == intern("self")) =>
+                    {
+                        self_var.clone()
                     }
-                    ParamKind::Data => {
-                        if let Some(te) = &param.ty {
-                            self.resolve_type_expr(te, &mut param_map)
-                        } else if matches!(&param.pattern.kind,
-                            PatternKind::Ident(n) if *n == intern("self"))
-                        {
-                            // Bare `self` is `Self`.
-                            self_var.clone()
-                        } else {
-                            let what = match &param.pattern.kind {
-                                PatternKind::Ident(n) => format!("parameter '{n}'"),
-                                _ => "a parameter".to_string(),
-                            };
-                            self.errors.push(
-                                Diagnostic::error(
-                                    Code::InvalidTraitDeclaration,
-                                    param.pattern.span,
-                                    format!(
-                                        "{what} of trait method '{}.{}' has no type annotation",
-                                        t.name, m.name
-                                    ),
-                                )
-                                .with_help(
-                                    "a trait declares complete signatures: annotate each \
-                                     parameter but `self` (`other: Self`, `x: Int`, `x: a`)",
+                    None => {
+                        let what = match &param.pattern.kind {
+                            PatternKind::Ident(n) => format!("parameter '{n}'"),
+                            _ => "a parameter".to_string(),
+                        };
+                        self.errors.push(
+                            Diagnostic::error(
+                                Code::InvalidTraitDeclaration,
+                                param.pattern.span,
+                                format!(
+                                    "{what} of trait method '{}.{}' has no type annotation",
+                                    t.name, m.name
                                 ),
-                            );
-                            Type::Error
-                        }
+                            )
+                            .with_help(
+                                "a trait declares complete signatures: annotate each \
+                                 parameter but `self` (`other: Self`, `x: Int`, `x: a`)",
+                            ),
+                        );
+                        Type::Error
                     }
                 };
                 param_types.push(ty);
@@ -1627,6 +1456,18 @@ impl TypeChecker {
                     }
                     return None;
                 };
+                // (A parameter the trait does not have is reported by its
+                // name.)
+                if let Some(var) = param_names.get(&wc.type_param).cloned()
+                    && !self.bound_fits_kind(
+                        &var,
+                        (wc.type_param, false),
+                        bound,
+                        wc.trait_name_span,
+                    )
+                {
+                    return None;
+                }
                 let args: Vec<Type> = (wc.trait_args.iter())
                     .map(|te| self.resolve_type_expr(te, &mut param_names))
                     .collect();
@@ -3516,35 +3357,22 @@ impl TypeChecker {
     ) -> (Vec<Type>, Type) {
         let mut param_types = Vec::new();
         for (i, param) in method.params.iter().enumerate() {
-            let ty = match param.kind {
-                ParamKind::Type => {
-                    let name = match &param.pattern.kind {
-                        PatternKind::Ident(n) => *n,
-                        _ => {
-                            unreachable!("parser guarantees `type` params use an Ident pattern")
-                        }
-                    };
-                    let var = self.type_param_var(param_map, name, param.pattern.span);
-                    if let Type::Var(v) = var {
-                        self.valued_vars.insert(v);
-                    }
-                    Type::type_of(var)
+            let ty = match (
+                self.written_param_type(param, param_map),
+                expected_params.get(i),
+            ) {
+                (Some(ty), _) => ty,
+                (None, Some(declared)) => declared.clone(),
+                // Bare `self` of a method the trait does not declare
+                // (reported above): the impl's type.
+                (None, None)
+                    if i == 0
+                        && matches!(&param.pattern.kind,
+                            PatternKind::Ident(n) if *n == self_sym) =>
+                {
+                    body_self.clone()
                 }
-                ParamKind::Data => {
-                    if let Some(te) = &param.ty {
-                        self.resolve_type_expr(te, param_map)
-                    } else if let Some(declared) = expected_params.get(i) {
-                        declared.clone()
-                    } else if i == 0
-                        && matches!(&param.pattern.kind, PatternKind::Ident(n) if *n == self_sym)
-                    {
-                        // Bare `self` of a method the trait does not
-                        // declare (reported above): the impl's type.
-                        body_self.clone()
-                    } else {
-                        self.fresh_var()
-                    }
-                }
+                (None, None) => self.fresh_var(),
             };
             param_types.push(ty);
         }

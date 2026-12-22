@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+-- A bound of a trait's header with another number of trait arguments than
+-- its trait has, or on a type by a trait of type constructors, is refused
+-- as any other bound is, and no impl of the trait is asked it.
+trait Conv(t) { fn conv(self) -> t }
+trait One(a) where a: Display(Int) { fn one(self) -> a }
+trait Two(a) where a: Conv { fn two(self) -> a }
+trait Three(a) where a: Conv(Int, Int) { fn three(self) -> a }
+trait Four(a) where a: Functor { fn four(self) -> a }
+type H { h: Int }
+trait Two(String) for H { fn two(self) -> String { "s" } }
+trait Four(String) for H { fn four(self) -> String { "s" } }
+fn main() {
+  let two: String = Two.two(H { h: 1 })
+  println(two)
+}

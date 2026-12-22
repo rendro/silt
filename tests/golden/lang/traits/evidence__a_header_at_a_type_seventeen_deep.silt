@@ -1,0 +1,20 @@
+-- A supertrait, and a trait's own `where` clause, held by a type nested
+-- seventeen deep.
+type B(a) { v: a }
+trait P { fn p(self) -> Int }
+trait C: P {}
+trait P for Int { fn p(self) { 0 } }
+trait P for B(a) where a: P { fn p(self) { P.p(self.v) + 1 } }
+trait C for B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(Int))))))))))))))))) {}
+trait Holds(t) where t: P {
+  fn get(self) -> t
+  fn depth(self) -> Int { P.p(Holds.get(self)) }
+}
+type W { x: Int }
+trait Holds(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(Int)))))))))))))))))) for W { fn get(self) { B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: self.x } } } } } } } } } } } } } } } } } } }
+fn go(x: a) -> Int where a: C { P.p(x) }
+fn deep(x: q) -> Int where q: Holds(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(Int)))))))))))))))))) { Holds.depth(x) }
+fn main() {
+  println(go(B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: 1 } } } } } } } } } } } } } } } } }))
+  println(deep(W { x: 1 }))
+}
