@@ -2738,18 +2738,20 @@ fn a_pin_is_a_commit_of_the_repository_it_names() {
     assert!(lock.contains(&head), "{lock}");
 
     // (Nothing listens on port 1 of this machine: git cannot fetch.)
-    for url in ["https://127.0.0.1:1/trusted.git", "../trusted"] {
+    for (url, why) in [
+        (
+            "https://127.0.0.1:1/trusted.git",
+            "git command failed".to_string(),
+        ),
+        ("../trusted", format!("git ref not found: rev `{head}`")),
+    ] {
         write_package(&app, "app", &[&naming(url)], "main.silt", main);
         fs::write(app.join("silt.lock"), lock.replace("../lib", url)).unwrap();
         for command in ["run", "disasm"] {
             let out = silt(&ws, &app, &[command]);
             assert_eq!(out.status.code(), Some(1), "{url}: {}", stderr(&out));
             assert_eq!(stdout(&out), "", "{url}");
-            assert!(
-                stderr(&out).contains("git command failed"),
-                "{url}: {}",
-                stderr(&out)
-            );
+            assert!(stderr(&out).contains(&why), "{url}: {}", stderr(&out));
         }
     }
     let _ = fs::remove_dir_all(&ws);
