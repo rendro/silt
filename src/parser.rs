@@ -6338,6 +6338,8 @@ impl<'src> Parser<'src> {
                 Token::Arrow => return false,
                 Token::RBrace => return true,
                 Token::Eof => return false,
+                // (A line of the pattern: its next alternative, or its guard.)
+                Token::Bar | Token::When => {}
                 _ if self.starts_line[at] && !line_goes_on => return true,
                 _ => {}
             }
