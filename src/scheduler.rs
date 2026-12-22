@@ -1151,9 +1151,8 @@ impl Scheduler {
             let entry = inner.entry.lock();
             main && entry.as_ref().is_some_and(|it| it.load(Ordering::SeqCst))
         };
-        let refused = || {
-            group.stopped.load(Ordering::SeqCst) || inner.exit.get().is_some() || interrupted()
-        };
+        let refused =
+            || group.stopped.load(Ordering::SeqCst) || inner.exit.get().is_some() || interrupted();
         // What the code let go of before it waits is stopped first, as
         // for a task.
         run_deferred();

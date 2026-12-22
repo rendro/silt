@@ -330,14 +330,25 @@ impl Server {
                     // (By the name an import gives it here.)
                     None => format!(
                         "fn {}",
-                        name_at(doc.tokens(), cursor)
-                            .unwrap_or_else(|| resolve(signature.name))
+                        name_at(doc.tokens(), cursor).unwrap_or_else(|| resolve(signature.name))
                     ),
                 };
                 self.written_signature(doc, signature, &name, true).0
             });
+        // A generic top-level `let` where it is bound: its type in general,
+        // as `:doc` writes it (`Fn(a) -> String where a: Display`).
+        let general = (program.decls.iter())
+            .any(|decl| match decl {
+                crate::ast::Decl::Let { pattern, .. } => {
+                    (pattern.span.start as usize..pattern.span.end as usize).contains(&cursor)
+                }
+                _ => false,
+            })
+            .then(|| self.let_scheme(doc, &name_at(doc.tokens(), cursor)?))
+            .flatten()
+            .filter(|_| ty.as_ref().is_none_or(has_unresolved_vars));
         // If neither a type nor a doc is available, no hover.
-        if ty.is_none() && doc_text.is_none() && fn_label.is_none() {
+        if ty.is_none() && doc_text.is_none() && fn_label.is_none() && general.is_none() {
             let mut value = String::new();
             push_verdict(&mut value, program, cursor);
             return (!value.is_empty()).then(|| markdown(value));
@@ -354,7 +365,7 @@ impl Server {
         // signature already shows the correct `Fn(String) -> Int`, so
         // dropping the broken top block is strictly an improvement.
         let mut value = String::new();
-        if let Some(label) = fn_label {
+        if let Some(label) = fn_label.or(general) {
             value.push_str(&super::conversions::code_block(&label));
         } else if let Some(t) = ty {
             // A name the checker could not type at all, and that has no

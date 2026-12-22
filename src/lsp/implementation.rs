@@ -9,7 +9,7 @@
 use lsp_types::request::{GotoImplementationParams, GotoImplementationResponse};
 
 use super::Server;
-use super::conversions::position_to_offset;
+use super::conversions::char_offset_at;
 use super::workspace::Target;
 
 impl Server {
@@ -22,7 +22,7 @@ impl Server {
         let uri = &params.text_document_position_params.text_document.uri;
         let pos = params.text_document_position_params.position;
         let doc = self.documents.get(uri)?;
-        let cursor = position_to_offset(&doc.source, &pos);
+        let cursor = char_offset_at(&doc.source, &pos)?;
         let mut locations = match self.target_at(uri, cursor)?.1 {
             Target::Defs(keys) => self.impls_of(&keys),
             Target::Method { tr, name } => self.method_impls(&tr, name),

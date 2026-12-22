@@ -10,7 +10,7 @@ use lsp_types::request::{GotoTypeDefinitionParams, GotoTypeDefinitionResponse};
 
 use super::Server;
 use super::ast_walk::find_type_at_offset;
-use super::conversions::position_to_offset;
+use super::conversions::char_offset_at;
 use super::local_bindings::find_local_binding_at_offset;
 use crate::types::Type;
 
@@ -26,7 +26,7 @@ impl Server {
         let doc = self.documents.get(uri)?;
         let program = doc.program.as_ref()?;
 
-        let cursor = position_to_offset(&doc.source, &pos);
+        let cursor = char_offset_at(&doc.source, &pos)?;
         // A binder (`let p`, a parameter `p`) has the type of its binding;
         // another name of a pattern the type of the value it matches (a
         // constructor's, `Circle` in `Circle(r) ->`, its enum); anything

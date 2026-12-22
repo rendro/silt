@@ -1,0 +1,21 @@
+17:11 error operator '+' requires Int or Float, got 'String'; build strings with interpolation, e.g. "{a}{b}"
+> hover 12:5
+```silt
+Fn(a) -> String where a: Display
+```
+> hover 13:5
+```silt
+Fn(a) -> a where a: Number
+```
+> hover 14:5
+```silt
+Fn(Int) -> Bool
+```
+> hover 17:11
+```silt
+Fn(Int) -> String
+```
+> hover 17:23
+```silt
+fn half(n: Int) -> Int
+```

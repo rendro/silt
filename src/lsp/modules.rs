@@ -171,6 +171,24 @@ impl Server {
         )
     }
 
+    /// The type of the top-level `let` that binds `name` in the open
+    /// document `doc`, with its bounds, as `doc` writes it.
+    pub(super) fn let_scheme(&self, doc: &Document, name: &str) -> Option<String> {
+        let (session, here) = self.session_of(doc)?;
+        let scope = &session.module_analysis(here)?.scope;
+        let Some(Binding::Def(id)) = scope.values.get(&crate::intern::intern(name)) else {
+            return None;
+        };
+        if session.defs().get(*id).kind != DefKind::Let {
+            return None;
+        }
+        Some(crate::typechecker::written_scheme(
+            &session.def_scheme(*id)?,
+            &|t| self.written_here(doc, t).to_string(),
+            &|t| self.written_trait_here(doc, t),
+        ))
+    }
+
     /// The module the name `name` stands for in the open document `doc`:
     /// the one `import name` imports, or `import m as name` (of two
     /// that bind the name, the one the checker binds: the first in the

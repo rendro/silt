@@ -1,0 +1,19 @@
+-- cmd: lsp
+-- lsp: hover 12:5
+-- lsp: hover 13:5
+-- lsp: hover 14:5
+-- lsp: hover 17:11
+-- lsp: hover 18:13
+-- Hover on a generic top-level `let` where it is bound writes its type
+-- in general, with its bounds, as `:doc` does; a use has the type the use
+-- gives it. (It wrote nothing.) A function used in an interpolation has
+-- its signature, as elsewhere.
+
+let show = { x -> "<{x}>" }
+let twice = { n -> n + n }
+let one = { n -> n == 1 }
+fn half(n: Int) -> Int { n / 2 }
+fn main() {
+  println(show(1))
+  println("{half(4)} {twice(2)} {one(1)}")
+}

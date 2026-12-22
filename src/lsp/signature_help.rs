@@ -54,9 +54,7 @@ impl Server {
         // it: a local (or a parameter) that is spelled like a function is
         // not that function, and a definition is the one the name reaches.
         let (label, doc_text) = match self.callee(uri, doc, &fn_name, callee_at) {
-            Callee::Local(ty) => {
-                (local_signature(&self.written_here(doc, &ty?))?, None)
-            }
+            Callee::Local(ty) => (local_signature(&self.written_here(doc, &ty?))?, None),
             Callee::Own(def) => (self.def_signature(doc, &fn_name, def), def.doc.clone()),
             Callee::Definition(def) => (self.def_signature(doc, &fn_name, &def), def.doc),
             Callee::Builtin(name) => self.builtin_signature(&name)?,

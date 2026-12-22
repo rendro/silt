@@ -4,7 +4,7 @@ use lsp_types::{GotoDefinitionResponse, Location, Range};
 
 use super::Server;
 use super::ast_walk::find_field_access_at;
-use super::conversions::position_to_offset;
+use super::conversions::char_offset_at;
 use super::modules::module_qualifier_at;
 use super::workspace::Target;
 
@@ -22,7 +22,7 @@ impl Server {
         let uri = &params.text_document_position_params.text_document.uri;
         let pos = params.text_document_position_params.position;
         let doc = self.documents.get(uri)?;
-        let cursor = position_to_offset(&doc.source, &pos);
+        let cursor = char_offset_at(&doc.source, &pos)?;
         // A method name at a call: the method the checker selected.
         if let Some(location) = self.method_declaration_at(uri, cursor) {
             return Some(GotoDefinitionResponse::Scalar(location));

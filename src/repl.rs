@@ -20,8 +20,7 @@ use crate::lexer::Lexer;
 use crate::session::{Config, Entry, LockPolicy, ProjectSetup, Session};
 use crate::source::{FileId, SourceMap, Span};
 use crate::typechecker::names::Binding;
-use crate::typechecker::{bounds_of, written_bounds};
-use crate::types::{Scheme, Type, substitute_vars};
+use crate::types::{Scheme, Type};
 use crate::value::Value;
 use crate::vm::Vm;
 
@@ -499,33 +498,19 @@ pub(crate) struct Typed {
 #[derive(Debug)]
 pub(crate) struct NotAnExpression;
 
-/// The type `scheme` stands for as `:type` writes it: its type variables
-/// as letters, in the order they first appear, and what it asks of them
-/// (`Fn(List(a)) -> List(a) where a: Compare`), the bounds of one
-/// variable joined by `+` as the reference pages write them (`where a:
-/// Equal + Display`). A type constructor variable is `m`, `n`, ...
-/// (`Fn(m(Int)) -> m(Int) where m: Functor`). A variable the scheme does
-/// not quantify is `_`, as in a diagnostic. A type or trait is written
-/// as `named` says, given its definition and name (`<repl:1>.T` for one
-/// a later entry declared again), else by its name.
+/// The type `scheme` stands for as `:type` writes it
+/// (`typechecker::written_scheme`), a type or trait as `named` says,
+/// given its definition and name (`<repl:1>.T` for one a later entry
+/// declared again), else by its name.
 pub(crate) fn written_scheme(
     scheme: &Scheme,
     named: impl Fn(crate::defs::DefId, intern::Symbol) -> Option<String>,
 ) -> String {
-    let letters = scheme.lettering();
-    let show = |ty: &Type| -> String {
-        Type::show_all(&[ty], |r, _| named(r.id.0, r.name))
-            .pop()
-            .unwrap_or_default()
-    };
-    let mut text = show(&substitute_vars(&scheme.ty, &letters));
-    // Each lettered variable's bounds, in the order of the letters.
-    let mut bounds = bounds_of(&scheme.preds, &|ty| substitute_vars(ty, &letters));
-    bounds.sort_by(|(a, _), (b, _)| a.cmp(b));
-    text.push_str(&written_bounds(&bounds, &show, &|tr| {
-        named(tr.id.0, tr.name).unwrap_or_else(|| tr.to_string())
-    }));
-    text
+    crate::typechecker::written_scheme(
+        scheme,
+        &|ty| Type::show_all(&[ty], |r, _| named(r.id.0, r.name)).remove(0),
+        &|tr| named(tr.id.0, tr.name).unwrap_or_else(|| tr.to_string()),
+    )
 }
 
 /// What `:doc name` shows of the builtin `name`, a line that states it
@@ -589,14 +574,19 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
     if let Some((text, remark)) = docs::declared_type(name) {
         // (Of `List`, what the page of its module says first.)
         let summary = match remark {
-            "  -- builtin" => docs::module_docs().get(name.to_lowercase().as_str()).cloned(),
+            "  -- builtin" => docs::module_docs()
+                .get(name.to_lowercase().as_str())
+                .cloned(),
             _ => docs::type_summary(name),
         };
         return Some(with_summary(text + remark, summary));
     }
     if let Some((decl, q)) = docs::declared_trait(name) {
         let summary = docs::trait_summary(name, &decl);
-        return Some(with_summary(docs::trait_declaration(&decl, q.as_ref(), true), summary));
+        return Some(with_summary(
+            docs::trait_declaration(&decl, q.as_ref(), true),
+            summary,
+        ));
     }
     if let Some((line, enum_name)) = docs::variant_enum(name) {
         let variant = name.rsplit('.').next().unwrap_or(name);
@@ -1456,7 +1446,10 @@ mod tests {
     #[test]
     fn a_ctrl_c_stops_the_entry_that_runs() {
         let mut repl = repl();
-        assert!(repl.eval("import task\nimport channel\nimport time").committed);
+        assert!(
+            repl.eval("import task\nimport channel\nimport time")
+                .committed
+        );
         assert!(repl.eval("fn on(n: Int) -> Int { on(n + 1) }").committed);
         // (A receive that a task could still answer is no deadlock.)
         let receives = "fn receives() {\n  let c = channel.new(1)\n  let _ = task.spawn { ->\n    \
@@ -1483,7 +1476,10 @@ mod tests {
             stopper.join().expect("the stopper ends");
             repl.vm.set_interruptible(false);
             assert!(!evaluation.committed, "`{entry}` is stopped");
-            assert_eq!(evaluation.diagnostics.last().map(|d| &*d.message), Some("stopped by Ctrl-C"));
+            assert_eq!(
+                evaluation.diagnostics.last().map(|d| &*d.message),
+                Some("stopped by Ctrl-C")
+            );
             assert_eq!(repl.eval("1 + 1").value, Some(Value::Int(2)));
         }
     }

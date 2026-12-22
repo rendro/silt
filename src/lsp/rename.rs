@@ -41,7 +41,7 @@ use lsp_types::{PrepareRenameResponse, TextEdit, Uri, WorkspaceEdit};
 use crate::lexer;
 
 use super::Server;
-use super::conversions::{position_to_offset, span_to_range};
+use super::conversions::{char_offset_at, span_to_range};
 use super::diagnostics::uri_to_path;
 use super::workspace::Target;
 
@@ -61,8 +61,8 @@ impl Server {
         let Some(doc) = self.documents.get(uri) else {
             return Ok(None);
         };
-        let cursor = position_to_offset(&doc.source, &params.position);
-        let Some((span, target)) = self.target_at(uri, cursor) else {
+        let cursor = char_offset_at(&doc.source, &params.position);
+        let Some((span, target)) = cursor.and_then(|at| self.target_at(uri, at)) else {
             return Ok(None);
         };
         let range = span_to_range(&span, &doc.source);
@@ -103,8 +103,8 @@ impl Server {
         let Some(doc) = self.documents.get(uri) else {
             return Ok(None);
         };
-        let cursor = position_to_offset(&doc.source, &pos);
-        let Some((span, target)) = self.target_at(uri, cursor) else {
+        let cursor = char_offset_at(&doc.source, &pos);
+        let Some((span, target)) = cursor.and_then(|at| self.target_at(uri, at)) else {
             return Ok(None);
         };
         if keyword && !matches!(target, Target::Field { .. }) {

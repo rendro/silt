@@ -27,7 +27,7 @@ pub(super) fn with_signatures(
             && session.defs().get(*id).module == module
             && let Some(signature) = session.tables().signature_of(*id)
         {
-            def.signature = Some(signature.clone());
+            def.signature = Some(Box::new(signature.clone()));
         }
     }
     defs

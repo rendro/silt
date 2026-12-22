@@ -398,14 +398,14 @@ impl Cells {
                 _ => continue,
             };
             self.methods
-                .extend((methods.iter().filter(|m| !m.is_signature_only)).map(|m| {
-                    EarlierNode {
+                .extend(
+                    (methods.iter().filter(|m| !m.is_signature_only)).map(|m| EarlierNode {
                         n,
                         name: intern(&format!("{of}.{}", m.name)),
                         span: m.name_span,
                         body: NodeBody::Fn(Arc::new(m.clone())),
-                    }
-                }));
+                    }),
+                );
         }
         for decl in own {
             if let Decl::Let { pattern, value, .. } = decl {

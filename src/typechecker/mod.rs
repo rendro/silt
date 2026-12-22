@@ -2204,6 +2204,24 @@ pub(crate) fn written_bounds(
     }
 }
 
+/// The type `scheme` stands for: its type variables as letters, in the
+/// order they first appear, and what it asks of them (`Fn(List(a)) ->
+/// List(a) where a: Compare`), in the order of the letters, each type
+/// written by `ty` and each trait by `tr`. A type constructor variable is
+/// `m`, `n`, ... (`Fn(m(Int)) -> m(Int) where m: Functor`). A variable
+/// the scheme does not quantify is `_`, as in a diagnostic.
+#[cfg(any(feature = "lsp", feature = "repl"))]
+pub(crate) fn written_scheme(
+    scheme: &Scheme,
+    ty: &dyn Fn(&Type) -> String,
+    tr: &dyn Fn(TraitKey) -> String,
+) -> String {
+    let letters = scheme.lettering();
+    let mut bounds = bounds_of(&scheme.preds, &|ty| substitute_vars(ty, &letters));
+    bounds.sort_by(|(a, _), (b, _)| a.cmp(b));
+    ty(&substitute_vars(&scheme.ty, &letters)) + &written_bounds(&bounds, ty, tr)
+}
+
 #[cfg(any(feature = "lsp", feature = "repl"))]
 impl Signature {
     /// The text as a module writes it, the function called `name`
@@ -2220,12 +2238,11 @@ impl Signature {
             Type::Fun(params, ret) => (&params[..], Some(ret)),
             _ => (&[][..], None),
         };
-        let params = (self.params.iter().zip(param_types)).map(|((param, is_type), t)| {
-            match is_type {
+        let params =
+            (self.params.iter().zip(param_types)).map(|((param, is_type), t)| match is_type {
                 true => format!("type {param}"),
                 false => format!("{param}: {}", ty(t)),
-            }
-        });
+            });
         let (mut text, ranges) =
             crate::builtins::registry::docs::with_params(format!("{name}("), params);
         if let Some(ret) = ret.filter(|ret| unit || !matches!(***ret, Type::Unit)) {

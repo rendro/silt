@@ -678,7 +678,7 @@ impl Session {
 
     /// The scheme of the definition `def`, as its module's check left
     /// it.
-    #[cfg(feature = "repl")]
+    #[cfg(any(feature = "lsp", feature = "repl"))]
     pub(crate) fn def_scheme(&self, def: crate::defs::DefId) -> Option<crate::types::Scheme> {
         self.tables.scheme_of(def)
     }

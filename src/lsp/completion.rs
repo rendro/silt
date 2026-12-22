@@ -678,9 +678,10 @@ impl Server {
         def: Option<&DefInfo>,
     ) -> CompletionItem {
         let detail = def.and_then(|def| match &def.signature {
-            Some(s) if s.generic => {
-                Some(self.written_signature(doc, s, &format!("fn {}", s.name), false).0)
-            }
+            Some(s) if s.generic => Some(
+                self.written_signature(doc, s, &format!("fn {}", s.name), false)
+                    .0,
+            ),
             _ => (def.ty.as_ref()).map(|ty| self.written_here(doc, ty).to_string()),
         });
         CompletionItem {

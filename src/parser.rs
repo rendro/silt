@@ -1577,13 +1577,12 @@ impl<'src> Parser<'src> {
             self.pos.checked_sub(1).and_then(|i| self.tokens.get(i)),
             Some(Tok { kind: Token::Ident(prev), .. }) if Self::foreign_keyword_hint(&intern::resolve(*prev)).is_some()
         );
-        (starts_decl || after_foreign_keyword && Self::starts_statement(self.peek()))
-            .then(|| {
-                self.same_line_err(match self.cell {
-                    Some(_) => "statement",
-                    None => "declaration",
-                })
+        (starts_decl || after_foreign_keyword && Self::starts_statement(self.peek())).then(|| {
+            self.same_line_err(match self.cell {
+                Some(_) => "statement",
+                None => "declaration",
             })
+        })
     }
 
     /// Skip to where the next declaration starts, behind the one that
