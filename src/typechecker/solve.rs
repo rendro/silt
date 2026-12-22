@@ -2789,16 +2789,18 @@ impl TypeChecker {
         );
         if linked && let Err(endless) = self.headers_asking.enter(lookup, span, at.0, at.1) {
             linked = false;
-            let message = match super::evidence::has_dictionary(trait_name) {
-                true => Some(self.endless_message(&endless)),
-                false if endless.0 == super::evidence::Again::Same => None,
-                false => {
+            let message = match endless {
+                Some(endless) if super::evidence::has_dictionary(trait_name) => {
+                    Some(self.endless_message(&endless))
+                }
+                None | Some((super::evidence::Again::Same, ..)) => None,
+                Some((.., ty)) => {
                     let gap = Gap {
                         path: Vec::new(),
                         full: String::new(),
                         why: Some(TOO_DEEP),
                     };
-                    Some(self.gap_message(trait_name, &endless.2, &gap))
+                    Some(self.gap_message(trait_name, &ty, &gap))
                 }
             };
             if let Some(message) = message {

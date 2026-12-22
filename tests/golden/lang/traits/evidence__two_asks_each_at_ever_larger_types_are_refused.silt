@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- Each impl asks for two at larger types: the first ask that has no end
+-- ends the others, which would double with each level. (Sixteen types
+-- larger each time: the asks reach their limit in few levels.)
+trait P(t) { fn p(self, x: t) -> Int { 1 } }
+trait Q(t) { fn q(self, x: t) -> Int { 1 } }
+type T(a) { v: a }
+trait P(t) for Int where t: P(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t))))))))))))))))) + Q(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t))))))))))))))))) {}
+trait Q(t) for Int where t: P(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t))))))))))))))))) + Q(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t))))))))))))))))) {}
+trait P(t) for T(a) where a: P(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t))))))))))))))))) + Q(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t))))))))))))))))) {}
+trait Q(t) for T(a) where a: P(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t))))))))))))))))) + Q(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(T(t))))))))))))))))) {}
+trait C: P(Int) {}
+trait C for Int {}
+fn main() { println(P.p(1, 2)) }

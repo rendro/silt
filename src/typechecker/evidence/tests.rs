@@ -341,11 +341,11 @@ fn main() {
 }
 
 /// `Way`: an impl is asked again at another type or trait argument, and
-/// the asks end at the same ones, at ever larger ones, at a depth and at
+/// the asks end at the same ones, at much larger ones, at a depth and at
 /// a count, each said as that.
 #[test]
 fn the_asks_of_a_header_end() {
-    use super::{ASK_LEVELS, ASK_RISES, ASKS, Again, Way};
+    use super::{ASK_GROWTH, ASK_LEVELS, ASKS, Again, Way};
     use crate::defs::ImplArgs;
     use crate::source::Span;
     use crate::types::{Container, TraitKey, Type, TypeRef};
@@ -364,33 +364,40 @@ fn the_asks_of_a_header_end() {
     let at = Span::BUILTIN;
     let mut way = Way::default();
     let ask = |way: &mut Way, name: &str, arg: usize, ty: usize| {
-        (way.enter(of(name), at, vec![nested(arg)], nested(ty))).map_err(|(again, ..)| again)
+        (way.enter(of(name), at, vec![nested(arg)], nested(ty)))
+            .map_err(|end| end.map(|(again, ..)| again))
     };
     // The same type at another argument is another ask; both the same is not.
     assert_eq!(ask(&mut way, "Int", 1, 1), Ok(()));
     assert_eq!(ask(&mut way, "Int", 2, 1), Ok(()));
-    assert_eq!(ask(&mut way, "Int", 1, 1), Err(Again::Same));
+    assert_eq!(ask(&mut way, "Int", 1, 1), Err(Some(Again::Same)));
     way.leave();
     way.leave();
-    // The argument grows as the type shrinks: no limit but the depth.
+    // They may grow, however often, up to a size: the first ask is named.
     for n in 0..50 {
-        assert_eq!(ask(&mut way, "Int", n * 3, 50 - n), Ok(()));
-    }
-    (0..50).for_each(|_| way.leave());
-    // Neither shrinks: the first ask is named.
-    for n in 0..=ASK_RISES {
         assert_eq!(ask(&mut way, "Int", n, 4), Ok(()));
     }
-    let (again, (_, args), ty) =
-        (way.enter(of("Int"), at, vec![nested(20)], nested(4))).expect_err("it grows");
-    assert_eq!(
-        (again, args, ty),
-        (Again::Grows, vec![nested(0)], nested(4))
-    );
-    // Another impl, or the same one for another use, has its own rises.
-    assert_eq!(ask(&mut way, "Bool", 20, 4), Ok(()));
+    assert_eq!(ask(&mut way, "Int", ASK_GROWTH, 4), Ok(()));
+    let first = (Again::Grows, vec![nested(0)], nested(4));
+    let grows = |way: &mut Way, arg: usize| {
+        let (again, (_, args), ty) = (way.enter(of("Int"), at, vec![nested(arg)], nested(4)))
+            .expect_err("it grows")
+            .expect("and is the first to end");
+        (again, args, ty)
+    };
+    // Another impl, or the same one for another use, has its own first ask.
+    assert_eq!(ask(&mut way, "Bool", ASK_GROWTH + 1, 4), Ok(()));
+    assert_eq!(grows(&mut way, ASK_GROWTH + 1), first);
+    // One ask without end ends them all, and is said once.
     way.leave();
-    (0..=ASK_RISES).for_each(|_| way.leave());
+    assert_eq!(ask(&mut way, "Bool", 0, 0), Err(None));
+    (0..51).for_each(|_| way.leave());
+    // Asks that grow by little reach the depth, and are said to grow.
+    for n in 0..ASK_LEVELS {
+        assert_eq!(ask(&mut way, "Int", n, 4), Ok(()));
+    }
+    assert_eq!(grows(&mut way, ASK_LEVELS), first);
+    (0..ASK_LEVELS).for_each(|_| way.leave());
     let shrinking = |n: usize| {
         (
             of("Int"),
@@ -403,12 +410,12 @@ fn the_asks_of_a_header_end() {
         let (key, at, args, ty) = shrinking(n);
         assert!(way.enter(key, at, args, ty).is_ok(), "{n}");
     }
-    assert_eq!(ask(&mut way, "Bool", 0, 0), Err(Again::Deep));
+    assert_eq!(ask(&mut way, "Bool", 0, 0), Err(Some(Again::Deep)));
     (0..ASK_LEVELS).for_each(|_| way.leave());
     assert_eq!(ask(&mut way, "Int", 0, 0), Ok(()));
     for _ in 1..ASKS {
         assert_eq!(ask(&mut way, "Bool", 0, 0), Ok(()));
         way.leave();
     }
-    assert_eq!(ask(&mut way, "Bool", 0, 0), Err(Again::Many));
+    assert_eq!(ask(&mut way, "Bool", 0, 0), Err(Some(Again::Many)));
 }

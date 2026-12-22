@@ -223,7 +223,8 @@ pub(super) type Endless = (Again, (TraitKey, Vec<Type>), Type);
 pub(super) enum Again {
     /// It is being asked at the same type and trait arguments.
     Same,
-    /// It is being asked at ever larger ones.
+    /// It is being asked at larger ones, and the asks are past a limit
+    /// ([`ASK_GROWTH`], [`ASK_LEVELS`]).
     Grows,
     /// The way is [`ASK_LEVELS`] long.
     Deep,
@@ -231,11 +232,11 @@ pub(super) enum Again {
     Many,
 }
 
-/// How many times an impl may be asked inside itself with neither its type
-/// nor any of its trait arguments smaller and one of them larger. (Where
-/// one shrinks each time the asks end, however the others grow: `P(t) for
-/// Box(a) where a: P(List(t))`.)
-const ASK_RISES: usize = 8;
+/// How much larger than where it was first asked an impl may be asked
+/// inside itself: its type and its trait arguments, by the types they are
+/// made of. (Asks that grow may end, as a part of what grows shrinks:
+/// `P((S(a), b)) for Int where Int: P((a, List(b)))`.)
+const ASK_GROWTH: usize = 1_000;
 
 /// How many impls deep the asks of a header go: a type nested as deep.
 const ASK_LEVELS: usize = 500;
@@ -252,71 +253,65 @@ pub(crate) struct Way {
     asked: Vec<Asked>,
     /// The impls asked since the way was empty.
     count: usize,
+    /// One of those asks had no end, and no more are asked.
+    ended: bool,
 }
 
 /// One impl of a [`Way`]: the place of the use, the trait arguments and
-/// the type it is asked at, with their sizes, and how many times it was
-/// asked at ever larger ones on the way here.
+/// the type it is asked at, and how many types those are made of.
 #[derive(Debug, Clone)]
 struct Asked {
     key: ImplKey,
     place: Span,
     args: Vec<Type>,
     ty: Type,
-    sizes: Vec<usize>,
-    rises: usize,
-}
-
-/// Whether none of `sizes` is smaller than in `before`, and one is larger.
-pub(super) fn risen(before: &[usize], sizes: &[usize]) -> bool {
-    before != sizes && before.iter().zip(sizes).all(|(b, s)| b <= s)
+    size: usize,
 }
 
 impl Way {
     /// Ask the header of the impl `key` for the use at `place`, at the
     /// trait arguments `args` and the type `ty` (both canonical); not
-    /// where the asks would have no end.
+    /// where the asks would have no end (none: as an ask before it said).
     pub(super) fn enter(
         &mut self,
         key: ImplKey,
         place: Span,
         args: Vec<Type>,
         ty: Type,
-    ) -> Result<(), Endless> {
+    ) -> Result<(), Option<Endless>> {
         if self.asked.is_empty() {
-            self.count = 0;
+            (self.count, self.ended) = (0, false);
+        }
+        if self.ended {
+            return Err(None);
         }
         self.count += 1;
-        let sizes: Vec<usize> = (std::iter::once(&ty).chain(&args))
+        let size = (std::iter::once(&ty).chain(&args))
             .map(super::builtin_needs::type_size)
-            .collect();
-        let mut rises = 0;
-        let mut first = None;
-        for on_way in (self.asked.iter()).filter(|on| on.key == key && on.place == place) {
-            if on_way.sizes == sizes && on_way.ty == ty && on_way.args == args {
-                return Err((Again::Same, (key.0, args), ty));
-            }
-            first.get_or_insert(on_way);
-            if risen(&on_way.sizes, &sizes) {
-                rises = rises.max(on_way.rises + 1);
-            }
+            .sum();
+        let mut before = (self.asked.iter()).filter(|on| on.key == key && on.place == place);
+        let first = before.clone().next();
+        if before.any(|on| on.size == size && on.ty == ty && on.args == args) {
+            return Err(Some((Again::Same, (key.0, args), ty)));
         }
-        if let Some(first) = first.filter(|_| rises > ASK_RISES) {
-            return Err((Again::Grows, (key.0, first.args.clone()), first.ty.clone()));
-        }
-        if self.asked.len() >= ASK_LEVELS {
-            return Err((Again::Deep, (key.0, args), ty));
-        }
-        if self.count > ASKS {
-            return Err((Again::Many, (key.0, args), ty));
+        let deep = self.asked.len() >= ASK_LEVELS;
+        let most = if deep { 0 } else { ASK_GROWTH };
+        let grown = first.filter(|first| size > first.size + most);
+        if grown.is_some() || deep || self.count > ASKS {
+            let end = match grown {
+                Some(first) => (Again::Grows, (key.0, first.args.clone()), first.ty.clone()),
+                None if deep => (Again::Deep, (key.0, args), ty),
+                None => (Again::Many, (key.0, args), ty),
+            };
+            self.ended = true;
+            return Err(Some(end));
         }
         self.asked.push(Asked {
             key,
             place,
             args,
             ty,
-            sizes,
-            rises,
+            size,
         });
         Ok(())
     }
@@ -866,8 +861,8 @@ impl TypeChecker {
             Ok(()) => {}
             // (A trait found by the value holds of a type that holds
             // itself if its other parts have it.)
-            Err((Again::Same, ..)) if !has_dictionary(tr) => return by_value,
-            Err(endless) => return header.lacking(Some(endless)),
+            Err(Some((Again::Same, ..))) if !has_dictionary(tr) => return by_value,
+            Err(endless) => return header.lacking(endless),
         }
         let mapping = self.impl_vars_at(key, &ty, args);
         let mut subs = Vec::new();

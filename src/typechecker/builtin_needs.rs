@@ -1480,7 +1480,7 @@ impl TypeChecker {
         for (r, ty) in on_way.chain([(receiver, method_ty)]) {
             let sizes = [type_size(r), type_size(ty)];
             let rises = (rounds.iter())
-                .filter(|(before, _)| super::evidence::risen(before, &sizes))
+                .filter(|(b, _)| *b != sizes && b[0] <= sizes[0] && b[1] <= sizes[1])
                 .map(|(_, rises)| rises + 1)
                 .max();
             rounds.push((sizes, rises.unwrap_or(0)));
