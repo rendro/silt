@@ -6374,8 +6374,8 @@ impl<'src> Parser<'src> {
                 self.advance();
                 match self.peek().clone() {
                     Token::Ident(name) if !self.nl_before() => {
-                        self.advance();
-                        Ok(mk(PatternKind::Pin(name)))
+                        let name_span = self.advance().span;
+                        Ok(mk(PatternKind::Pin(name, name_span)))
                     }
                     _ => Err(Diagnostic::error(
                         Code::ExpectedIdentifier,
@@ -7628,7 +7628,7 @@ fn main() {
         assert_eq!(prog.decls.len(), 1);
         let arm = first_match_arm_of_main(&prog);
         assert!(
-            matches!(&arm.pattern.kind, PatternKind::Pin(name) if *name == intern::intern("x"))
+            matches!(&arm.pattern.kind, PatternKind::Pin(name, _) if *name == intern::intern("x"))
         );
     }
 

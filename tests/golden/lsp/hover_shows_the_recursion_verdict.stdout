@@ -17,6 +17,10 @@ fn fib(n: Int) -> Int
 
 fib: deep (not checked)
 > hover 39:6
+```silt
+fn size(self) -> Int
+```
+
 size: not checked: trait call
 > hover 48:7
 ```silt

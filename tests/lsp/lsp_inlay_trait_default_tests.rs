@@ -295,3 +295,34 @@ trait Loud {
         client.shutdown();
     }
 }
+
+/// The `self` of an impl for every function or every tuple has no type
+/// that can be written at it, so it gets no hint; that of another impl
+/// has. FAIL on the base: `: Fn` and `: Tuple`, which do not check there.
+#[test]
+fn no_hint_for_the_self_of_an_impl_for_every_function_or_tuple() {
+    let mut client = LspClient::spawn();
+    let file = "file:///tmp/silt_inlay_self_of_every_fn.silt";
+    let src = "\
+trait K { fn k(self) -> Int }
+trait K for Fn { fn k(self) -> Int { 1 } }
+trait K for Tuple { fn k(self) -> Int { 2 } }
+trait K for Int { fn k(self) -> Int { self } }
+fn main() { println(K.k(3)) }
+";
+    client.did_open_and_wait(file, src);
+    let resp = client.request(
+        "textDocument/inlayHint",
+        json!({
+            "textDocument": { "uri": file },
+            "range": {
+                "start": { "line": 0, "character": 0 },
+                "end": { "line": 5, "character": 0 }
+            }
+        }),
+    );
+    let hints: Vec<_> = (resp["result"].as_array().into_iter().flatten())
+        .map(|h| (h["position"]["line"].clone(), h["label"].clone()))
+        .collect();
+    assert_eq!(hints, [(json!(3), json!(": Int"))]);
+}

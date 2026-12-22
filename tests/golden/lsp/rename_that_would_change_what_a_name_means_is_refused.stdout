@@ -1,0 +1,12 @@
+> rename 23:5 m
+error: `conf` cannot be renamed to `m`: `m` at rename_that_would_change_what_a_name_means_is_refused.silt:27 would mean the definition at rename_that_would_change_what_a_name_means_is_refused.silt:23, not the type variable
+> rename 25:15 m
+error: `other` cannot be renamed to `m`: `m` at rename_that_would_change_what_a_name_means_is_refused.silt:27 would mean the local bound at rename_that_would_change_what_a_name_means_is_refused.silt:25, not the type variable
+> rename 30:14 go
+error: `limit` cannot be renamed to `go`: `go` is already a local name at rename_that_would_change_what_a_name_means_is_refused.silt:37 (bound at line 31), and the rename would change what a name means
+> rename 13:9 self
+error: `n` cannot be renamed to `self`: `self` is the name of a method's receiver
+> rename 23:5 settings
+rename_that_would_change_what_a_name_means_is_refused.silt:23:5-23:9 => settings
+rename_that_would_change_what_a_name_means_is_refused.silt:41:21-41:25 => settings
+rename_that_would_change_what_a_name_means_is_refused.silt:41:30-41:34 => settings

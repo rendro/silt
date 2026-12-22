@@ -1,0 +1,43 @@
+-- cmd: lsp
+-- lsp: rename 23:5 m
+-- lsp: rename 25:15 m
+-- lsp: rename 30:14 go
+-- lsp: rename 13:9 self
+-- lsp: rename 23:5 settings
+-- A new name can take the place of another without a clash where it is
+-- written: a value named like a type variable (`m.label()` would read its
+-- field), a name in scope before a closure that calls itself, the receiver
+-- of a method. Such a rename is refused with what would change.
+trait Named {
+  fn label() -> String
+  fn of(n: Int) -> Self
+}
+trait Named for Int {
+  fn label() -> String { "Int" }
+  fn of(n: Int) -> Int { n }
+}
+type Conf {
+  label: Fn() -> String,
+}
+
+let conf = Conf { label: { -> "conf" } }
+
+fn show(x: m, other: Conf) -> String where m: Named {
+  let _ = (x, other)
+  m.label()
+}
+
+fn countdown(limit: Int) -> Int {
+  let go = { n ->
+    match n <= 0 {
+      true -> n
+      _ -> go(n - 1)
+    }
+  }
+  go(limit)
+}
+
+fn main() {
+  println("{show(1, conf)} {(conf.label)()}")
+  println(countdown(3) + Int.of(1))
+}

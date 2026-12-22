@@ -379,8 +379,9 @@ pub enum PatternKind {
     FloatRange(f64, f64),
     /// Map pattern: #{ "key": value } — keys are string literals, not identifiers
     Map(Vec<(String, Span, Pattern)>),
-    /// Pin pattern: ^name -- matches against the existing variable's value
-    Pin(Symbol),
+    /// Pin pattern: ^name -- matches against the existing variable's
+    /// value; with the span of the name.
+    Pin(Symbol, Span),
     /// `pattern as name`: what `pattern` matches, with the whole value
     /// also bound to `name`. An or-pattern stands in parentheses in
     /// front of the `as`: `(A | B) as x`.
@@ -1373,7 +1374,7 @@ impl Pattern {
             | PatternKind::StringLit(_)
             | PatternKind::Range(..)
             | PatternKind::FloatRange(..)
-            | PatternKind::Pin(_) => ControlFlow::Continue(()),
+            | PatternKind::Pin(..) => ControlFlow::Continue(()),
             PatternKind::Tuple(ps)
             | PatternKind::Or(ps)
             | PatternKind::Constructor { args: ps, .. } => ps.iter().try_for_each(f),

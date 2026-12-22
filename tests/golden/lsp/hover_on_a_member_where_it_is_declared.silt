@@ -1,0 +1,26 @@
+-- cmd: lsp
+-- lsp: hover 13:6
+-- lsp: hover 16:6
+-- lsp: hover 18:16
+-- lsp: hover 20:7
+-- lsp: hover 20:13
+-- lsp: hover 20:16
+-- Hover on a method's name in its trait and in an impl, and on a field's
+-- name in its type, shows the declaration; each parameter of a closure has
+-- the letter that the closure's own hover gives its type.
+trait Shape {
+  -- The area, in squares.
+  fn area(self, scale: Int) -> Int
+}
+trait Shape for Int {
+  fn area(self, scale: Int) -> Int { self * scale }
+}
+type Conf(a) { limit: List(a) }
+fn swap(k: a) -> (Int, a) {
+  let u = { p, q -> (q, p) }
+  u(k, 1)
+}
+fn main() {
+  println(Shape.area(1, 2))
+  println(swap(Conf { limit: [1] }))
+}

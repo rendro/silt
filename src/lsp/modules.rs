@@ -8,10 +8,10 @@ use std::path::Path;
 use lsp_types::{CompletionItemKind, Uri};
 
 use crate::ast::{Decl, ImportTarget, Program};
-use crate::defs::{DefKind, Vis};
+use crate::defs::{DefKind, ModuleId, Vis};
 use crate::intern::Symbol;
 use crate::lexer::{Tok, Token};
-use crate::session::{ImportResolution, ModuleAnalysis};
+use crate::session::{ImportResolution, ModuleAnalysis, Session};
 use crate::typechecker::names::Binding;
 use crate::types::{Type, TypeRef};
 
@@ -31,21 +31,6 @@ pub(super) struct ModuleView {
     /// What it exports, as the resolver has it, in declaration order,
     /// each with its kind of completion item.
     pub(super) members: Vec<(Symbol, CompletionItemKind)>,
-}
-
-/// The fields of the record types of `tables` that the module `module`
-/// sees: those of an opaque record are its own module's alone.
-pub(super) fn visible_fields(
-    tables: &crate::typechecker::Tables,
-    defs: &crate::defs::DefTable,
-    module: crate::defs::ModuleId,
-) -> super::fields::RecordFields {
-    let mut record_fields = tables.record_fields();
-    record_fields.retain(|ty, _| {
-        let def = defs.get(ty.id.0);
-        def.vis != crate::defs::Vis::Opaque || def.module == module
-    });
-    record_fields
 }
 
 /// The members module `id` of `session` exports (`analysis` is its
@@ -118,30 +103,8 @@ fn declared_members(program: &Program) -> Vec<(Symbol, CompletionItemKind)> {
 impl Server {
     /// The session's analysis of the open document `doc`'s module.
     pub(super) fn checked_module(&self, doc: &Document) -> Option<&ModuleAnalysis> {
-        let module = doc.module.as_ref()?;
-        self.projects
-            .get(&module.project)?
-            .session
-            .module_analysis(module.id)
-    }
-
-    /// What the checks of the open document `doc`'s session found: its
-    /// types, records and methods.
-    /// The fields of the record types of `tables` that the open document
-    /// `doc` sees: those of an opaque record are its module's alone.
-    pub(super) fn visible_record_fields(
-        &self,
-        doc: &Document,
-        tables: &crate::typechecker::Tables,
-    ) -> super::fields::RecordFields {
-        match doc
-            .module
-            .as_ref()
-            .and_then(|m| Some((m, self.projects.get(&m.project)?)))
-        {
-            Some((module, project)) => visible_fields(tables, project.session.defs(), module.id),
-            None => tables.record_fields(),
-        }
+        let (session, module) = self.session_of(doc)?;
+        session.module_analysis(module)
     }
 
     /// Whether the open document `doc` was not checked: its project's
@@ -153,9 +116,11 @@ impl Server {
             .is_some_and(|project| project.session.packages_failed())
     }
 
-    pub(super) fn checked_tables(&self, doc: &Document) -> Option<&crate::typechecker::Tables> {
+    /// The session of the open document `doc`'s project, and the
+    /// document's module there.
+    pub(super) fn session_of(&self, doc: &Document) -> Option<(&Session, ModuleId)> {
         let module = doc.module.as_ref()?;
-        Some(self.projects.get(&module.project)?.session.tables())
+        Some((&self.projects.get(&module.project)?.session, module.id))
     }
 
     /// `ty` as the open document `doc` writes it, as the checker's
@@ -166,11 +131,7 @@ impl Server {
     /// package inner`); a prelude type and the document's own by its name
     /// (`Session::written_type_name`).
     pub(super) fn written_here(&self, doc: &Document, ty: &Type) -> Type {
-        let found = doc
-            .module
-            .as_ref()
-            .and_then(|module| Some((&self.projects.get(&module.project)?.session, module.id)));
-        let Some((session, here)) = found else {
+        let Some((session, here)) = self.session_of(doc) else {
             return ty.clone();
         };
         crate::types::map_refs(ty, &|r: TypeRef| match session.written_type_name(here, r) {
@@ -185,11 +146,7 @@ impl Server {
     /// The trait `t` as the open document `doc` writes it, as the
     /// checker's messages write it (`Session::written_trait_name`).
     pub(super) fn written_trait_here(&self, doc: &Document, t: crate::types::TraitKey) -> String {
-        let found = doc
-            .module
-            .as_ref()
-            .and_then(|module| Some((&self.projects.get(&module.project)?.session, module.id)));
-        match found {
+        match self.session_of(doc) {
             Some((session, here)) => session.written_trait_name(here, t),
             None => t.name.to_string(),
         }
@@ -272,12 +229,11 @@ impl Server {
     /// commit `silt.lock` pins, in words.
     fn dependency_source(&self, doc: &Document, view: &ModuleView) -> Option<String> {
         use crate::lockfile::{LockedSource, Lockfile};
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, module) = self.session_of(doc)?;
         let graph = session.graph();
         let key = super::project::path_key(&super::diagnostics::uri_to_path(&view.uri));
         let home = (graph.modules().iter()).find(|m| super::project::path_key(&m.path) == key)?;
-        if home.package == graph.module(module.id).package {
+        if home.package == graph.module(module).package {
             return None;
         }
         let package = crate::intern::resolve(home.package_name);
@@ -374,12 +330,11 @@ impl Server {
 
     /// The module the import of `module_name` in `doc` resolves to.
     fn module_view(&self, doc: &Document, module_name: Symbol) -> Option<ModuleView> {
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, module) = self.session_of(doc)?;
         let graph = session.graph();
         let target =
             graph
-                .module(module.id)
+                .module(module)
                 .imports
                 .iter()
                 .find_map(|import| match import.resolution {
