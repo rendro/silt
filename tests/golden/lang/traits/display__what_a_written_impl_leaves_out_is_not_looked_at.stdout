@@ -1,0 +1,6 @@
+a span
+a span [a span] (1, Some(a span)) #{ 1: a span }
+a/b/c/d
+Plain { span: a span, ids: [1, 2, 3] }
+Err: range 1..100000000000 has 100000000000 elements; materializing more than 10000000 is not allowed
+Err: range 1..100000000000 has 100000000000 elements; materializing more than 10000000 is not allowed

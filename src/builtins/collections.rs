@@ -1048,6 +1048,11 @@ pub(crate) mod list {
 pub(crate) mod map {
     use super::*;
 
+    /// A key and its value as a program has them: a tuple.
+    fn entry((k, v): (&Value, &Value)) -> Value {
+        Value::tuple(vec![k.clone(), v.clone()])
+    }
+
     builtins! {
         fn filter(m: Map, f: &Value) -> Step {
             iterate(
@@ -1184,8 +1189,15 @@ pub(crate) mod map {
         }
 
         fn entries(m: Map) -> Value {
-            let entries = m.iter();
-            Value::List(entries.map(|(k, v)| Value::tuple(vec![k.clone(), v.clone()])).collect())
+            Value::List(m.iter().map(entry).collect())
+        }
+
+        fn first(m: Map) -> Option<Value> {
+            m.first().map(entry)
+        }
+
+        fn last(m: Map) -> Option<Value> {
+            m.last().map(entry)
         }
 
         fn from_entries(entries: List) -> Result<Value, VmError> {
@@ -1257,6 +1269,14 @@ pub(crate) mod set {
 
         fn to_list(s: Set) -> Value {
             Value::List(s.iter().cloned().collect())
+        }
+
+        fn first(s: Set) -> Option<Value> {
+            s.first().cloned()
+        }
+
+        fn last(s: Set) -> Option<Value> {
+            s.last().cloned()
         }
 
         fn contains(s: Set, elem: &Value) -> bool {

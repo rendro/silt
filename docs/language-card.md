@@ -538,11 +538,13 @@ map.contains(m: Map(a, b), key: a) -> Bool where a: Hash
 map.each(m: Map(a, b), f: Fn(a, b) -> ()) -> ()
 map.entries(m: Map(a, b)) -> List((a, b))
 map.filter(m: Map(a, b), f: Fn(a, b) -> Bool) -> Map(a, b)
+map.first(m: Map(a, b)) -> Option((a, b))
 map.fold(m: Map(a, b), init: c, f: Fn(c, a, b) -> c) -> c
 map.from_entries(entries: List((a, b))) -> Map(a, b) where a: Hash
 map.get(m: Map(a, b), k: a) -> Option(b) where a: Hash
 map.is_empty(m: Map(a, b)) -> Bool
 map.keys(m: Map(a, b)) -> List(a)
+map.last(m: Map(a, b)) -> Option((a, b))
 map.length(m: Map(a, b)) -> Int
 map.map(m: Map(a, b), f: Fn(a, b) -> (c, d)) -> Map(c, d) where c: Hash
 map.merge(m1: Map(a, b), m2: Map(a, b)) -> Map(a, b) where a: Hash
@@ -675,12 +677,14 @@ set.contains(s: Set(a), elem: a) -> Bool where a: Hash
 set.difference(a: Set(a), b: Set(a)) -> Set(a)
 set.each(s: Set(a), f: Fn(a) -> ()) -> ()
 set.filter(s: Set(a), f: Fn(a) -> Bool) -> Set(a)
+set.first(s: Set(a)) -> Option(a)
 set.fold(s: Set(a), init: b, f: Fn(b, a) -> b) -> b
 set.from_list(xs: List(a)) -> Set(a) where a: Hash
 set.insert(s: Set(a), elem: a) -> Set(a) where a: Hash
 set.intersection(a: Set(a), b: Set(a)) -> Set(a)
 set.is_empty(s: Set(a)) -> Bool
 set.is_subset(a: Set(a), b: Set(a)) -> Bool
+set.last(s: Set(a)) -> Option(a)
 set.length(s: Set(a)) -> Int
 set.map(s: Set(a), f: Fn(a) -> b) -> Set(b) where b: Hash
 set.remove(s: Set(a), elem: a) -> Set(a) where a: Hash

@@ -9,7 +9,7 @@ use crate::scheduler::{Blocks, SliceResult};
 use crate::typeinfo::{TypeInfo, bv};
 use crate::value::{Float, List, MAX_TEXT_LEN, Record, Value};
 
-use super::arithmetic::{float_arithmetic, int_arithmetic, operands, ordering};
+use super::arithmetic::{float_arithmetic, int_arithmetic, ordering, other_equal};
 use super::calls::Entered;
 use super::give;
 use super::runtime::{Again, Frame, Step};
@@ -27,12 +27,6 @@ fn equal(a: &Value, b: &Value) -> Result<bool, VmError> {
         (Value::Int(a), Value::Int(b)) => Ok(a == b),
         _ => other_equal(a, b),
     }
-}
-
-/// [`equal`] of operands that are not two Ints.
-fn other_equal(a: &Value, b: &Value) -> Result<bool, VmError> {
-    operands(a, b, "Equal")?;
-    Ok(a == b)
 }
 
 /// What an instruction did that a method of the VM ran for the loop.

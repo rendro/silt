@@ -1,0 +1,46 @@
+-- A written Display impl decides the text of a value: a list in the
+-- value that could not be written out is no error where the impl does
+-- not show it, however deep the value is in another, and is one where
+-- the structure is shown.
+import list
+import task
+
+type Span { ids: List(Int) }
+
+trait Display for Span {
+  fn display(self) -> String { "a span" }
+}
+
+type Dir { name: String, ids: List(Int), below: Option(Dir) }
+
+trait Display for Dir {
+  fn display(self) -> String {
+    match self.below {
+      Some(dir) -> "{self.name}/{dir}"
+      None -> self.name
+    }
+  }
+}
+
+type Plain { span: Span, ids: List(Int) }
+
+fn guarded(f: Fn() -> String) -> () {
+  match task.guard(f) {
+    Ok(text) -> println(text)
+    Err(e) -> println("Err: {e.message}")
+  }
+}
+
+fn main() {
+  let long = 1..100000000000
+  let s = Span { ids: long }
+  println(s)
+  println("{s} {[s]} {(1, Some(s))} {#{ 1: s }}")
+  let dir = list.fold(["c", "b", "a"], Dir { name: "d", ids: long, below: None }) { below, name ->
+    Dir { name, ids: long, below: Some(below) }
+  }
+  println(dir)
+  println(Plain { span: s, ids: 1..3 })
+  guarded { -> "{Plain { span: s, ids: long }}" }
+  guarded { -> "{(s, long)}" }
+}
