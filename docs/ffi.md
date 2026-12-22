@@ -338,7 +338,7 @@ silt types:
 A value of another type is made as a `Value`: a tuple with
 `Value::Tuple(parts.into())` from a `Vec<Value>`, a map with
 `Value::map(pairs)`, a set with `Value::set(members)`, `Bytes` with
-`Value::Bytes(Arc::new(bytes))` from a `Vec<u8>`.
+`Value::Bytes(bytes.into())` from a `Vec<u8>`.
 
 ```rust
 let users = HostModule::new("users")
