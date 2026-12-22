@@ -114,6 +114,135 @@ fn the_docs_example() {
     );
 }
 
+/// A relay before the server of `url`, on a port of its own: the URL that
+/// goes through it. It passes everything on, until a client has sent
+/// `COMMIT` or the words `cut here`: it takes the server's answer to that,
+/// so what was sent has run, and closes the client's connection instead of
+/// passing the answer on.
+fn relay_that_loses_an_answer(url: &str) -> String {
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (before, rest) = url.split_once('@').expect("a user in the URL");
+    let (server, path) = rest.split_once('/').expect("a database in the URL");
+    let server = match server.contains(':') {
+        true => server.to_string(),
+        false => format!("{server}:5432"),
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port for the relay");
+    let port = listener.local_addr().expect("the relay's port").port();
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let up = TcpStream::connect(&server).expect("the server");
+            let cut = Arc::new(AtomicBool::new(false));
+            let (mut from, mut to) = (client.try_clone().unwrap(), up.try_clone().unwrap());
+            let cuts = cut.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0; 65536];
+                while let Ok(n @ 1..) = from.read(&mut buf) {
+                    let has = |words: &[u8]| buf[..n].windows(words.len()).any(|w| w == words);
+                    if has(b"COMMIT") || has(b"cut here") {
+                        cuts.store(true, Ordering::SeqCst);
+                    }
+                    if to.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+                let _ = to.shutdown(Shutdown::Write);
+            });
+            let (mut from, mut to) = (up, client);
+            std::thread::spawn(move || {
+                let mut buf = [0; 65536];
+                while let Ok(n @ 1..) = from.read(&mut buf) {
+                    if cut.load(Ordering::SeqCst) || to.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+                let _ = to.shutdown(Shutdown::Both);
+            });
+        }
+    });
+    format!("{before}@127.0.0.1:{port}/{path}")
+}
+
+/// A connection lost while the `COMMIT` waits for its answer is
+/// `CommitUnknown`: the transaction was committed here, and the program
+/// can tell that from the `Closed` of a connection lost before, after
+/// which nothing is committed. (0.62.0 said `Closed` for both, and the
+/// page that no error stands for a committed transaction.) A commit that
+/// the server refuses is the server's error.
+#[test]
+fn a_connection_lost_during_commit_is_commit_unknown() {
+    if !server_is_named() {
+        return;
+    }
+    let url = std::env::var(URL).expect("the server's URL");
+    let source = r#"
+import env
+import list
+import option
+import postgres
+
+type V { v: Int }
+
+fn said(answer: Result(Int, postgres.PostgresError)) -> String {
+  match answer {
+    Ok(n) -> "Ok({n})"
+    Err(postgres.CommitUnknown) -> "CommitUnknown: {postgres.CommitUnknown}"
+    Err(postgres.Closed) -> "Closed"
+    Err(postgres.Query(_, code)) -> "Query {code}"
+    Err(e) -> "another: {e}"
+  }
+}
+
+fn main() -> Result((), postgres.PostgresError) {
+  let db = postgres.connect(env.get("SILT_TEST_POSTGRES_URL") |> option.unwrap_or(""))?
+  let _ = postgres.execute(db, "DROP TABLE IF EXISTS silt_commit_unknown", ())?
+  let _ = postgres.execute(
+    db,
+    "CREATE TABLE silt_commit_unknown (v int8 UNIQUE DEFERRABLE INITIALLY DEFERRED)",
+    (),
+  )?
+  let cut = postgres.connect(env.get("CUT") |> option.unwrap_or(""))?
+  let insert = "INSERT INTO silt_commit_unknown VALUES ($1)"
+  let lost = postgres.transact(cut) { tx -> postgres.execute(tx, insert, (1,)) }
+  println("lost during COMMIT: {said(lost)}")
+  let before = postgres.transact(cut) { tx ->
+    let _ = postgres.execute(tx, insert, (2,))?
+    postgres.execute(tx, "SELECT 'cut here'", ())
+  }
+  println("lost before it: {said(before)}")
+  let unseen = postgres.transact(cut) { tx ->
+    let n = postgres.execute(tx, insert, (3,))?
+    let _ = postgres.execute(tx, "SELECT 'cut here'", ())
+    Ok(n)
+  }
+  println("lost before it, and the callback says Ok: {said(unseen)}")
+  let twice = postgres.transact(db) { tx -> postgres.execute(tx, insert, (1,)) }
+  println("refused by the server: {said(twice)}")
+  let rows = postgres.query(db, "SELECT v FROM silt_commit_unknown ORDER BY v", (), V)?
+  println("in the table: {list.map(rows) { row -> row.v }}")
+  let _ = postgres.execute(db, "DROP TABLE silt_commit_unknown", ())?
+  Ok(())
+}
+"#;
+    let expected = "\
+lost during COMMIT: CommitUnknown: postgres connection lost during COMMIT: whether the transaction was committed is not known
+lost before it: Closed
+lost before it, and the callback says Ok: Closed
+refused by the server: Query 23505
+in the table: [1]
+";
+    run(
+        "a_connection_lost_during_commit_is_commit_unknown",
+        source,
+        &[("CUT".to_string(), relay_that_loses_an_answer(&url))],
+        expected,
+        &Ending::default(),
+    );
+}
+
 /// Run the program `source` as `<name>.silt`, with the environment
 /// variables `vars`, and hold its output against `expected` and its end
 /// against `ending`.

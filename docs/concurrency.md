@@ -1376,7 +1376,8 @@ timeout variant instead of its normal value:
 - `postgres.*` surfaces `Err(Timeout)`: a connect, each statement, and
   in `postgres.transact` the wait for a connection with its `BEGIN`.
   The wait for its `COMMIT` or `ROLLBACK` has no such end, so that an
-  `Err` never stands for a transaction that was committed.
+  `Err` never stands for a transaction that was committed (but for
+  `CommitUnknown`, when the connection is lost during the `COMMIT`).
 - The `stream` functions that read or write a file or a connection
   (`stream.file_lines`, `stream.file_chunks`, `stream.write_to_file`,
   `stream.tcp_lines`, `stream.tcp_chunks`, `stream.write_to_tcp`) wait

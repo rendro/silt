@@ -146,18 +146,22 @@ the URL's scheme as curl does:
 | `http://` | `http_proxy`, else `HTTP_PROXY`, else `all_proxy`, else `ALL_PROXY` |
 | `https://` | `https_proxy`, else `HTTPS_PROXY`, else `all_proxy`, else `ALL_PROXY` |
 
-Each variable holds a proxy's URL (`http://proxy.example:3128`). One that
-is empty counts as not set, and one that holds no proxy's URL is passed
-over for the next. So `ALL_PROXY` is the proxy of a scheme whose own is
-not set, and with `HTTPS_PROXY` alone an `http://` URL is reached
-without a proxy. A host that `no_proxy` (else `NO_PROXY`) names is
-reached without one: a list separated by commas (the spaces around an
-entry do not count), of hosts (`localhost`, `127.0.0.1`, `::1`), of
-endings (`.example.com` or `*.example.com`, every host below
-`example.com`), of beginnings (`10.` or `10.*`), or `*`, every host;
-case does not matter. An entry names a host without its port:
-`127.0.0.1:9` matches no host. The variables are read once, at the
-program's first request.
+Each variable holds a proxy's URL (`http://proxy.example:3128`; without its
+scheme it is one of `http://`). One that is empty counts as not set. One
+that holds no proxy's URL (a port that is no number from 1 to 65535, a
+scheme that is no proxy's, a user or password with one of `@`, `%`, `/`, `?`
+and `#` in it, which are written `%40`, `%25`, `%2F`, `%3F` and `%23`)
+refuses the requests it is picked for, as `Err(Connect("http_proxy: its
+value is not the URL of a proxy, ..."))`: they are not sent, neither without
+a proxy nor through a later variable's. So `ALL_PROXY` is the proxy of a
+scheme whose own is not set, and with `HTTPS_PROXY` alone an `http://` URL
+is reached without a proxy. A host that `no_proxy` (else `NO_PROXY`) names
+is reached without one: a list separated by commas (the spaces around an
+entry do not count), of hosts (`localhost`, `127.0.0.1`, `::1`), of endings
+(`.example.com` or `*.example.com`, every host below `example.com`), of
+beginnings (`10.` or `10.*`), or `*`, every host; case does not matter. An
+entry names a host without its port: `127.0.0.1:9` matches no host. The
+variables are read once, at the program's first request.
 
 The client speaks no SOCKS. A `socks5://`, `socks4://` or `socks://` URL
 in the variable that a request's scheme picks refuses the request, as
@@ -633,7 +637,7 @@ say `text/plain; charset=UTF-8`.) There is no `Server` header.
 | A line of a chunked body: a chunk's size and its extensions | 4 KiB | `400`, connection closed |
 | What of a chunked body is not the body: chunk sizes, extensions, line ends | 1 MiB | `400`, connection closed. (A body of 10,000,000 bytes in chunks of 100 bytes is within it; a body cut into single bytes is not.) |
 | The trailers of a chunked body | 64 KiB | `431`, connection closed |
-| Connections open at once, of all the servers of the program together | 1,024 | the connection, of any server, that has waited longest for its next request, and has sent nothing of it, is closed without a word to make room for the new one; if none waits so, the one that has waited longest for a request, of those that have had part of one and have waited for more than 1 s, is answered `408` and closed (a client sends its head in one round trip: one that trickles it holds no connection for long); if none does, the one refused longest ago, whose client may still be sending (see the last row of this table), is closed without a word (it has had its answer); if there is none, of the responses whose clients take nothing of them and the requests whose clients send nothing more of their bodies, one that has had no piece (16 KiB) since it began, once that is more than 1 s, the oldest first, or else the one that has gone longest without a piece, once that is more than 5 s: a response is closed without a word, a request answered `408` and closed (a client that reads its answer at 30 KB/s or more keeps its connection, measured with a Linux server and a client with its default buffers, whose system lets more of the answer come in steps of about 128 KiB, as does a client that sends its body at that pace; one that reads none, or sends none of its body, holds no connection for long: at the limit one that has had no piece may be closed after a second, so a flood of them has to bring five times as many a second to hold every connection); if there is none of these, no connection more is accepted until one ends (clients wait in the listener's queue) |
+| Connections open at once, of all the servers of the program together | 1,024, or five eighths of the file descriptors the process may have where that is fewer (see below) | the connection, of any server, that has waited longest for its next request, and has sent nothing of it, is closed without a word to make room for the new one; if none waits so, the one that has waited longest for a request, of those that have had part of one and have waited for more than 1 s, is answered `408` and closed (a client sends its head in one round trip: one that trickles it holds no connection for long); if none does, the one refused longest ago, whose client may still be sending (see the last row of this table), is closed without a word (it has had its answer); if there is none, of the responses whose clients take nothing of them and the requests whose clients send nothing more of their bodies, one that has had no piece (16 KiB) since it began, once that is more than 1 s, the oldest first, or else the one that has gone longest without a piece, once that is more than 5 s: a response is closed without a word, a request answered `408` and closed (a client that reads its answer at 30 KB/s or more keeps its connection, measured with a Linux server and a client with its default buffers, whose system lets more of the answer come in steps of about 128 KiB, as does a client that sends its body at that pace; one that reads none, or sends none of its body, holds no connection for long: at the limit one that has had no piece may be closed after a second, so a flood of them has to bring five times as many a second to hold every connection); if there is none of these, no connection more is accepted until one ends (clients wait in the listener's queue) |
 | Handlers being called | 128 | the request waits in the queue |
 | Requests that wait for a handler | 1,024 | `503` at once |
 | Time a request waits for a handler | 5 s | `503` |
@@ -823,8 +827,19 @@ When the task that serves is stopped (or its deadline passes):
   and another `http.serve` serves it. A closed listener serves nothing:
   `http.serve` on it returns `()` at once.
 
-An accept that fails (the process has no file descriptor left) is
-written to stderr once, and the server tries again after 100 ms.
+Each connection takes a file descriptor, and the servers of a program
+together leave a quarter of those that the process may have open to the rest
+of the program: a handler can open a file or a connection of its own also
+while clients hold all the connections they can get. The `silt` command
+raises its limit of descriptors to 10,240 at its start, or as far as the
+system lets it (`ulimit -Hn`); a program that embeds silt has the limit it
+sets itself.
+
+An accept that fails is written to stderr, at most once a minute, and the
+server tries again when a connection has ended, or after 100 ms. Where the
+process has no file descriptor left (the program holds the others), the
+server makes room as at the limit of connections: the connection that the
+table under [Limits](#limits) names is closed.
 
 Use pattern matching on `(req.method, url.segments(req.url))` for routing:
 

@@ -271,22 +271,171 @@ fn high2_http_serve_legitimate_request_works_alongside_slow_attacker() {
     );
 }
 
-/// A server whose process has no file descriptor left cannot accept:
-/// it says so once, stays, and tries again, so that it serves when
-/// connections have ended. (An accept that failed used to end the
-/// server for good, without a word.)
+/// The answer to a request on a connection of its own. One that is not
+/// whole ends with what the client saw: how its connection ended, after how
+/// many bytes and how long (at most 20 s).
+#[cfg(unix)]
+fn answer_to_a_new_client(port: u16) -> String {
+    let began = Instant::now();
+    let mut client = connect_with_retry(port);
+    client.set_read_timeout(Some(Duration::from_secs(20))).ok();
+    let sent = client.write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    let mut answer = Vec::new();
+    let read = client.read_to_end(&mut answer);
+    let text = String::from_utf8_lossy(&answer).into_owned();
+    if sent.is_ok() && read.is_ok() && !answer.is_empty() {
+        return text;
+    }
+    format!(
+        "{text}[{} bytes after {:?}; sent: {:?}, end: {:?}]",
+        answer.len(),
+        began.elapsed(),
+        sent.map_err(|e| e.kind()),
+        read.map_err(|e| e.kind())
+    )
+}
+
+/// What each of `clients`, which sent nothing, sees now: `.` an open
+/// connection, `x` its end, `r` an error (a reset).
+#[cfg(unix)]
+fn seen_by(clients: &[TcpStream]) -> String {
+    let see = |mut client: &TcpStream| {
+        client.set_nonblocking(true).expect("non-blocking");
+        match client.read(&mut [0; 16]) {
+            Ok(_) => 'x',
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => '.',
+            Err(_) => 'r',
+        }
+    };
+    clients.iter().map(see).collect()
+}
+
+/// What the system does with a client that an accept finds no descriptor
+/// for: `true` if the client is still in the queue. Said by the system
+/// itself, with no silt: in a process of its own, which may have 40
+/// descriptors and has used them up.
+#[cfg(unix)]
+#[test]
+fn an_accept_without_a_descriptor_loses_its_client_on_macos_only() {
+    const NAME: &str = "an_accept_without_a_descriptor_loses_its_client_on_macos_only";
+    const CHILD: &str = "SILT_TEST_USES_UP_ITS_DESCRIPTORS";
+    if std::env::var_os(CHILD).is_none() {
+        let child = Command::new("sh")
+            .arg("-c")
+            .arg(r#"ulimit -n 40 && exec "$0" "$1" --nocapture --test-threads=1"#)
+            .arg(std::env::current_exe().expect("this test"))
+            .arg(NAME)
+            .env(CHILD, "1")
+            .output()
+            .expect("run this test in a child");
+        let said = String::from_utf8_lossy(&child.stdout);
+        let lost = said.contains("the client is lost");
+        let kept = said.contains("the client is there");
+        assert!(
+            lost != kept,
+            "{said}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        assert_eq!(lost, cfg!(target_vendor = "apple"), "{said}");
+        return;
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let mut client = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
+    client.set_read_timeout(Some(Duration::from_secs(2))).ok();
+    let mut used = Vec::new();
+    while let Ok(one) = listener.try_clone() {
+        used.push(one);
+    }
+    let failed = listener.accept().map(|_| ()).map_err(|e| e.raw_os_error());
+    used.truncate(used.len() - 4);
+    listener.set_nonblocking(true).expect("non-blocking");
+    let again = listener.accept().map(|_| ()).map_err(|e| e.kind());
+    let seen = client.read(&mut [0; 1]).map_err(|e| e.kind());
+    println!(
+        "without a descriptor: {failed:?}; with one again: {again:?}; the client read {seen:?}"
+    );
+    assert_eq!(failed, Err(Some(libc::EMFILE)));
+    println!(
+        "the client is {}",
+        if again.is_ok() { "there" } else { "lost" }
+    );
+}
+
+/// A client that waits in the queue of a listener is not lost to a
+/// `tcp.accept` that fails for want of a descriptor: the next one, with a
+/// descriptor again, gives it. (On macOS the system closed the client.)
 #[test]
 #[cfg(unix)]
-fn a_server_without_a_descriptor_left_waits_and_serves_again() {
+fn a_tcp_accept_without_a_descriptor_leaves_its_client_in_the_queue() {
     let port_file = PortFile::new();
-    let port_path = port_file.path();
-    let tmp = tmp_silt_file("no_descriptor", &echo_server_src(&port_path));
+    let src = format!(
+        r#"
+import bytes
+import io
+import list
+import tcp
+import time
+
+-- (A listener takes one descriptor, a connect some more for a moment.)
+fn fill(held: List(tcp.TcpListener)) -> List(tcp.TcpListener) {{
+  match tcp.listen("127.0.0.1:0") {{
+    Ok(one) -> fill([one, ..held])
+    Err(_) -> held
+  }}
+}}
+
+-- What an accept gives while the program's listeners hold every
+-- descriptor. (They are closed when it returns.)
+fn accept_without(listener: tcp.TcpListener) -> String {{
+  let held = fill([])
+  match tcp.accept(listener) {{
+    Ok(_) -> "accepted"
+    Err(e) -> "{{e}}, {{list.length(held) > 0}}"
+  }}
+}}
+
+fn main() {{
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else {{ panic("cannot listen") }}
+  when let Ok(_) = io.write_file("{}", "{{tcp.local_port(listener)}}\n") else {{ panic("no file") }}
+  -- (The client has come when the descriptors are used up.)
+  time.sleep(time.ms(300))
+  let first = accept_without(listener)
+  when let Ok(client) = tcp.accept(listener) else {{ panic("not accepted") }}
+  let _ = tcp.write(client, bytes.from_string("first: {{first}}; then accepted"))
+  tcp.close(client)
+}}
+"#,
+        port_file.path()
+    );
+    let (mut child, tmp, log) = spawn_with_descriptors("tcp_accept", &src, 64);
+    let mut client = connect_with_retry(port_file.wait());
+    client.set_read_timeout(Some(Duration::from_secs(5))).ok();
+    let mut got = String::new();
+    let end = client.read_to_string(&mut got).map_err(|e| e.kind());
+    let _ = child.kill();
+    let _ = child.wait();
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&log);
+    assert!(
+        got.contains("Too many open files") && got.ends_with(", true; then accepted"),
+        "{got:?} {end:?}\n{said}"
+    );
+}
+
+/// Run the program `src` in a process that may have `descriptors` open,
+/// its stderr in the file given back.
+#[cfg(unix)]
+fn spawn_with_descriptors(stem: &str, src: &str, descriptors: u32) -> (Child, PathBuf, PathBuf) {
+    let tmp = tmp_silt_file(stem, src);
     let log = tmp.with_extension("stderr");
-    // 40 descriptors for the process: the server's own few, and some
-    // thirty connections.
-    let mut child = Command::new("sh")
+    // (The limit is the child's: `ulimit` sets it in the shell that
+    // becomes silt.)
+    let child = Command::new("sh")
         .arg("-c")
-        .arg(r#"ulimit -n 40 && exec "$0" run "$1" 2> "$2""#)
+        .arg(format!(
+            r#"ulimit -n {descriptors} && exec "$0" run "$1" 2> "$2""#
+        ))
         .arg(silt_bin())
         .arg(&tmp)
         .arg(&log)
@@ -294,41 +443,186 @@ fn a_server_without_a_descriptor_left_waits_and_serves_again() {
         .stdout(Stdio::null())
         .spawn()
         .expect("failed to spawn silt");
+    (child, tmp, log)
+}
+
+/// Clients that connect and send nothing, or a part of a request, hold no
+/// server whose process may have fewer descriptors than the servers may
+/// have connections: a new client is answered while they are there, and
+/// its handler can open a file. FAILS on 0.62.0: the limit of 1,024
+/// connections was never reached, the accept failed for want of a
+/// descriptor, and nobody was served until the others had waited 30 s.
+#[test]
+#[cfg(unix)]
+fn silent_clients_hold_no_server_with_few_descriptors() {
+    let port_file = PortFile::new();
+    let port_path = port_file.path();
+    // The handler answers with what it reads from a file.
+    let src = echo_server_src(&port_path).replace(
+        r#"body: bytes.from_string("ok")"#,
+        &format!(
+            r#"body: match io.read_file("{port_path}") {{
+      Ok(_) -> bytes.from_string("read")
+      Err(e) -> bytes.from_string("not read: {{e}}")
+    }}"#
+        ),
+    );
+    let (mut child, tmp, log) = spawn_with_descriptors("few_descriptors", &src, 64);
     let port = port_file.wait();
-
-    // More connections than the server has descriptors for. They
-    // send nothing: the server holds each, waiting for its request.
-    let held: Vec<TcpStream> = (0..60).map(|_| connect_with_retry(port)).collect();
-    let limit = Instant::now() + Duration::from_secs(60);
-    let said = loop {
-        let said = std::fs::read_to_string(&log).unwrap_or_default();
-        if said.contains("http.serve: cannot accept a connection") || Instant::now() >= limit {
-            break said;
+    let mut answers = Vec::new();
+    for part in ["", "GET / HTTP/1.1\r\nHo"] {
+        let held: Vec<TcpStream> = (0..120)
+            .map(|_| {
+                let mut conn = connect_with_retry(port);
+                // (One that was closed for room already.)
+                let _ = conn.write_all(part.as_bytes());
+                conn
+            })
+            .collect();
+        for _ in 0..3 {
+            answers.push((part, answer_to_a_new_client(port)));
         }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    // The connections end; the server has descriptors again.
-    drop(held);
-    let mut client = connect_with_retry(port);
-    client.set_read_timeout(Some(Duration::from_secs(60))).ok();
-    client
-        .write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-        .expect("client write");
-    let mut answer = Vec::new();
-    let _ = client.read_to_end(&mut answer);
-    let answer = String::from_utf8_lossy(&answer);
-
+        drop(held);
+    }
     let _ = child.kill();
     let _ = child.wait();
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
     let _ = std::fs::remove_file(&tmp);
     let _ = std::fs::remove_file(&log);
-    assert!(
-        said.contains("http.serve: cannot accept a connection") && said.contains("trying again"),
-        "the server did not say that it cannot accept: {said:?}"
+    for (part, answer) in answers {
+        assert!(
+            answer.starts_with("HTTP/1.1 200") && answer.ends_with("\r\n\r\nread"),
+            "after clients that sent {part:?}: {answer:?}\n{said}"
+        );
+    }
+}
+
+/// The descriptors that are kept for the program are so with several
+/// servers too: what the listeners have taken for their servers counts
+/// once for all of them. FAILS while each listener kept an eighth of the
+/// descriptors: some handlers found none for their file.
+#[test]
+#[cfg(unix)]
+fn silent_clients_of_six_servers_leave_descriptors_for_the_program() {
+    let port_file = PortFile::new();
+    let port_path = port_file.path();
+    let src = format!(
+        r#"
+import bytes
+import http
+import io
+import list
+import string
+import task
+import tcp
+
+fn listener() {{
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else {{ panic("cannot listen") }}
+  listener
+}}
+
+fn answer(_: http.Request) -> http.Response {{
+  let text = match io.read_file("{port_path}") {{
+    Ok(_) -> "read"
+    Err(e) -> "not read: {{e}}"
+  }}
+  http.Response {{ status: 200, body: bytes.from_string(text), headers: #{{}} }}
+}}
+
+fn main() {{
+  let listeners = list.map(1..6) {{ _ -> listener() }}
+  let ports = list.map(listeners) {{ l -> "{{tcp.local_port(l)}}" }}
+  when let Some(first) = list.get(ports, 0) else {{ panic("no server") }}
+  when let Ok(_) = io.write_file("{port_path}.all", string.join(ports, " ")) else {{ panic("no file") }}
+  when let Ok(_) = io.write_file("{port_path}", "{{first}}\n") else {{ panic("no file") }}
+  task.join(list.map(listeners) {{ l -> {{ -> http.serve(l, answer) }} }})
+}}
+"#
     );
+    let (mut child, tmp, log) = spawn_with_descriptors("six_servers", &src, 128);
+    port_file.wait();
+    let all = format!("{port_path}.all");
+    let ports: Vec<u16> = std::fs::read_to_string(&all)
+        .expect("the ports")
+        .split(' ')
+        .map(|port| port.parse().expect("a port"))
+        .collect();
+    let _ = std::fs::remove_file(&all);
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        let held: Vec<TcpStream> = (0..180).map(|i| connect_with_retry(ports[i % 6])).collect();
+        let asked: Vec<_> = (0..12)
+            .map(|i| {
+                let port = ports[i % 6];
+                std::thread::spawn(move || answer_to_a_new_client(port))
+            })
+            .collect();
+        answers.extend(asked.into_iter().map(|one| one.join().expect("joined")));
+        drop(held);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&log);
+    for answer in answers {
+        assert!(
+            answer.starts_with("HTTP/1.1 200") && answer.ends_with("\r\n\r\nread"),
+            "{answer:?}\n{said}"
+        );
+    }
+}
+
+/// A server whose program holds nearly every descriptor of the process
+/// cannot accept: it says so, once, and closes a connection that waits
+/// for its next request, as at the limit of connections, so that a new
+/// client is served while the silent ones are there. (An accept that
+/// failed used to end the server for good, without a word; then it was
+/// tried again every 100 ms, with nothing closed.)
+#[test]
+#[cfg(unix)]
+fn a_server_without_a_descriptor_left_makes_room_and_serves() {
+    let port_file = PortFile::new();
+    let src = echo_server_src(&port_file.path())
+        .replace(
+            "fn main() {\n",
+            r#"
+fn main() {
+  -- Connections of the program's own: most of its descriptors.
+  when let Ok(own) = tcp.listen("127.0.0.1:0") else { panic("cannot listen") }
+  let held = list.map(1..40) { _ -> tcp.connect("127.0.0.1:{tcp.local_port(own)}") }
+"#,
+        )
+        .replace("import http\n", "import http\nimport list\n")
+        .replace(
+            "headers: #{} }\n  }\n}",
+            "headers: #{} }\n  }\n  println(\"{list.length(held)}\")\n}",
+        );
+    let (mut child, tmp, log) = spawn_with_descriptors("no_descriptor", &src, 64);
+    let port = port_file.wait();
+    // More connections than the server has descriptors for, fewer than it
+    // may have connections.
+    let held: Vec<TcpStream> = (0..40).map(|_| connect_with_retry(port)).collect();
+    let answers = [(); 3].map(|()| answer_to_a_new_client(port));
+    let silent = seen_by(&held);
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(held);
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&log);
+    for answer in &answers {
+        assert!(
+            answer.starts_with("HTTP/1.1 200"),
+            "{answers:#?}\nthe silent clients, in their order: {silent}\n{said}"
+        );
+    }
+    let times = said
+        .matches("http.serve: cannot accept a connection")
+        .count();
     assert!(
-        answer.starts_with("HTTP/1.1 200"),
-        "the server did not serve again: {answer:?}\n{said}"
+        times == 1 && said.contains("trying again"),
+        "said {times} times: {said:?}"
     );
 }
 

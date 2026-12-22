@@ -463,10 +463,43 @@ struct Proxies {
 #[derive(Debug)]
 enum Picked {
     Proxy(ureq::Proxy),
-    /// A SOCKS proxy (`socks5://`, `socks4://`, `socks://`), named by
-    /// this variable: the client speaks no SOCKS, and a request that
+    /// What this variable holds is no proxy that the client can go
+    /// through, and why ([`SOCKS`], [`NO_PROXY_URL`]): a request that
     /// would go through it is refused, not sent without it.
-    Socks(&'static str),
+    Refused(&'static str, &'static str),
+}
+
+/// A SOCKS proxy (`socks5://`, `socks4://`, `socks://`): the client
+/// speaks no SOCKS.
+const SOCKS: &str = "a socks proxy is not supported";
+
+/// No URL of a proxy. (What is wrong with it is not said: the text of
+/// it, and so of a fault in it, may be a part of the password.)
+const NO_PROXY_URL: &str = "its value is not the URL of a proxy, such as `http://user:password@proxy.example:3128` (a port is a number from 1 to 65535; in a user or password write %40 for `@`, %25 for `%`, %2F for `/`, %3F for `?`, %23 for `#`)";
+
+impl Picked {
+    /// The proxy that the variable `name` names with `value`: a URL,
+    /// or one without its scheme, which is then `http`, as curl reads
+    /// it. It is read by the program's own reader of URLs, and handed to
+    /// the client in its normal form: the client alone would take a port
+    /// that is no number, or too large, for no port, and send the proxy's
+    /// password to port 80.
+    fn of(name: &'static str, value: &str) -> Picked {
+        let value = match value.contains("://") {
+            true => value.to_string(),
+            false => format!("http://{value}"),
+        };
+        let proxy = crate::url::parse(&value)
+            .ok()
+            .and_then(|url| ureq::Proxy::new(url.as_str()).ok());
+        match proxy {
+            None => Picked::Refused(name, NO_PROXY_URL),
+            Some(proxy) => match proxy.protocol() {
+                ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https => Picked::Proxy(proxy),
+                _ => Picked::Refused(name, SOCKS),
+            },
+        }
+    }
 }
 
 /// An entry of `NO_PROXY`: the hosts it names.
@@ -489,24 +522,14 @@ impl Proxies {
     /// `https` through the first of `https_proxy`, `HTTPS_PROXY`,
     /// `all_proxy` and `ALL_PROXY`: `ALL_PROXY` is for a scheme whose
     /// own is not set. A variable that is empty is not set; one that holds
-    /// no proxy's URL is passed over; one that names a SOCKS proxy is
-    /// taken, and refuses the requests it would carry. `no_proxy` (or
+    /// no proxy's URL, or names a SOCKS proxy, is taken, and refuses the
+    /// requests it would carry ([`Picked::of`]). `no_proxy` (or
     /// `NO_PROXY`) lists the hosts, separated by commas, that are reached
     /// without a proxy.
     fn of(var: impl Fn(&str) -> Option<String>) -> Proxies {
         let set = |name: &str| var(name).filter(|value| !value.trim().is_empty());
         let first = |names: &[&'static str]| {
-            names.iter().find_map(|name| {
-                let proxy = ureq::Proxy::new(set(name)?.trim()).ok()?;
-                let connect = matches!(
-                    proxy.protocol(),
-                    ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https
-                );
-                Some(match connect {
-                    true => Picked::Proxy(proxy),
-                    false => Picked::Socks(name),
-                })
-            })
+            (names.iter()).find_map(|name| Some(Picked::of(name, set(name)?.trim())))
         };
         let direct = set("no_proxy").or_else(|| set("NO_PROXY"));
         let direct = direct.unwrap_or_default();
@@ -542,9 +565,10 @@ impl Proxies {
         }
     }
 
-    /// The proxy that a request to `url` goes through, if any; `Err` of
-    /// the variable that names a SOCKS proxy for it.
-    fn of_url(&self, url: &Url) -> Result<Option<&ureq::Proxy>, &'static str> {
+    /// The proxy that a request to `url` goes through, if any; `Err`,
+    /// with the variable and the reason, where that is none the client can
+    /// go through.
+    fn of_url(&self, url: &Url) -> Result<Option<&ureq::Proxy>, String> {
         let picked = match url.scheme() {
             "http" => self.http.as_ref(),
             "https" => self.https.as_ref(),
@@ -564,15 +588,14 @@ impl Proxies {
         match (direct, picked) {
             (true, _) => Ok(None),
             (false, Picked::Proxy(proxy)) => Ok(Some(proxy)),
-            (false, Picked::Socks(name)) => Err(name),
+            (false, Picked::Refused(name, why)) => Err(format!("{name}: {why}")),
         }
     }
 }
 
-/// The failure of a request that would go through the SOCKS proxy that
-/// the variable `name` names.
-fn socks_refused(name: &str) -> Value {
-    let why = format!("{name}: a socks proxy is not supported");
+/// The failure of a request whose proxy is refused (`why`,
+/// [`Proxies::of_url`]).
+fn proxy_refused(why: String) -> Value {
     Value::variant(
         bv::ERR,
         [Value::variant(bv::HTTP_CONNECT, [Value::string(why)])],
@@ -1292,11 +1315,11 @@ fn request_hops(
         if sent_url.as_str().len() > URL_MAX {
             return invalid_url(cut_short(&url.to_string()));
         }
-        // (A SOCKS proxy is not gone around: the program's traffic would
-        // go where its environment says it must not.)
+        // (A proxy that is refused is not gone around: the program's
+        // traffic would go where its environment says it must not.)
         let proxy = match proxies().of_url(&sent_url) {
             Ok(proxy) => proxy,
-            Err(name) => return socks_refused(name),
+            Err(why) => return proxy_refused(why),
         };
         let result = send_once(agent, call, method, &sent_url, proxy, body, &sent);
         let shown = url.to_string();
@@ -1689,6 +1712,11 @@ impl Server {
         if let Some(opened) = Opened::within(budget) {
             return Ok(opened);
         }
+        // (Too many of those closed for room have not ended yet: the next
+        // one's place comes with its descriptor.)
+        if crate::runtime::handle::too_many_uncounted() {
+            return Err(self.room_after_a_failed_accept(true, now));
+        }
         // The place of the connection closed for room is the new one's.
         // (One that ended meanwhile has given its place back itself.)
         match budget.close_one_for_room(now) {
@@ -1701,14 +1729,37 @@ impl Server {
             open.count += 1;
             return Ok(Opened::given(budget));
         }
-        // (A server waits for one room at a time: a newer one replaces
-        // the room it waited for before.)
+        Err(self.room_in(&mut open))
+    }
+
+    /// The room that the server waits for from now on: completed when a
+    /// connection ends. (A server waits for one at a time: a newer one
+    /// replaces the one it waited for before.)
+    fn room_in(&self, open: &mut Open) -> Arc<Cell<()>> {
         let room = Cell::new();
         let me = std::ptr::from_ref(self) as usize;
         open.waiting.retain(|(server, _, _)| *server != me);
         open.waiting
             .push((me, room.clone(), self.scheduler.clone()));
-        Err(room)
+        room
+    }
+
+    /// The room to wait for after an accept that failed. One that found
+    /// no descriptor left (`no_descriptor`) is the limit of connections
+    /// reached early, by what the process may have open: a connection is
+    /// closed to make room, by the same rule. Its place is not handed on
+    /// (nobody has come for it): it is given back when the connection
+    /// ends and its descriptor with it, which completes the room.
+    fn room_after_a_failed_accept(
+        &self,
+        no_descriptor: bool,
+        now: std::time::Instant,
+    ) -> Arc<Cell<()>> {
+        let room = self.room_in(&mut self.budget.open.lock());
+        if no_descriptor {
+            self.budget.close_one(now, false);
+        }
+        room
     }
 
     /// Complete `cell`, of a request that waits: `false` if it is
@@ -1724,8 +1775,9 @@ impl Server {
 /// What the servers of a program share ([`program_budget`]).
 ///
 /// The connections they keep open, together at most `max`
-/// ([`wire::CONNS_MAX`]): each may have an operation of the I/O pool in
-/// flight, so that however many servers the program has, the rest of
+/// ([`wire::CONNS_MAX`], or fewer where the process may have few
+/// descriptors, [`conns_max`]): each may have an operation of the I/O
+/// pool in flight, so that however many servers the program has, the rest of
 /// it keeps its share of the pool. At the limit, a connection that
 /// waits for its next request is closed to make room for a new one, of
 /// any server.
@@ -1980,9 +2032,23 @@ fn stalled((had, last): (bool, std::time::Instant), now: std::time::Instant) -> 
 
 /// The servers of the program share one [`Budget`].
 fn program_budget() -> Arc<Budget> {
-    static BUDGET: std::sync::LazyLock<Arc<Budget>> =
-        std::sync::LazyLock::new(|| Arc::new(Budget::new(wire::CONNS_MAX)));
+    static BUDGET: std::sync::LazyLock<Arc<Budget>> = std::sync::LazyLock::new(|| {
+        let limit = crate::runtime::handle::descriptor_limit();
+        Arc::new(Budget::new(conns_max(limit)))
+    });
     BUDGET.clone()
+}
+
+/// How many connections the servers keep open together in a process that
+/// may have `descriptors` open: [`wire::CONNS_MAX`], and at most five
+/// eighths of them. At most an eighth more is not counted
+/// ([`crate::runtime::handle::UNCOUNTED`]). The last quarter is for what the program
+/// opens itself: a handler that reads a file does so also while clients
+/// hold every connection they can get.
+fn conns_max(descriptors: Option<usize>) -> usize {
+    descriptors.map_or(wire::CONNS_MAX, |limit| {
+        wire::CONNS_MAX.min(limit / 8 * 5).max(1)
+    })
 }
 
 impl Budget {
@@ -2013,6 +2079,13 @@ impl Budget {
     /// the system's buffers filled. So with a client that sends its
     /// body.)
     fn close_one_for_room(&self, now: std::time::Instant) -> Option<bool> {
+        self.close_one(now, true)
+    }
+
+    /// [`Budget::close_one_for_room`]; with `hand` false the place is
+    /// not handed on: the connection gives it back when it ends, as any
+    /// other does.
+    fn close_one(&self, now: std::time::Instant, hand: bool) -> Option<bool> {
         let mut marks = self.marks.lock();
         let first = |pick: &dyn Fn(&Doing) -> bool| {
             (marks.all.iter())
@@ -2049,7 +2122,16 @@ impl Budget {
             .or_else(quiet)?;
         let closed = marks.remove(key)?;
         drop(marks);
-        let handed = !closed.place.swap(true, Ordering::SeqCst);
+        // (Counted before the place is given, since the connection's end may
+        // take it off at once.)
+        let uncounted = &crate::runtime::handle::UNCOUNTED;
+        if hand {
+            uncounted.fetch_add(1, Ordering::SeqCst);
+        }
+        let handed = hand && !closed.place.swap(true, Ordering::SeqCst);
+        if hand && !handed {
+            uncounted.fetch_sub(1, Ordering::SeqCst);
+        }
         // (A send fails, as a read does, and the task ends.)
         if answered {
             let _ = closed.stream.write_last_in_turn(&timed_out());
@@ -2104,6 +2186,7 @@ impl Drop for Opened {
     fn drop(&mut self) {
         if self.handed.swap(true, Ordering::SeqCst) {
             // (Its place is another connection's now.)
+            crate::runtime::handle::UNCOUNTED.fetch_sub(1, Ordering::SeqCst);
             return;
         }
         let waiting = {
@@ -3428,16 +3511,22 @@ struct Serve {
     token: u64,
     scheduler: std::sync::Weak<crate::scheduler::Scheduler>,
     state: ServeState,
-    /// The accept before this one failed: that is said once.
-    failing: bool,
+    /// When it was last said on stderr that an accept failed: again
+    /// after [`TELL_AGAIN`] at the earliest.
+    told: Option<std::time::Instant>,
 }
+
+/// How long a server says nothing more of accepts that fail after it has
+/// said that one did: a flood of connections that takes every descriptor
+/// writes no line for each.
+const TELL_AGAIN: Duration = Duration::from_secs(60);
 
 enum ServeState {
     Start,
     /// An accept is in flight: the operation of a `tcp.accept`.
     Accepting(crate::vm::IoOp),
-    /// An accept failed: the next one comes after
-    /// [`wire::ACCEPT_RETRY`].
+    /// An accept failed, or there is no room for a connection: the next
+    /// accept comes when one ends, or after [`wire::ACCEPT_RETRY`].
     Retrying,
     /// The listener was closed: the server waits for the requests in
     /// flight to be answered, then returns.
@@ -3498,9 +3587,9 @@ impl Serve {
 
 impl Serve {
     /// The server has as many connections as it keeps, and none waits
-    /// for a request: it accepts again when one ends (`room`), and
-    /// looks again after [`wire::ACCEPT_RETRY`] (a connection may have
-    /// come to wait, or the listener been closed).
+    /// for a request, or an accept failed: it accepts again when one ends
+    /// (`room`), and looks again after [`wire::ACCEPT_RETRY`] (a
+    /// connection may have come to wait, or the listener been closed).
     fn wait_for_room(&mut self, vm: &mut Vm, room: Arc<Cell<()>>) -> Step {
         self.state = ServeState::Retrying;
         let wait = Wait::new(vec![Arm::Cell(room)])
@@ -3562,8 +3651,12 @@ impl crate::vm::Native for Serve {
                         return Ok(Step::park(wait));
                     }
                     // No descriptor left, no thread for the accept: the
-                    // server stays, and tries again in a moment.
-                    if !self.failing {
+                    // server stays, and tries again when a connection has
+                    // ended, or in a moment.
+                    let now = std::time::Instant::now();
+                    let told = (self.told)
+                        .is_some_and(|told| now.saturating_duration_since(told) < TELL_AGAIN);
+                    if !told {
                         let why = match &accepted {
                             Some(Value::Variant(refused)) if refused.fields().len() == 1 => {
                                 vm.display_value(&refused.fields()[0])
@@ -3573,14 +3666,12 @@ impl crate::vm::Native for Serve {
                         vm.runtime.io.err(&format!(
                             "http.serve: cannot accept a connection: {why}; trying again\n"
                         ));
+                        self.told = Some(now);
                     }
-                    self.failing = true;
-                    self.state = ServeState::Retrying;
-                    let wait = Wait::new(vec![])
-                        .deadline(vm.runtime.io.deadline_after(wire::ACCEPT_RETRY));
-                    return Ok(Step::park(wait));
+                    let no_descriptor = self.listener.no_descriptor_left();
+                    let room = self.server.room_after_a_failed_accept(no_descriptor, now);
+                    return Ok(self.wait_for_room(vm, room));
                 };
-                self.failing = false;
                 // At the limit of connections, with none that waits for
                 // a request, the client waits in the listener's queue
                 // until one ends.
@@ -3720,7 +3811,7 @@ builtins! {
             token,
             scheduler: Arc::downgrade(vm.scheduler()),
             state: ServeState::Start,
-            failing: false,
+            told: None,
         })))
     }
 
@@ -4091,7 +4182,7 @@ mod serve_tests {
             token,
             scheduler: Arc::downgrade(vm.scheduler()),
             state: ServeState::Accepting(op),
-            failing: false,
+            told: None,
         };
         // The cancel comes before the task runs again.
         flag.store(true, Ordering::SeqCst);
@@ -4124,7 +4215,7 @@ mod proxy_tests {
     fn through(proxies: &Proxies, url: &str) -> Option<String> {
         match proxies.of_url(&url_of(url)) {
             Ok(proxy) => proxy.map(|proxy| format!("{}:{}", proxy.host(), proxy.port())),
-            Err(name) => Some(format!("refused by {name}")),
+            Err(why) => Some(why),
         }
     }
 
@@ -4142,23 +4233,87 @@ mod proxy_tests {
         ]);
         assert_eq!(
             through(&socks, "http://a.test/").as_deref(),
-            Some("refused by all_proxy")
+            Some("all_proxy: a socks proxy is not supported")
         );
         assert_eq!(
             through(&socks, "https://a.test/").as_deref(),
-            Some("refused by HTTPS_PROXY")
+            Some("HTTPS_PROXY: a socks proxy is not supported")
         );
         assert_eq!(through(&socks, "http://direct.test/"), None);
         let socks4 = proxies(&[("http_proxy", "socks4://127.0.0.1:1")]);
         assert_eq!(
             through(&socks4, "http://a.test/").as_deref(),
-            Some("refused by http_proxy")
+            Some("http_proxy: a socks proxy is not supported")
         );
         assert_eq!(through(&socks4, "https://a.test/"), None);
         assert_eq!(
-            http_error_tests::failure(&socks_refused("ALL_PROXY")),
-            "Connect(ALL_PROXY: a socks proxy is not supported)"
+            http_error_tests::failure(&proxy_refused("ALL_PROXY: why".to_string())),
+            "Connect(ALL_PROXY: why)"
         );
+    }
+
+    /// A variable that holds no proxy's URL refuses the requests it would
+    /// carry, a port that is none among them: they go neither to another
+    /// port of the proxy (on 0.62.0 to port 80, with the password) nor to
+    /// a later variable's proxy nor without one. The error says nothing of
+    /// the value. A host that `NO_PROXY` names is reached all the same.
+    #[test]
+    fn a_value_that_is_no_proxy_s_url_refuses_the_requests_it_would_carry() {
+        for value in [
+            "http://user:s3cret@h.test:99999",
+            "http://user:s3cret@h.test:70000",
+            "http://user:s3cret@h.test:x",
+            "http://user:s3cret@h.test:0",
+            "user:s3cret@h.test:",
+            "http://user:s3cret/x@h.test:1",
+            "http://user:12345678/x@h.test:1",
+            "http://user:s3@cret@h.test:1",
+            "http://user:s3%cret@h.test:1",
+            "http://",
+            "ftp://h.test:1",
+        ] {
+            let bad = proxies(&[
+                ("http_proxy", value),
+                ("ALL_PROXY", "http://all.test:1"),
+                ("NO_PROXY", "direct.test"),
+            ]);
+            let refused = format!("http_proxy: {NO_PROXY_URL}");
+            assert_eq!(through(&bad, "http://a.test/"), Some(refused), "{value}");
+            assert_eq!(through(&bad, "http://direct.test/"), None, "{value}");
+            let https = through(&bad, "https://a.test/");
+            assert_eq!(https.as_deref(), Some("all.test:1"), "{value}");
+        }
+        for (value, at) in [
+            ("http://h.test:3128", "h.test:3128"),
+            ("http://h.test:3128/", "h.test:3128"),
+            ("HTTP://H.test", "h.test:80"),
+            ("https://h.test", "h.test:443"),
+            ("h.test:3128", "h.test:3128"),
+            ("h.test", "h.test:80"),
+            ("http://[::1]:3128", "[::1]:3128"),
+        ] {
+            let good = proxies(&[("http_proxy", value)]);
+            let through = through(&good, "http://a.test/");
+            assert_eq!(through.as_deref(), Some(at), "{value}");
+        }
+        // The text says how the characters that end a user or password are
+        // written: so written, each reaches the proxy as itself.
+        for sign in ["@", "%", "/", "?", "#"] {
+            let (_, forms) =
+                (NO_PROXY_URL.split_once("in a user or password write ")).expect("the forms");
+            let form = (forms.split(", "))
+                .filter_map(|form| form.split_once(" for "))
+                .find_map(|(written, of)| of.contains(sign).then_some(written))
+                .expect("the text names its form");
+            let value = format!("http://us{form}er:p{form}w@h.test:3128");
+            let named = proxies(&[("http_proxy", &value)]);
+            let Ok(Some(proxy)) = named.of_url(&url_of("http://a.test/")) else {
+                panic!("no proxy: {value}");
+            };
+            let (user, password) = (format!("us{sign}er"), format!("p{sign}w"));
+            assert_eq!(proxy.username(), Some(&*user), "{value}");
+            assert_eq!(proxy.password(), Some(&*password), "{value}");
+        }
     }
 
     /// An IPv6 address in `NO_PROXY` is the same written bare or in
@@ -4178,8 +4333,8 @@ mod proxy_tests {
     /// The proxy of a request is picked by its URL's scheme, as curl
     /// does: `http_proxy` or `HTTP_PROXY` for `http`, `https_proxy` or
     /// `HTTPS_PROXY` for `https`, `all_proxy` or `ALL_PROXY` where the
-    /// scheme's own is not set (empty is not set; no proxy's URL is passed
-    /// over); a host that `no_proxy` or `NO_PROXY` names goes without.
+    /// scheme's own is not set (empty is not set); a host that `no_proxy`
+    /// or `NO_PROXY` names goes without.
     #[test]
     fn the_proxy_is_picked_by_the_scheme_as_curl_does() {
         let none = proxies(&[]);
@@ -4206,13 +4361,12 @@ mod proxy_tests {
             through(&all, "https://a.test/").as_deref(),
             Some("all.test:1")
         );
-        // The lower case first; an empty one is not set, and one that is
-        // no proxy's URL is passed over.
+        // The lower case first; an empty one is not set.
         let cased = proxies(&[
             ("https_proxy", "http://lower.test:1"),
             ("HTTPS_PROXY", "http://upper.test:2"),
             ("http_proxy", ""),
-            ("HTTP_PROXY", "http://"),
+            ("HTTP_PROXY", " "),
             ("all_proxy", "http://all.test:3"),
         ]);
         assert_eq!(
@@ -4848,6 +5002,51 @@ mod conns_max_tests {
         drop((reading, reading_client));
     }
 
+    /// An accept that found no descriptor left closes the connection that
+    /// the rule of the limit names, though the limit of connections is not
+    /// reached; one that failed otherwise closes none. The place of the
+    /// connection closed stays its own until it ends: that gives it back
+    /// once, and completes the room the server waits for.
+    #[test]
+    fn an_accept_without_a_descriptor_closes_a_connection_that_waits() {
+        let mut vm = Vm::new(crate::HostIo::process());
+        let server = keeping(&vm, 8);
+        let (mut older, _c1) = connection_of(&mut vm, &server);
+        let (mut newer, _c2) = connection_of(&mut vm, &server);
+        for conn in [&mut older, &mut newer] {
+            opened(&server, conn);
+            let step = conn.resume(&mut vm, Value::Unit);
+            assert!(matches!(step, Ok(Step::Park(_))), "it did not wait");
+        }
+        let count = || server.budget.open.lock().count;
+        assert_eq!(count(), 2);
+        let other = server.room_after_a_failed_accept(false, Instant::now());
+        assert!(!older.stream.is_closed() && !newer.stream.is_closed());
+        let room = server.room_after_a_failed_accept(true, Instant::now());
+        assert!(older.stream.is_closed(), "no room was made");
+        assert!(!newer.stream.is_closed(), "the newer one was closed too");
+        assert_eq!(count(), 2, "the place was given back before the descriptor");
+        assert!(room.get().is_none(), "the room was there too early");
+        drop(older);
+        assert_eq!(count(), 1);
+        assert!(room.get().is_some(), "the server was not told of the room");
+        assert!(other.get().is_none(), "the older wait was kept");
+        drop(newer);
+        assert_eq!(count(), 0);
+    }
+
+    /// The servers keep a quarter of the descriptors that the process may
+    /// have for the program.
+    #[test]
+    fn a_process_with_few_descriptors_keeps_some_for_the_program() {
+        assert_eq!(conns_max(None), wire::CONNS_MAX);
+        assert_eq!(conns_max(Some(usize::MAX)), wire::CONNS_MAX);
+        assert_eq!(conns_max(Some(10_240)), wire::CONNS_MAX);
+        assert_eq!(conns_max(Some(1024)), 640);
+        assert_eq!(conns_max(Some(64)), 40);
+        assert_eq!(conns_max(Some(0)), 1);
+    }
+
     /// Wait until the head of the request that `conn` reads is there and
     /// a body follows, and go on with the body, as the task does.
     fn body_comes(vm: &mut Vm, conn: &mut Conn) {
@@ -5134,7 +5333,7 @@ mod conns_max_tests {
             token,
             scheduler: Arc::downgrade(vm.scheduler()),
             state: ServeState::Accepting(op),
-            failing: false,
+            told: None,
         };
         vm.woken = Some(Fired::Arm(0, Outcome::Done));
         let step = serve.resume(&mut vm, Value::Unit);

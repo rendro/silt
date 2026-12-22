@@ -64,6 +64,34 @@ use help::{GLOBAL_FLAGS, usage_text};
 // needs at least those 8 MiB on Windows.
 const SILT_STACK_SIZE: usize = 32 * 8 * 1024 * 1024;
 
+/// Let the process have more files and connections open than the system
+/// gives it at first, as far as it may itself: the soft limit is 1,024 on
+/// most Linux systems and 256 on macOS, kept low for programs that use
+/// `select`, and the servers of a program alone may keep 1,024
+/// connections. At most [`DESCRIPTORS`]: a program that silt starts
+/// inherits the limit, and macOS takes no more than that. (Such are git,
+/// curl and tar, today. A builtin that starts any program would have to
+/// give it the limit as it was.)
+#[cfg(unix)]
+fn raise_descriptor_limit() {
+    const DESCRIPTORS: libc::rlim_t = 10_240;
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: both calls read or fill the `rlimit` they are given, and
+    // fail without harm: the limit then stays what it is.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
+            let most = limit.rlim_max.min(DESCRIPTORS);
+            if limit.rlim_cur < most {
+                limit.rlim_cur = most;
+                libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+            }
+        }
+    }
+}
+
 /// The `silt` command: what the binary (src/main.rs) runs. No part of
 /// what the crate promises.
 pub fn main() {
@@ -89,6 +117,9 @@ pub fn main() {
         libc::sigaddset(&mut set, libc::SIGPIPE);
         libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
     }
+
+    #[cfg(unix)]
+    raise_descriptor_limit();
 
     // An argument that is not Unicode is no file, flag or text silt can
     // take (`env::args` would panic on it): a usage error. The program's

@@ -585,7 +585,7 @@ pub(super) fn modules() -> Vec<Module> {
             feature: "postgres",
             page: "postgres.md",
             types: "\
-                pub type PostgresError { Connect(String), Tls(String), AuthFailed(String), Query(String, String), TypeMismatch(String, String, String), NoSuchColumn(String), Closed, Timeout, TxnAborted, Other(String) }\n\
+                pub type PostgresError { Connect(String), Tls(String), AuthFailed(String), Query(String, String), TypeMismatch(String, String, String), NoSuchColumn(String), Closed, Timeout, TxnAborted, CommitUnknown, Other(String) }\n\
                 pub type Notification { channel: String, payload: String, pid: Int }\n\
             ",
             opaque: [("PgPool", 0), ("PgTx", 0), ("PgCursor", 1)],
