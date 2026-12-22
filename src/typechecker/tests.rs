@@ -2950,6 +2950,27 @@ fn a_function_type_given_to_a_decoder_has_no_value_as_a_type_where_an_impl_fits(
     assert_eq!(errors.len(), given.len() + 1, "{errors:#?}");
 }
 
+/// Types made of the same parts in another order have hashes of their
+/// own: `leaves` keeps thousands of calls by them (a method that calls
+/// itself at `List(t)` and at `(t, Int)`), and compares those of one.
+#[test]
+fn types_of_other_containers_have_other_shapes() {
+    let mut level = vec![Type::Int];
+    for _ in 0..10 {
+        level = (level.into_iter())
+            .flat_map(|t| {
+                let pair = Container::Tuple(vec![t.clone(), Type::Int]);
+                let list = Container::List(Box::new(t));
+                [Type::Container(list), Type::Container(pair)]
+            })
+            .collect();
+    }
+    let hashes: std::collections::HashSet<u64> = (level.iter())
+        .map(|t| super::builtin_needs::shape_hash(&[t]))
+        .collect();
+    assert_eq!(hashes.len(), 1 << 10);
+}
+
 /// What encoding a type copies of it is in proportion to its depth, not
 /// to the square of it: the walk for an opaque type in it
 /// (`opaque_encoded`) makes the type canonical once, not each part at

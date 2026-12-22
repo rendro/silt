@@ -128,7 +128,7 @@ fn replace_part(ty: &Type, part: &Type) -> Type {
 /// `structure_gap`).
 const STRUCTURE_DEPTH: usize = 100;
 
-const TOO_DEEP: &str = "it is nested too deeply, or its definition recurs at ever larger types";
+pub(super) const TOO_DEEP: &str = "it is nested too deeply, or its definition recurs at ever larger types";
 
 /// The judgement's reason for a type holding more types at their
 /// arguments than it looks into (`decodable::INSTANCE_LIMIT`): its
@@ -2806,6 +2806,11 @@ impl TypeChecker {
         );
         if linked && let Err(endless) = self.headers_asking.enter(lookup, span, at.0, at.1) {
             linked = false;
+            // (Said here: what the methods of the impls ask of builtins at
+            // as many types is no second error.)
+            if let Some((super::evidence::Again::Many, ..)) = endless {
+                self.gave_up_spans.push(span);
+            }
             let message = match endless {
                 Some(endless) if super::evidence::has_dictionary(trait_name) => {
                     Some(self.endless_message(&endless))

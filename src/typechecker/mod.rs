@@ -419,12 +419,14 @@ pub(crate) struct TypeChecker {
     /// (looked into already, or grown too often): what is gathered above
     /// it is not kept in `leaf_memo`.
     pub(super) leaf_low: usize,
-    /// Whether `leaves` gave up on the rounds of a method calling itself
-    /// since it was last asked (`gave_up_at`).
-    pub(super) leaf_gave_up: bool,
-    /// The calls (trait, receiver, method type) whose rounds `leaves`
-    /// gave up on, and the places refused for it.
-    pub(super) leaf_given_up: Vec<(TraitKey, Type, Type)>,
+    /// How many types the calls looked into from the outermost of
+    /// `leaf_busy` on are made of.
+    pub(super) leaf_types: usize,
+    /// Whether `leaves` gave up since it was last asked (`gave_up_at`).
+    pub(super) leaf_gave_up: Option<builtin_needs::GaveUp>,
+    /// The calls (trait, receiver, method type) `leaves` gave up on, and
+    /// the places refused for it.
+    pub(super) leaf_given_up: Vec<(builtin_needs::GaveUp, TraitKey, Type, Type)>,
     pub(super) gave_up_spans: Vec<Span>,
     pub(super) via_cache:
         HashMap<(TyVar, Option<Symbol>), std::rc::Rc<Vec<builtin_needs::ViaNeed>>>,

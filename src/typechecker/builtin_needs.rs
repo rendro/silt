@@ -151,6 +151,17 @@ struct Placing {
 /// the rounds past them ask is not known.
 const MAX_ROUNDS: usize = 1_500;
 
+/// The limit `TypeChecker::leaves` gave up at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum GaveUp {
+    /// The rounds of a method calling itself (`MAX_ROUNDS`).
+    Rounds,
+    /// The types of all the calls one call makes
+    /// ([`super::evidence::ASKED_TYPES`]): of a method that calls itself
+    /// twice on a part of its type, at two types, each level doubles them.
+    Types,
+}
+
 /// How many rounds of a method calling itself on ever larger receivers are
 /// looked into past those that take each type through its parameters
 /// (`receiver_grows`).
@@ -828,20 +839,27 @@ impl TypeChecker {
     }
 
     /// Refuse the use at `origin` of the method `link` if `leaves` gave
-    /// up on the rounds of a method calling itself since it was last
-    /// asked: what the rounds past `MAX_ROUNDS` ask is not known.
+    /// up since it was last asked: what is past its limit is not known.
     pub(super) fn gave_up_at(&mut self, origin: Origin, link: Symbol) {
-        if !std::mem::take(&mut self.leaf_gave_up) || self.gave_up_spans.contains(&origin.span) {
+        let Some(gave_up) = self.leaf_gave_up.take() else {
+            return;
+        };
+        if self.gave_up_spans.contains(&origin.span) {
             return;
         }
         self.gave_up_spans.push(origin.span);
-        let message = format!(
-            "the check of what `{link}` gives builtins gave up after {} of the types it calls itself at",
-            super::shape::thousands(MAX_ROUNDS)
-        );
-        let help = "call it at fewer types: each type it hands on to another parameter, or builds from its parameters' types, counts as one more";
-        self.errors
-            .push(Diagnostic::error(Code::Undecodable, origin.span, message).with_help(help));
+        let error = |message| Diagnostic::error(Code::Undecodable, origin.span, message);
+        self.errors.push(match gave_up {
+            GaveUp::Rounds => error(format!(
+                "the check of what `{link}` gives builtins gave up after {} of the types it calls itself at",
+                super::shape::thousands(MAX_ROUNDS)
+            ))
+            .with_help("call it at fewer types: each type it hands on to another parameter, or builds from its parameters' types, counts as one more"),
+            GaveUp::Types => error(format!(
+                "what `{link}` gives builtins cannot be shown for its type: {}",
+                super::solve::TOO_DEEP
+            )),
+        });
     }
 
     /// Check `check` of the type `ty`, where the use `placing` gave it,
@@ -975,10 +993,10 @@ impl TypeChecker {
         let receiver = self.apply(receiver);
         let method_ty = self.apply(method_ty);
         // (A call whose rounds the check gave up on gives up again.)
-        if (self.leaf_given_up.iter())
-            .any(|(t, r, ty)| *t == tr && same_shape(&[r, ty], &[&receiver, &method_ty]))
+        if let Some((gave_up, ..)) = (self.leaf_given_up.iter())
+            .find(|(_, t, r, ty)| *t == tr && same_shape(&[r, ty], &[&receiver, &method_ty]))
         {
-            self.leaf_gave_up = true;
+            self.leaf_gave_up = Some(*gave_up);
             return Rc::new(Vec::new());
         }
         let key = (method, shape_hash(&[&receiver, &method_ty]));
@@ -991,6 +1009,15 @@ impl TypeChecker {
             .and_then(|at| at.iter().find(|at| same(at)))
         {
             return found.3.clone();
+        }
+        if self.leaf_busy.is_empty() {
+            self.leaf_types = 0;
+        }
+        self.leaf_types += type_size(&method_ty);
+        if self.leaf_types > super::evidence::ASKED_TYPES {
+            self.leaf_low = 0;
+            self.leaf_gave_up = Some(GaveUp::Types);
+            return Rc::new(Vec::new());
         }
         // A method that calls itself on the same types: what it asks is
         // what the outer call gathers. One that calls itself at other
@@ -1063,7 +1090,7 @@ impl TypeChecker {
             rounds.work += 1;
             if rounds.work > MAX_ROUNDS {
                 self.leaf_low = self.leaf_low.min(outer);
-                self.leaf_gave_up = true;
+                self.leaf_gave_up = Some(GaveUp::Rounds);
                 return Rc::new(Vec::new());
             }
             if !first_round && !new {
@@ -1202,11 +1229,14 @@ impl TypeChecker {
             }
             self.leaf_busy.pop();
             let depth = self.leaf_busy.len();
-            for rounds in &self.leaf_seen {
-                if rounds.outer >= depth && rounds.work > MAX_ROUNDS {
-                    self.leaf_given_up
-                        .push((tr, receiver.clone(), method_ty.clone()));
-                }
+            let rounds = |rounds: &LeafRounds| rounds.outer >= depth && rounds.work > MAX_ROUNDS;
+            let gave_up = match depth == 0 && self.leaf_types > super::evidence::ASKED_TYPES {
+                true => Some(GaveUp::Types),
+                false => (self.leaf_seen.iter().any(rounds)).then_some(GaveUp::Rounds),
+            };
+            if let Some(gave_up) = gave_up {
+                self.leaf_given_up
+                    .push((gave_up, tr, receiver.clone(), method_ty.clone()));
             }
             self.leaf_seen.retain(|rounds| rounds.outer < depth);
             if outer.is_none() {
@@ -2556,16 +2586,19 @@ pub(super) fn shape_hash(types: &[&Type]) -> u64 {
                     vars.push(*v);
                 }
             },
-            Type::Generic(name, args) => {
-                name.id.hash(h);
-                args.iter().for_each(|t| walk(t, h, vars));
-            }
             Type::Rigid(r) => r.var.hash(h),
-            Type::Fun(params, ret) => {
-                params.iter().for_each(|t| walk(t, h, vars));
-                walk(ret, h, vars);
+            // (With how many parts each has, and which container it is:
+            // else `(List(Int), Int)` and `List((Int, Int))`, and all
+            // such mixtures, have one hash.)
+            Type::Generic(..) | Type::Fun(..) | Type::Container(_) => {
+                match ty {
+                    Type::Generic(name, _) => name.id.hash(h),
+                    Type::Container(c) => c.head().hash(h),
+                    _ => {}
+                }
+                ty.parts().count().hash(h);
+                ty.parts().for_each(|t| walk(t, h, vars));
             }
-            Type::Container(c) => c.parts().for_each(|t| walk(t, h, vars)),
             _ => {}
         }
     }
