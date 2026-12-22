@@ -852,9 +852,10 @@ pub enum Pred {
         tr: TraitKey,
         args: Vec<Type>,
         subject: Type,
-        /// For `json.Decode` only: what asks it, which a refusal names
-        /// (`json.parse cannot decode ...`, with a note naming the
-        /// function that passes the type on).
+        /// What asks it, which a refusal names (`json.parse cannot decode
+        /// ...`, with a note naming the function that passes the type
+        /// on): for `json.Decode`, and, while a use owes it, for the
+        /// `json.Encode` of a definition's bound (`encoded_for`).
         asker: Option<Asker>,
     },
     /// `subject` is a type the builtin of `check` takes where its
@@ -904,7 +905,7 @@ pub enum Pred {
     },
 }
 
-/// What a `json.Decode` predicate comes from (`Pred::Trait::asker`):
+/// What a `json.Decode` or `json.Encode` predicate comes from (`Pred::Trait::asker`):
 /// what asks it, and the function or method whose scheme it is of,
 /// which passes the type on (a note names it); none for a decoder's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1036,6 +1037,16 @@ impl Pred {
             subject: Type::Var(var),
             asker: Asker::of_bound(tr, var),
         }
+    }
+
+    /// The predicate, `asked` being what asks it if it is of `json.Encode`.
+    pub(crate) fn encoded_for(mut self, asked: Option<Asker>) -> Pred {
+        if let Pred::Trait { tr, asker, .. } = &mut self
+            && tr.is_builtin("Encode")
+        {
+            *asker = asked;
+        }
+        self
     }
 
     /// The predicate with its type variables replaced as `mapping` says.
