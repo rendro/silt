@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nimport list\nlet ch = channel.new(9)\nfn sq(x) { x * x }\nfn show() { let _ = list.map([[1], [2]], list.length)\n match channel.try_receive(ch) { channel.Message(v) -> "{sq(v)}"\n _ -> "empty" } }\nshow()\nfn show() { match channel.try_receive(ch) { channel.Message(v) -> "got {v}"\n _ -> "empty" } }\nchannel.send(ch, "hello")\nshow()\n:quit\n
+-- As `repl__a_check_waits__not_in_a_called_definition_that_used_a_stream`,
+-- of a builtin without a bound used as a value.

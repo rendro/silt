@@ -1,0 +1,40 @@
+-- cmd: lsp
+-- lsp: completion 22:19
+-- lsp: completion 23:15
+-- lsp: completion 24:19
+-- lsp: completion 25:38
+-- lsp: completion 26:21
+-- lsp: completion 28:6
+-- lsp: completion 29:15
+-- lsp: completion 30:26
+-- lsp: completion 31:18
+-- lsp: completion 32:27
+-- lsp: completion 35:5
+-- After a dot completion offers the fields of the expression before it;
+-- in the braces of an update, and of a literal written through an alias,
+-- the fields not written yet; at the start of a body, the names in scope.
+type In { deep: Int, dark: Bool }
+type Out { inner: In, more: Int, other: String }
+type Al = Out
+type Box(a) { held: a }
+fn mkin() -> In { In { deep: 1, dark: false } }
+fn use(o: Out, b: Box(In)) {
+  println(o.inner.deep)
+  println((o).more)
+  println(mkin().deep)
+  println(In { deep: 1, dark: true }.deep)
+  println("{o.inner.dark}")
+  let c = o
+    .inner
+  let p = o.{ more: 2 }
+  let q = Al { inner: c, more: 1, other: "" }
+  println(b.held.deep + p.more + q.more)
+  println(o.{ other: "x", more: 2 })
+}
+fn body(deeper: In) -> In {
+  deeper
+}
+fn main() {
+  use(Out { inner: mkin(), more: 1, other: "a" }, Box { held: mkin() })
+  println(body(mkin()))
+}

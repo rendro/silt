@@ -1,0 +1,6 @@
+-- cmd: repl
+-- stdin: import channel\nlet c = channel.new(5)\nchannel.send(c, 1) + "x"\nlet n: Int = channel.send(c, 2.5)\n:type channel.send(c, 2.5)\n:type c\nchannel.send(c, 1) |> { _ -> panic("x") }\n:type c\nlet v: Option(String) = channel.receive(c)\nchannel.send(c, "a")\nchannel.receive(c)\n:quit\n
+-- An input that failed while it ran has done what it did before: the
+-- Int it sent is in the channel, so the channel stays one of Int. (An
+-- input the checker refused, and a `:type`, never ran: they decide
+-- nothing.)

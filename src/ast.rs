@@ -379,8 +379,9 @@ pub enum PatternKind {
     FloatRange(f64, f64),
     /// Map pattern: #{ "key": value } — keys are string literals, not identifiers
     Map(Vec<(String, Span, Pattern)>),
-    /// Pin pattern: ^name -- matches against the existing variable's value
-    Pin(Symbol),
+    /// Pin pattern: ^name -- matches against the existing variable's
+    /// value; with the span of the name.
+    Pin(Symbol, Span),
     /// `pattern as name`: what `pattern` matches, with the whole value
     /// also bound to `name`. An or-pattern stands in parentheses in
     /// front of the `as`: `(A | B) as x`.
@@ -435,39 +436,41 @@ impl TypeExpr {
         }
     }
 
+    /// Call `f` on this type and on every type it is written with, at any
+    /// depth, in the order they are written.
+    pub(crate) fn each(&self, f: &mut impl FnMut(&TypeExpr)) {
+        f(self);
+        match &self.kind {
+            TypeExprKind::Named { .. } | TypeExprKind::SelfType => {}
+            TypeExprKind::Generic { args: parts, .. } | TypeExprKind::Tuple(parts) => {
+                parts.iter().for_each(|part| part.each(f));
+            }
+            TypeExprKind::Function(params, ret) => {
+                params.iter().for_each(|param| param.each(f));
+                ret.each(f);
+            }
+        }
+    }
+
     /// Call `each` on every type variable this type writes, as often as
     /// it is: a lower-case bare name (`a`), at its name, or the head of
     /// an applied variable (`m` of `m(Int)`), at the applied type and
     /// `true`.
     pub(crate) fn each_type_var(&self, each: &mut impl FnMut(Symbol, Span, bool)) {
-        let variable = |module: &Option<Qualifier>, name: Symbol| {
-            module.is_none() && crate::intern::resolve(name).starts_with(char::is_lowercase)
-        };
-        match &self.kind {
-            TypeExprKind::Named {
-                module,
-                name,
-                name_span,
-            } => {
-                if variable(module, *name) {
-                    each(*name, *name_span, false);
-                }
+        self.each(&mut |te| {
+            let (module, name, at, applied) = match &te.kind {
+                TypeExprKind::Named {
+                    module,
+                    name,
+                    name_span,
+                } => (module, *name, *name_span, false),
+                TypeExprKind::Generic { module, name, .. } => (module, *name, te.span, true),
+                _ => return,
+            };
+            if module.is_none() && crate::intern::resolve(name).starts_with(char::is_lowercase) {
+                each(name, at, applied);
             }
-            TypeExprKind::Generic {
-                module, name, args, ..
-            } => {
-                if variable(module, *name) {
-                    each(*name, self.span, true);
-                }
-                args.iter().for_each(|arg| arg.each_type_var(each));
-            }
-            TypeExprKind::Tuple(parts) => parts.iter().for_each(|part| part.each_type_var(each)),
-            TypeExprKind::Function(params, ret) => {
-                params.iter().for_each(|param| param.each_type_var(each));
-                ret.each_type_var(each);
-            }
-            TypeExprKind::SelfType => {}
-        }
+        });
     }
 }
 
@@ -1332,7 +1335,7 @@ impl Pattern {
             | PatternKind::StringLit(_)
             | PatternKind::Range(..)
             | PatternKind::FloatRange(..)
-            | PatternKind::Pin(_) => ControlFlow::Continue(()),
+            | PatternKind::Pin(..) => ControlFlow::Continue(()),
             PatternKind::Tuple(ps)
             | PatternKind::Or(ps)
             | PatternKind::Constructor { args: ps, .. } => ps.iter().try_for_each(f),

@@ -71,6 +71,11 @@ impl Span {
         }
     }
 
+    /// Whether `inner` is in this span, or is this span.
+    pub(crate) fn contains(self, inner: &Span) -> bool {
+        self.file == inner.file && self.start <= inner.start && inner.end <= self.end
+    }
+
     /// The start as a `usize` byte offset, for slicing the file's text.
     pub fn start_offset(self) -> usize {
         self.start as usize

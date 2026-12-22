@@ -1,0 +1,14 @@
+error[runtime]: division by zero
+ --> <repl:8>:3:3
+   |
+ 3 |   1 / 0
+   |   ^^^^^ division by zero
+
+call stack:
+  -> closure in <repl:8>  at <repl:8>:3:3
+  -> <repl:8>  at <repl:8>:1:1
+error[type]: type mismatch: expected Int, got String
+ --> <repl:9>:1:17
+   |
+ 1 | channel.send(c, "a")
+   |                 ^^^ type mismatch: expected Int, got String

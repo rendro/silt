@@ -295,7 +295,7 @@ fn pattern_head(pattern: &Pattern, out: &mut Vec<Token>) {
         PatternKind::Float(f) | PatternKind::FloatRange(f, _) => out.push(Token::Float(*f)),
         PatternKind::Bool(b) => out.push(Token::Bool(*b)),
         PatternKind::StringLit(text, ..) => out.push(Token::StringLit(text.clone())),
-        PatternKind::Pin(_) => out.push(Token::Caret),
+        PatternKind::Pin(..) => out.push(Token::Caret),
         PatternKind::Tuple(_) => out.push(Token::LParen),
         PatternKind::List(..) => out.push(Token::LBracket),
         PatternKind::Map(_) => out.push(Token::HashBrace),
@@ -690,7 +690,7 @@ fn closure_reads(pattern: &Pattern) -> bool {
         | PatternKind::StringLit(..)
         | PatternKind::Range(..)
         | PatternKind::FloatRange(..)
-        | PatternKind::Pin(_) => false,
+        | PatternKind::Pin(..) => false,
         PatternKind::Or(alts) => alts.iter().all(closure_reads),
         PatternKind::As { pattern, .. } => closure_reads(pattern),
         _ => true,
@@ -2798,7 +2798,7 @@ impl Printer<'_> {
                     ])
                 },
             ),
-            PatternKind::Pin(_) => Doc::concat(vec![self.tok(Token::Caret), self.name()]),
+            PatternKind::Pin(..) => Doc::concat(vec![self.tok(Token::Caret), self.name()]),
             // An or-pattern in front of the `as` keeps its parentheses.
             PatternKind::As { pattern: inner, .. } => {
                 let inner = self.pattern_in(inner, matches!(inner.kind, PatternKind::Or(_)));

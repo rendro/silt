@@ -11,8 +11,8 @@ use super::Session;
 impl Session {
     /// The impls the session's files write: each one's trait, the type
     /// it is for, and the span of its `trait T for U { ... }`. One the
-    /// checker refused is none, nor is one of a REPL cell that was not
-    /// committed: the cell changed nothing.
+    /// checker refused is none, nor is one of a REPL cell that is taken
+    /// back (`Cells::is_dropped`).
     pub(crate) fn written_impls(&self) -> impl Iterator<Item = (TraitId, TypeId, Span)> + '_ {
         (self.tables().written_impls()).filter(|(_, _, span)| {
             !(self.file_modules.get(&span.file)).is_some_and(|id| self.cells.is_dropped(*id))

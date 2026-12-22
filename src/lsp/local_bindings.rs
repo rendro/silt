@@ -16,8 +16,10 @@ use crate::source::Span;
 use crate::typechecker::Tables;
 
 use super::ast_walk::{Body, bodies};
-use super::fields::RecordFields;
 use super::state::{LocalBinding, PatternName};
+
+/// The fields of each record type a session's modules declare.
+pub(super) type RecordFields = HashMap<crate::types::TypeRef, Vec<(Symbol, Type)>>;
 
 // ── Local binding collection (for hover/goto on locals) ──────────────
 

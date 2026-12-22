@@ -639,11 +639,14 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
 /// A REPL session: one compilation session, to which each input is
 /// added as a cell of its own (`<repl:n>`), and the VM that runs the
 /// cells. A cell sees what the cells before it that ran define; a cell
-/// with an error, static or at run time, is dropped and leaves the
-/// session as it was.
+/// with an error, static or at run time, binds no name. One with a static
+/// error leaves the session as it was; one that failed when it ran has
+/// done what it did before that (`Session::fail_cell`).
 pub struct Repl {
     session: Session,
     vm: Vm,
+    /// The code its entries wrote, for what of it can still run.
+    written: crate::vm::held::Written,
     /// The working directory, against which the files of the session are
     /// named.
     cwd: Option<PathBuf>,
@@ -697,6 +700,7 @@ impl Repl {
         Repl {
             session,
             vm: Vm::new(crate::HostIo::process()),
+            written: Default::default(),
             cwd,
             committed: None,
             warned: HashSet::new(),
@@ -765,6 +769,16 @@ impl Repl {
         )
     }
 
+    /// Add `input` as the next cell.
+    fn add_cell(&mut self, input: &str) -> FileId {
+        let file = self.session.add_cell(input.to_string());
+        if self.session.a_check_waits() {
+            let held = self.written.held(&mut self.vm);
+            self.session.code_is_held(held);
+        }
+        file
+    }
+
     /// Check, compile and run `input` as the next cell.
     pub fn eval(&mut self, input: &str) -> Evaluation {
         // An input of nothing but comments documents the declaration the
@@ -784,7 +798,7 @@ impl Repl {
             true => String::new(),
             false => std::mem::take(&mut self.pending_doc),
         };
-        let file = self.session.add_cell(input.to_string());
+        let file = self.add_cell(input);
         let analysis = self.session.analyze(file);
         let (diagnostics, failed) = (analysis.diagnostics.clone(), analysis.has_errors());
         let mut diagnostics = self.not_shown_yet(&diagnostics);
@@ -824,7 +838,9 @@ impl Repl {
             sources: program.files.clone(),
             dir: self.cwd.clone(),
         }));
-        match self.vm.run_cell(&program) {
+        let result = self.vm.run_cell(&program);
+        self.written.note(&program);
+        match result {
             Ok(value) => {
                 self.session.commit_cell(file);
                 self.committed = Some(self.session.module_of(file));
@@ -841,7 +857,11 @@ impl Repl {
             }
             // A `process.exit` ends the session: nothing to report.
             Err(e) if e.exit.is_some() => {}
-            Err(e) => evaluation.diagnostics.push(e.to_diagnostic()),
+            Err(e) => {
+                let is_set = |slot| self.vm.global(slot).is_some();
+                self.session.fail_cell(file, &is_set);
+                evaluation.diagnostics.push(e.to_diagnostic());
+            }
         }
         evaluation
     }
@@ -857,7 +877,7 @@ impl Repl {
     /// and no later entry sees it. `Err` when it is declarations, which
     /// have no value.
     pub(crate) fn type_of(&mut self, input: &str) -> Result<Typed, NotAnExpression> {
-        let file = self.session.add_cell(input.to_string());
+        let file = self.add_cell(input);
         let analysis = self.session.analyze(file);
         let (diagnostics, failed) = (analysis.diagnostics.clone(), analysis.has_errors());
         if failed {
@@ -1947,6 +1967,64 @@ mod tests {
         // The session is what it was.
         assert_eq!(value(&mut repl, "A.m(U(1))"), "a");
         assert_eq!(value(&mut repl, "f(U(2))"), "U(2)");
+    }
+
+    /// An entry that failed had defined `f` again and handed on a
+    /// closure that calls it: the first `f` is back, the closure calls
+    /// that one, and so its check stays when no name leads to it.
+    #[test]
+    fn what_a_failed_entry_handed_on_calls_the_definition_that_stands() {
+        let mut repl = repl();
+        for entry in [
+            "import channel",
+            "let c = channel.new(4)",
+            "let keep = channel.new(4)",
+            "fn f() {\n  match channel.receive(c) {\n    Some(v) -> \"{v * v}\"\n    None -> \"none\"\n  }\n}",
+        ] {
+            assert!(repl.eval(entry).committed, "`{entry}` must run");
+        }
+        let failed = "fn f() { \"new\" }\n\
+             let sent = channel.send(keep, { -> f() })\n\
+             let boom = 1 / 0";
+        assert_eq!(errors(&mut repl, failed), ["division by zero"]);
+        value(&mut repl, "let f = 1");
+        assert_eq!(errors(&mut repl, "channel.send(c, \"a\")").len(), 1);
+        value(&mut repl, "channel.send(c, 3)");
+        let call = "match channel.receive(keep) {\n  Some(g) -> g()\n  None -> \"nothing\"\n}";
+        assert_eq!(value(&mut repl, call), "9");
+    }
+
+    /// An entry that failed when it ran and decided a type an earlier
+    /// entry left open stays whole, unnamed: the type it declared and sent
+    /// is the channel's, with its impl, though no name leads to it.
+    /// (An entry of several declarations, which a terminal does not take.)
+    #[test]
+    fn an_entry_that_failed_when_it_ran_keeps_what_it_decided() {
+        let mut repl = repl();
+        for entry in [
+            "import channel",
+            "trait N { fn n(self) -> String }",
+            "let c = channel.new(4)",
+            "fn read() {\n  match channel.receive(c) {\n    Some(v) -> N.n(v)\n    None -> \"none\"\n  }\n}",
+        ] {
+            assert!(repl.eval(entry).committed, "`{entry}` must run");
+        }
+        let failed = "type P { x: Int }\n\
+             trait N for P { fn n(self) -> String { \"P {self.x}\" } }\n\
+             let sent = channel.send(c, P { x: 7 })\n\
+             let boom = 1 / 0";
+        assert_eq!(errors(&mut repl, failed), ["division by zero"]);
+        for entry in ["sent", "P { x: 1 }"] {
+            assert!(!errors(&mut repl, entry).is_empty(), "`{entry}` is unbound");
+        }
+        assert_eq!(
+            errors(&mut repl, "channel.send(c, \"a\")"),
+            ["type mismatch: expected <repl:5>.P, got String"]
+        );
+        assert_eq!(value(&mut repl, "read()"), "P 7");
+        // The name is free for another type, which is not the channel's.
+        value(&mut repl, "type P { x: Int }");
+        assert!(!errors(&mut repl, "channel.send(c, P { x: 1 })").is_empty());
     }
 
     /// The session keeps the analysis of the last entry that ran, which

@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nimport stream\nimport time\nlet ch = channel.new(5)\nlet go = channel.new(5)\nlet o = channel.new(5)\nfn f() { channel.send(o, 1) }\nlet w = stream.from_fn { _ -> match channel.receive(go) {\n  Some(_) -> f()\n  None -> ()\n} }\nfn f() { match channel.receive(ch) {\n  Some(v) -> {\n    let _s = "{v * v}"\n    channel.send(o, 2)\n  }\n  None -> ()\n} }\nchannel.send(go, 1)\ntime.sleep(time.ms(50))\nfn f() { channel.send(o, 3) }\nchannel.send(ch, "a")\nchannel.send(ch, 5)\ntime.sleep(time.ms(50))\nchannel.receive(o)\n:quit\n
+-- The task calls `f` by its name, so it is in the second `f` when the
+-- third is defined: the second one's `v * v` stays to be met.

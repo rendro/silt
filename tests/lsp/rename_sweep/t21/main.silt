@@ -1,0 +1,57 @@
+-- Names whose meaning a new name can take without a clash in one scope:
+-- a type variable with a method called on it, the name of a closure that
+-- calls itself, the receiver of a method, a pin in parentheses.
+trait Named {
+  fn label() -> String
+  fn id(self) -> Self
+}
+
+trait Named for Int {
+  fn label() -> String { "Int" }
+  fn id(self) -> Int { self }
+}
+
+type Number = Int
+
+type Conf {
+  label: Fn() -> String,
+}
+
+let conf = Conf { label: { -> "conf" } }
+
+fn show(x: m, other: Conf) -> String where m: Named {
+  let _ = (Named.id(x), other)
+  m.label()
+}
+
+fn shown(x: Int, type t) -> String where t: Named {
+  let local = Conf { label: { -> "local" } }
+  let _ = (local, x)
+  t.label()
+}
+
+fn countdown(limit: Int) -> Int {
+  let go = { n ->
+    match n <= 0 {
+      true -> n
+      _ -> go(n - 1)
+    }
+  }
+  go(limit)
+}
+
+fn same(want: Int, n: Int) -> Bool {
+  match n {
+    (^want) -> true
+    _ -> false
+  }
+}
+
+fn main() {
+  println(show(1, conf))
+  println(shown(1, Int))
+  println((conf.label)())
+  println("{Int.label()} {Number.label()}")
+  println(countdown(3))
+  println("{same(1, 1)} {same(1, 2)}")
+}
