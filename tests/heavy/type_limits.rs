@@ -402,7 +402,8 @@ fn many_types(n: usize) -> Vec<String> {
 /// comparison with all before it, and a bound written thousands of times
 /// is one error (each error shows its line, which holds them all: one
 /// error for each repeat took minutes). So with the fields a record
-/// pattern leaves out.
+/// pattern leaves out (each on a line of its own: each is a name that
+/// nothing uses, and is warned of).
 #[test]
 #[cfg(target_os = "linux")]
 fn repeated_bounds_names_and_left_out_fields_are_told_in_linear_time() {
@@ -438,7 +439,7 @@ fn repeated_bounds_names_and_left_out_fields_are_told_in_linear_time() {
             "a_field_left_out",
             format!(
                 "{wide}fn f(w: Wide) -> Int {{\n  let Wide {{ {} }} = w\n  f0\n}}\n{main}",
-                fields[..N - 1].join(", ")
+                fields[..N - 1].join(",\n")
             ),
             "`Wide` has the field `f65535` too",
         ),
