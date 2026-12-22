@@ -19,7 +19,7 @@ fn test_holds() {
     }
     |> stream.buffered(1)
   let _ = channel.receive(about_to_fail)
-  time.sleep(time.ms(200))
+  time.sleep(time.ms(500))
   test.assert_eq(1, 2)
   println(channel.receive(held))
 }

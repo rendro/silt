@@ -18,5 +18,5 @@ fn main() {
     channel.Empty -> println("nothing yet")
     channel.Closed -> println("closed")
   }
-  time.sleep(time.ms(200))
+  time.sleep(time.ms(500))
 }

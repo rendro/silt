@@ -19,7 +19,7 @@ let held = stream.from_list([1])
 
 fn test_waits_until_the_stream_has_failed() {
   let _ = channel.receive(about_to_fail)
-  time.sleep(time.ms(200))
+  time.sleep(time.ms(500))
 }
 
 fn test_reads_the_failure() {

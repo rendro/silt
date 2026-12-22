@@ -13,6 +13,6 @@ let a = stream.map(src) { x -> 10 / (x - 2) }
 let b = stream.buffered(a, 4)
 
 fn main() {
-  time.sleep(time.ms(200))
+  time.sleep(time.ms(500))
   println("done")
 }

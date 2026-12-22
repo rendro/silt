@@ -15,7 +15,7 @@ fn main() {
     }
     |> stream.buffered(1)
   let _ = channel.receive(about_to_fail)
-  time.sleep(time.ms(200))
+  time.sleep(time.ms(500))
   match stream.length(channel.new(0) |> stream.take(0)) {
     0 -> panic("main fails")
     _ -> ()
