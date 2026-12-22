@@ -177,16 +177,10 @@ pub enum HostStep {
     /// A key, or a value, of a map.
     Key,
     Value,
-    /// The value of a `Some`, an `Ok`, an `Err`.
-    Some,
-    Ok,
-    Err,
-    /// The `n`th part of a tuple.
-    Part(usize),
-    /// The `n`th field of a record, in the order its type declares them.
-    Field(usize),
-    /// The `n`th field of the variant of that ordinal.
-    Variant(u16, usize),
+    /// The `n`th field of the variant of that ordinal, or, of ordinal 0,
+    /// the `n`th part of a tuple or field of a record, in the order its
+    /// type declares them.
+    Part(u16, usize),
 }
 
 /// What a call's arguments show of a variable: a value of the type, or
@@ -229,6 +223,8 @@ pub enum HostShape {
     Tuple(Vec<HostShape>),
     /// A channel; what it carries is not shown by the value.
     Channel(Box<HostShape>),
+    /// A type given as a value; of a result it admits anything.
+    TypeOf(Box<HostShape>),
     /// The type variable of that index among the function's variables,
     /// and its name.
     Var(usize, String),
@@ -266,9 +262,9 @@ pub(crate) type HostTemplates = HashMap<TypeId, Vec<Vec<HostShape>>>;
 /// innermost first: `Param(i)` there is `args[i]`, which is read in the
 /// frame around it (`up`).
 #[derive(Clone, Copy)]
-struct Frame<'f> {
-    args: &'f [HostShape],
-    up: Option<&'f Frame<'f>>,
+pub(crate) struct Frame<'f> {
+    pub(crate) args: &'f [HostShape],
+    pub(crate) up: Option<&'f Frame<'f>>,
 }
 
 impl HostFn {
@@ -343,15 +339,7 @@ fn found_at(value: &Value, path: &[HostStep], budget: &mut usize) -> Option<Valu
         rest: &[HostStep],
         budget: &mut usize,
     ) -> Option<Value> {
-        for value in values {
-            if *budget == 0 {
-                return None;
-            }
-            if let Some(found) = found_at(value.borrow(), rest, budget) {
-                return Some(found);
-            }
-        }
-        None
+        (values.take(*budget)).find_map(|value| found_at(value.borrow(), rest, budget))
     }
     match (step, value) {
         (HostStep::Element, Value::List(items)) => first(items.iter(), rest, budget),
@@ -362,23 +350,14 @@ fn found_at(value: &Value, path: &[HostStep], budget: &mut usize) -> Option<Valu
         (HostStep::Value, Value::Map(entries)) => {
             first(entries.iter().map(|(_, value)| value), rest, budget)
         }
-        (HostStep::Some, Value::Variant(variant)) if variant.is(bv::SOME) => {
-            found_at(variant.fields().first()?, rest, budget)
-        }
-        (HostStep::Ok, Value::Variant(variant)) if variant.is(bv::OK) => {
-            found_at(variant.fields().first()?, rest, budget)
-        }
-        (HostStep::Err, Value::Variant(variant)) if variant.is(bv::ERR) => {
-            found_at(variant.fields().first()?, rest, budget)
-        }
-        (HostStep::Part(n), Value::Tuple(parts)) => found_at(parts.get(*n)?, rest, budget),
-        (HostStep::Field(n), Value::Record(record)) => {
-            found_at(record.fields().get(*n)?, rest, budget)
-        }
-        (HostStep::Variant(ordinal, n), Value::Variant(variant))
-            if variant.ordinal() == *ordinal =>
-        {
-            found_at(variant.fields().get(*n)?, rest, budget)
+        (HostStep::Part(ordinal, n), value) => {
+            let (of, parts) = match value {
+                Value::Tuple(parts) => (0, &parts[..]),
+                Value::Record(record) => (0, record.fields()),
+                Value::Variant(variant) => (variant.ordinal(), variant.fields()),
+                _ => return None,
+            };
+            found_at(parts.get(*n).filter(|_| of == *ordinal)?, rest, budget)
         }
         _ => None,
     }
@@ -760,7 +739,7 @@ impl HostShape {
             false => Err(HostFault::Shape),
         };
         match (self, value) {
-            (HostShape::Any, _)
+            (HostShape::Any | HostShape::TypeOf(_), _)
             | (HostShape::Int, Value::Int(_))
             | (HostShape::Float, Value::Float(_))
             | (HostShape::Bool, Value::Bool(_))
@@ -858,7 +837,7 @@ impl fmt::Display for HostShape {
             write!(f, ")")
         };
         match self {
-            HostShape::Any => write!(f, "_"),
+            HostShape::Any | HostShape::TypeOf(_) => write!(f, "_"),
             HostShape::Never => write!(f, "Never"),
             HostShape::Int => write!(f, "Int"),
             HostShape::Float => write!(f, "Float"),

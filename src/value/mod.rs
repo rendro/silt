@@ -26,11 +26,11 @@ mod map_tests;
 #[cfg(test)]
 mod tests;
 
-pub use convert::{FromValue, HostCall, IntoValue};
 pub(crate) use convert::{
-    HostFault, HostFn, HostImpl, HostShape, HostSource, HostStep, HostTemplates, HostTypes,
+    Frame, HostFault, HostFn, HostImpl, HostShape, HostSource, HostStep, HostTemplates, HostTypes,
     HostVar, given_type, witness_type,
 };
+pub use convert::{FromValue, HostCall, IntoValue};
 pub(crate) use dates::{Date, Time};
 pub(crate) use deep::drop_held;
 pub use float::Float;

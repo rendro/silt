@@ -647,6 +647,40 @@ fn a_field_of_a_generic_host_type_shows_a_variable() {
     assert_eq!(run(source, host), Ok(Value::list(vec![Value::Int(2)])));
 }
 
+/// Where a variable shows in an argument is searched by the variable:
+/// what comes before it in the argument takes nothing from the search, a
+/// type is not entered inside itself, and each place has a search of its
+/// own.
+#[test]
+fn a_variable_is_found_at_each_of_its_places() {
+    let text = |_: &HostCall| Ok(Value::string("s"));
+    let host = HostModule::new("g")
+        .declare_type("type Tree(a) { Leaf, Node(Tree(a), a, Tree(a)) }")
+        .function("fn second(p: (List(Int), a)) -> a", text)
+        .function("fn root(t: Tree(a)) -> a", text)
+        .function("fn either(p: (List(Option(a)), a)) -> a", text)
+        .function("fn typed(o: (Int, Option(TypeOf(a)))) -> a", text)
+        .function("fn err(r: Result(Int, Map(String, a))) -> a", text);
+    let many = |item: &str| format!("[{}]", vec![item; 200].join(", "));
+    for call in [
+        format!("g.second(({}, 1))", many("7")),
+        "g.root(g.Node(g.Node(g.Leaf, 2, g.Leaf), 1, g.Leaf))".to_string(),
+        format!("g.either(({}, 1))", many("None")),
+        "g.typed((1, Some(Int)))".to_string(),
+        "g.err(Err(#{\"k\": 1}))".to_string(),
+    ] {
+        let source = format!("import g\nimport host\nfn main() {{ host.give({call}) }}");
+        let err = run(&source, host.clone()).expect_err(&call);
+        assert!(
+            err.contains("its signature returns a, here Int") && err.contains("it returned String"),
+            "{call}: {err}"
+        );
+    }
+    // (The variable is not looked for in the trees inside the tree.)
+    let source = "import g\nimport host\nfn main() { host.give(g.root(g.Leaf)) }";
+    assert_eq!(run(source, host), Ok(Value::string("s")));
+}
+
 /// A host record is a record like any other to the builtins: json
 /// writes and reads it by its type.
 #[test]
