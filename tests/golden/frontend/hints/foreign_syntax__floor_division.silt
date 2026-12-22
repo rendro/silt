@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: silt has no `//`: `/` of two Ints is an Int
+-- stderr-contains: write `7 / 3`
+fn main() {
+  println(7 // 3)
+}

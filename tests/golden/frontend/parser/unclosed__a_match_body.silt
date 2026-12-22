@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected '}' to close the match body, found EOF
+-- stderr-contains: the match body starts here
+fn main() {
+  match 1 {
+    1 -> 2

@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 0
+fn main() {
+  println("a
+  b")
+}

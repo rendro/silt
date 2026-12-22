@@ -1,0 +1,16 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: an arm's body is one expression; statements stand in a block
+-- stderr-contains: put them in braces, `1 -> { ... }`
+-- stderr-contains: silt:9:7
+-- stderr-not-contains: expected ->
+-- the error is at the second one
+fn main() {
+  let x = 1
+  match x {
+    1 ->
+      println("one")
+      println("uno")
+    _ -> println("other")
+  }
+}

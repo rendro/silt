@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: a module is imported by one name
+-- stderr-contains: write `import list`
+import std::list
+fn main() { println(list.length([1])) }

@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected '}' to close the
+-- stderr-contains: starts here
+fn main() {
+  let f = { x -> x
+  println(f(1))

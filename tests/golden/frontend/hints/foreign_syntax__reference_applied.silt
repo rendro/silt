@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 0
+type P { x: Int }
+fn show(p: P) { println(p.x) }
+fn main() {
+  show(P { x: 1 })
+}

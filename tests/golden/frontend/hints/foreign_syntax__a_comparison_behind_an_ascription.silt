@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 0
+fn main() {
+  let y = 2
+  println(1 as Int<y)
+}

@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected ')' to close the parenthesized expression, found _
+fn main() {
+  match 1 {
+    1 -> (2
+    _ -> 3
+  }
+}

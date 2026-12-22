@@ -1,0 +1,5 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: type arguments are written in parentheses: `List(Int)`
+fn f(x: List[Int]) -> Int { 1 }
+fn main() { println(f([1])) }

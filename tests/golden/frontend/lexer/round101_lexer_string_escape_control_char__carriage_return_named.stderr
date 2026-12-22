@@ -1,5 +1,6 @@
-error[lex]: unknown escape sequence: \\r
- --> round101_lexer_string_escape_control_char__carriage_return_named.silt:6:17
+error[lex]: a `\` at the end of a line does not join it to the next
+ --> round101_lexer_string_escape_control_char__carriage_return_named.silt:6:15
    |
  6 |   let s = "abc\
-   |                ^ unknown escape sequence: \\r
+   |               ^ a `\` at the end of a line does not join it to the next
+  = help: leave out the `\`: a string may run over lines, and holds the line ends

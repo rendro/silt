@@ -1,0 +1,4 @@
+-- cmd: check
+-- exit: 0
+fn f(_: List(Int)) -> Int { 1 }
+fn main() { println(f([1])) }

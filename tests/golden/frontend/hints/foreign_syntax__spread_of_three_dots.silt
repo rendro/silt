@@ -1,0 +1,8 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: with `..`, not `...`
+-- stderr-contains: write `..xs`
+fn main() {
+  let xs = [1]
+  println([0, ...xs])
+}

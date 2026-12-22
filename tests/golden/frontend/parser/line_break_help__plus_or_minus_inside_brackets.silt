@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: expected ), found -
+-- stderr-contains: expected ')' to close the parenthesized expression, found -
 -- stderr-contains: help: `+` and `-` continue an expression only at the end of a line; end the line above with the `-`
 -- Inside brackets too, `+` and `-` continue an expression only at the
 -- end of a line.

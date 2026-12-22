@@ -1,0 +1,8 @@
+-- cmd: check
+-- exit: 0
+fn main() {
+  match Some(1) {
+    Some(x) -> println(x)
+    None -> ()
+  }
+}

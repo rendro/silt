@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 0
+fn f(x: Int) {
+  x
+}
+fn main() { println(f(1)) }

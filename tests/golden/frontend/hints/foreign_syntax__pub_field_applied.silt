@@ -1,0 +1,4 @@
+-- cmd: check
+-- exit: 0
+pub type P { x: Int, y: Int }
+fn main() { println(P { x: 1, y: 2 }.y) }
