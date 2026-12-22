@@ -1,0 +1,37 @@
+-- The program of `written_twice_or_empty__is_refused` with what its
+-- helps write.
+import list.{ map, filter }
+
+type P {
+  x: Int,
+}
+
+type Named(a) {
+  name: a,
+}
+
+fn f(x: a) -> a {
+  x
+}
+
+fn g(xs: List(a)) -> Int {
+  1
+}
+
+trait Twin {
+  fn twin(self) -> Self
+}
+
+trait Twin for P {
+  fn twin(self) -> Self {
+    self
+  }
+}
+
+fn main() {
+  let p = P { x: 1 }
+  println(p)
+  println(p.{ x: 2 })
+  println(map(filter([1]) { x -> x > 0 }) { x -> x })
+  println((f(1), g([2]), Named { name: "n" }.name, Twin.twin(p).x))
+}

@@ -1,0 +1,39 @@
+-- An alternative that binds and takes every value may stand before
+-- others that test a part: they never match, and are only warned of.
+-- stderr-contains: this alternative never matches
+type E { A(Int, E), C }
+
+fn plain(v: (Int, Option(Int))) -> String {
+  match v {
+    (b, _) | (b, Some(1)) | (b, _) -> "{b}"
+    _ -> "none"
+  }
+}
+
+fn nested(v: (Int, Option(Int))) -> String {
+  match v {
+    ((b, Some(1)) | (b, _)) | (b, Some(1)) | (b, _) -> "{b}"
+    _ -> "none"
+  }
+}
+
+fn first_tests(v: (Int, Option(Int))) -> String {
+  match v {
+    (_, Some(b)) | (b, _) | (b, Some(1)) -> "{b}"
+    _ -> "none"
+  }
+}
+
+fn guarded(v: (Int, E), k: Int) -> String {
+  match v {
+    (b, _) | (b, A(1, _)) | (b, C) when b > k -> "over {b}"
+    (b, _) | (b, A(_, C)) -> "{b}"
+  }
+}
+
+fn main() {
+  println("{plain((3, None))} {plain((4, Some(1)))}")
+  println("{nested((3, None))} {nested((4, Some(1)))}")
+  println("{first_tests((3, None))} {first_tests((3, Some(7)))}")
+  println("{guarded((3, C), 2)} {guarded((3, A(1, C)), 5)}")
+}

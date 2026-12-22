@@ -24,10 +24,10 @@ use crate::typeinfo::{FieldType, ty};
 use crate::value::{Date, Time};
 
 impl Value {
-    /// Whether the value can be written out: `Err` if a list in it
-    /// cannot (`List::writable`). Showing a value to a program
-    /// (`println`, interpolation, `io.inspect`) asks this first, and
-    /// the error is the program's.
+    /// Whether the structure of the value can be written out: `Err` if a
+    /// list in it cannot (`List::writable`). What writes the structure of
+    /// a value for a program (`io.inspect`, `println` where no `Display`
+    /// impl is written) asks this first, and the error is the program's.
     pub(crate) fn writable(&self) -> Result<(), TooLong> {
         let too_long = self.find_part(|value| match value {
             Value::List(items) => match items.writable() {
@@ -56,11 +56,12 @@ impl Value {
 
 /// What writes a value in place of the formatter: for a value of a type
 /// with a `Display` impl a program wrote, what the impl gave. `None`
-/// for any other value, which the formatter writes itself.
+/// for any other value, which the formatter writes itself. (Asked of a
+/// list too: one that cannot be written out ends the writing.)
 pub(crate) type Written<'a> = &'a dyn Fn(&Value, &mut fmt::Formatter<'_>) -> Option<fmt::Result>;
 
 /// A value as it is shown (`println`, interpolation), with `written`
-/// asked first at each record and variant inside it.
+/// asked first at each record, variant and list inside it.
 pub(crate) struct Shown<'a>(pub &'a Value, pub Written<'a>);
 
 impl fmt::Display for Shown<'_> {
@@ -108,7 +109,7 @@ impl fmt::Debug for Record {
 #[derive(Clone, Copy)]
 enum Mode<'a> {
     /// As `println` writes it; what the `Display` impls of the program
-    /// gave is asked for first at each record and variant.
+    /// gave is asked for first at each record, variant and list.
     Shown(Written<'a>),
     /// As `io.inspect` writes it.
     Inspected,
@@ -231,8 +232,10 @@ fn begin<'a>(
 ) -> Result<Option<Open<'a>>, fmt::Error> {
     let shown = match mode {
         Mode::Shown(written) => {
-            if matches!(value, Value::Record(..) | Value::Variant(..))
-                && let Some(done) = written(value, f)
+            if matches!(
+                value,
+                Value::Record(..) | Value::Variant(..) | Value::List(..)
+            ) && let Some(done) = written(value, f)
             {
                 return done.map(|()| None);
             }

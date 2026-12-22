@@ -474,6 +474,45 @@ impl TypeExpr {
     }
 }
 
+/// A piece of written types, as the resolver read them ([`type_parts`]):
+/// each with how many types it is made of.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum TypePart {
+    Def(crate::defs::DefId, usize),
+    Name(Symbol, usize),
+    Tuple(usize),
+    Function(usize),
+    SelfType,
+}
+
+/// Add the pieces of `types` to `parts`: equal lists of pieces are equal
+/// types, and two names of one definition are one type.
+pub(crate) fn type_parts(types: &[TypeExpr], parts: &mut Vec<TypePart>) {
+    for te in types {
+        let named = |name: Symbol, args: usize| match te.res {
+            Some(Res::Def(id)) => TypePart::Def(id, args),
+            _ => TypePart::Name(name, args),
+        };
+        match &te.kind {
+            TypeExprKind::Named { name, .. } => parts.push(named(*name, 0)),
+            TypeExprKind::Generic { name, args, .. } => {
+                parts.push(named(*name, args.len()));
+                type_parts(args, parts);
+            }
+            TypeExprKind::Tuple(elems) => {
+                parts.push(TypePart::Tuple(elems.len()));
+                type_parts(elems, parts);
+            }
+            TypeExprKind::Function(params, ret) => {
+                parts.push(TypePart::Function(params.len()));
+                type_parts(params, parts);
+                type_parts(std::slice::from_ref(ret), parts);
+            }
+            TypeExprKind::SelfType => parts.push(TypePart::SelfType),
+        }
+    }
+}
+
 /// The refusal of an impl's target that is no named type (a tuple, a
 /// function type), written or through an alias.
 pub(crate) const IMPL_TARGET_NOT_NAMED: &str =

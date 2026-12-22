@@ -262,8 +262,8 @@ status")`, and `status = { variant = "Active" }` is `TypeMismatch("String",
 deep (the same bound as `json.stringify`). The element of a list or of a
 tuple, the field of a record or of an enum variant and the value of a map are
 each one level further in than what holds them; the content of a `Some` is
-not (it is written in the `Some`'s place). A value nested deeper is an
-`Err(Other(msg, ..))`:
+not (it is written in the `Some`'s place), nor is that of a `json.Value`. A
+value nested deeper is an `Err(Other(msg, ..))`:
 
 ```text
 toml.stringify: the value is nested more than 1000 levels deep
@@ -533,7 +533,7 @@ follows:
 |-------|------------|
 | `Int`, `Float`, `String`, `Bool` | an integer, a float, a string, `true` or `false`; a `Float` with the digits `json.stringify` writes (`1e+300`, `1e-7`, `0.5`) |
 | `List(a)`, a tuple | an array: `(1, "a")` is `[1, "a"]` |
-| `Map(k, v)` | a table; a key that is no `String` is written as its shown text (the `Float` key `1.0` reads `"1.0"`); a string inside a key is quoted (`["a", "b"]` reads `'["a", "b"]'`); two keys shown as one text (two `Bytes` longer than the 32 bytes their text shows, alike in those) are `Err(Other("toml.stringify: two keys of a map show as the same text: bytes(...)", ..))`; a key whose value is `None` is left out (TOML has no null), so a round trip loses the key: the map read back has no such key |
+| `Map(k, v)` | a table; a key that is no `String` is written as its shown text, by the `Display` impl of its type if one is written (the `Float` key `1.0` reads `"1.0"`); a string inside a key is quoted (`["a", "b"]` reads `'["a", "b"]'`); two keys shown as one text (two `Bytes` longer than the 32 bytes their text shows, alike in those) are `Err(Other("toml.stringify: two keys of a map show as the same text: bytes(...)", ..))`; a key whose value is `None` is left out (TOML has no null), so a round trip loses the key: the map read back has no such key |
 | a record | a table of its fields, in the order the type declares them; a field that is `None` is left out (TOML has no null), and reads back as `None` |
 | `Some(x)` | `x`, as `x` is written |
 | `None` in an array (a list, a tuple, the fields of a variant) | nothing: `Err(Other("toml.stringify: TOML has no null: a None in an array", ..))` |
