@@ -6645,7 +6645,8 @@ mod methods_in_place {
     #[test]
     fn a_type_as_the_receiver_is_not_an_argument() {
         for tail in [false, true] {
-            let receiver = Value::PrimitiveDescriptor("Int");
+            let receiver =
+                Value::TypeDescriptor(crate::typeinfo::builtin_type_named("Int").unwrap().clone());
             let vm = vm_with(&receiver, listing(2));
             let (vm, run) = left(vm, |e| {
                 push(e, Value::Int(99));

@@ -1626,21 +1626,11 @@ impl Session {
                 && let Some(names::Binding::Def(def)) = scope.and_then(|s| s.types.get(&name))
                 && self.defs.get(*def).module == module.id
             {
-                let decl = decls.iter().find_map(|decl| match decl {
-                    ast::Decl::Type(t) if t.name == name => Some(t),
-                    _ => None,
-                })?;
-                return Some(host::Named {
-                    id: crate::defs::TypeId(*def),
-                    decl: Some(decl),
-                });
+                return Some(crate::defs::TypeId(*def));
             }
             let id = crate::defs::builtin_type_id(&resolve(name))?;
             let home = crate::defs::builtin_types()[id.0.0 as usize].1;
-            if home != qualifier.map(resolve).as_deref() {
-                return None;
-            }
-            Some(host::Named { id, decl: None })
+            (home == qualifier.map(resolve).as_deref()).then_some(id)
         };
         let mut templates = crate::value::HostTemplates::new();
         let mut shapes = host::Shapes {

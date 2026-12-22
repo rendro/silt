@@ -1,7 +1,7 @@
 -- cmd: check
 -- exit: 1
--- Backslash + TAB is named as \\t in the unknown-escape message.
--- stderr-contains: unknown escape sequence: \\t
+-- Backslash + TAB is named as \t, at the backslash.
+-- stderr-contains: a `\` in front of the character `\t` is no escape
 fn main() {
   let s = "a\	b"
 }

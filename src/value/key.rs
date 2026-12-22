@@ -68,7 +68,6 @@ fn rank(value: &Value) -> u8 {
         Value::BuiltinFn(_) => 17,
         Value::VariantConstructor(_) => 18,
         Value::TypeDescriptor(_) => 19,
-        Value::PrimitiveDescriptor(_) => 20,
         Value::HostFn(_) => 21,
         Value::Dict(_) => 22,
         Value::Regex(_) => 23,
@@ -139,7 +138,6 @@ fn cmp_other_heads(a: &Value, b: &Value) -> Ordering {
         (Value::HostFn(a), Value::HostFn(b)) => a.name.cmp(&b.name),
         (Value::VariantConstructor(a), Value::VariantConstructor(b)) => a.cmp(b),
         (Value::TypeDescriptor(a), Value::TypeDescriptor(b)) => a.id.cmp(&b.id),
-        (Value::PrimitiveDescriptor(a), Value::PrimitiveDescriptor(b)) => a.cmp(b),
         // (No program compares a dictionary: which impl, then where.)
         (Value::Dict(a), Value::Dict(b)) => dict_key(a).cmp(&dict_key(b)),
         _ => rank(a).cmp(&rank(b)),
@@ -191,7 +189,6 @@ fn hash_head<H: Hasher>(value: &Value, state: &mut H) {
         Value::HostFn(host) => host.name.hash(state),
         Value::VariantConstructor(tag) => tag.hash(state),
         Value::TypeDescriptor(ty) => ty.id.hash(state),
-        Value::PrimitiveDescriptor(name) => name.hash(state),
         Value::Dict(dict) => dict_key(dict).hash(state),
     }
 }

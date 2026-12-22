@@ -1,0 +1,5 @@
+-- cmd: check
+-- exit: 0
+import list
+import map
+fn main() { println(list.length(map.keys(#{ "a": 1 }))) }

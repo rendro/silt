@@ -1,0 +1,27 @@
+-- cmd: fmt
+import list.{ {- names -}
+  map, length }
+
+type P { {- fields -}
+  x: Int,
+  y: Int,
+}
+
+fn main() { {- body -}
+  let config = #{ {- the defaults -}
+    "host": "a",
+    "port": "80",
+  }
+  let p = P { {- literal -}
+    x: 1, y: 2 }
+  let q = p.{ {- update -}
+    x: 2 }
+  match config { {- arms -}
+    #{ {- map -}
+      "host": h } -> println(h)
+    _ -> ()
+  }
+  match q { P { {- record -}
+      x, y } -> println(x + y + length(map([1], { {- c -}
+        a -> a }))) }
+}

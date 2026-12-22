@@ -23,13 +23,14 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::ast::{FnDecl, ParamKind, PatternKind, TypeBody, TypeDecl, TypeExpr, TypeExprKind};
+use crate::ast::{FnDecl, ParamKind, PatternKind, TypeExpr, TypeExprKind};
 use crate::defs::TypeId;
 use crate::intern::{Symbol, resolve};
 use crate::typechecker::names::type_vars_of;
+use crate::typeinfo::bv;
 use crate::types::Container;
 use crate::value::{
-    FromValue, HostCall, HostImpl, HostShape, HostSource, HostStep, HostTemplates, HostVar,
+    Frame, FromValue, HostCall, HostImpl, HostShape, HostSource, HostStep, HostTemplates, HostVar,
     IntoValue, Value,
 };
 use crate::vm::VmError;
@@ -168,23 +169,15 @@ impl HostModule {
     }
 }
 
-/// A type a host signature names, as the session finds it: its id and,
-/// for a type of the host module, its declaration.
-pub(super) struct Named<'a> {
-    pub id: TypeId,
-    pub decl: Option<&'a TypeDecl>,
-}
-
 /// How a host module's text names its types: `lookup(module, name)` is
 /// the type `name` (`module.name` with a qualifier).
-pub(super) type Lookup<'a> = dyn Fn(Option<Symbol>, Symbol) -> Option<Named<'a>> + 'a;
+pub(super) type Lookup<'a> = dyn Fn(Option<Symbol>, Symbol) -> Option<TypeId> + 'a;
 
 /// What the host function `f` returns, which each result is checked
 /// against: the shape of its return type, and the variables of that
 /// type, each with the places among the parameters that show it. The
 /// types it names are found and entered into the templates by `shapes`.
 pub(super) fn returns(f: &FnDecl, shapes: &mut Shapes<'_, '_>) -> (HostShape, Vec<HostVar>) {
-    let lookup = shapes.lookup;
     let Some(ret) = &f.return_type else {
         return (HostShape::Any, Vec::new());
     };
@@ -197,67 +190,34 @@ pub(super) fn returns(f: &FnDecl, shapes: &mut Shapes<'_, '_>) -> (HostShape, Ve
         })
         .collect();
     let index = |name: Symbol| names.iter().position(|var| *var == name);
-    for (at, param) in f.params.iter().enumerate() {
-        let name = match param.pattern.kind {
-            PatternKind::Ident(name) => Some(resolve(name)),
-            _ => None,
-        };
-        let mut source = HostSource {
-            param: at,
-            name,
-            path: Vec::new(),
-            of_type: false,
-        };
-        if param.kind == ParamKind::Type {
-            if let PatternKind::Ident(var) = param.pattern.kind
-                && let Some(var) = index(var)
-            {
-                source.of_type = true;
-                vars[var].sources.push(source);
-            }
-        } else if let Some(ty) = &param.ty {
-            let mut sources = Sources {
-                index: &index,
-                vars: &mut vars,
-                lookup,
-                opening: Vec::new(),
-            };
-            sources.walk(ty, None, &mut source);
-        }
-    }
     let var = |name: Symbol| match index(name) {
         Some(var) => HostShape::Var(var, resolve(name)),
         None => HostShape::Any,
     };
-    (shapes.shape(ret, &var), vars)
-}
-
-/// The variable `a` of the type `TypeOf(a)`, which a `type a` parameter
-/// has.
-fn type_of_variable(ty: &TypeExpr) -> Option<Symbol> {
-    let TypeExprKind::Generic {
-        module: None,
-        name,
-        args,
-        ..
-    } = &ty.kind
-    else {
-        return None;
-    };
-    match args.as_slice() {
-        [
-            TypeExpr {
-                kind:
-                    TypeExprKind::Named {
-                        module: None,
-                        name: var,
-                        ..
-                    },
-                ..
-            },
-        ] if resolve(*name) == crate::defs::TYPE_OF && is_variable(*var) => Some(*var),
-        _ => None,
+    for (at, param) in f.params.iter().enumerate() {
+        let name = match param.pattern.kind {
+            PatternKind::Ident(name) => Some(name),
+            _ => None,
+        };
+        let mut source = HostSource {
+            param: at,
+            name: name.map(resolve),
+            path: Vec::new(),
+            of_type: param.kind == ParamKind::Type,
+        };
+        let shape = match (&param.ty, name) {
+            (_, Some(name)) if source.of_type => var(name),
+            (Some(ty), _) if !source.of_type => shapes.shape(ty, &var),
+            _ => HostShape::Any,
+        };
+        let mut places = Places {
+            templates: shapes.templates,
+            vars: &mut vars,
+            opening: Vec::new(),
+        };
+        places.enter(&shape, None, &mut source);
     }
+    (shapes.shape(ret, &var), vars)
 }
 
 /// Whether the type `name` written alone is a type variable.
@@ -265,136 +225,75 @@ fn is_variable(name: Symbol) -> bool {
     resolve(name).starts_with(|c: char| c.is_lowercase() || c == '_')
 }
 
-/// The type parameters of a host module's type at the arguments a
-/// signature writes for them (`a` of `type Box(a)` at `Box(List(b))`),
-/// inside the declarations around (`up`).
-struct Frame<'t> {
-    params: Vec<(Symbol, &'t TypeExpr)>,
-    up: Option<&'t Frame<'t>>,
-}
-
 /// What finds the places in a host function's parameters that show the
-/// variables of its return type: the variables `index` numbers, entered
-/// into `vars`; the types of the host module are found by `lookup`, and
-/// `opening` are those whose declarations it is in.
-struct Sources<'s, 'l, 'a> {
-    index: &'s dyn Fn(Symbol) -> Option<usize>,
-    vars: &'s mut [HostVar],
-    lookup: &'l Lookup<'a>,
+/// variables of its return type, entered into `vars`; `opening` are the
+/// types whose declared fields (`templates`) it is in.
+struct Places<'p> {
+    templates: &'p HostTemplates,
+    vars: &'p mut [HostVar],
     opening: Vec<TypeId>,
 }
 
-impl Sources<'_, '_, '_> {
-    /// Enter the places of the variables in the type `ty` of a
-    /// parameter, at `source`; `frame` gives the type parameters of the
-    /// declarations `ty` is written in (none: it is the signature's).
-    fn walk(&mut self, ty: &TypeExpr, frame: Option<&Frame<'_>>, source: &mut HostSource) {
-        // `TypeOf(a)`, the type `type a` gives its parameter, written out:
-        // the type a call gives there, as of `type a`, at its place
-        // (`t: TypeOf(a)`, `o: Option(TypeOf(a))`).
-        if frame.is_none()
-            && let Some(var) = type_of_variable(ty)
-        {
-            if let Some(var) = (self.index)(var) {
-                let mut at = source.clone();
-                at.of_type = true;
-                self.vars[var].sources.push(at);
-            }
-            return;
-        }
-        let step = |this: &mut Self, step: HostStep, ty: &TypeExpr, source: &mut HostSource| {
+impl Places<'_> {
+    /// Enter the places of the variables in the shape `shape` of a
+    /// parameter, at `source`; `frame` gives the type arguments of the
+    /// type whose field it is the shape of (none: it is the signature's).
+    fn enter(&mut self, shape: &HostShape, frame: Option<&Frame<'_>>, source: &mut HostSource) {
+        let mut step = |step, shape: &HostShape, frame: Option<&Frame<'_>>| {
             source.path.push(step);
-            this.walk(ty, frame, source);
+            self.enter(shape, frame, source);
             source.path.pop();
         };
-        match &ty.kind {
-            TypeExprKind::Named {
-                module: None, name, ..
-            } if is_variable(*name) => match frame {
-                // (A type parameter of a declaration is what the
-                // signature writes for it.)
-                Some(frame) => {
-                    if let Some((_, arg)) = frame.params.iter().find(|(param, _)| param == name) {
-                        self.walk(arg, frame.up, source);
-                    }
+        match shape {
+            HostShape::Var(var, _) => self.vars[*var].sources.push(source.clone()),
+            // The type a call gives there, as of `type a`, at its place
+            // (`t: TypeOf(a)`, `o: Option(TypeOf(a))`).
+            HostShape::TypeOf(of) => {
+                if let HostShape::Var(var, _) = **of {
+                    let mut at = source.clone();
+                    at.of_type = true;
+                    self.vars[var].sources.push(at);
                 }
-                None => {
-                    if let Some(var) = (self.index)(*name) {
-                        self.vars[var].sources.push(source.clone());
-                    }
+            }
+            HostShape::Param(at) => {
+                if let Some(frame) = frame
+                    && let Some(arg) = frame.args.get(usize::from(*at))
+                {
+                    self.enter(arg, frame.up, source);
                 }
-            },
-            TypeExprKind::Generic {
-                module: None,
-                name,
-                args,
-                ..
-            } if matches!(
-                (resolve(*name).as_str(), args.len()),
-                ("List" | "Set" | "Option", 1) | ("Map" | "Result", 2)
-            ) && (self.lookup)(None, *name).is_some_and(|found| found.decl.is_none()) =>
-            {
-                // (The prelude's: the name is no type of the host module.)
-                match (resolve(*name).as_str(), args.as_slice()) {
-                    ("List" | "Set", [item]) => step(self, HostStep::Element, item, source),
-                    ("Map", [k, v]) => {
-                        step(self, HostStep::Key, k, source);
-                        step(self, HostStep::Value, v, source);
-                    }
-                    ("Option", [item]) => step(self, HostStep::Some, item, source),
-                    ("Result", [ok, err]) => {
-                        step(self, HostStep::Ok, ok, source);
-                        step(self, HostStep::Err, err, source);
-                    }
-                    _ => {}
+            }
+            HostShape::List(item) | HostShape::Set(item) => step(HostStep::Element, item, frame),
+            HostShape::Map(k, v) => {
+                step(HostStep::Key, k, frame);
+                step(HostStep::Value, v, frame);
+            }
+            HostShape::Option(item) => step(HostStep::Part(bv::SOME.ordinal, 0), item, frame),
+            HostShape::Result(ok, err) => {
+                step(HostStep::Part(bv::OK.ordinal, 0), ok, frame);
+                step(HostStep::Part(bv::ERR.ordinal, 0), err, frame);
+            }
+            HostShape::Tuple(parts) => {
+                for (n, part) in parts.iter().enumerate() {
+                    step(HostStep::Part(0, n), part, frame);
                 }
             }
             // A generic type of the host module: its fields, at the
             // arguments written here (`value: a` of `Box(a)`).
-            TypeExprKind::Generic {
-                module: None,
-                name,
-                args,
-                ..
-            } => {
-                let Some(decl) = (self.lookup)(None, *name).and_then(|named| {
-                    let open = self.opening.contains(&named.id);
-                    named.decl.filter(|_| !open).map(|decl| (named.id, decl))
-                }) else {
-                    return;
-                };
-                let (id, decl) = decl;
-                let inner = Frame {
-                    params: decl.params.iter().copied().zip(args).collect(),
-                    up: frame,
-                };
-                self.opening.push(id);
-                match &decl.body {
-                    TypeBody::Record(fields) => {
-                        for (n, field) in fields.iter().enumerate() {
-                            source.path.push(HostStep::Field(n));
-                            self.walk(&field.ty, Some(&inner), source);
-                            source.path.pop();
-                        }
+            HostShape::Named { id, args, .. }
+                if !args.is_empty()
+                    && crate::defs::builtin_types().get(id.0.0 as usize).is_none()
+                    && !self.opening.contains(id) =>
+            {
+                self.opening.push(*id);
+                let inner = Frame { args, up: frame };
+                for (ordinal, fields) in (0..).zip(&self.templates[id]) {
+                    for (n, field) in fields.iter().enumerate() {
+                        source.path.push(HostStep::Part(ordinal, n));
+                        self.enter(field, Some(&inner), source);
+                        source.path.pop();
                     }
-                    TypeBody::Enum(variants) => {
-                        for (ordinal, variant) in variants.iter().enumerate() {
-                            for (n, ty) in variant.fields.iter().enumerate() {
-                                let ordinal = u16::try_from(ordinal).unwrap_or(u16::MAX);
-                                source.path.push(HostStep::Variant(ordinal, n));
-                                self.walk(ty, Some(&inner), source);
-                                source.path.pop();
-                            }
-                        }
-                    }
-                    TypeBody::Alias(_) => {}
                 }
                 self.opening.pop();
-            }
-            TypeExprKind::Tuple(parts) => {
-                for (n, part) in parts.iter().enumerate() {
-                    step(self, HostStep::Part(n), part, source);
-                }
             }
             _ => {}
         }
@@ -452,9 +351,9 @@ impl Shapes<'_, '_> {
             return HostShape::Never;
         }
         match (self.lookup)(module.map(|m| m.name), name) {
-            Some(found) => {
+            Some(id) => {
                 let written = crate::typechecker::typeexpr::type_expr_text(ty);
-                self.of_id(found.id, written, args)
+                self.of_id(id, written, args)
             }
             None => HostShape::Any,
         }
@@ -486,6 +385,9 @@ impl Shapes<'_, '_> {
                 "Set" => take(1).map(|mut a| HostShape::Set(Box::new(a.remove(0)))),
                 "Option" => take(1).map(|mut a| HostShape::Option(Box::new(a.remove(0)))),
                 "Channel" => take(1).map(|mut a| HostShape::Channel(Box::new(a.remove(0)))),
+                crate::defs::TYPE_OF => {
+                    take(1).map(|mut a| HostShape::TypeOf(Box::new(a.remove(0))))
+                }
                 "Map" => take(2).map(|mut a| {
                     let v = a.remove(1);
                     HostShape::Map(Box::new(a.remove(0)), Box::new(v))
@@ -597,8 +499,17 @@ pub(super) fn mentions_function(ty: &TypeExpr) -> bool {
 pub(super) fn type_of_not_a_variable(ty: &TypeExpr) -> Option<&TypeExpr> {
     match &ty.kind {
         TypeExprKind::Generic {
-            module: None, name, ..
-        } if resolve(*name) == crate::defs::TYPE_OF && type_of_variable(ty).is_none() => Some(ty),
+            module: None,
+            name,
+            args,
+            ..
+        } if resolve(*name) == crate::defs::TYPE_OF
+            && !matches!(args.as_slice(), [TypeExpr {
+                kind: TypeExprKind::Named { module: None, name, .. }, ..
+            }] if is_variable(*name)) =>
+        {
+            Some(ty)
+        }
         TypeExprKind::Generic { args, .. } | TypeExprKind::Tuple(args) => {
             args.iter().find_map(type_of_not_a_variable)
         }

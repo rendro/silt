@@ -261,7 +261,8 @@ impl Canceller {
     }
 
     /// Ask once. The server does not say whether a statement was
-    /// cancelled, and a request that comes when none runs does nothing.
+    /// cancelled, and a request that comes when none runs does nothing
+    /// ([`TxCell::cancel_the_statement`] asks again).
     fn cancel(&self) {
         self.mark();
         if let Ok(runtime) = new_runtime() {
@@ -846,6 +847,28 @@ impl TxCell {
         true
     }
 
+    /// Have the server cancel the statement that holds the connection:
+    /// ask until it has let the connection go. One request is not enough:
+    /// the server does nothing with one that comes before the statement
+    /// does, or between two messages of it, and the statement then ran for
+    /// as long as it liked, with everything that waited for the connection.
+    /// (No request can meet another's statement: the connection is not
+    /// used again, [`Canceller::sent`].)
+    fn cancel_the_statement(&self, canceller: &Canceller) {
+        let mut pause = Duration::from_millis(20);
+        loop {
+            canceller.cancel();
+            let (holder, _) = (self.changed)
+                .wait_timeout_while(self.holder(), pause, |holder| holder.held)
+                .unwrap_or_else(|e| e.into_inner());
+            if !holder.held {
+                return;
+            }
+            drop(holder);
+            pause = (2 * pause).min(Duration::from_secs(1));
+        }
+    }
+
     /// Whether the transaction ends.
     fn ends(&self) -> bool {
         self.holder().ending
@@ -997,10 +1020,6 @@ impl Drop for TxConn {
     }
 }
 
-/// The connection of a transaction, for a statement: the
-/// `PostgresError` of one whose transaction has ended. A statement that
-/// was on its way when the transaction ended would otherwise run after
-/// its end, outside it.
 /// The `PostgresError` of a statement on a transaction that has ended:
 /// `Closed`, as the connection is, for the transaction.
 fn tx_ended() -> Value {
@@ -1145,10 +1164,8 @@ fn remove_tx(id: u64) -> Option<TxEntry> {
 // call `drain_cursors_for_tx(tx_id)` to remove all entries associated
 // with that tx. PG itself drops server-side cursors at tx end, so no
 // SQL CLOSE is required at that point — we only need to reap the
-// registry rows. Their ids are kept, as runs of ids (`ended`), so that
-// a `cursor_next` on one says that its transaction has ended, as every
-// use of an ended `PgTx` does, while one on a cursor the program closed
-// itself says that.
+// registry rows. A `cursor_next` on a cursor that is not there is
+// `Closed`, as every use of an ended `PgTx` is.
 
 #[derive(Clone)]
 struct CursorEntry {
@@ -1166,37 +1183,6 @@ struct CursorEntry {
 struct CursorRegistry {
     next_id: u64,
     cursors: BTreeMap<u64, CursorEntry>,
-    /// The ids of the cursors whose transaction has ended, as runs:
-    /// the first id of each, and its last.
-    ended: BTreeMap<u64, u64>,
-}
-
-impl CursorRegistry {
-    /// The cursor `id`'s transaction has ended.
-    fn end(&mut self, id: u64) {
-        let before = self.ended.range(..id).next_back().map(|(&f, &l)| (f, l));
-        let after = self.ended.get(&(id + 1)).copied();
-        let first = match before {
-            Some((first, last)) if last + 1 == id => first,
-            _ => id,
-        };
-        let last = match after {
-            Some(last) => {
-                self.ended.remove(&(id + 1));
-                last
-            }
-            None => id,
-        };
-        self.ended.insert(first, last);
-    }
-
-    /// Whether the cursor `id`'s transaction has ended.
-    fn has_ended(&self, id: u64) -> bool {
-        self.ended
-            .range(..=id)
-            .next_back()
-            .is_some_and(|(_, &last)| last >= id)
-    }
 }
 
 fn cursors() -> &'static Mutex<CursorRegistry> {
@@ -1205,7 +1191,6 @@ fn cursors() -> &'static Mutex<CursorRegistry> {
         Mutex::new(CursorRegistry {
             next_id: 1,
             cursors: BTreeMap::new(),
-            ended: BTreeMap::new(),
         })
     })
 }
@@ -1261,22 +1246,7 @@ fn remove_cursor(id: u64) -> Option<CursorEntry> {
 /// automatically at tx end, so we only reap local bookkeeping here.
 fn drain_cursors_for_tx(tx_id: u64) {
     let mut reg = cursors().lock().unwrap_or_else(|e| e.into_inner());
-    let of_tx: Vec<u64> = reg
-        .cursors
-        .iter()
-        .filter(|(_, entry)| entry.tx_id == tx_id)
-        .map(|(&id, _)| id)
-        .collect();
-    for id in of_tx {
-        reg.cursors.remove(&id);
-        reg.end(id);
-    }
-}
-
-/// Whether the cursor `id`'s transaction has ended.
-fn cursor_tx_ended(id: u64) -> bool {
-    let reg = cursors().lock().unwrap_or_else(|e| e.into_inner());
-    reg.has_ended(id)
+    reg.cursors.retain(|_, entry| entry.tx_id != tx_id);
 }
 
 // ── The streams of a transaction ───────────────────────────────────
@@ -3202,8 +3172,7 @@ fn do_cursor_open(
 fn do_cursor_next(cursor_id: u64, rt: Arc<Runtime>, to_fill: ToFill, wanted: &Wanted) -> Value {
     let entry = match lookup_cursor(cursor_id) {
         Some(e) => e,
-        None if cursor_tx_ended(cursor_id) => return err(tx_ended()),
-        // (A cursor closed with `postgres.cursor_close`.)
+        // (Closed with `postgres.cursor_close`, or by its transaction's end.)
         None => return err(pg_closed()),
     };
     if let Some(error) = entry.failed {
@@ -4051,7 +4020,7 @@ fn statement_then(
                 }
                 canceller.mark();
                 runtime.io_pool.background(pg_timeout_err, move || {
-                    canceller.cancel();
+                    cell.cancel_the_statement(&canceller);
                     Value::Unit
                 });
             })
@@ -4208,7 +4177,7 @@ fn roll_back_abandoned(entry: TxEntry) {
         Ok(conn) => conn,
         Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         Err(TryLockError::WouldBlock) => {
-            entry.canceller.cancel();
+            entry.cell.cancel_the_statement(&entry.canceller);
             entry.cell.conn.lock().unwrap_or_else(|e| e.into_inner())
         }
     };
@@ -5198,25 +5167,6 @@ mod tests {
         // What is left parses.
         let (kept, _) = without_ssl_options("host=h sslmode=verify-full dbname=d").expect("ok");
         assert!(kept.parse::<Config>().is_ok(), "{kept}");
-    }
-
-    /// The ids of cursors whose transaction ended are kept as runs; a
-    /// cursor the program closed itself is none of them.
-    #[test]
-    fn ended_cursors_are_kept_as_runs() {
-        let mut reg = CursorRegistry {
-            next_id: 1,
-            cursors: BTreeMap::new(),
-            ended: BTreeMap::new(),
-        };
-        for id in [3, 1, 2, 7, 5, 6] {
-            reg.end(id);
-        }
-        assert_eq!(reg.ended, BTreeMap::from([(1, 3), (5, 7)]));
-        let ended: Vec<u64> = (0..10).filter(|&id| reg.has_ended(id)).collect();
-        assert_eq!(ended, [1, 2, 3, 5, 6, 7]);
-        reg.end(4);
-        assert_eq!(reg.ended, BTreeMap::from([(1, 7)]));
     }
 
     /// `connect_timeout=0` is refused before anything is sent.

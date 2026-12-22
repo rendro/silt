@@ -21,8 +21,12 @@
 
 #![cfg(feature = "postgres")]
 
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// The variable that holds the server's URL.
@@ -115,15 +119,9 @@ fn the_docs_example() {
 }
 
 /// A relay before the server of `url`, on a port of its own: the URL that
-/// goes through it. It passes everything on, until a client has sent
-/// `COMMIT` or the words `cut here`: it takes the server's answer to that,
-/// so what was sent has run, and closes the client's connection instead of
-/// passing the answer on.
-fn relay_that_loses_an_answer(url: &str) -> String {
-    use std::io::{Read, Write};
-    use std::net::{Shutdown, TcpListener, TcpStream};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+/// goes through it. `pass` gets the client's end of each connection and
+/// the server's.
+fn relay(url: &str, pass: impl Fn(TcpStream, TcpStream) + Send + 'static) -> String {
     let (before, rest) = url.split_once('@').expect("a user in the URL");
     let (server, path) = rest.split_once('/').expect("a database in the URL");
     let server = match server.contains(':') {
@@ -134,36 +132,161 @@ fn relay_that_loses_an_answer(url: &str) -> String {
     let port = listener.local_addr().expect("the relay's port").port();
     std::thread::spawn(move || {
         for client in listener.incoming().flatten() {
-            let up = TcpStream::connect(&server).expect("the server");
-            let cut = Arc::new(AtomicBool::new(false));
-            let (mut from, mut to) = (client.try_clone().unwrap(), up.try_clone().unwrap());
-            let cuts = cut.clone();
-            std::thread::spawn(move || {
-                let mut buf = [0; 65536];
-                while let Ok(n @ 1..) = from.read(&mut buf) {
-                    let has = |words: &[u8]| buf[..n].windows(words.len()).any(|w| w == words);
-                    if has(b"COMMIT") || has(b"cut here") {
-                        cuts.store(true, Ordering::SeqCst);
-                    }
-                    if to.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                }
-                let _ = to.shutdown(Shutdown::Write);
-            });
-            let (mut from, mut to) = (up, client);
-            std::thread::spawn(move || {
-                let mut buf = [0; 65536];
-                while let Ok(n @ 1..) = from.read(&mut buf) {
-                    if cut.load(Ordering::SeqCst) || to.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                }
-                let _ = to.shutdown(Shutdown::Both);
-            });
+            pass(client, TcpStream::connect(&server).expect("the server"));
         }
     });
     format!("{before}@127.0.0.1:{port}/{path}")
+}
+
+/// On a thread of its own: pass on what `from` sends to `to`, each piece
+/// when `look` has seen it, until `look` says no or an end is closed;
+/// then `ended`.
+fn pass_on(
+    mut from: TcpStream,
+    mut to: TcpStream,
+    mut look: impl FnMut(&[u8]) -> bool + Send + 'static,
+    ended: impl FnOnce(TcpStream) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let mut buf = [0; 65536];
+        while let Ok(n @ 1..) = from.read(&mut buf) {
+            if !look(&buf[..n]) || to.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+        ended(to);
+    });
+}
+
+fn has(sent: &[u8], words: &str) -> bool {
+    (sent.windows(words.len())).any(|window| window == words.as_bytes())
+}
+
+/// A relay ([`relay`]) that passes everything on, until a client has sent
+/// `COMMIT` or the words `cut here`: it takes the server's answer to that,
+/// so what was sent has run, and closes the client's connection instead of
+/// passing the answer on.
+fn relay_that_loses_an_answer(url: &str) -> String {
+    relay(url, |client, server| {
+        let cut = Arc::new(AtomicBool::new(false));
+        let cuts = cut.clone();
+        let (from, to) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+        let sent = move |sent: &[u8]| {
+            if has(sent, "COMMIT") || has(sent, "cut here") {
+                cuts.store(true, Ordering::SeqCst);
+            }
+            true
+        };
+        pass_on(from, to, sent, |to| drop(to.shutdown(Shutdown::Write)));
+        let answered = move |_: &[u8]| !cut.load(Ordering::SeqCst);
+        pass_on(server, client, answered, |to| {
+            drop(to.shutdown(Shutdown::Both))
+        });
+    })
+}
+
+/// A relay ([`relay`]) that holds back what a client sends with the words
+/// `hold here` until the server has answered a cancel request that came
+/// after it: the request finds no statement to cancel.
+fn relay_that_lets_a_cancel_pass(url: &str) -> String {
+    let answered = Arc::new((Mutex::new(0), Condvar::new()));
+    relay(url, move |client, server| {
+        // The first message of a cancel request is its length and this.
+        const CANCEL: [u8; 4] = 80877102_u32.to_be_bytes();
+        let cancels = Arc::new(AtomicBool::new(false));
+        let (is_cancel, waits) = (cancels.clone(), answered.clone());
+        let (from, to) = (client.try_clone().unwrap(), server.try_clone().unwrap());
+        let mut first = true;
+        let sent = move |sent: &[u8]| {
+            if std::mem::take(&mut first) && sent.get(4..8) == Some(&CANCEL) {
+                is_cancel.store(true, Ordering::SeqCst);
+            }
+            if has(sent, "hold here") {
+                let count = waits.0.lock().unwrap();
+                let before = *count;
+                drop(waits.1.wait_while(count, |count| *count == before).unwrap());
+            }
+            true
+        };
+        pass_on(from, to, sent, |to| drop(to.shutdown(Shutdown::Write)));
+        let answered = answered.clone();
+        pass_on(
+            server,
+            client,
+            |_| true,
+            move |to| {
+                let _ = to.shutdown(Shutdown::Both);
+                if cancels.load(Ordering::SeqCst) {
+                    *answered.0.lock().unwrap() += 1;
+                    answered.1.notify_all();
+                }
+            },
+        );
+    })
+}
+
+/// A deadline that ends a statement of a transaction before the server
+/// has the statement: the server does nothing with the cancel request, and
+/// is asked again until the statement ends. (It was asked once: the
+/// statement ran on, here for ten minutes, and the transaction's next
+/// statement and its end waited for it.)
+#[test]
+fn a_cancel_that_comes_before_its_statement_is_sent_again() {
+    if !server_is_named() {
+        return;
+    }
+    let url = std::env::var(URL).expect("the server's URL");
+    let source = r#"
+import env
+import option
+import postgres
+import task
+import time
+
+type N { n: Int }
+
+fn said(answer: Option(Result(Int, postgres.PostgresError))) -> String {
+  match answer {
+    None -> "the deadline ended it"
+    Some(Ok(_)) -> "it ran"
+    Some(Err(e)) -> "Err: {e}"
+  }
+}
+
+fn main() -> Result((), postgres.PostgresError) {
+  let pool = postgres.connect_with(
+    env.get("HELD") |> option.unwrap_or(""),
+    #{ "max_pool_size": 1 },
+  )?
+  let rest = "SELECT pg_sleep(600) /* hold here */"
+  let _ = postgres.query(pool, "SELECT 1 AS n", (), N)?
+  let late = task.deadline(time.ms(500)) { -> postgres.transact(pool) { tx -> postgres.execute(tx, rest, ()) } }
+  println("a deadline over the transaction: {said(late)}")
+  println("the pool's one connection answers: {postgres.query(pool, "SELECT 1 AS n", (), N)?}")
+  let done = postgres.transact(pool) { tx ->
+    let late = task.deadline(time.ms(500)) { -> postgres.execute(tx, rest, ()) }
+    println("a deadline over the statement: {said(late)}")
+    println("the next statement: {said(Some(postgres.execute(tx, "SELECT 1", ())))}")
+    Ok(1)
+  }
+  println("the transaction: {said(Some(done))}")
+  Ok(())
+}
+"#;
+    let expected = "\
+a deadline over the transaction: the deadline ended it
+the pool's one connection answers: [N { n: 1 }]
+a deadline over the statement: the deadline ended it
+the next statement: Err: postgres transaction aborted; rollback required
+the transaction: Err: postgres transaction aborted; rollback required
+";
+    run(
+        "a_cancel_that_comes_before_its_statement_is_sent_again",
+        source,
+        &[("HELD".to_string(), relay_that_lets_a_cancel_pass(&url))],
+        expected,
+        &Ending::default(),
+    );
 }
 
 /// A connection lost while the `COMMIT` waits for its answer is
@@ -272,12 +395,12 @@ fn run(name: &str, source: &str, vars: &[(String, String)], expected: &str, endi
     let mut err_pipe = child.stderr.take().expect("stderr");
     let out_reader = std::thread::spawn(move || {
         let mut s = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut out_pipe, &mut s);
+        let _ = out_pipe.read_to_end(&mut s);
         s
     });
     let err_reader = std::thread::spawn(move || {
         let mut s = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut err_pipe, &mut s);
+        let _ = err_pipe.read_to_end(&mut s);
         s
     });
     let started = Instant::now();

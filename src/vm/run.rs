@@ -91,7 +91,6 @@ fn put(slot: &mut Value, value: Value) {
         | Value::HostFn(_)
         | Value::VariantConstructor(_)
         | Value::TypeDescriptor(_)
-        | Value::PrimitiveDescriptor(_)
         | Value::Channel(_)
         | Value::Bytes(_)
         | Value::TcpListener(_)
@@ -145,7 +144,6 @@ fn sort(value: &Value) -> Sort<'_> {
         | Value::HostFn(_)
         | Value::VariantConstructor(_)
         | Value::TypeDescriptor(_)
-        | Value::PrimitiveDescriptor(_)
         | Value::Channel(_)
         | Value::Bytes(_)
         | Value::TcpListener(_)
@@ -897,9 +895,7 @@ impl Vm {
                             // fall back to their kind so the diagnostic
                             // names the descriptor kind, not the reflected type.
                             let name = match &val {
-                                Value::TypeDescriptor(_) | Value::PrimitiveDescriptor(_) => {
-                                    val.kind().to_string()
-                                }
+                                Value::TypeDescriptor(_) => val.kind().to_string(),
                                 _ => crate::value::dispatch_type_name(&val),
                             };
                             fail!(VmError::type_confusion(format!(
@@ -2233,10 +2229,7 @@ impl Vm {
         // a dispatch key, not a value argument. The method's
         // compiled body never has a slot for it — skip it when
         // assembling the argument vector.
-        let descriptor_receiver = matches!(
-            receiver,
-            Value::TypeDescriptor(_) | Value::PrimitiveDescriptor(_)
-        );
+        let descriptor_receiver = matches!(receiver, Value::TypeDescriptor(_));
         // The method of an impl is found by three numbers: the trait,
         // the receiver's type, and the name's id. No text is compared.
         // (`decode` of a type held as a value at its type arguments,

@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: silt writes a list pattern with brackets, not `::`: `[x, ..xs]`
+-- stderr-contains: write `[x, ..xs]`
 fn sum(l: List(Int)) -> Int {
   match l {
     [] -> 0

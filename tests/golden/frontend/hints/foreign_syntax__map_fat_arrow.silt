@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: silt writes `:` between a key and its value, not `=>`
+fn main() {
+  println(#{ "x" => 1 })
+}

@@ -3,7 +3,6 @@
 //! does not know the run-time value.
 
 use crate::defs::TypeId;
-use crate::types::TypeRef;
 use crate::types::canonical::{is_opaque_value_type, kind_types};
 use crate::value::Value;
 
@@ -23,7 +22,6 @@ pub(crate) fn dispatch_type_for_value(val: &Value) -> TypeId {
         Value::Variant(variant) => variant.type_id(),
         Value::Record(record) => record.type_id(),
         Value::TypeDescriptor(ty) => ty.id,
-        Value::PrimitiveDescriptor(name) => TypeRef::builtin(name).id,
         Value::Int(_) => kinds.int,
         Value::Float(_) => kinds.float,
         Value::Bool(_) => kinds.bool,
@@ -83,6 +81,7 @@ pub(crate) fn dispatch_type_name(val: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::TypeRef;
 
     // ── dispatch_type_for_value ────────────────────────────────────
 
@@ -135,10 +134,6 @@ mod tests {
                 crate::typeinfo::builtin_type(crate::typeinfo::ty::WEEKDAY).clone()
             )),
             crate::typeinfo::ty::WEEKDAY
-        );
-        assert_eq!(
-            dispatch_type_for_value(&Value::PrimitiveDescriptor("Int")),
-            builtin_id("Int")
         );
     }
 

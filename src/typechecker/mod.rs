@@ -284,28 +284,17 @@ pub(crate) struct TypeChecker {
     /// `mail`), decodes or encodes its opaque types wherever it is called
     /// from (`route_owner`).
     pub(super) owner_routes: HashMap<(TyVar, bool), Vec<(json_decode::OwnerRoute, Option<Asker>)>>,
-    /// While a use owes the `json.Encode` bound of a definition of the
-    /// module on its variable: that variable, which the use hands the
-    /// type it gives to; and so, by the evidence of what the use owes.
-    pub(super) encode_passing: Option<TyVar>,
-    pub(super) encode_passed: HashMap<evidence::EvRef, TyVar>,
-    /// The opaque encodings refused at a use of such a bound, with the
-    /// variable and what the use calls: decided once the module's bodies
-    /// are, by its owner.
+    /// The opaque encodings refused at a use of the `json.Encode` bound of
+    /// a definition of the module, with its variable and what the use
+    /// calls: decided once the module's bodies are, by its owner.
     pub(super) encode_deferred: Vec<(Type, Span, TyVar, Option<Symbol>)>,
-    /// While a use owes the `json.Encode` bound of another module's
-    /// definition (or an earlier REPL input's): what that bound hands
-    /// its type to (`TypeTables::def_encoders`); and so, by the evidence
-    /// of what the use owes. A note of a refusal names the way.
-    pub(super) encode_asked: Option<Asked>,
-    pub(super) encode_asked_at: HashMap<evidence::EvRef, Asked>,
     /// A scheme variable with no annotation whose `json.Encode` its
     /// definition's body owes: what the body hands the type to, each
     /// with the modules of the definitions on that way, in the order of
     /// the body, for the note of a refusal at a use (`encoded_through`).
     pub(super) encode_askers: HashMap<TyVar, Vec<(Vec<crate::defs::ModuleId>, Asker)>>,
-    /// While such a definition is instantiated: its
-    /// `TypeTables::def_encoders`.
+    /// While a definition of another module (or an earlier REPL input) is
+    /// instantiated: its `TypeTables::def_encoders`.
     pub(super) def_encoders_now: Option<HashMap<TyVar, Asked>>,
     /// While a definition of another module (or an earlier REPL input)
     /// is instantiated: the owners of each of its `json.Decode` and
@@ -320,9 +309,6 @@ pub(crate) struct TypeChecker {
     pub(super) decoded_owner: HashMap<Span, Vec<crate::defs::ModuleId>>,
     /// As `decoded_owner`, of what is encoded at a place.
     pub(super) encoded_owner: HashMap<Span, Vec<crate::defs::ModuleId>>,
-    /// And what another module's bound there hands it to (`encode_asked`),
-    /// for a type variable inside what is encoded.
-    pub(super) encoded_asked: HashMap<Span, Asked>,
     /// The variable of each `json.Decode` bound a trait declares for a
     /// method, with the variables it is in the module's impls of the
     /// method: what the trait's bound asks for is what they all ask for.
@@ -419,12 +405,14 @@ pub(crate) struct TypeChecker {
     /// (looked into already, or grown too often): what is gathered above
     /// it is not kept in `leaf_memo`.
     pub(super) leaf_low: usize,
-    /// Whether `leaves` gave up on the rounds of a method calling itself
-    /// since it was last asked (`gave_up_at`).
-    pub(super) leaf_gave_up: bool,
-    /// The calls (trait, receiver, method type) whose rounds `leaves`
-    /// gave up on, and the places refused for it.
-    pub(super) leaf_given_up: Vec<(TraitKey, Type, Type)>,
+    /// How many types the calls looked into from the outermost of
+    /// `leaf_busy` on are made of.
+    pub(super) leaf_types: usize,
+    /// Whether `leaves` gave up since it was last asked (`gave_up_at`).
+    pub(super) leaf_gave_up: Option<builtin_needs::GaveUp>,
+    /// The calls (trait, receiver, method type) `leaves` gave up on, and
+    /// the places refused for it.
+    pub(super) leaf_given_up: Vec<(builtin_needs::GaveUp, TraitKey, Type, Type)>,
     pub(super) gave_up_spans: Vec<Span>,
     pub(super) via_cache:
         HashMap<(TyVar, Option<Symbol>), std::rc::Rc<Vec<builtin_needs::ViaNeed>>>,

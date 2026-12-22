@@ -1,0 +1,13 @@
+-- cmd: check
+-- exit: 0
+fn small(n) { n < 2 }
+fn main() {
+  match {
+    small(3) -> println("a")
+    small(4)
+      || small(1) -> println("b")
+    small(5) ||
+      small(6) -> println("c")
+    _ -> ()
+  }
+}

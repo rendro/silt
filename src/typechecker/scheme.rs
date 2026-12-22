@@ -310,11 +310,12 @@ impl TypeChecker {
                 // A `json.Encode` the body owes: each way it hands the
                 // type to, for the note of a refusal at a use
                 // (`encoded_through`).
-                if let Pred::Trait { tr, .. } = pred
+                if let Pred::Trait { tr, asker, .. } = pred
                     && tr.is_builtin("Encode")
-                    && let Some(asker) = self.encode_asker(i)
+                    && let mut owners = self.owners_at(Some(self.wanted[i].ev))
+                    && let callee = self.wanted[i].origin.callee
+                    && let Some(asker) = self.encode_asker(*asker, &owners, callee)
                 {
-                    let mut owners = self.owners_at(Some(self.wanted[i].ev));
                     owners.retain(|module| module.builtin_name().is_none());
                     self.encode_askers
                         .entry(subject)
@@ -327,7 +328,10 @@ impl TypeChecker {
                 // asks, as a declared bound does, so a note names every
                 // link (`passed_through`). Of two it passes it on to, the
                 // first in the body is the one a note names.
+                // (Each use of the scheme says what asks a `json.Encode`,
+                // `instantiate`: two uses in the body are one bound.)
                 let asker = match pred {
+                    Pred::Trait { tr, .. } if tr.is_builtin("Encode") => None,
                     Pred::Trait {
                         asker: Some(asker), ..
                     } if passed.contains(&subject) && self.passing_on.is_some() => {
@@ -1269,16 +1273,12 @@ impl TypeChecker {
                     })
                     .unwrap_or_default();
                 let also_around = std::mem::replace(&mut self.instantiating_also, also);
-                let passing = match json_bound {
-                    Some((v, true)) if owners.is_none() && self.instantiating.is_none() => {
-                        Some(self.rigid_rep_var(v))
-                    }
-                    _ => None,
-                };
-                let passing_around = std::mem::replace(&mut self.encode_passing, passing);
                 let asked = match json_bound {
-                    // (Of this module's definition with no annotation: its
-                    // body's, `encode_askers`.)
+                    Some((v, true)) if owners.is_none() && self.instantiating.is_none() => {
+                        Some(Asked::Bound(self.rigid_rep_var(v)))
+                    }
+                    // (Of a `let` of the body: its value's,
+                    // `encode_askers`.)
                     Some((v, true)) => (self.def_encoders_now.as_ref())
                         .and_then(|encoders| encoders.get(&v).copied())
                         .or_else(|| {
@@ -1288,7 +1288,6 @@ impl TypeChecker {
                         }),
                     _ => None,
                 };
-                let asked_around = std::mem::replace(&mut self.encode_asked, asked);
                 // (A predicate decided now may make a use of its own.)
                 self.use_id = match pred {
                     Pred::Given {
@@ -1306,18 +1305,9 @@ impl TypeChecker {
                     },
                     _ => use_origin,
                 };
-                let ev = self.want(pred.substitute(&mapping), origin);
-                self.encode_passing = passing_around;
-                self.encode_asked = asked_around;
+                let asker = asked.map(|by| Asker { by, passer: None });
+                let ev = self.want(pred.substitute(&mapping).encoded_for(asker), origin);
                 self.instantiating_also = also_around;
-                if let (Some(var), Some(ev)) = (passing, ev) {
-                    let ev = self.ev_here(ev);
-                    self.encode_passed.insert(ev, var);
-                }
-                if let (Some(asked), Some(ev)) = (asked, ev) {
-                    let ev = self.ev_here(ev);
-                    self.encode_asked_at.insert(ev, asked);
-                }
                 if let Some(around) = around {
                     self.instantiating = around;
                 }

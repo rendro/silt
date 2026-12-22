@@ -1,0 +1,8 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: silt has no `::`
+-- stderr-contains: write `[0, 1, ..xs]`
+fn main() {
+  let xs = [2]
+  println(0 :: 1 :: xs)
+}

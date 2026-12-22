@@ -1,0 +1,4 @@
+-- cmd: check
+-- exit: 0
+let max_size = 10
+fn main() { println(max_size) }

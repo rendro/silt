@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 0
+fn main() {
+  let e = Some(1)
+  match e {
+    Some(x) -> println(x)
+    _ -> ()
+  }
+}

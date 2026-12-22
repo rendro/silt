@@ -228,7 +228,8 @@ pub(super) enum Again {
     Grows,
     /// The way is [`ASK_LEVELS`] long.
     Deep,
-    /// The asks of one use, or of one header, are more than [`ASKS`].
+    /// The asks of one use, or of one header, are at more types than
+    /// [`ASKED_TYPES`] (the first of them is named).
     Many,
 }
 
@@ -241,9 +242,11 @@ const ASK_GROWTH: usize = 1_000;
 /// How many impls deep the asks of a header go: a type nested as deep.
 const ASK_LEVELS: usize = 500;
 
-/// How many impls one use, or one header, asks in all: where two traits
-/// each ask both of a part, each level of a type doubles them.
-const ASKS: usize = 200_000;
+/// How many types the impls one use, or one header, asks in all are asked
+/// at: where two traits each ask both of a part, each level of a type
+/// doubles them, and each asks at types as large as the part.
+/// (Fewer in the unit tests, which reach it in a debug build.)
+pub(super) const ASKED_TYPES: usize = if cfg!(test) { 200_000 } else { 1_000_000 };
 
 /// The impls whose headers are being asked, each inside the one before:
 /// the one rule for when the asks have no end, of a use (`verify_impl`)
@@ -251,10 +254,14 @@ const ASKS: usize = 200_000;
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Way {
     asked: Vec<Asked>,
-    /// The impls asked since the way was empty.
-    count: usize,
+    /// How many types the impls asked since the way was empty were asked
+    /// at.
+    types: usize,
     /// One of those asks had no end, and no more are asked.
     ended: bool,
+    /// Each use refused as [`Again::Many`]: what the methods of the impls
+    /// ask of builtins at as many types is no second error.
+    pub(super) many: Vec<(TraitKey, Type)>,
 }
 
 /// One impl of a [`Way`]: the place of the use, the trait arguments and
@@ -280,15 +287,15 @@ impl Way {
         ty: Type,
     ) -> Result<(), Option<Endless>> {
         if self.asked.is_empty() {
-            (self.count, self.ended) = (0, false);
+            (self.types, self.ended) = (0, false);
         }
         if self.ended {
             return Err(None);
         }
-        self.count += 1;
         let size = (std::iter::once(&ty).chain(&args))
             .map(super::builtin_needs::type_size)
             .sum();
+        self.types += size;
         let mut before = (self.asked.iter()).filter(|on| on.key == key && on.place == place);
         let first = before.clone().next();
         if before.any(|on| on.size == size && on.ty == ty && on.args == args) {
@@ -297,13 +304,23 @@ impl Way {
         let deep = self.asked.len() >= ASK_LEVELS;
         let most = if deep { 0 } else { ASK_GROWTH };
         let grown = first.filter(|first| size > first.size + most);
-        if grown.is_some() || deep || self.count > ASKS {
+        if grown.is_some() || deep || self.types > ASKED_TYPES {
             let end = match grown {
                 Some(first) => (Again::Grows, (key.0, first.args.clone()), first.ty.clone()),
                 None if deep => (Again::Deep, (key.0, args), ty),
-                None => (Again::Many, (key.0, args), ty),
+                None => match self.asked.first() {
+                    Some(first) => (
+                        Again::Many,
+                        (first.key.0, first.args.clone()),
+                        first.ty.clone(),
+                    ),
+                    None => (Again::Many, (key.0, args), ty),
+                },
             };
             self.ended = true;
+            if let (Again::Many, (tr, _), ty) = &end {
+                self.many.push((*tr, ty.clone()));
+            }
             return Err(Some(end));
         }
         self.asked.push(Asked {
@@ -417,7 +434,10 @@ impl TypeChecker {
                 "the impls asked for one another are more than {} deep at '{bound}' for '{ty}'",
                 limit(ASK_LEVELS)
             ),
-            Again::Many => format!("the impls ask one another more than {} times", limit(ASKS)),
+            Again::Many => format!(
+                "type '{ty}' cannot be shown to implement trait '{bound}': {}",
+                super::solve::TOO_DEEP
+            ),
         }
     }
 
@@ -575,7 +595,7 @@ impl TypeChecker {
     /// A type as two bounds compare it: final, with every annotation
     /// variable written as its variable.
     fn bound_type(&self, ty: &Type) -> Type {
-        let canon = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
+        let canon = self.canonical(ty);
         let ty = unrigidify(&canon).0;
         let reps: HashMap<TyVar, Type> = free_vars_in(&ty)
             .into_iter()
@@ -805,7 +825,7 @@ impl TypeChecker {
         header: &mut Header,
     ) -> Evidence {
         let by_value = Evidence::Structural { tr: tr.id };
-        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
+        let ty = self.canonical(ty);
         if let Some(var) = self.bound_var(&ty) {
             let mut found = self.bound_evidence(var, tr, args, std::slice::from_ref(&header.owner));
             if !has_dictionary(tr)
@@ -931,7 +951,7 @@ impl TypeChecker {
     /// The type `ty` as the evidence of an impl for it gives it in full:
     /// as the module's bodies leave it.
     fn full_type(&self, ty: &Type) -> Type {
-        crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty))
+        self.canonical(ty)
     }
 
     /// Write the evidence of every place in `program` that passes some
@@ -1094,12 +1114,7 @@ impl TypeChecker {
                             _ => String::new(),
                         };
                         ti.instance = (self.tables.impl_self_types.get(&key))
-                            .map(|ty| {
-                                crate::types::canonical::canonicalize(
-                                    &self.tables.resolver,
-                                    &self.apply(ty),
-                                )
-                            })
+                            .map(|ty| self.canonical(ty))
                             .filter(|ty| match ty {
                                 Type::Generic(_, args) => !args.is_empty(),
                                 Type::Container(Container::List(_))

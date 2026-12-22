@@ -89,11 +89,12 @@ fn a_stop_that_runs_after_the_end_dismisses_no_failure() {
 /// A task (a piece of `task.map`) lets go of the stream `s`, and main
 /// waits in `task.map` for the stop of its stage, as a call waits for
 /// the stages of the streams its tasks let go of
-/// (fix/rv-zb/probes/g2_stop_at_start_many.silt, once). The task asks `s`
-/// for a value first, so its stage waits on its input, not
-/// to be asked: nothing but its stop ends that wait (a stage waiting to be
-/// asked ends by itself when its output is gone), and while the stop is
-/// pending main is not deadlocked.
+/// (fix/rv-zb/probes/g2_stop_at_start_many.silt, once). The task lets go
+/// of `s` when the stage has said that it is inside its function, where
+/// it waits for ever: nothing but its stop ends that wait. (A stage that
+/// has not begun, or waits to be asked, ends by itself when its output is
+/// gone, and then nobody waits for the stop.) While the stop is pending
+/// main is not deadlocked.
 const LEFT_BY_A_TASK: &str = r#"import channel
 import stream
 import task
@@ -101,8 +102,16 @@ import task
 fn main() {
   let _ = task.map([1], 1) { _ ->
     let never: Channel(Int) = channel.new(0)
-    let s = stream.map(never) { x -> x }
+    let inside: Channel(Int) = channel.new(1)
+    let one = channel.new(1)
+    channel.send(one, 1)
+    let s = stream.map(one) { x ->
+      channel.send(inside, x)
+      let _ = channel.receive(never)
+      x
+    }
     let _ = channel.try_receive(s)
+    let _ = channel.receive(inside)
     ()
   }
   println("stopped")
@@ -113,10 +122,33 @@ fn main() {
 fn a_stop_taken_by_a_thread_that_counts_for_nothing_is_waited_for() {
     let (code, stdout, stderr) = run_with("task_end", LEFT_BY_A_TASK, "SILT_TEST_STOP_RACE");
     assert!(
-        stderr.contains("silt test hook: a thread that counts for nothing ran the stops"),
+        stderr.contains("silt test hook: a thread that counts for nothing runs the stops"),
         "the hook did not run; stderr: {stderr}"
     );
     assert!(!stderr.contains("deadlock"), "stderr: {stderr}");
     assert_eq!(stdout, "stopped\n", "stderr: {stderr}");
     assert_eq!(code, Some(0), "stderr: {stderr}");
+}
+
+/// `main` leaves a stream a stage of which has failed.
+const LEFT_BY_MAIN: &str = r#"import stream
+import time
+
+fn main() {
+  let a = stream.from_list([1, 2, 3]) |> stream.map { x -> 10 / (x - 2) }
+  let _b = stream.buffered(a, 4)
+  time.sleep(time.ms(200))
+  println("done")
+}
+"#;
+
+/// The end of the program waits for no stop that another thread has taken:
+/// the hook's thread never runs this one. The failure is dismissed all the
+/// same, as the stream is let go of, not as its stage is stopped.
+#[test]
+fn a_failure_in_a_left_stream_needs_no_stop_to_be_dismissed() {
+    let (code, stdout, stderr) = run_with("left_by_main", LEFT_BY_MAIN, "SILT_TEST_STOP_RACE");
+    assert_eq!(stdout, "done\n", "stderr: {stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(code, Some(0));
 }

@@ -3566,8 +3566,8 @@ static STOP_RACE_WAITED: (std::sync::Mutex<bool>, std::sync::Condvar) =
 /// That is the order in which such a worker took a stop an ending task
 /// had just deferred: the task stopped counting with its stop not yet
 /// run, and the program was judged deadlocked.
-/// Forced so, it needs no time; the hook says on stderr when the stops
-/// have run.
+/// Forced so, it needs no time; the hook says on stderr that it runs the
+/// stop.
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub(crate) fn force_the_stop_race() {
@@ -3595,14 +3595,14 @@ fn stop_race(stop: Box<dyn FnOnce() + Send>) -> Option<Box<dyn FnOnce() + Send>>
             waited = woken.wait(waited).unwrap_or_else(|e| e.into_inner());
         }
         drop(waited);
-        // (Counted until the line is out: whoever waits sees it.)
+        // (Before the stop: what it wakes may end the process.)
+        eprintln!("silt test hook: a thread that counts for nothing runs the stops");
         let mut taken = taken;
         for stop in std::mem::take(&mut taken.0) {
             stop();
         }
         // (And what they deferred in turn, as `run_deferred` does.)
         run_deferred();
-        eprintln!("silt test hook: a thread that counts for nothing ran the stops");
         drop(taken);
     });
     None

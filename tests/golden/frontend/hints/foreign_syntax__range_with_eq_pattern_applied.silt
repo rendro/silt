@@ -1,0 +1,8 @@
+-- cmd: check
+-- exit: 0
+fn main() {
+  match 5 {
+    1..9 -> println("a")
+    _ -> ()
+  }
+}

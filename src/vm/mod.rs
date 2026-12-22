@@ -1112,8 +1112,7 @@ impl Vm {
     ///   - `Channel` / `Handle`: opaque concurrency primitives;
     ///   - `TcpListener` / `TcpStream`: opaque network resources, left
     ///     explicitly unprintable (src/typechecker/mod.rs ~7878);
-    ///   - `TypeDescriptor` / `PrimitiveDescriptor`: reflective handles
-    ///     with no surface Display.
+    ///   - `TypeDescriptor`: a reflective handle with no surface Display.
     pub(crate) fn value_implements_display(val: &Value) -> bool {
         !matches!(
             val,
@@ -1125,7 +1124,6 @@ impl Vm {
                 | Value::TcpListener(_)
                 | Value::TcpStream(_)
                 | Value::TypeDescriptor(_)
-                | Value::PrimitiveDescriptor(_)
         )
     }
 
@@ -1140,8 +1138,7 @@ impl Vm {
     ///   - `Variant(tag, _)` → the name of the variant's enum type.
     ///   - `VariantConstructor(tag)` → ``"VariantConstructor `name`"``
     ///     (TitleCase, no "a " article).
-    ///   - `TypeDescriptor(name)` / `PrimitiveDescriptor(name)` →
-    ///     ``"TypeDescriptor `name`"`` / ``"PrimitiveDescriptor `name`"``.
+    ///   - `TypeDescriptor(name)` → ``"TypeDescriptor `name`"``.
     ///
     /// The `pub` visibility is required by
     /// `tests/typecheck/kind_naming_tests.rs`, which pins
@@ -1157,9 +1154,6 @@ impl Vm {
             }
             Value::TypeDescriptor(ty) => {
                 format!("TypeDescriptor `{}`", ty.name)
-            }
-            Value::PrimitiveDescriptor(name) => {
-                format!("PrimitiveDescriptor `{name}`")
             }
             // All other variants: the kind.
             _ => val.kind().to_string(),

@@ -1,0 +1,5 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: a list type is written `List(Int)`
+fn f(x: Int[]) -> Int { 1 }
+fn main() { println(f([1])) }

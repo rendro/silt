@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected pattern, found type
+-- stderr-contains: `type` is a keyword of silt and names no value: write `type_`
+fn main() {
+  let type = 1
+}

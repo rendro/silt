@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: a field has no `pub` of its own
+-- stderr-not-contains: `Pub`
+pub type P { x: Int, pub y: Int }
+fn main() { println(P { x: 1, y: 2 }.y) }

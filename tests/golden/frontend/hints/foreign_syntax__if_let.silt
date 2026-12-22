@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: silt has no `if let`
+-- stderr-contains: write `match e {`, then the arms `Some(x) -> ...` and `_ -> ...`, one per line
+fn main() {
+  let e = Some(1)
+  if let Some(x) = e {
+    println(x)
+  }
+}
