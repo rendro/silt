@@ -27,10 +27,9 @@ use crate::vm::VmError;
 /// The deepest a value may be nested for a writer: each element of a
 /// list or a tuple, field of a record or variant, and value of a map is
 /// a level further in than what holds them (the content of a `Some` is
-/// not: it is written in its place; nor is a `json.Value`'s, but for
-/// toml, which counts it as it counts a variant's). The writers go
-/// down a value on the native stack, and one nested without bound would
-/// overflow it: a value at the bound takes some 5 MiB of it in a debug
+/// not: it is written in its place; nor is a `json.Value`'s). The
+/// writers go down a value on the native stack, and one nested without
+/// bound would overflow it: a value at the bound takes some 5 MiB of it in a debug
 /// build, a third of the least a thread that runs silt code has
 /// (`scheduler::WORKER_STACK_BYTES`). (A parser stops far sooner:
 /// `json.parse` at 127 levels of a document, `toml.parse` at 79.)
@@ -82,6 +81,18 @@ pub(crate) enum Data {
     /// The place of the `k`th part a written `json.Encode` impl writes,
     /// until [`fill`] writes it.
     Hole(usize),
+    /// A map with keys a written `Display` impl shows, until [`fill`]
+    /// makes it the table of its keys' texts.
+    Keyed(Vec<(Key, Data)>),
+}
+
+/// The key of a map as data.
+#[derive(Debug)]
+pub(crate) enum Key {
+    Text(String),
+    /// The place of the text of the `k`th key a written `Display` impl
+    /// shows.
+    Hole(usize),
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -90,7 +101,7 @@ const _: () = assert!(std::mem::size_of::<Data>() == 32);
 /// What a format says of a hole of data that was never filled (a bug
 /// of silt: [`fill`] fills every hole before data is written).
 pub(crate) const UNFILLED: &str =
-    "internal error: a part a json.Encode impl writes was not written";
+    "internal error: a part a json.Encode or Display impl gives was not written";
 
 /// The date and time in UTC of the instant `epoch_ns` nanoseconds after
 /// 1970-01-01T00:00:00Z, as data. (Every `Int` of nanoseconds is a
@@ -150,46 +161,92 @@ pub(crate) struct Part {
     place: Place,
 }
 
-/// `v` as data, as [`data`] writes it, but with a hole in the place of
-/// each record or variant that `written` gives the slot of an `encode`
-/// for; and those parts, the `k`th the one of `Data::Hole(k)`.
+/// What the impls the program wrote have a say in.
+pub(crate) struct Impls<'c> {
+    /// The slot of the `encode` of a record or variant's type, if the
+    /// program wrote one.
+    pub(crate) encode: &'c dyn Fn(&Value) -> Option<u16>,
+    /// The shown text of a key that is no `String` and no `Url`; `None`
+    /// if a `Display` impl the program wrote is to be called for it.
+    pub(crate) key_text: &'c dyn Fn(&Value) -> Result<Option<String>, VmError>,
+}
+
+/// What written impls are to be called for: the `k`th of `parts` is the
+/// one of `Data::Hole(k)`, the `k`th of `keys` that of `Key::Hole(k)`.
+#[derive(Default)]
+pub(crate) struct Holes {
+    pub(crate) parts: Vec<Part>,
+    pub(crate) keys: Vec<Value>,
+}
+
+/// `v` as data, as [`data`] writes it, but with a hole for each record
+/// or variant that `impls` has an `encode` for, and for each key a
+/// `Display` impl is to show; and those.
 pub(crate) fn data_with_holes(
     caller: &str,
     format: Format,
     v: &Value,
-    written: &dyn Fn(&Value) -> Option<u16>,
-) -> Result<(Data, Vec<Part>), VmError> {
-    let writer = Writer::new(caller, format, Some(written));
+    impls: &Impls,
+) -> Result<(Data, Holes), VmError> {
+    let writer = Writer::new(caller, format, Some(impls));
     let data = writer.data(v, 0, Place::Value)?;
-    Ok((data, writer.parts.into_inner()))
+    Ok((data, writer.holes.into_inner()))
+}
+
+/// The table `caller` writes of the entries `members` of a map, sorted
+/// by key, with `texts` in the holes of the keys. Two keys shown as one
+/// text would be one key of the table, and a value would be lost: an
+/// error.
+fn table(caller: &str, members: Vec<(Key, Data)>, texts: &[String]) -> Result<Data, VmError> {
+    let mut sorted = std::collections::BTreeMap::new();
+    for (key, value) in members {
+        let key = match key {
+            Key::Text(text) => text,
+            Key::Hole(k) => texts[k].clone(),
+        };
+        if sorted.contains_key(&key) {
+            return Err(VmError::new(format!(
+                "{caller}: two keys of a map show as the same text: {key}"
+            )));
+        }
+        sorted.insert(key, value);
+    }
+    Ok(Data::Table(sorted.into_iter().collect()))
 }
 
 /// Write in each hole of `data` the `json.Value` the `encode` of its
 /// part gave (`encoded`, in the order of `parts`), where the part is,
-/// in `format`: as deep as it is, so that the depth counts on.
+/// in `format`: as deep as it is, so that the depth counts on; and in
+/// the hole of each key its text (`texts`).
 pub(crate) fn fill(
     caller: &str,
     format: Format,
     data: &mut Data,
     parts: &[Part],
     encoded: &[Value],
+    texts: &[String],
 ) -> Result<(), VmError> {
+    let fill = |data: &mut Data| fill(caller, format, data, parts, encoded, texts);
     match data {
         Data::Hole(k) => {
             let (part, value) = (&parts[*k], &encoded[*k]);
             *data = Writer::new(caller, format, None).data(value, part.level, part.place)?;
         }
         Data::Array(items) | Data::Tuple(items) => {
-            for item in items {
-                fill(caller, format, item, parts, encoded)?;
-            }
+            items.iter_mut().try_for_each(fill)?;
         }
         Data::Table(members) => {
             for (_, member) in members {
-                fill(caller, format, member, parts, encoded)?;
+                fill(member)?;
             }
         }
-        Data::Json(content) => fill(caller, format, content, parts, encoded)?,
+        Data::Keyed(members) => {
+            for (_, member) in members.iter_mut() {
+                fill(member)?;
+            }
+            *data = table(caller, std::mem::take(members), texts)?;
+        }
+        Data::Json(content) => fill(content)?,
         _ => {}
     }
     Ok(())
@@ -225,43 +282,53 @@ enum Place {
 struct Writer<'c> {
     caller: &'c str,
     format: Format,
-    /// The slot of the `encode` of a record or variant's type, if the
-    /// program wrote one: such a part is a hole (`data_with_holes`).
-    written: Option<&'c dyn Fn(&Value) -> Option<u16>>,
-    /// The parts of the holes so far.
-    parts: std::cell::RefCell<Vec<Part>>,
+    /// What is a hole (`data_with_holes`), if anything is.
+    impls: Option<&'c Impls<'c>>,
+    /// The holes so far.
+    holes: std::cell::RefCell<Holes>,
 }
 
 impl<'c> Writer<'c> {
-    fn new(
-        caller: &'c str,
-        format: Format,
-        written: Option<&'c dyn Fn(&Value) -> Option<u16>>,
-    ) -> Writer<'c> {
+    fn new(caller: &'c str, format: Format, impls: Option<&'c Impls<'c>>) -> Writer<'c> {
         Writer {
             caller,
             format,
-            written,
-            parts: std::cell::RefCell::new(Vec::new()),
+            impls,
+            holes: Default::default(),
         }
+    }
+
+    /// The key `key` of a map: its text, which is all of a `Url`'s (not
+    /// the one shown), or a hole.
+    fn key(&self, key: &Value) -> Result<Key, VmError> {
+        let text = match (key, self.impls) {
+            (Value::String(s, _), _) => Some(s.to_string()),
+            (Value::Url(u), _) => Some(u.as_str().to_string()),
+            (_, Some(impls)) => (impls.key_text)(key)?,
+            (_, None) => Some(key.to_string()),
+        };
+        Ok(text.map_or_else(
+            || {
+                let keys = &mut self.holes.borrow_mut().keys;
+                keys.push(key.clone());
+                Key::Hole(keys.len() - 1)
+            },
+            Key::Text,
+        ))
     }
 
     /// `v`, which is `level` levels inside the value and at `place`.
     fn data(&self, v: &Value, level: usize, place: Place) -> Result<Data, VmError> {
         // `Some(x)` is written as `x` is, and so is a `json.Value` as the
-        // JSON it holds (`json.Int(1)` as `1`). A `Some` is no level of
-        // its own; for toml the content of a `json.Value` is a level
-        // further in, as the content of a variant is.
-        let (mut v, mut level) = (v, level);
+        // JSON it holds (`json.Int(1)` as `1`): neither is a level of its
+        // own.
+        let mut v = v;
         let mut json = false;
         while let Value::Variant(variant) = v
             && (variant.is(bv::SOME) || variant.of(ty::JSON_VALUE))
             && let [content] = variant.fields()
         {
-            if variant.of(ty::JSON_VALUE) {
-                json = true;
-                level += usize::from(self.format == Format::Toml);
-            }
+            json |= variant.of(ty::JSON_VALUE);
             v = content;
         }
         if level > MAX_ENCODE_DEPTH {
@@ -275,9 +342,9 @@ impl<'c> Writer<'c> {
         }
         // A part a written `json.Encode` impl writes.
         if matches!(v, Value::Record(_) | Value::Variant(_))
-            && let Some(slot) = self.written.and_then(|written| written(v))
+            && let Some(slot) = self.impls.and_then(|impls| (impls.encode)(v))
         {
-            let mut parts = self.parts.borrow_mut();
+            let parts = &mut self.holes.borrow_mut().parts;
             parts.push(Part {
                 value: v.clone(),
                 slot,
@@ -323,31 +390,13 @@ impl<'c> Writer<'c> {
                 Data::Array(each(xs.iter(), |x| inner(&x, element))?)
             }
             Value::Map(m) => {
-                let entries: Result<Vec<_>, VmError> = m
-                    .iter()
-                    .map(|(k, v)| {
-                        let key = match k {
-                            Value::String(s, _) => s.to_string(),
-                            // (The whole text, not the one shown.)
-                            Value::Url(u) => u.as_str().to_string(),
-                            other => other.to_string(),
-                        };
-                        Ok((key, inner(v, Place::Member)?))
-                    })
-                    .collect();
-                // Sorted by key. Two keys shown as one text would be one
-                // key of the table, and a value would be lost: an error.
-                let mut members = std::collections::BTreeMap::new();
-                for (key, value) in entries? {
-                    if members.contains_key(&key) {
-                        return Err(VmError::new(format!(
-                            "{}: two keys of a map show as the same text: {key}",
-                            self.caller
-                        )));
-                    }
-                    members.insert(key, value);
+                let members = each(m.iter(), |(k, v)| {
+                    Ok((self.key(k)?, inner(v, Place::Member)?))
+                })?;
+                match members.iter().any(|(key, _)| matches!(key, Key::Hole(_))) {
+                    true => Data::Keyed(members),
+                    false => table(self.caller, members, &[])?,
                 }
-                Data::Table(members.into_iter().collect())
             }
             Value::Tuple(vs) => Data::Tuple(each(vs.iter(), |v| inner(v, Place::Element))?),
             Value::Record(record) if record.type_id() == ty::DATE => {

@@ -1022,16 +1022,16 @@ impl<'s> Seed<'s> {
             FieldType::Int => match scalar {
                 Scalar::Int(n) => Ok(Value::Int(n)),
                 Scalar::Float(f) if self.cx.rules.numbers == Numbers::Values => {
-                    // (A whole float: a `json.Float` of a `json.Value`, or a
-                    // JSON text's number whose fraction is too small for a
-                    // `Float` to keep, `1.0000000000000001`; a JSON text
-                    // holds a whole number in range as an `Int` by its
-                    // digits. One text for both, as the text and its
-                    // `json.Value` decode alike.)
+                    // (A whole float: a `json.Float` of a `json.Value`. A
+                    // JSON text holds a whole number in range as an `Int` by
+                    // its digits, so its number that is a whole float has a
+                    // fraction too small for a `Float` to keep:
+                    // `1.0000000000000001`, `1e-400`.)
                     let json =
                         self.cx.rules.family == crate::builtins::registry::decoding::Family::Json;
+                    let text = matches!(self.cx.digits, Digits::Text(_));
                     let what = match f.abs() < I64_MAX_PLUS_ONE {
-                        true if json && f.fract() == 0.0 => "a Float",
+                        true if json && !text && f.fract() == 0.0 => "a Float",
                         true => "a number with a fraction",
                         false => "a number out of Int's range",
                     };

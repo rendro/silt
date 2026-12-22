@@ -1,0 +1,24 @@
+-- toml counts the levels of a json.Value as json does: a json.Array is
+-- one level, as a list is.
+import json
+import list
+import string
+import toml
+
+fn nest(n: Int) -> json.Value {
+  list.fold(1..n, json.Int(1)) { v, _ -> json.Array([v]) }
+}
+
+fn main() {
+  let deepest = json.Object(#{ "a": nest(999) })
+  let too_deep = json.Object(#{ "a": nest(1000) })
+  println(string.length(json.stringify(deepest)))
+  match toml.stringify(deepest) {
+    Ok(text) -> println(string.length(text))
+    Err(e) -> println(e)
+  }
+  match toml.pretty(too_deep) {
+    Ok(text) -> println(string.length(text))
+    Err(e) -> println(e)
+  }
+}
