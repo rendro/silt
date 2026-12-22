@@ -1256,21 +1256,24 @@ fn request_hops(
     // A header's name is the same in any case: two keys that differ in
     // case alone (`User-Agent`, `user-agent`) are one header given twice,
     // which the program means one value of.
-    // The transport reads a `host` and an `authorization` as ASCII text,
-    // and refuses another one after it has connected, as if the response
-    // were at fault: refused here, before anything is sent.
+    // A name or a value that the transport cannot send is refused here,
+    // before anything is sent, with the header's name (its own error has
+    // none) and without the value, which may be a secret.
     let mut names = std::collections::HashSet::new();
     for (key, value) in headers {
         let name = key.to_ascii_lowercase();
-        let why = match names.contains(&name) {
-            true => format!("the header {name} is given twice"),
-            false if matches!(name.as_str(), "host" | "authorization") && !value.is_ascii() => {
-                format!("the header {name} is no ASCII text")
-            }
-            false => {
-                names.insert(name);
-                continue;
-            }
+        let why = if ureq::http::HeaderName::from_bytes(key.as_bytes()).is_err() {
+            format!("{:?} is no name of a header", cut_short(key))
+        } else if ureq::http::HeaderValue::from_str(value).is_err() {
+            format!(
+                "the value of the header {name} cannot be sent: \
+                 a header holds printable ASCII characters, spaces and tabs"
+            )
+        } else if names.contains(&name) {
+            format!("the header {name} is given twice")
+        } else {
+            names.insert(name);
+            continue;
         };
         return Value::variant(
             bv::ERR,
@@ -1458,8 +1461,8 @@ fn ended_unanswered(error: &ureq::Error) -> bool {
 /// longer one.
 const URL_MAX: usize = 65_534;
 
-/// A URL too long to send, as an `InvalidUrl` shows it: its first 200
-/// characters and how long it is, not 65 KB of text.
+/// A text too long to show whole (a URL that is too long to send, as an
+/// `InvalidUrl` shows it): its first 200 characters and how long it is.
 fn cut_short(shown: &str) -> String {
     match shown.char_indices().nth(200) {
         Some((at, _)) => format!("{}... ({} bytes)", &shown[..at], shown.len()),

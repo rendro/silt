@@ -1,0 +1,7 @@
+"x y" is no name of a header
+"" is no name of a header
+"café" is no name of a header
+the value of the header x-name cannot be sent: a header holds printable ASCII characters, spaces and tabs
+the value of the header x-line cannot be sent: a header holds printable ASCII characters, spaces and tabs
+the value of the header host cannot be sent: a header holds printable ASCII characters, spaces and tabs
+the value of the header content-length cannot be sent: a header holds printable ASCII characters, spaces and tabs
