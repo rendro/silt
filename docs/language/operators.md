@@ -159,8 +159,6 @@ let zs = xs |> list.map
   { x -> x + 1 }                 -- NOT a trailing closure
 ```
 
-Put the continuation operator at the **end** of the previous line, not the start of the next.
-
 ## Unary Operators
 
 | Operator | Applies to | Example              |

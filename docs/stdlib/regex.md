@@ -63,6 +63,13 @@ characters of any kind) and `\w{100}` are `TooBig`; `^\w{3,32}$` (about
 1.8 MB) is not, and the ASCII forms `[a-z0-9_]{100}` and `(?-u)\w{100}` are
 small. A length check is better written with `string.length`.
 
+One search takes time in proportion to the length of the text. A function
+that goes through all matches (`find_all`, `replace`, `split`, ...) searches
+once for each, so with a pattern that looks to the end of the text for every
+match (`a.*b|a` in a text of `a`s) it takes time in the square of the length:
+100,000 characters took some 10 seconds. A program that searches with patterns
+given by its users should cap the texts too.
+
 Two `Regex` values of the same pattern are equal (`==`). A `Regex` is shown
 as its pattern, the text `==` compares: `"{re}"` and `println(re)` write
 `\d+` for the pattern `\d+`, also inside a list, a record or a `Result`,

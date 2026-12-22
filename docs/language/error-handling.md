@@ -45,7 +45,7 @@ import string
 
 fn main() {
   match io.read_file("app.json") {
-    Ok(content) -> println("loaded {string.length(content)} bytes")
+    Ok(content) -> println("loaded {string.length(content)} characters")
     Err(io.NotFound(path)) -> println("file does not exist: {path}")
     Err(io.PermissionDenied(path)) -> println("denied: {path}")
     Err(e) -> println("error: {e}")
