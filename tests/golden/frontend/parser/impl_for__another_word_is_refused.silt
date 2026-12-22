@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected `for`, found banana
+-- stderr-contains: an impl is written `trait Show for Point { ... }`
+type P { x: Int }
+trait Display banana P {
+  fn display(self) -> String { "p!" }
+}
+fn main() { println(P { x: 1 }) }

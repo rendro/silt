@@ -1708,24 +1708,9 @@ impl<'src> Parser<'src> {
         }
     }
 
-    /// A method of the body of a trait or an impl. One that fails in its
-    /// body leaves its recovery stub (see `parse_fn_decl`): its error is
-    /// recorded here, it is skipped to its end, and the body goes on
-    /// with the next member, so one method that does not parse does not
-    /// take the trait or the impl and its other methods with it. (One
-    /// that fails in its header is not known well enough to stand: the
-    /// trait or the impl fails with it.) Returns whether the body goes
-    /// on. A line in the body that does not start with `fn` is no
-    /// method: the error says what such a body holds.
     /// The methods (`fn ...`) of a trait's or an impl's body (`what`),
-    /// and its `}`; `open` is its `{` (a trait written without one
-    /// has none).
-    fn parse_methods(
-        &mut self,
-        open: Option<Span>,
-        what: &str,
-        body: FnBody,
-    ) -> Result<Vec<FnDecl>> {
+    /// and its `}`; `open` is its `{`.
+    fn parse_methods(&mut self, open: Span, what: &str, body: FnBody) -> Result<Vec<FnDecl>> {
         let mut methods = Vec::new();
         loop {
             self.skip_rejected();
@@ -1733,9 +1718,7 @@ impl<'src> Parser<'src> {
                 self.advance();
                 break;
             }
-            if let Some(open) = open
-                && self.at(&Token::Eof)
-            {
+            if self.at(&Token::Eof) {
                 return Err(self.unclosed_err(what, '}', open));
             }
             if !self.parse_method(&mut methods, body)? {
@@ -1745,6 +1728,15 @@ impl<'src> Parser<'src> {
         Ok(methods)
     }
 
+    /// A method of the body of a trait or an impl. One that fails in its
+    /// body leaves its recovery stub (see `parse_fn_decl`): its error is
+    /// recorded here, it is skipped to its end, and the body goes on
+    /// with the next member, so one method that does not parse does not
+    /// take the trait or the impl and its other methods with it. (One
+    /// that fails in its header is not known well enough to stand: the
+    /// trait or the impl fails with it.) Returns whether the body goes
+    /// on. A line in the body that does not start with `fn` is no
+    /// method: the error says what such a body holds.
     fn parse_method(&mut self, methods: &mut Vec<FnDecl>, body: FnBody) -> Result<bool> {
         let start = self.pos;
         self.fn_stub = None;
@@ -3023,8 +3015,14 @@ impl<'src> Parser<'src> {
         // `trait Display for User { ... }` is an impl
         // `trait Display { ... }` is a declaration. The disambiguation
         // accepts `where` too, for the form
-        // `trait Foo(a) where a: Bound { ... }`.
-        if self.at(&Token::Fn) || self.at(&Token::LBrace) || self.at(&Token::Where) {
+        // `trait Foo(a) where a: Bound { ... }`. A word behind the
+        // header can only be the `for` of an impl.
+        let word = match self.peek() {
+            Token::Ident(word) => Some(intern::resolve(*word)),
+            _ => None,
+        };
+        let is_for = word.as_deref() == Some("for");
+        if !is_for && (word.is_none() || !supertraits.is_empty()) {
             // Trait declaration. For the decl form, `trait_args` holds the
             // trait's type parameters; they must be lowercase idents.
             // Reported once the declaration is parsed, so that parsing
@@ -3084,10 +3082,13 @@ impl<'src> Parser<'src> {
             // `trait Foo(a) where a: Display { ... }`. Each impl must
             // supply a concrete type arg satisfying the bounds.
             let param_where_clauses = self.parse_where_clauses_opt()?;
-            let open = match self.at(&Token::LBrace) {
-                true => Some(self.advance().span),
-                false => None,
-            };
+            let open = self.expect(&Token::LBrace).map_err(|err| {
+                err.with_help(format!(
+                    "a trait's methods stand in braces; one without methods is `trait {} {{}}`",
+                    intern::resolve(name)
+                ))
+            })?;
+            let open = open.span;
             let methods = self.parse_methods(open, "trait body", FnBody::Optional)?;
             if let Some(error) = qualified_name_error {
                 return Err(error);
@@ -3115,7 +3116,25 @@ impl<'src> Parser<'src> {
                      declarations, not on trait impls",
                 ));
             }
-            self.expect(&Token::Ident(intern::intern("for")))?;
+            if !is_for {
+                let d = Diagnostic::error(
+                    Code::ExpectedToken,
+                    self.span(),
+                    format!("expected `for`, found {}", self.found()),
+                );
+                return Err(match (word.as_deref(), self.next_on_line()) {
+                    (Some("extends"), Some(Token::Ident(base))) => d.with_help(format!(
+                        "a supertrait is written behind a `:`, `trait {}: {} {{ ... }}`",
+                        intern::resolve(name),
+                        intern::resolve(*base)
+                    )),
+                    _ => d.with_help(
+                        "an impl is written `trait Show for Point { ... }`, a trait of its own \
+                         `trait Show { ... }`",
+                    ),
+                });
+            }
+            self.advance();
             // No trait has a lower-case name (see the declaration above):
             // the impl is refused at the name, not as an impl of a trait
             // that is not declared.
@@ -3280,7 +3299,7 @@ impl<'src> Parser<'src> {
             // Multi-trait bounds via `+` are supported: `where a: Show + Hash`.
             let where_clauses = self.parse_where_clauses_opt()?;
             let open = self.expect(&Token::LBrace)?.span;
-            let methods = self.parse_methods(Some(open), "impl body", FnBody::NeededInImpl)?;
+            let methods = self.parse_methods(open, "impl body", FnBody::NeededInImpl)?;
             Ok(Decl::TraitImpl(TraitImpl {
                 trait_module,
                 trait_name: name,

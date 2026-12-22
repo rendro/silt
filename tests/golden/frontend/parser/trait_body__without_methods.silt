@@ -1,0 +1,4 @@
+-- cmd: check
+-- exit: 0
+trait Show {}
+fn main() { println(1) }
