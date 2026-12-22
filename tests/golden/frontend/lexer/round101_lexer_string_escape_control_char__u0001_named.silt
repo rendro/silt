@@ -1,7 +1,7 @@
 -- cmd: check
 -- exit: 1
--- Backslash + U+0001 is named as \\u{1} in the unknown-escape message.
--- stderr-contains: unknown escape sequence: \\u{1}
+-- Backslash + U+0001 is named as \u{1}, at the backslash.
+-- stderr-contains: a `\` in front of the character `\u{1}` is no escape
 fn main() {
   let s = "a\b"
 }

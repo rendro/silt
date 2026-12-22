@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: silt has no references: leave out the `&`
+fn main() {
+  match Some(1) {
+    Some(&x) -> println(x)
+    _ -> ()
+  }
+}

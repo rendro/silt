@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: silt has no `..<`
+-- stderr-contains: write `1..2`
+fn main() {
+  println(1..<3)
+}

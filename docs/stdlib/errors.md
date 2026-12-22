@@ -142,7 +142,7 @@ in a type of its own (`float.Empty` is not `int.Empty`).
 |---------|--------|---------|
 | `ParseFormat(String)` | message | the text did not match a pattern that could have given the value |
 | `OutOfRange(String)` | message | field out of valid range (e.g. month=13) |
-| `InvalidFormat(String)` | what is wrong | the pattern of `time.format`, `time.format_date`, `time.parse` or `time.parse_date` is no format, or one from which no text could give the value (no time of day for a `DateTime`, no date, empty) |
+| `InvalidFormat(String)` | what is wrong | the pattern of `time.format`, `time.format_date`, `time.parse`, `time.parse_date` or `time.parse_instant` is no format, or one from which no text could give the value (no time of day for a `DateTime`, no date, empty) |
 
 ### `BytesError` (requires `import bytes`)
 
@@ -172,7 +172,7 @@ Returned by `uuid.parse`.
 
 ### `CsvError` (requires `import csv`)
 
-Returned by `csv.split_line` and `csv.parse`.
+Returned by `csv.split_line`, `csv.parse` and `csv.parse_with`.
 
 | Variant | Fields | Meaning |
 |---------|--------|---------|

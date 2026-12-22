@@ -1,0 +1,4 @@
+-- cmd: check
+-- exit: 0
+import list
+fn main() { println(list.length([1])) }

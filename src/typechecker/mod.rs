@@ -516,8 +516,8 @@ pub(crate) struct TypeChecker {
     /// function's or a closure's), with the operand's type: a body that
     /// gives no Result or Option is then the `?`'s error.
     pub(super) qmark_decided: HashMap<Span, Type>,
-    /// The uses that need one of several bounds of one trait of an
-    /// annotation variable at arguments not known yet, checked at the
+    /// The uses of an annotation variable that need a bound it has not, or
+    /// one of several of one trait, at arguments not known yet, checked at the
     /// end of the function's body (`settle_open_bound_uses`).
     pub(super) open_bound_uses: Vec<(RigidId, TraitKey, Vec<Type>, Origin)>,
     /// Names of function declarations that were synthesized by parser

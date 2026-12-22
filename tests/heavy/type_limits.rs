@@ -455,3 +455,21 @@ fn repeated_bounds_names_and_left_out_fields_are_told_in_linear_time() {
         );
     }
 }
+
+/// Each error shows a window of its line, and finds where it starts
+/// without a step over every character in front of it: 16,384 errors on
+/// one line took minutes (4,096 took 27 s, and four times that for twice
+/// as many).
+#[test]
+#[cfg(target_os = "linux")]
+fn many_errors_on_one_long_line_are_told_in_linear_time() {
+    const N: usize = 16_384;
+    let items: Vec<String> = (0..N)
+        .map(|i| format!("\"é日\" == \"é日\", zz{i} == 1"))
+        .collect();
+    let source = format!("fn main() {{\n  let _ = [{}]\n}}\n", items.join(", "));
+    let (code, stderr, _, took) = check_measured("errors_on_one_line", &source);
+    assert_eq!(code, 1);
+    assert!(stderr.contains(&format!("undefined variable 'zz{}'", N - 1)));
+    assert!(took < std::time::Duration::from_secs(120), "took {took:?}");
+}

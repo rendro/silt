@@ -31,8 +31,8 @@ task. Every other task stops where it is, and nothing is waited for: no
 running task, no sleep, no pending I/O. The failures of tasks that nobody
 joined are not reported. What the program printed before the call is written
 out to stdout and stderr; a file that a task streams to ends where that task
-stopped. A program that must finish its work first tells its tasks to stop
-over a channel and joins them, then calls `exit`.
+stopped. A program that must finish its work first lets its calls return,
+then calls `exit`.
 
 An exit code is 0 to 255. Any other code is a runtime error, raised where
 `exit` is called: `process.exit: exit code 256 is out of range 0 to 255`.

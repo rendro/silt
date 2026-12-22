@@ -1,5 +1,5 @@
-error[lex]: unknown escape sequence: \\t
- --> round101_lexer_string_escape_control_char__tab_named.silt:6:15
+error[lex]: a `\` in front of the character `\t` is no escape
+ --> round101_lexer_string_escape_control_char__tab_named.silt:6:13
    |
  6 |   let s = "a\	b"
-   |              	^ unknown escape sequence: \\t
+   |             ^ a `\` in front of the character `\t` is no escape

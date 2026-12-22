@@ -9,6 +9,7 @@ error[type]: method 'f2' is not declared in trait 'Tr'
     |
  13 | trait Tr for json.Value { fn f2(self) -> Int { 2 } }
     |                           ^^^^^^^^^^^^^^^^^^^^^^^^ method 'f2' is not declared in trait 'Tr'
+  = help: did you mean `f`?
 
 error[type]: `Conv` takes 1 type argument here: write `Conv(a)`
  --> impl_and_pattern_messages_write_another_modules_names.silt:15:1

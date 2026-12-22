@@ -136,9 +136,14 @@ mod os {
     extern "C" fn on_signal(signal: libc::c_int) {
         // The system's way is back for the next signal, then the reader
         // is told which one came (1 for SIGINT, 0 for SIGTERM).
+        // The code it interrupts may be about to read `errno`, which a
+        // failed write (a full pipe) sets: it is put back.
+        let errno = errno_place();
         // SAFETY: signal(2) and write(2) are async-signal-safe, and so
-        // are the atomics (lock-free); the buffer is the handler's own.
+        // are the atomics (lock-free) and the thread's own `errno`; the
+        // buffer is the handler's own.
         unsafe {
+            let interrupted = *errno;
             for (installed, signal) in INSTALLED.iter().zip(SIGNALS) {
                 if installed.swap(false, Ordering::SeqCst) {
                     libc::signal(signal, libc::SIG_DFL);
@@ -150,6 +155,22 @@ mod os {
                 (&raw const byte).cast::<libc::c_void>(),
                 1,
             );
+            *errno = interrupted;
+        }
+    }
+
+    /// Where the thread's `errno` is; on a Unix whose place is not known
+    /// here, a place nothing reads.
+    fn errno_place() -> *mut libc::c_int {
+        // SAFETY: the calls take nothing and give the thread's own place.
+        #[cfg(target_os = "linux")]
+        return unsafe { libc::__errno_location() };
+        #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+        return unsafe { libc::__error() };
+        #[cfg(not(any(target_os = "linux", target_vendor = "apple", target_os = "freebsd")))]
+        {
+            static UNKNOWN: AtomicI32 = AtomicI32::new(0);
+            UNKNOWN.as_ptr()
         }
     }
 

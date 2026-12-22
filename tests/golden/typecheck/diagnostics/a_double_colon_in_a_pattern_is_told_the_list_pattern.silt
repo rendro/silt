@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: write `[x, ..xs]`
+fn sum(l: List(Int)) -> Int {
+  match l {
+    [] -> 0
+    x :: xs -> x + sum(xs)
+  }
+}
+fn main() {
+  println(sum([1]))
+}

@@ -28,8 +28,9 @@ Three design commitments shape everything:
 
 - You don't manage memory or lifetimes. silt frees memory by
   reference counting; there is no garbage collector.
-- You don't write type annotations. Inference is complete for idiomatic
-  code.
+- You write few type annotations: a function that reads a field of a
+  parameter names the parameter's record type (`user: User`), and the
+  rest is inferred.
 - You don't get zero-cost abstractions — silt is an interpreter, not a
   native compiler. If you need every cycle, silt is the wrong tool.
 - You do get: Result + `?`, exhaustive pattern matching, ADTs, traits,

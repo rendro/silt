@@ -3,7 +3,7 @@ error[type]: trait `Dec` for `Map(k, a)` needs `json.Decode` of each type parame
     |
  16 | trait Dec for Map(k, a) where a: json.Decode {}
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
-  = help: add `k: json.Decode` to the impl's `where` clause
+  = help: write the bounds of the impl as `where a: json.Decode, k: json.Decode`
 
 error[type]: `via` cannot decode `Map(Int, Int)`: a decoded map's key type must be String
  --> a_builtin_container_through_a_supertrait_impl.silt:32:30

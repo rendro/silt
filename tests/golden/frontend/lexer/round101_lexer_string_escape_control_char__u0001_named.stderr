@@ -1,5 +1,5 @@
-error[lex]: unknown escape sequence: \\u{1}
- --> round101_lexer_string_escape_control_char__u0001_named.silt:6:15
+error[lex]: a `\` in front of the character `\u{1}` is no escape
+ --> round101_lexer_string_escape_control_char__u0001_named.silt:6:13
    |
  6 |   let s = "a\␁b"
-   |               ^ unknown escape sequence: \\u{1}
+   |             ^ a `\` in front of the character `\u{1}` is no escape

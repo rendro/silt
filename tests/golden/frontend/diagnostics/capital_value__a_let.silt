@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: error[parse]: 'MAX_SIZE' starts with a capital: a value's name starts with a lower-case letter
+-- stderr-contains: write `max_size`
+-- stderr-not-contains: undefined
+let MAX_SIZE = 10
+fn main() { println(MAX_SIZE) }

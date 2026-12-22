@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected {, found fn
+-- stderr-contains: a trait's methods stand in braces; one without methods is `trait Show {}`
+-- stderr-contains: silt:7:3
+trait Show
+  fn show(self) -> String
+}
+fn main() { println(1) }

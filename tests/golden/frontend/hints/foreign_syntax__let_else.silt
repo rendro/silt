@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: a `let` has no `else`
+-- stderr-contains: write `when let Some(x) = e else { ... }`
+-- stderr-not-contains: silt has no `if`
+fn main() {
+  let e = Some(1)
+  let Some(x) = e else { return }
+  println(x)
+}

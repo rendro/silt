@@ -461,7 +461,10 @@ impl TypeChecker {
             false => (
                 format!("'{name}' is a type, but '{shown}' is a trait of type constructors"),
                 appliable.then(|| {
-                    format!("write the variable with its type argument, as in `xs: {name}(Int)`")
+                    format!(
+                        "write the variable with its type argument in the signature, as in \
+                         `xs: {name}(Int)` or `-> {name}(Int)`"
+                    )
                 }),
             ),
             true => (

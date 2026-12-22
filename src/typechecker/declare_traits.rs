@@ -108,13 +108,6 @@ impl TypeChecker {
             self.show_bound(sup, &in_names(sup_args)),
             self.show_bound(trait_needed, &in_names(&needed_args)),
         );
-        // The help names every variable that needs a bound.
-        let bounds: Vec<String> = (missing.iter())
-            .map(|(v, t, args)| {
-                format!("{}: {}", name_of(*v), self.show_bound(*t, &in_names(args)))
-            })
-            .collect();
-        let bounds = bounds.join(", ");
         // (An impl for every tuple names no part, and no bound can
         // help: the supertrait holds for a tuple by its parts.)
         if !named && key.1.is_builtin("Tuple") {
@@ -126,10 +119,7 @@ impl TypeChecker {
             self.error(Code::MissingTraitImpl, message, span);
             return true;
         }
-        let help = match named {
-            true => format!("add `where {bounds}` to the impl"),
-            false => format!("write the impl for `{shown_ty}`, with `where {bounds}`"),
-        };
+        let help = self.missing_bounds_help(key, &self_ty, &missing);
         self.error_help(
             Code::MissingTraitImpl,
             (
@@ -251,7 +241,7 @@ impl TypeChecker {
             let Some((var, trait_needed, needed_args)) = missing.first().cloned() else {
                 continue;
             };
-            let (names, named, mapping) = self.impl_var_naming(key, &self_ty);
+            let (names, _, mapping) = self.impl_var_naming(key, &self_ty);
             let name_of = |var: TyVar| {
                 (names.iter())
                     .find(|(v, _)| *v == var)
@@ -263,16 +253,6 @@ impl TypeChecker {
                     .collect()
             };
             let shown_args = shown(&impl_args, &mapping);
-            let bounds: Vec<String> = (missing.iter())
-                .map(|(v, t, args)| {
-                    format!(
-                        "{}: {}",
-                        name_of(*v),
-                        self.show_bound(*t, &shown(args, &mapping))
-                    )
-                })
-                .collect();
-            let bounds = bounds.join(", ");
             // (Of an argument built from the variable, which part needs
             // it.)
             let part = match self.apply(arg) {
@@ -294,17 +274,59 @@ impl TypeChecker {
                 param,
                 self.show_bound(*bound, &shown(written_args, &declared)),
             );
-            let help = match named {
-                true => format!("add `where {bounds}` to the impl"),
-                false => format!(
-                    "write the impl for `{}`, with `where {bounds}`",
-                    self.show_type(&substitute_vars(&self_ty, &mapping))
-                ),
-            };
+            let help = self.missing_bounds_help(key, &self_ty, &missing);
             self.error_help(Code::MissingTraitImpl, (message, Some(help)), span);
             return true;
         }
         false
+    }
+
+    /// The help of an impl `key` for `self_ty` whose header lacks the
+    /// bounds `missing`: every variable that needs one, by the names the
+    /// header gives them.
+    fn missing_bounds_help(
+        &self,
+        key: ImplKey,
+        self_ty: &Type,
+        missing: &[(TyVar, TraitKey, Vec<Type>)],
+    ) -> String {
+        let (names, named, _) = self.impl_var_naming(key, self_ty);
+        let bound = |var: TyVar, tr: TraitKey, args: &[Type]| {
+            let name = (names.iter())
+                .find(|(v, _)| *v == var)
+                .map_or_else(|| intern("a"), |(_, name)| *name);
+            (name, self.show_named(tr, args, &names))
+        };
+        let brought: Vec<(TyVar, TraitKey)> = (missing.iter())
+            .flat_map(|(var, tr, _)| self.supertraits_of(*tr).into_iter().map(|t| (*var, t)))
+            .collect();
+        // (Those a missing one brings are not written beside it.)
+        let written: Vec<(Symbol, String)> = (self.tables.impl_preds.get(&key).into_iter())
+            .flatten()
+            .filter_map(|pred| match pred {
+                Pred::Trait {
+                    tr, args, subject, ..
+                } => match self.apply(subject) {
+                    Type::Var(var) if !args.is_empty() || !brought.contains(&(var, *tr)) => {
+                        Some(bound(var, *tr, args))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let missing: Vec<(Symbol, String)> = (missing.iter())
+            .map(|(var, tr, args)| bound(*var, *tr, args))
+            .collect();
+        let bounded = (self.tables.impl_preds.get(&key)).is_some_and(|preds| !preds.is_empty());
+        match named {
+            true => add_bounds_help(bounded, &written, &missing),
+            false => format!(
+                "write the impl for `{}`, with `{}`",
+                self.show_type(&self.with_names(self_ty, &names)),
+                where_clause(&missing)
+            ),
+        }
     }
 
     /// Say with the last error that an impl it needs asks for itself, if
@@ -1712,28 +1734,28 @@ impl TypeChecker {
         };
         let of_trait = defs.get(tr.id.0).module;
         let of_type = defs.get(target_type.id.0).module;
+        // (By the name the file has for the module: a dependency's library
+        // calls itself `lib`.)
         let named = |module: crate::defs::ModuleId| {
-            (!module.is_builtin()).then(|| {
-                self.tables
-                    .module_names
-                    .get(&module)
-                    .map_or_else(|| "?".to_string(), |name| resolve(*name))
+            (!module.is_builtin()).then(|| match self.module_written(module) {
+                Some(written) => written.module_shown(),
+                None => format!("module '{}'", resolve(self.module_name)),
             })
         };
         let tr = self.show_trait(tr);
         let place = match (named(of_trait), named(of_type)) {
             (Some(t), Some(y)) if t == y => {
-                format!("it may be written in module '{t}', which declares both")
+                format!("it may be written in {t}, which declares both")
             }
             (Some(t), Some(y)) => format!(
-                "it may be written in module '{t}', which declares the trait, \
-                 or in module '{y}', which declares the type"
+                "it may be written in {t}, which declares the trait, or in {y}, which \
+                 declares the type"
             ),
             (Some(t), None) => {
-                format!("it may be written in module '{t}', which declares the trait")
+                format!("it may be written in {t}, which declares the trait")
             }
             (None, Some(y)) => {
-                format!("it may be written in module '{y}', which declares the type")
+                format!("it may be written in {y}, which declares the type")
             }
             (None, None) => "both are builtin, so no module may write it".to_string(),
         };
@@ -2674,15 +2696,20 @@ impl TypeChecker {
             if let Some(names) = &trait_method_names
                 && !names.contains(&method.name)
             {
-                self.error(
-                    Code::InvalidTraitImpl,
-                    format!(
-                        "method '{}' is not declared in trait '{}'",
-                        method.name,
-                        self.impl_trait_name(ti)
-                    ),
-                    method.span,
+                // (One the impl writes too is not the one meant.)
+                let mut others: Vec<String> = (names.iter())
+                    .filter(|name| ti.methods.iter().all(|m| m.name != **name))
+                    .map(|name| resolve(*name))
+                    .collect();
+                others.sort();
+                let help = super::suggest::suggest_similar(&resolve(method.name), others.iter())
+                    .map(|meant| format!("did you mean `{meant}`?"));
+                let message = format!(
+                    "method '{}' is not declared in trait '{}'",
+                    method.name,
+                    self.impl_trait_name(ti)
                 );
+                self.error_help(Code::InvalidTraitImpl, (message, help), method.span);
             }
         }
     }
@@ -2791,19 +2818,25 @@ impl TypeChecker {
             .collect::<Vec<_>>()
             .join(", ");
         let decode = self.written_builtin("json.Decode");
-        let bounds = (undecoded.iter())
-            .map(|param| format!("{param}: {decode}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let written: Vec<(Symbol, String)> = (ti.where_clauses.iter())
+            .map(|wc| {
+                let mut bound = Qualifier::written(wc.trait_module, wc.trait_name);
+                if !wc.trait_args.is_empty() {
+                    let args: Vec<String> = wc.trait_args.iter().map(type_expr_text).collect();
+                    bound = format!("{bound}({})", args.join(", "));
+                }
+                (wc.type_param, bound)
+            })
+            .collect();
+        let bounds: Vec<(Symbol, String)> = (undecoded.iter())
+            .map(|param| (intern(param), decode.clone()))
+            .collect();
         let message = format!(
             "trait `{trait_name}` for `{header}` needs `{decode}` of each type parameter, \
              as `{trait_name}` has `{decode}` as a supertrait: {missing} {} not bounded by it",
             if undecoded.len() == 1 { "is" } else { "are" }
         );
-        let help = match ti.where_clauses.is_empty() {
-            true => format!("write `trait {trait_name} for {header} where {bounds}`"),
-            false => format!("add `{bounds}` to the impl's `where` clause"),
-        };
+        let help = add_bounds_help(!written.is_empty(), &written, &bounds);
         self.error_help(Code::InvalidTraitImpl, (message, Some(help)), ti.span);
     }
 
@@ -4381,7 +4414,12 @@ impl TypeChecker {
 
     /// The trait `tr` at the trait arguments `args`, each type variable
     /// by its name in `names` (`_` for one without).
-    fn show_named(&self, tr: TraitKey, args: &[Type], names: &[(TyVar, Symbol)]) -> String {
+    pub(super) fn show_named(
+        &self,
+        tr: TraitKey,
+        args: &[Type],
+        names: &[(TyVar, Symbol)],
+    ) -> String {
         let named: Vec<Type> = (args.iter())
             .map(|arg| self.with_names(arg, names))
             .collect();
@@ -4611,7 +4649,14 @@ impl TypeChecker {
                 ),
             }
         };
-        self.error_help(Code::DuplicateDeclaration, (message, help), ti.span);
+        let mut d = Diagnostic::error(Code::DuplicateDeclaration, ti.span, message);
+        d.help.extend(help);
+        if let Some(earlier) = self.tables.trait_impl_spans.get(&(tr, ty, met))
+            && earlier.is_in_source()
+        {
+            d = d.with_label(*earlier, "first written here");
+        }
+        self.errors.push(d);
     }
 
     /// Whether the trait `tr` is given as many type arguments, `got`, as it
@@ -4673,6 +4718,40 @@ fn builtin_arity(name: &str) -> Option<usize> {
     (crate::types::builtins::lookup(name).and_then(|b| b.arity))
         .map(|a| a as usize)
         .or_else(|| crate::defs::opaque_type_arity(name))
+}
+
+/// The `where` clause of `bounds`, each a variable and a bound it has:
+/// `where a: Equal + Compare, b: Hash`.
+fn where_clause(bounds: &[(Symbol, String)]) -> String {
+    let mut vars: Vec<(Symbol, Vec<&str>)> = Vec::new();
+    for (var, bound) in bounds {
+        match vars.iter_mut().find(|(known, _)| known == var) {
+            Some((_, own)) if own.contains(&bound.as_str()) => {}
+            Some((_, own)) => own.push(bound),
+            None => vars.push((*var, vec![bound])),
+        }
+    }
+    let vars: Vec<String> = (vars.iter())
+        .map(|(var, own)| format!("{var}: {}", own.join(" + ")))
+        .collect();
+    format!("where {}", vars.join(", "))
+}
+
+/// The help that gives an impl the bounds `missing`: beside those of its
+/// `where` clause, if it is `bounded` by one, that stay (`written`). A
+/// variable is bounded once, its bounds joined with `+`.
+fn add_bounds_help(
+    bounded: bool,
+    written: &[(Symbol, String)],
+    missing: &[(Symbol, String)],
+) -> String {
+    if !bounded {
+        return format!("add `{}` to the impl", where_clause(missing));
+    }
+    format!(
+        "write the bounds of the impl as `{}`",
+        where_clause(&[written, missing].concat())
+    )
 }
 
 /// Whether the impl header argument `arg` is `_`, the argument an impl

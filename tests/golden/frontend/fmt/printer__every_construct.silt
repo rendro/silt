@@ -4,7 +4,7 @@
 -- qualified names, closures in every place.
 import a.{ }
 import b . { x , y , }
-pub trait T ( a , ) : m.S ( a ) + U where a : m.V + W ( Int , ) + X
+pub trait T ( a , ) : m.S ( a ) + U where a : m.V + W ( Int , ) + X {
   fn f ( self ) -> m.Q ( a , )
 }
 trait m.T ( Int ) for m.Box ( a , ) where a : T ( Int ) { }

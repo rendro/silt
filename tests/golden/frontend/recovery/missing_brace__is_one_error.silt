@@ -1,0 +1,17 @@
+-- cmd: check
+-- exit: 1
+import int
+
+fn main() {
+  let t = int.parse("1")
+  match t
+    Ok(n) -> println(n)
+    Err(_) -> println("bad")
+  }
+  let a = int.parse("2")
+  println("a is {a}")
+  let a = int.parse("3")
+  println("b is {a}")
+}
+
+let y = z

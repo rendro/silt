@@ -1,0 +1,8 @@
+-- cmd: check
+-- exit: 0
+fn main() {
+  match 3 {
+    x when x > 0 -> println(x)
+    _ -> ()
+  }
+}

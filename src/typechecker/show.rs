@@ -715,17 +715,23 @@ impl TypeChecker {
     }
 
     /// The quick fix for a value where a `Result` is expected: wrap the
-    /// expression in `Ok(...)`.
-    pub(super) fn add_ok_wrap_fix(d: &mut Diagnostic, got: &Type, expected: &Type) {
+    /// expression in `Ok(...)`, or `Result.Ok(...)` where the module binds
+    /// `Ok` to something else.
+    pub(super) fn add_ok_wrap_fix(&self, d: &mut Diagnostic, got: &Type, expected: &Type) {
         let is_result = |t: &Type| matches!(t, Type::Generic(n, _) if n.is_builtin("Result"));
         if is_result(expected) && !is_result(got) && d.span.is_in_source() {
+            let ok = match ["Ok", "Result"].map(|name| self.binds_here(intern(name))) {
+                [false, _] => "Ok",
+                [true, false] => "Result.Ok",
+                [true, true] => return,
+            };
             let (start, end) = (
                 Span::point(d.span.file, d.span.start),
                 Span::point(d.span.file, d.span.end),
             );
             d.fixes.push(crate::diagnostic::Fix {
-                title: "Wrap expression in `Ok(...)`".to_string(),
-                edits: vec![(start, "Ok(".to_string()), (end, ")".to_string())],
+                title: format!("Wrap expression in `{ok}(...)`"),
+                edits: vec![(start, format!("{ok}(")), (end, ")".to_string())],
             });
         }
     }
@@ -853,6 +859,14 @@ impl TypeChecker {
             _ if let Some(is) = self.what_the_name_is(res, (module, intern(name)), false) => {
                 (format!("{message}: {is}"), None)
             }
+            _ if module.is_none() && matches!(name, "Void" | "Unit") => (
+                message,
+                Some(
+                    "the type with no value of interest is `()`: write `()`, or leave a \
+                     function's result type out"
+                        .to_string(),
+                ),
+            ),
             Some((false, type_name)) => (message, Some(format!("did you mean {type_name}?"))),
             None => (message, None),
         }
@@ -1240,6 +1254,21 @@ pub(crate) enum ModuleWritten {
 }
 
 impl ModuleWritten {
+    /// The module in a message: `module 'da'`, `package inner`, `module
+    /// util of package da`.
+    pub(crate) fn module_shown(&self) -> String {
+        match self {
+            ModuleWritten::Named(module) => format!("module '{module}'"),
+            ModuleWritten::Described { package, module } => {
+                let parts = [("module", module), ("package", package)];
+                (parts.iter())
+                    .filter_map(|(what, name)| name.map(|name| format!("{what} {name}")))
+                    .collect::<Vec<_>>()
+                    .join(" of ")
+            }
+        }
+    }
+
     /// The type `name` of such a module: `da.AppError`; `InErr of
     /// package inner`, `UErr of module util of package da`, `T of module
     /// other` (the arguments of a generic one stand before the

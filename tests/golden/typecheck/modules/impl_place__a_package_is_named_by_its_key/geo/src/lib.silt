@@ -1,0 +1,5 @@
+pub type Pt { x: Int }
+
+pub trait Sh {
+  fn sh(self) -> String
+}

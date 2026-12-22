@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 0
+fn main() {
+  let e = Some(1)
+  when let Some(x) = e else { return }
+  println(x)
+}

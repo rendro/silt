@@ -486,6 +486,23 @@ pub(crate) fn resolve_module(
             scope.types.entry(*name).or_insert(Binding::Poisoned);
         }
     }
+    // `let MAX_SIZE = 10`: refused, and what the name means is unknown.
+    for decl in &program.decls {
+        if let Decl::Let { pattern, .. } = decl
+            && let Some(name) = lone_capital(pattern)
+            && !scope.values.contains_key(&name)
+            && !scope.types.contains_key(&name)
+            && !builtins.prelude.values.contains_key(&name)
+            && !builtins.prelude.types.contains_key(&name)
+            && !imports.values().any(|imported| match imported {
+                Imported::Cell(_, scope) => scope.exports.values.contains_key(&name),
+                _ => false,
+            })
+        {
+            diagnostics.push(capital_value(name, pattern.span));
+            scope.values.insert(name, Binding::Poisoned);
+        }
+    }
     // The trait of an impl that names no trait is reported at the impl;
     // a call through the trait is not reported again.
     for decl in &program.decls {
@@ -690,6 +707,32 @@ pub(super) fn refuse_past_limit(
         let limit = crate::bytecode::ops::Limit { what, count, max };
         diagnostics.push(crate::bytecode::emit::limit_diagnostic(limit, span));
     }
+}
+
+/// The name of a pattern that is a capital name alone, `MAX_SIZE`: a
+/// variant without fields, or a value's name with the wrong letter.
+fn lone_capital(pattern: &Pattern) -> Option<Symbol> {
+    match &pattern.kind {
+        PatternKind::Constructor {
+            qualifier,
+            name,
+            args,
+            ..
+        } if qualifier.is_empty() && args.is_empty() && pattern.res.is_none() => Some(*name),
+        _ => None,
+    }
+}
+
+/// The error of a `let` or a parameter at `span` whose whole pattern is
+/// the capital name `name`, no variant in scope.
+fn capital_value(name: Symbol, span: Span) -> Diagnostic {
+    let text = resolve(name);
+    Diagnostic::error(
+        Code::NameCase,
+        span,
+        format!("'{text}' starts with a capital: a value's name starts with a lower-case letter"),
+    )
+    .with_help(format!("write `{}`", crate::parser::lower_name(&text)))
 }
 
 /// Enter the definitions of `program` and bind them in `scope`. A type
@@ -1609,7 +1652,8 @@ struct Resolver<'a> {
     /// method of a bound of `a` where no value is named `a`.
     type_vars: Vec<Symbol>,
     /// The type parameters of the header of the impl whose methods are
-    /// resolved: a call may give one as a type (`json.decode(v, Tree(a))`).
+    /// resolved, and `Self` there and in a trait's default bodies: a call
+    /// may give one as a type (`json.decode(v, Tree(a))`).
     header_vars: Vec<Symbol>,
     /// Whether the call resolved next is a type before a dot (`Box(a)`
     /// of `Box(a).zero()`), whose arguments may name type variables of
@@ -2088,6 +2132,12 @@ impl Resolver<'_> {
     /// Warn when the local `name`, bound at `at`, hides a module, an
     /// alias or a name that an import binds.
     fn warn_if_hiding(&mut self, name: Symbol, at: Span) {
+        self.warn_hiding("local", name, at);
+    }
+
+    /// Warn when the `what` (a local, a type variable) `name` hides at
+    /// `at` a name that an import binds.
+    fn warn_hiding(&mut self, what: &str, name: Symbol, at: Span) {
         let Some(imported) = self.imported_names.get(&name).copied() else {
             return;
         };
@@ -2107,24 +2157,24 @@ impl Resolver<'_> {
                     });
                 let help = match (name == module, alias) {
                     (true, Some(alias)) => format!(
-                        "rename the local, or import the module under another name: \
+                        "rename the {what}, or import the module under another name: \
                          `import {module} as {alias}`"
                     ),
-                    _ => "rename the local, or import the module under another name".into(),
+                    _ => format!("rename the {what}, or import the module under another name"),
                 };
                 Diagnostic::warning(
                     Code::HiddenImport,
                     at,
-                    format!("local '{name}' hides the imported module '{module}'"),
+                    format!("{what} '{name}' hides the imported module '{module}'"),
                 )
                 .with_help(help)
             }
             ImportedName::Item(module) => Diagnostic::warning(
                 Code::HiddenImport,
                 at,
-                format!("local '{name}' hides '{name}', imported from module '{module}'"),
+                format!("{what} '{name}' hides '{name}', imported from module '{module}'"),
             )
-            .with_help("rename the local"),
+            .with_help(format!("rename the {what}")),
         };
         self.diagnostics.push(d);
     }
@@ -2511,11 +2561,7 @@ impl Resolver<'_> {
                 );
                 self.where_clauses(&mut t.param_where_clauses);
                 // (`Self` is a type in a default body: `Self.empty()`.)
-                let around = std::mem::replace(&mut self.type_vars, vec![intern("Self")]);
-                for m in &mut t.methods {
-                    self.fn_decl(m);
-                }
-                self.type_vars = around;
+                self.methods_of(vec![intern("Self")], vec![intern("Self")], &mut t.methods);
             }
             Decl::TraitImpl(ti) => {
                 ti.trait_res = self.trait_name(ti.trait_module, ti.trait_name, ti.trait_name_span);
@@ -2528,20 +2574,16 @@ impl Resolver<'_> {
                     self.type_expr(arg);
                 }
                 self.where_clauses(&mut ti.where_clauses);
-                // (The header's type variables are its methods' too.)
-                let mut header = ti.target_param_names.clone();
+                // (The header's type variables are its methods' too, and
+                // `Self` is the type it is for.)
+                let mut given = ti.target_param_names.clone();
+                given.push(intern("Self"));
+                let mut header = given.clone();
                 for te in ti.trait_args.iter().chain(&ti.target_type_args) {
                     type_vars_of(te, &mut header);
                 }
                 header.extend(ti.where_clauses.iter().map(|wc| wc.type_param));
-                let around = std::mem::replace(&mut self.type_vars, header);
-                let around_header =
-                    std::mem::replace(&mut self.header_vars, ti.target_param_names.clone());
-                for m in &mut ti.methods {
-                    self.fn_decl(m);
-                }
-                self.type_vars = around;
-                self.header_vars = around_header;
+                self.methods_of(header, given, &mut ti.methods);
             }
             Decl::Let {
                 pattern, ty, value, ..
@@ -2591,6 +2633,23 @@ impl Resolver<'_> {
             }
             Decl::Import(..) => {}
         }
+    }
+
+    /// The methods of a trait or an impl, in which `type_vars` are types
+    /// and a call may give each of `header_vars` as one.
+    fn methods_of(
+        &mut self,
+        type_vars: Vec<Symbol>,
+        header_vars: Vec<Symbol>,
+        methods: &mut [FnDecl],
+    ) {
+        let around = std::mem::replace(&mut self.type_vars, type_vars);
+        let around_header = std::mem::replace(&mut self.header_vars, header_vars);
+        for m in methods {
+            self.fn_decl(m);
+        }
+        self.type_vars = around;
+        self.header_vars = around_header;
     }
 
     fn where_clauses(&mut self, clauses: &mut [WhereClause]) {
@@ -2686,7 +2745,7 @@ impl Resolver<'_> {
             if let Some(ty) = &mut param.ty {
                 self.type_expr(ty);
             }
-            self.pattern(&mut param.pattern);
+            self.binding_pattern(&mut param.pattern);
             self.bind_params(&param.pattern);
         }
         self.expr(&mut f.body);
@@ -2933,7 +2992,21 @@ impl Resolver<'_> {
 
     // ── Patterns ──
 
+    /// The pattern of a `let` or of a parameter. A capital name alone that
+    /// is no variant is refused, and binds the value as a name does.
+    fn binding_pattern(&mut self, pattern: &mut Pattern) {
+        if let Some(name) = lone_capital(pattern)
+            && self.lookup_global_value(name).is_none()
+        {
+            self.error(capital_value(name, pattern.span));
+            pattern.kind = PatternKind::Ident(name);
+        }
+        self.pattern(pattern);
+    }
+
     fn pattern(&mut self, pattern: &mut Pattern) {
+        // (The parser refused it: `Some()`.)
+        let refused = pattern.res == Some(Res::Error);
         let span = pattern.span;
         match &mut pattern.kind {
             PatternKind::Constructor {
@@ -2946,7 +3019,7 @@ impl Resolver<'_> {
                 for arg in args {
                     self.pattern(arg);
                 }
-                pattern.res = res;
+                pattern.res = if refused { Some(Res::Error) } else { res };
             }
             PatternKind::Record {
                 module,
@@ -3318,19 +3391,14 @@ impl Resolver<'_> {
     /// The type `id` names: through an alias, the type the alias names.
     fn through_alias(&self, id: DefId) -> DefId {
         let mut at = id;
-        for _ in 0..64 {
+        // (Of a cycle, reported where it is declared, some type of it.)
+        for _ in 0..=self.own_aliases.len() {
             match self.own_aliases.get(&at) {
                 Some(next) => at = *next,
-                None => {
-                    let next = self.defs.through_alias(at);
-                    if next == at {
-                        break;
-                    }
-                    at = next;
-                }
+                None => break,
             }
         }
-        at
+        self.defs.through_alias(at)
     }
 
     /// The variant `name` of the type `ty` (an alias: of the type it
@@ -3675,7 +3743,7 @@ impl Resolver<'_> {
                         }
                         _ => self.expr(value),
                     }
-                    self.pattern(pattern);
+                    self.binding_pattern(pattern);
                     self.bind_pattern_locals(pattern);
                 }
                 Stmt::When {
@@ -3768,21 +3836,12 @@ impl Resolver<'_> {
                     self.expr(v);
                 }
             }
-            // (`Self` among the types of a tuple of types, `(Self, Int)` in a
-            // trait's default body, is the type, as it is given to a
-            // call: `List(Self)`.)
+            // (A tuple of types, `(a, Int)`, names types as a call's
+            // arguments do.)
             ExprKind::Tuple(elems) => {
+                let of_type = std::mem::take(&mut self.type_receiver);
                 for e in elems {
-                    match e.kind {
-                        ExprKind::Ident(name)
-                            if name == intern("Self")
-                                && self.type_vars.contains(&intern("Self"))
-                                && self.lookup_value(intern("Self")).is_none() =>
-                        {
-                            e.res = Some(Res::Local);
-                        }
-                        _ => self.expr(e),
-                    }
+                    self.argument(e, of_type);
                 }
             }
             ExprKind::SetLit(elems) => {
@@ -3827,7 +3886,7 @@ impl Resolver<'_> {
                     if let Some(ty) = &mut param.ty {
                         self.type_expr(ty);
                     }
-                    self.pattern(&mut param.pattern);
+                    self.binding_pattern(&mut param.pattern);
                     self.bind_params(&param.pattern);
                 }
                 self.expr(body);
@@ -3983,29 +4042,35 @@ impl Resolver<'_> {
                     });
                     a.res = Some(Res::Error);
                 }
-                // `json.parse(s, Self)` in a trait's default body: `Self`
-                // is a type, given as a call's type argument.
-                _ if matches!(a.kind, ExprKind::Ident(name) if name == intern("Self"))
-                    && self.type_vars.contains(&intern("Self"))
-                    && self.lookup_value(intern("Self")).is_none() =>
-                {
-                    a.res = Some(Res::Local);
-                }
-                _ if let ExprKind::Ident(name) = a.kind
-                    && (self.header_vars.contains(&name)
-                        || (of_type && self.type_vars.contains(&name)))
-                    && self.lookup_value(name).is_none() =>
-                {
-                    a.res = Some(Res::Local);
-                }
-                _ if of_type && matches!(a.kind, ExprKind::Call(..)) => {
-                    self.type_receiver = true;
-                    self.expr(a);
-                    self.type_receiver = false;
-                }
-                _ => self.expr(a),
+                _ => self.argument(a, of_type),
             }
         }
+    }
+
+    /// An argument of a call or a part of a tuple. A type variable of the
+    /// impl's header, or `Self`, that no value is named is a type there
+    /// (`json.parse(s, Self)`, `json.decode(v, (a, Int))`); of a type
+    /// before a dot (`of_type`), each of the signature's is.
+    fn argument(&mut self, e: &mut Expr, of_type: bool) {
+        if let ExprKind::Ident(name) = e.kind
+            && (self.header_vars.contains(&name) || (of_type && self.type_vars.contains(&name)))
+            && self.no_value(name)
+        {
+            e.res = Some(Res::Local);
+            return;
+        }
+        self.type_receiver = of_type && matches!(e.kind, ExprKind::Call(..) | ExprKind::Tuple(_));
+        self.expr(e);
+        self.type_receiver = false;
+    }
+
+    /// Whether `name`, a type variable, names no value here, so that it
+    /// is the type: a module is no value.
+    fn no_value(&self, name: Symbol) -> bool {
+        matches!(
+            self.lookup_value(name),
+            None | Some(Found::Binding(Binding::Module(_)))
+        )
     }
 
     /// A closure that names itself where its name meant something else
@@ -4494,7 +4559,7 @@ impl Resolver<'_> {
             return res;
         }
         let ExprKind::Ident(head_name) = obj.kind else {
-            self.type_receiver = matches!(obj.kind, ExprKind::Call(..));
+            self.type_receiver = matches!(obj.kind, ExprKind::Call(..) | ExprKind::Tuple(_));
             self.expr(obj);
             self.type_receiver = false;
             // `m.Box.default()`: the type, not its variant of that name.
@@ -4532,6 +4597,23 @@ impl Resolver<'_> {
                     by: HiddenBy::Local(local),
                 });
             }
+            return None;
+        }
+        // `a.empty()`: a method of the bound of a type variable of the
+        // signature, which no value is named.
+        // (A module of its name is meant by `a.Greet`, as no method is
+        // capitalised, and by `string.length` of `s: string`, a type
+        // refused where it is written.)
+        let module = || {
+            let mut name = resolve(head_name);
+            name[..1].make_ascii_uppercase();
+            self.lookup_value(head_name).is_some()
+                && (resolve(field).starts_with(char::is_uppercase)
+                    || crate::builtins::registry::is_prelude_type(&name))
+        };
+        if self.type_vars.contains(&head_name) && self.no_value(head_name) && !module() {
+            self.warn_hiding("type variable", head_name, head_span);
+            obj.res = Some(Res::Local);
             return None;
         }
         match self.lookup_global_value(head_name) {
@@ -4600,12 +4682,6 @@ impl Resolver<'_> {
             None if matches!(self.imports.get(&head_name), Some(Imported::Poisoned)) => {
                 obj.res = Some(Res::Error);
                 Some(Res::Error)
-            }
-            // `a.empty()`: a method of the bound of a type variable of the
-            // signature, which no value is named.
-            None if self.type_vars.contains(&head_name) => {
-                obj.res = Some(Res::Local);
-                None
             }
             // `money.parse(s)` without `import money`: a module of the
             // package (`src/money.silt`) or a key of its `[dependencies]`.

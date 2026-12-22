@@ -1,0 +1,4 @@
+-- cmd: check
+-- exit: 0
+fn f(g: Fn(Int) -> Int) -> Int { g(1) }
+fn main() { println(f({ x -> x })) }

@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: silt has no `|` between types
+-- stderr-contains: declare `type Either { First(Int), Second(String) }`, and write `Either`
+-- stderr-not-contains: int.bit_or
+fn f(x: Int | String) -> Int { 1 }
+fn main() { println(f(1)) }

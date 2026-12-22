@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 0
+fn main() {
+  let xs = [2]
+  println([0, 1, ..xs])
+}

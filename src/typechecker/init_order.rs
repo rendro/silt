@@ -888,13 +888,13 @@ impl TypeChecker {
             }
             out
         };
-        let mut near: Vec<Vec<usize>> = (0..nodes.len())
+        let mut needs: Vec<Vec<usize>> = (0..nodes.len())
             .map(|n| match past_of[n] {
                 Some(_) => reads(n).to_vec(),
                 None => with_past(&edges[n]),
             })
             .collect();
-        near.extend(plain.iter().map(|&n| with_past(&edges[n])));
+        needs.extend(plain.iter().map(|&n| with_past(&edges[n])));
         // The strongly connected parts of the node graph: a ring through
         // a `let` (a way over `needs` back to it) is a way over the node
         // graph back to it, so it never leaves the `let`'s part, and the
@@ -925,8 +925,7 @@ impl TypeChecker {
         // (Searched only from a `let` that reaches itself: one search
         // from each `let` of a chain of n, each needing all before it,
         // took time n cubed.)
-        let on_a_ring = on_a_ring(&lets, &near);
-        drop(near);
+        let on_a_ring = on_a_ring(&lets, &needs);
         for &start in &lets {
             if in_ring.contains(&start) || !on_a_ring.contains(&start) {
                 continue;
@@ -985,53 +984,16 @@ impl TypeChecker {
             );
         }
         self.let_rings = in_ring.iter().map(|&n| nodes[n].span).collect();
-        // What each `let` needs but the `let`s of a ring: the same graph,
-        // in which a `let` of a ring is passed through (by a node of its
-        // own, `through`, past one that is not plain; by the node past a
-        // plain one) and needed by nobody, and a plain `let` needs what
-        // it reads outside the rings. The order below is the one of all
-        // that each needs, as each placed `let` has what it needs placed
-        // before it; a node that is no `let` is passed as soon as what it
-        // stands for is placed.
-        let ring_lets: Vec<usize> = (lets.iter().copied())
-            .filter(|n| in_ring.contains(n) && past_of[*n].is_none())
-            .collect();
-        let mut through_of: Vec<Option<usize>> = vec![None; nodes.len()];
-        for (k, &n) in ring_lets.iter().enumerate() {
-            through_of[n] = Some(nodes.len() + plain.len() + k);
+        // (A program with a ring is reported and never compiled: no order
+        // would do.)
+        if !in_ring.is_empty() {
+            return lets.iter().map(|&n| nodes[n].span).collect();
         }
-        let in_order = |targets: &[usize]| -> Vec<usize> {
-            let mut out = Vec::with_capacity(targets.len());
-            for &t in targets {
-                match (in_ring.contains(&t), past_of[t]) {
-                    (true, Some(past)) => out.push(past),
-                    (true, None) => out.extend(through_of[t]),
-                    (false, past) => {
-                        out.push(t);
-                        out.extend(past);
-                    }
-                }
-            }
-            out
-        };
-        let mut needs: Vec<Vec<usize>> = (0..nodes.len())
-            .map(|n| match past_of[n] {
-                Some(_) => (reads(n).iter())
-                    .copied()
-                    .filter(|t| !in_ring.contains(t))
-                    .collect(),
-                None => in_order(&edges[n]),
-            })
-            .collect();
-        needs.extend(plain.iter().map(|&n| in_order(&edges[n])));
-        needs.extend(ring_lets.iter().map(|&n| in_order(&edges[n])));
-        // (The `let`s of a ring are reported; they keep their source
-        // order among the others.)
         // Each `let` once the ones it needs are in: of those ready, the
         // first written. Nodes that are no `let` may need each other
         // round (functions that call each other): each strongly connected
-        // part is one step, and no `let` outside a ring is in a part with
-        // another node (it would reach itself).
+        // part is one step, and no `let` is in a part with another node
+        // (it would reach itself).
         let place: HashMap<usize, usize> = lets.iter().enumerate().map(|(k, &n)| (n, k)).collect();
         let ids: Vec<usize> = (0..needs.len()).collect();
         let parts = strong_parts(&ids, &needs);

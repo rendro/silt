@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected {, found fn
+-- stderr-contains: one without methods is `trait Show {}`
+-- stderr-not-contains: found EOF
+trait Show
+fn main() { println(1) }

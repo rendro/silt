@@ -420,9 +420,9 @@ impl DefTable {
     /// aliases), any other definition itself.
     pub fn through_alias(&self, id: DefId) -> DefId {
         let mut at = id;
-        // (An alias names an alias a bounded number of times: a cycle
-        // is rejected where it is declared.)
-        for _ in 0..64 {
+        // (No chain has more links than there are aliases: a cycle, which
+        // is rejected where it is declared, ends too.)
+        for _ in 0..=self.alias_types.len() {
             match self.alias_types.get(&at) {
                 Some(next) => at = *next,
                 None => break,

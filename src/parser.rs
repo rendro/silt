@@ -243,6 +243,12 @@ enum Foreign<'a> {
     NextStatement,
 }
 
+/// The names of some comma-separated lists, for their errors and for the
+/// hints that belong to one of them.
+const CALL_ARGUMENTS: &str = "function call argument list";
+const FN_PARAMETERS: &str = "function parameter list";
+const RECORD_TYPE: &str = "record type";
+
 /// The error for an `if`, wherever one is met: silt branches on a
 /// condition with a `match` without a scrutinee, and the help shows its
 /// shape.
@@ -252,6 +258,9 @@ pub(crate) const NO_IF: &str =
 /// value.
 const LINE_START_PLUS: &str =
     "a line cannot start with `+`; to add to the line above, end that line with the `+`";
+/// The errors of `const x = 1` and `var x = 1`.
+const NO_CONST: &str = "silt has no `const`: a constant is `let x = 1`";
+const NO_VAR: &str = "silt has no `var`: a name is bound by `let x = 1`, and never changes";
 /// The error of a `++`, an operator of other languages.
 const NO_PLUS_PLUS: &str = "silt has no `++`: write `x + 1`, `list.concat(xs, ys)` for two lists and \
      `\"{a}{b}\"` for two strings";
@@ -709,6 +718,9 @@ impl<'src> Parser<'src> {
             Token::Colon if self.source.as_bytes().get(tok.span.end as usize) == Some(&b':') => {
                 "::".to_string()
             }
+            Token::StringMiddle(_) | Token::StringEnd(_) => {
+                "the `}` of the interpolation".to_string()
+            }
             ref kind => kind.to_string(),
         }
     }
@@ -799,10 +811,43 @@ impl<'src> Parser<'src> {
             )
     }
 
-    /// The user-facing message for `at_double_slash` sites. One string,
-    /// two emission points (declaration level and expression level).
-    const DOUBLE_SLASH_HINT: &'static str =
-        "silt line comments use '--', not '//' (block comments are '{- ... -}')";
+    /// The error of the `//` that `at_double_slash` found: a division
+    /// between two values on one line, and a comment anywhere else (a
+    /// name alone up to the end of the line may be a comment's word).
+    fn double_slash(&self) -> Diagnostic {
+        let first = self.pos.wrapping_sub(1);
+        let divides = self.pos >= 2
+            && self.tokens[first].kind == Token::Slash
+            && !self.starts_line[first]
+            && !self.starts_line[self.pos + 1]
+            && match self.tokens[self.pos + 1].kind {
+                Token::Int(_) | Token::Float(_) => true,
+                Token::Ident(_) => (self.tokens.get(self.pos + 2)).is_some_and(|behind| {
+                    !self.starts_line[self.pos + 2] && behind.kind.closes_bracket()
+                }),
+                _ => false,
+            };
+        if !divides {
+            return Diagnostic::error(
+                Code::UnsupportedSyntax,
+                self.span(),
+                "silt line comments use '--', not '//' (block comments are '{- ... -}')",
+            );
+        }
+        let d = Diagnostic::error(
+            Code::UnsupportedSyntax,
+            self.tokens[first].span.to(self.span()),
+            "silt has no `//`: `/` of two Ints is an Int (a line comment starts with `--`)",
+        );
+        let operands = (self.is_plain_value(first - 1))
+            .then(|| self.text_between(first - 1, first))
+            .flatten()
+            .zip(self.text_between(self.pos + 1, self.pos + 2));
+        match operands {
+            Some((left, right)) => d.with_help(format!("write `{left} / {right}`")),
+            None => d,
+        }
+    }
 
     fn expect(&mut self, expected: &Token) -> Result<Tok> {
         if self.at(expected) {
@@ -1116,7 +1161,7 @@ impl<'src> Parser<'src> {
     /// The error for the `what` opened at `open` (a block, a body, a
     /// parenthesized expression: no commas in it) whose `closer` is
     /// missing at the current token.
-    fn unclosed_err(&self, what: &str, closer: char, open: Span) -> Diagnostic {
+    fn unclosed_err(&self, what: &str, closer: &Token, open: Span) -> Diagnostic {
         Diagnostic::error(
             Code::UnclosedDelimiter,
             self.found_span(),
@@ -1126,6 +1171,19 @@ impl<'src> Parser<'src> {
             ),
         )
         .with_label(open, format!("the {what} starts here"))
+    }
+
+    /// The `closer` of the `what` opened at `open`: every bracket that a
+    /// comma-separated list does not end (`comma_list`) is closed here.
+    fn close_bracket(&mut self, what: &str, closer: &Token, open: Span) -> Result<()> {
+        if self.at(closer) {
+            self.advance();
+            return Ok(());
+        }
+        if let Some(d) = self.foreign_syntax(Foreign::Expect(closer)) {
+            return Err(d);
+        }
+        Err(self.with_line_start_help(self.unclosed_err(what, closer, open)))
     }
 
     /// True if the current token is a closing delimiter that is NOT the
@@ -1300,6 +1358,10 @@ impl<'src> Parser<'src> {
     /// so that uses of its name are not errors of their own.
     pub fn parse_program_recovering(&mut self) -> (Program, Vec<Diagnostic>) {
         let mut decls = Vec::new();
+        // Whether what comes next may still be of a declaration that
+        // failed: its body seems to end too early where a `{` is missing,
+        // and its other statements then stand between the declarations.
+        let mut in_failed = false;
         loop {
             // Text the lexer rejected in front of a declaration is not
             // the declaration's: the item starts behind it. (It is of
@@ -1314,7 +1376,14 @@ impl<'src> Parser<'src> {
                 || self.at(&Token::Pub) && self.fn_decl_at(start + 1)
                 || self.deep_pub_fn_at(start);
             self.fn_stub = None;
+            let indented_let = self.at(&Token::Let) && !self.at_margin();
+            if self.decl_starts_at(start) && !indented_let {
+                in_failed = false;
+            }
             match self.parse_decl() {
+                // (An indented `let` behind a failed declaration is one of
+                // its statements: its names may be bound twice.)
+                Ok(_) if in_failed && indented_let => self.names_of_failed(start..self.pos),
                 Ok(decl) => {
                     if let Some(err) = self.same_line_decl_err() {
                         decls.push(decl);
@@ -1348,7 +1417,12 @@ impl<'src> Parser<'src> {
                     self.skipped = true;
                     self.synchronize(start);
                     self.names_of_failed(start..self.pos);
-                    self.report(item..self.pos, e);
+                    // One error for a missing `{`, not one for each
+                    // statement behind it.
+                    if !(in_failed && e.code == Code::ExpectedDeclaration) {
+                        self.report(item..self.pos, e);
+                    }
+                    in_failed = true;
                 }
             }
         }
@@ -1708,6 +1782,26 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// The methods (`fn ...`) of a trait's or an impl's body (`what`),
+    /// and its `}`; `open` is its `{`.
+    fn parse_methods(&mut self, open: Span, what: &str, body: FnBody) -> Result<Vec<FnDecl>> {
+        let mut methods = Vec::new();
+        loop {
+            self.skip_rejected();
+            if self.at(&Token::RBrace) {
+                self.advance();
+                break;
+            }
+            if self.at(&Token::Eof) {
+                return Err(self.unclosed_err(what, &Token::RBrace, open));
+            }
+            if !self.parse_method(&mut methods, body)? {
+                break;
+            }
+        }
+        Ok(methods)
+    }
+
     /// A method of the body of a trait or an impl. One that fails in its
     /// body leaves its recovery stub (see `parse_fn_decl`): its error is
     /// recorded here, it is skipped to its end, and the body goes on
@@ -1717,34 +1811,6 @@ impl<'src> Parser<'src> {
     /// trait or the impl fails with it.) Returns whether the body goes
     /// on. A line in the body that does not start with `fn` is no
     /// method: the error says what such a body holds.
-    /// The methods (`fn ...`) of a trait's or an impl's body (`what`),
-    /// and its `}`; `open` is its `{` (a trait written without one
-    /// has none).
-    fn parse_methods(
-        &mut self,
-        open: Option<Span>,
-        what: &str,
-        body: FnBody,
-    ) -> Result<Vec<FnDecl>> {
-        let mut methods = Vec::new();
-        loop {
-            self.skip_rejected();
-            if self.at(&Token::RBrace) {
-                self.advance();
-                break;
-            }
-            if let Some(open) = open
-                && self.at(&Token::Eof)
-            {
-                return Err(self.unclosed_err(what, '}', open));
-            }
-            if !self.parse_method(&mut methods, body)? {
-                break;
-            }
-        }
-        Ok(methods)
-    }
-
     fn parse_method(&mut self, methods: &mut Vec<FnDecl>, body: FnBody) -> Result<bool> {
         let start = self.pos;
         self.fn_stub = None;
@@ -1942,11 +2008,7 @@ impl<'src> Parser<'src> {
             Token::Let => self.parse_let_decl(),
             _ => {
                 if self.at_double_slash() {
-                    return Err(Diagnostic::error(
-                        Code::UnsupportedSyntax,
-                        self.span(),
-                        Self::DOUBLE_SLASH_HINT,
-                    ));
+                    return Err(self.double_slash());
                 }
                 if let Some(d) = self.foreign_syntax(Foreign::Decl) {
                     return Err(d);
@@ -2110,6 +2172,14 @@ impl<'src> Parser<'src> {
         decl.params = self.parse_fn_params()?;
         if self.peek() == &Token::Arrow {
             self.advance();
+            // (`-> { x: Int }` is a record type without its name.)
+            if self.at(&Token::LBrace) && !self.field_name_and_colon_at(self.pos + 1) {
+                return Err(Diagnostic::error(
+                    Code::ExpectedType,
+                    self.span(),
+                    "the result type is missing: write it behind the `->`, or leave out the `->`",
+                ));
+            }
             decl.return_type = Some(self.parse_type_expr()?);
         }
         let where_clauses = self.parse_where_clauses_opt()?;
@@ -2160,7 +2230,7 @@ impl<'src> Parser<'src> {
         let open = self.expect(&Token::LParen)?.span;
         let mut first_type_param_span: Option<Span> = None;
         self.comma_list(
-            "function parameter list",
+            FN_PARAMETERS,
             open,
             ListEnd::Close(&Token::RParen),
             |p| {
@@ -2522,6 +2592,7 @@ impl<'src> Parser<'src> {
         let doc = self.doc_for_span(span);
         self.expect(&Token::Type)?;
         let (name, name_span) = self.expect_ident()?;
+        self.refuse_foreign_type_arguments(name, false)?;
 
         // Optional type parameters: type Result(a, e) { ... } or type Pair(a) = (a, a)
         let mut params: Vec<Symbol> = Vec::new();
@@ -2657,7 +2728,15 @@ impl<'src> Parser<'src> {
     /// `{` in front of them.
     fn parse_record_body(&mut self, open: Span) -> Result<TypeBody> {
         let mut first = true;
-        let fields = self.comma_list("record type", open, ListEnd::Close(&Token::RBrace), |p| {
+        let fields = self.comma_list(RECORD_TYPE, open, ListEnd::Close(&Token::RBrace), |p| {
+            if p.at(&Token::Pub) && p.next_on_line() != Some(&Token::Colon) {
+                return Err(Diagnostic::error(
+                    Code::UnsupportedSyntax,
+                    p.span(),
+                    "a field has no `pub` of its own: leave it out, the fields of a `pub type` \
+                     are seen wherever the type is",
+                ));
+            }
             let (name, name_span) = p.expect_field_name()?;
             // The body was taken for a record because its first name is
             // lower case. A first name without `:` that looks like an
@@ -2916,6 +2995,43 @@ impl<'src> Parser<'src> {
     /// `what` names the thing for the error about a second qualifier
     /// (module paths have one segment).
     fn parse_qualified_name(&mut self, what: &str) -> Result<(Option<Qualifier>, Symbol, Span)> {
+        let ascribed = self.pos > 0 && self.tokens[self.pos - 1].kind == Token::As;
+        let name = self.parse_name_and_qualifier(what)?;
+        self.refuse_foreign_type_arguments(name.1, ascribed)?;
+        Ok(name)
+    }
+
+    /// Refuse type arguments in `<..>` or `[..]` glued to the name
+    /// `name` of a type or a trait, just read. (`x as Int<y`, where the
+    /// type is `ascribed`, is a comparison, unless the `>` that closes
+    /// the `<` ends the expression.)
+    fn refuse_foreign_type_arguments(&self, name: Symbol, ascribed: bool) -> Result<()> {
+        let glued = self.pos > 0 && self.tokens[self.pos - 1].span.end == self.span().start;
+        let foreign = match self.peek() {
+            Token::Lt if ascribed => self
+                .type_arguments_end()
+                .and_then(|at| self.tokens.get(at + 1))
+                .is_some_and(|tok| {
+                    tok.kind.closes_bracket()
+                        || matches!(tok.kind, Token::Comma | Token::Arrow | Token::Eof)
+                }),
+            Token::Lt | Token::LBracket => true,
+            _ => false,
+        };
+        match glued && foreign && is_constructor(name) {
+            true => Err(Diagnostic::error(
+                Code::UnsupportedSyntax,
+                self.span(),
+                self.type_arguments_text(name),
+            )),
+            false => Ok(()),
+        }
+    }
+
+    fn parse_name_and_qualifier(
+        &mut self,
+        what: &str,
+    ) -> Result<(Option<Qualifier>, Symbol, Span)> {
         let (first, first_span) = self.expect_ident()?;
         if !self.at_on_line(&Token::Dot) || !matches!(self.next_on_line(), Some(Token::Ident(_))) {
             return Ok((None, first, first_span));
@@ -3023,8 +3139,14 @@ impl<'src> Parser<'src> {
         // `trait Display for User { ... }` is an impl
         // `trait Display { ... }` is a declaration. The disambiguation
         // accepts `where` too, for the form
-        // `trait Foo(a) where a: Bound { ... }`.
-        if self.at(&Token::Fn) || self.at(&Token::LBrace) || self.at(&Token::Where) {
+        // `trait Foo(a) where a: Bound { ... }`. A word behind the
+        // header can only be the `for` of an impl.
+        let word = match self.peek() {
+            Token::Ident(word) => Some(intern::resolve(*word)),
+            _ => None,
+        };
+        let is_for = word.as_deref() == Some("for");
+        if !is_for && (word.is_none() || !supertraits.is_empty()) {
             // Trait declaration. For the decl form, `trait_args` holds the
             // trait's type parameters; they must be lowercase idents.
             // Reported once the declaration is parsed, so that parsing
@@ -3084,10 +3206,13 @@ impl<'src> Parser<'src> {
             // `trait Foo(a) where a: Display { ... }`. Each impl must
             // supply a concrete type arg satisfying the bounds.
             let param_where_clauses = self.parse_where_clauses_opt()?;
-            let open = match self.at(&Token::LBrace) {
-                true => Some(self.advance().span),
-                false => None,
-            };
+            let open = self.expect(&Token::LBrace).map_err(|err| {
+                err.with_help(format!(
+                    "a trait's methods stand in braces; one without methods is `trait {} {{}}`",
+                    intern::resolve(name)
+                ))
+            })?;
+            let open = open.span;
             let methods = self.parse_methods(open, "trait body", FnBody::Optional)?;
             if let Some(error) = qualified_name_error {
                 return Err(error);
@@ -3115,7 +3240,25 @@ impl<'src> Parser<'src> {
                      declarations, not on trait impls",
                 ));
             }
-            self.expect(&Token::Ident(intern::intern("for")))?;
+            if !is_for {
+                let d = Diagnostic::error(
+                    Code::ExpectedToken,
+                    self.span(),
+                    format!("expected `for`, found {}", self.found()),
+                );
+                return Err(match (word.as_deref(), self.next_on_line()) {
+                    (Some("extends"), Some(Token::Ident(base))) => d.with_help(format!(
+                        "a supertrait is written behind a `:`, `trait {}: {} {{ ... }}`",
+                        intern::resolve(name),
+                        intern::resolve(*base)
+                    )),
+                    _ => d.with_help(
+                        "an impl is written `trait Show for Point { ... }`, a trait of its own \
+                         `trait Show { ... }`",
+                    ),
+                });
+            }
+            self.advance();
             // No trait has a lower-case name (see the declaration above):
             // the impl is refused at the name, not as an impl of a trait
             // that is not declared.
@@ -3280,7 +3423,7 @@ impl<'src> Parser<'src> {
             // Multi-trait bounds via `+` are supported: `where a: Show + Hash`.
             let where_clauses = self.parse_where_clauses_opt()?;
             let open = self.expect(&Token::LBrace)?.span;
-            let methods = self.parse_methods(Some(open), "impl body", FnBody::NeededInImpl)?;
+            let methods = self.parse_methods(open, "impl body", FnBody::NeededInImpl)?;
             Ok(Decl::TraitImpl(TraitImpl {
                 trait_module,
                 trait_name: name,
@@ -3339,6 +3482,9 @@ impl<'src> Parser<'src> {
             ));
         }
         let (name, _) = self.expect_ident()?;
+        if let Some(d) = self.foreign_import(name) {
+            return Err(d);
+        }
 
         // `.{ ... }` and `as` may continue the import on the next line;
         // anything else there starts the next declaration.
@@ -3426,9 +3572,74 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// The error of what stands at the cursor behind `import name`:
+    /// `import std::list`, `import list, map`.
+    fn foreign_import(&self, name: Symbol) -> Option<Diagnostic> {
+        if self.nl_before() {
+            return None;
+        }
+        let path = self.found() == "::";
+        if !path && !self.at(&Token::Comma) {
+            return None;
+        }
+        // The names behind the first one, each behind its `::` or `,`.
+        let step = if path { 3 } else { 2 };
+        let mut names = vec![name];
+        let mut at = self.pos;
+        while !self.starts_line[at]
+            && self.tokens[at].kind == self.tokens[self.pos].kind
+            && let Some(Token::Ident(name)) = self.tokens.get(at + step - 1).map(|tok| &tok.kind)
+        {
+            names.push(*name);
+            at += step;
+        }
+        let whole = names.len() > 1 && (self.starts_line[at] || self.tokens[at].kind == Token::Eof);
+        if !path {
+            let d = Diagnostic::error(
+                Code::UnsupportedSyntax,
+                self.span(),
+                "an `import` names one module",
+            );
+            let each: Vec<String> = (names.iter())
+                .map(|name| format!("`import {name}`"))
+                .collect();
+            return Some(match whole {
+                true => d.with_help(format!(
+                    "write {}, each on a line of its own",
+                    each.join(", ")
+                )),
+                false => d,
+            });
+        }
+        let builtin = |name: Symbol| crate::module::is_builtin_module(&intern::resolve(name));
+        let last = *names.last()?;
+        let before = names[names.len().saturating_sub(2)];
+        let fix = match whole {
+            false => None,
+            // (`list::map` is an item of `list`, not the module `map`.)
+            true if builtin(before) || is_constructor(last) => {
+                Some(format!("import {before}.{{ {last} }}"))
+            }
+            true if builtin(last) => Some(format!("import {last}")),
+            true => None,
+        };
+        let d = Diagnostic::error(
+            Code::UnsupportedSyntax,
+            self.found_span(),
+            "a module is imported by one name, not by a path with `::`",
+        );
+        Some(match fix {
+            Some(fix) => d.with_help(format!("write `{fix}`")),
+            None => {
+                d.with_help("a module is `import name`, and items of it are `import name.{ item }`")
+            }
+        })
+    }
+
     // ── Type expressions ─────────────────────────────────────────────
 
     fn parse_type_expr(&mut self) -> Result<TypeExpr> {
+        let before = (self.pos.checked_sub(1)).map(|at| self.tokens[at].kind.clone());
         let ty = self.nested(
             "type nesting exceeds maximum depth",
             Self::parse_type_expr_inner,
@@ -3447,7 +3658,45 @@ impl<'src> Parser<'src> {
                  leaves to each impl is a parameter of the trait, `trait Stream(item)`",
             ));
         }
+        // (`x as Int?` is `(x as Int)?`, and `type C = A | B` is told
+        // how variants are declared.)
+        if self.at_on_line(&Token::Question) && before != Some(Token::As) {
+            let d = Diagnostic::error(
+                Code::UnsupportedSyntax,
+                self.span(),
+                "silt has no `?` on a type: a value that may be missing is an `Option`",
+            );
+            return Err(match self.written(ty.span) {
+                Some(ty) => d.with_help(format!("write `Option({ty})`")),
+                None => d,
+            });
+        }
+        if self.at_on_line(&Token::Bar) && !matches!(before, Some(Token::As | Token::Eq)) {
+            return Err(self.type_union(&ty));
+        }
         Ok(ty)
+    }
+
+    /// The error of the `|` at the cursor, behind the type `first`: `Int |
+    /// String`.
+    fn type_union(&mut self, first: &TypeExpr) -> Diagnostic {
+        let d = Diagnostic::error(
+            Code::UnsupportedSyntax,
+            self.span(),
+            "silt has no `|` between types: a value of one type or another is an enum's",
+        );
+        self.advance();
+        let errors = self.errors.len();
+        let second = self.parse_type_expr();
+        self.errors.truncate(errors);
+        let texts =
+            (second.ok()).and_then(|ty| self.written(first.span).zip(self.written(ty.span)));
+        match texts {
+            Some((first, second)) => d.with_help(format!(
+                "declare `type Either {{ First({first}), Second({second}) }}`, and write `Either`"
+            )),
+            None => d.with_help("declare a type with a variant for each"),
+        }
     }
 
     /// The rest of a function type after its `Fn`: `(A, B) -> C`.
@@ -3627,10 +3876,7 @@ impl<'src> Parser<'src> {
         let opener = self.span();
         self.expect(&Token::LBrace)?;
         let stmts = self.parse_stmt_list(&Token::RBrace)?;
-        if self.at(&Token::Eof) {
-            return Err(self.unclosed_err("block", '}', opener));
-        }
-        self.expect(&Token::RBrace)?;
+        self.close_bracket("block", &Token::RBrace, opener)?;
         Ok(self.mk_expr(ExprKind::Block(stmts), span))
     }
 
@@ -3749,6 +3995,9 @@ impl<'src> Parser<'src> {
         if let Some(d) = self.foreign_syntax(Foreign::NextStatement) {
             return d;
         }
+        if let Some(d) = self.if_let() {
+            return d;
+        }
         // `let r = if x { ... }`: the statement ended at a foreign keyword
         // read as an identifier, so point at the silt equivalent instead.
         if let Some(Tok {
@@ -3780,6 +4029,32 @@ impl<'src> Parser<'src> {
         )
     }
 
+    /// The error of `if let Some(x) = e {`, at its `let`.
+    fn if_let(&self) -> Option<Diagnostic> {
+        let before = &self.tokens[self.pos.checked_sub(1)?];
+        if !self.at(&Token::Let) || before.kind != Token::Ident(intern::intern("if")) {
+            return None;
+        }
+        let d = Diagnostic::error(
+            Code::UnsupportedSyntax,
+            before.span.to(self.span()),
+            "silt has no `if let`: a `match` takes a value apart",
+        );
+        let written = self
+            .line_text(self.pos + 1, |kind| *kind == Token::Eq)
+            .and_then(|(pattern, eq)| {
+                let (value, _) = self.line_text(eq + 1, |kind| *kind == Token::LBrace)?;
+                Some((pattern, value))
+            });
+        Some(match written {
+            Some((pattern, value)) => d.with_help(format!(
+                "write `match {value} {{`, then the arms `{pattern} -> ...` and `_ -> ...`, one \
+                 per line"
+            )),
+            None => d,
+        })
+    }
+
     /// G1 hint table: messages for control-flow keywords of other
     /// languages that silt lacks. `if`/`while`/`for`/`loop` lex as ordinary
     /// identifiers, so a user porting code gets a baffling generic parse
@@ -3801,6 +4076,8 @@ impl<'src> Parser<'src> {
     /// is a name a program may bind (`let new = ...`).
     fn newline_keyword_hint(text: &str) -> Option<&'static str> {
         match text {
+            "const" => Some(NO_CONST),
+            "var" => Some(NO_VAR),
             "new" => Some("silt has no `new`: a record is built by its type's name, `P { x: 1 }`"),
             "case" | "switch" => Some(
                 "silt has no `case` or `switch`: write `match x {`, then one `pattern -> value` arm \
@@ -3873,6 +4150,264 @@ impl<'src> Parser<'src> {
         None
     }
 
+    /// The text the program wrote from the token `from` on: up to a comma,
+    /// a closer or a token `stop` accepts, outside inner brackets, or to
+    /// the end of the line; and the token it ends in front of. `None` for
+    /// no text, one with a bracket still open where the line ends, or one
+    /// a message cannot quote. What a help writes is built of it.
+    fn line_text(&self, from: usize, stop: impl Fn(&Token) -> bool) -> Option<(&'src str, usize)> {
+        let depth = self.delim_depth_at(from);
+        let mut end = from;
+        while let Some(tok) = self.tokens.get(end) {
+            let line_ends = end > from && self.starts_line[end] || tok.kind == Token::Eof;
+            let here = self.delim_depth_at(end);
+            if line_ends && here > depth {
+                return None;
+            }
+            let closes = tok.kind.closes_bracket()
+                || matches!(tok.kind, Token::StringMiddle(_) | Token::StringEnd(_));
+            if line_ends
+                || here < depth
+                || here == depth && (closes || tok.kind == Token::Comma || stop(&tok.kind))
+            {
+                break;
+            }
+            end += 1;
+        }
+        let text = self.text_between(from, end)?;
+        Some((text, end))
+    }
+
+    /// The text from the token `from` to the one in front of `end`, if a
+    /// message can quote it.
+    fn text_between(&self, from: usize, end: usize) -> Option<&'src str> {
+        if from >= end {
+            return None;
+        }
+        self.written(self.tokens[from].span.to(self.tokens[end - 1].span))
+            .filter(|text| crate::diagnostic::quotable(text))
+    }
+
+    /// Whether the token at `at` is a value by itself: a name or a
+    /// literal.
+    fn is_plain_value(&self, at: usize) -> bool {
+        matches!(
+            self.tokens.get(at).map(|tok| &tok.kind),
+            Some(
+                Token::Ident(_)
+                    | Token::Int(_)
+                    | Token::Float(_)
+                    | Token::Bool(_)
+                    | Token::StringLit(_)
+            )
+        )
+    }
+
+    /// Whether an expression, a pattern or a type starts at the token
+    /// `at`, by the token in front of it: what a help rewrites is whole
+    /// from there on.
+    fn starts_whole(&self, at: usize) -> bool {
+        self.starts_line.get(at) == Some(&true)
+            || at.checked_sub(1).is_some_and(|before| {
+                matches!(
+                    self.tokens[before].kind,
+                    Token::Eq
+                        | Token::LParen
+                        | Token::LBracket
+                        | Token::LBrace
+                        | Token::Comma
+                        | Token::Colon
+                        | Token::Arrow
+                        | Token::Let
+                        | Token::Return
+                        | Token::Match
+                )
+            })
+    }
+
+    /// The token `at` in front of the current one starts a value that
+    /// ends there: a plain value, or parentheses.
+    fn operand_before(&self) -> Option<usize> {
+        let last = self.pos.checked_sub(1)?;
+        let first = match self.tokens[last].kind {
+            Token::RParen => {
+                let depth = self.delim_depth_at(last);
+                (0..last).rev().find(|&at| {
+                    self.tokens[at].kind == Token::LParen && self.delim_depth_at(at) == depth - 1
+                })?
+            }
+            _ if self.is_plain_value(last) => last,
+            _ => return None,
+        };
+        self.starts_whole(first).then_some(first)
+    }
+
+    /// The error of the `::` at the cursor. Glued between two names it is
+    /// a path of another language (`list::length`); else it puts an
+    /// element in front of a list (`x :: rest`).
+    fn double_colon(&self, place: Foreign) -> Option<Diagnostic> {
+        let second = self.tokens.get(self.pos + 1)?.span;
+        let span = self.span().to(second);
+        let left = self.pos.checked_sub(1).map(|at| &self.tokens[at]);
+        let right = self.tokens.get(self.pos + 2);
+        let pattern = matches!(place, Foreign::Expect(Token::Arrow | Token::Eq));
+        if let (Some(left), Some(right)) = (left, right)
+            && let (Token::Ident(module), Token::Ident(name)) = (&left.kind, &right.kind)
+            && left.span.end == span.start
+            && right.span.start == span.end
+            && (!pattern || is_constructor(*module) || is_constructor(*name))
+        {
+            return Some(Diagnostic::error(
+                Code::UnsupportedSyntax,
+                span,
+                format!(
+                    "silt writes `.` between a module or a type and its names, not `::`: \
+                     `{module}.{name}`"
+                ),
+            ));
+        }
+        let d = Diagnostic::error(
+            Code::UnsupportedSyntax,
+            span,
+            "silt has no `::`: a list is written in brackets, its first elements and then `..` \
+             and the rest",
+        );
+        // `x :: y :: rest`: every operand a plain value.
+        let mut items = vec![self.operand_before().filter(|at| self.is_plain_value(*at))];
+        let mut at = self.pos;
+        while self.tokens[at].kind == Token::Colon
+            && self.tokens.get(at + 1).map(|tok| &tok.kind) == Some(&Token::Colon)
+        {
+            items.push(Some(at + 2).filter(|at| self.is_plain_value(*at)));
+            at = (at + 3).min(self.tokens.len() - 1);
+        }
+        let ends = self.starts_line[at]
+            || self.tokens[at].kind.closes_bracket()
+            || matches!(
+                self.tokens[at].kind,
+                Token::Eof | Token::Comma | Token::Arrow | Token::Eq | Token::When
+            );
+        let texts: Option<Vec<&str>> = (items.iter())
+            .map(|item| item.and_then(|at| self.text_between(at, at + 1)))
+            .collect();
+        Some(match texts.as_deref() {
+            Some([first @ .., rest]) if ends => {
+                d.with_help(format!("write `[{}, ..{rest}]`", first.join(", ")))
+            }
+            _ => d,
+        })
+    }
+
+    /// The error of the `->` at the cursor behind the parameters of a
+    /// closure written without braces: `x -> x + 1`, `(x, y) -> x + y`.
+    fn bare_closure(&self) -> Option<Diagnostic> {
+        let start = self.operand_before().filter(|_| !self.nl_before())?;
+        // (A line that starts so is an arm of a `match` that ended.)
+        if self.starts_line[start] {
+            return None;
+        }
+        let params = match self.tokens[start].kind {
+            Token::LParen if start + 2 == self.pos => "",
+            Token::LParen => self.text_between(start + 1, self.pos - 1)?,
+            Token::Ident(name) if !is_constructor(name) => self.text_between(start, self.pos)?,
+            _ => return None,
+        };
+        let d = Diagnostic::error(
+            Code::UnsupportedSyntax,
+            self.span(),
+            "a closure is written in braces",
+        );
+        let space = if params.is_empty() { "" } else { " " };
+        Some(match self.line_text(self.pos + 1, |_| false) {
+            Some((body, _)) => d.with_help(format!("write `{{ {params}{space}-> {body} }}`")),
+            None => d.with_help("the parameters and the body stand in them, `{ x -> x + 1 }`"),
+        })
+    }
+
+    /// The error of the `->` at the cursor behind the parameters of a
+    /// function type written without `Fn`: `(Int) -> Int`, `Int -> Int`.
+    fn bare_function_type(&self) -> Option<Diagnostic> {
+        let d = Diagnostic::error(
+            Code::UnsupportedSyntax,
+            self.span(),
+            "a function type is written with `Fn`",
+        );
+        let start = self.operand_before()?;
+        // (`fn f(x -> Int)`: no type stands in front of it.)
+        if matches!(self.tokens[start].kind, Token::Ident(name) if !is_constructor(name)) {
+            return None;
+        }
+        let written = self.text_between(start, self.pos).and_then(|params| {
+            let (result, _) = self.line_text(self.pos + 1, |kind| *kind == Token::Eq)?;
+            Some(match self.tokens[start].kind {
+                Token::LParen => format!("write `Fn{params} -> {result}`"),
+                _ => format!("write `Fn({params}) -> {result}`"),
+            })
+        });
+        Some(match written {
+            Some(help) => d.with_help(help),
+            None => d.with_help("it is `Fn(Int) -> Int`"),
+        })
+    }
+
+    /// The error of what stands at the cursor behind a `..`: `1..=3`,
+    /// `1..<3`, `1...3`, `...xs`.
+    fn foreign_range(&self) -> Option<Diagnostic> {
+        let dots = self.pos.checked_sub(1)?;
+        let cur = self.tokens.get(self.pos)?;
+        if self.tokens[dots].kind != Token::DotDot || self.tokens[dots].span.end != cur.span.start {
+            return None;
+        }
+        let error = |message: &str| {
+            Diagnostic::error(
+                Code::UnsupportedSyntax,
+                self.tokens[dots].span.to(cur.span),
+                message,
+            )
+        };
+        let text = |at: usize| (self.is_plain_value(at)).then(|| self.text_between(at, at + 1))?;
+        let start = dots
+            .checked_sub(1)
+            .filter(|&at| self.tokens[at].span.end == self.tokens[dots].span.start);
+        let from = start.and_then(text);
+        let to = text(self.pos + 1);
+        Some(match cur.kind {
+            Token::Eq => {
+                let d = error("silt has no `..=`: a range holds its end");
+                match from.zip(to) {
+                    Some((from, to)) => d.with_help(format!("write `{from}..{to}`")),
+                    None => d,
+                }
+            }
+            Token::Lt => {
+                let d = error("silt has no `..<`: a range holds its end, so it ends one lower");
+                let end = match self.tokens.get(self.pos + 1).map(|tok| &tok.kind) {
+                    Some(Token::Int(end)) => end.checked_sub(1),
+                    _ => None,
+                };
+                match from.zip(end) {
+                    Some((from, end)) => d.with_help(format!("write `{from}..{end}`")),
+                    None => d,
+                }
+            }
+            Token::Dot if start.is_some() => {
+                let d = error("silt has no `...`: a range is written with `..`");
+                match from.zip(to) {
+                    Some((from, to)) => d.with_help(format!("write `{from}..{to}`")),
+                    None => d,
+                }
+            }
+            Token::Dot => {
+                let d = error("the elements of a list are put into another with `..`, not `...`");
+                match to {
+                    Some(list) => d.with_help(format!("write `..{list}`")),
+                    None => d,
+                }
+            }
+            _ => return None,
+        })
+    }
+
     /// The error for syntax of another language that silt does not have
     /// (E0109), at the current token, where the parser found something
     /// it cannot read in the place `place`: `::`, `===`, `+=`, `**`,
@@ -3890,9 +4425,6 @@ impl<'src> Parser<'src> {
         let name = |tok: Option<&Tok>| match tok.map(|t| &t.kind) {
             Some(Token::Ident(s)) => Some(intern::resolve(*s)),
             _ => None,
-        };
-        let capital = |tok: Option<&Tok>| {
-            name(tok).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_uppercase()))
         };
         // The text the program wrote from `from` to `to`, both tokens.
         let written = |from: &Tok, to: &Tok| {
@@ -3916,23 +4448,25 @@ impl<'src> Parser<'src> {
         let operator = |message: String| error_at(prev.expect("a previous token"), message, None);
         // (Anywhere: operators of other languages.)
         match &cur.kind {
-            Token::Colon if before(Token::Colon) => {
-                let to = self
-                    .tokens
-                    .get(self.pos + 2)
-                    .filter(|t| matches!(t.kind, Token::Ident(_)));
-                let example = match (name(prev), to.and_then(|t| name(Some(t)))) {
-                    (Some(left), Some(right)) => format!("`{left}.{right}`"),
-                    _ => "`list.length`".to_string(),
-                };
-                let d = Diagnostic::error(
-                    Code::UnsupportedSyntax,
-                    cur.span.to(next.expect("a second colon").span),
-                    format!(
-                        "silt writes `.` between a module or a type and its names, not `::`: {example}"
-                    ),
-                );
-                return Some(d);
+            Token::Colon if before(Token::Colon) => return self.double_colon(place),
+            Token::Eq | Token::Lt | Token::Dot if after(Token::DotDot) => {
+                return self.foreign_range();
+            }
+            Token::Arrow if matches!(place, Foreign::Expr | Foreign::List(CALL_ARGUMENTS)) => {
+                return self.bare_closure();
+            }
+            Token::Arrow
+                if matches!(
+                    place,
+                    Foreign::List(
+                        FN_PARAMETERS
+                            | RECORD_TYPE
+                            | "enum variant field list"
+                            | "generic type argument list"
+                    )
+                ) =>
+            {
+                return self.bare_function_type();
             }
             Token::Eq if after(Token::EqEq) => {
                 return operator("silt writes `==`, not `===`".into());
@@ -3946,6 +4480,13 @@ impl<'src> Parser<'src> {
                      interpolation, `\"{a}{b}\"`"
                         .into(),
                 );
+            }
+            Token::Eq if before(Token::Gt) && place == Foreign::Expect(&Token::Colon) => {
+                return Some(Diagnostic::error(
+                    Code::UnsupportedSyntax,
+                    cur.span.to(next?.span),
+                    "silt writes `:` between a key and its value, not `=>`",
+                ));
             }
             Token::Eq if before(Token::Gt) => {
                 return self.fat_arrow_at(self.pos);
@@ -4026,7 +4567,8 @@ impl<'src> Parser<'src> {
                         "silt has no `enum`: a type with variants is `type Color { Red, Green }`"
                             .into()
                     }
-                    Some("const") => "silt has no `const`: a constant is `let x = 1`".into(),
+                    Some("const") => NO_CONST.into(),
+                    Some("var") => NO_VAR.into(),
                     Some(w @ ("def" | "function" | "func" | "fun")) => format!(
                         "silt has no `{w}`: a function is declared with `fn`, \
                          `fn add(x: Int, y: Int) -> Int {{ x + y }}`"
@@ -4046,11 +4588,6 @@ impl<'src> Parser<'src> {
                     }
                     Some("async") => "silt has no `async`: work runs at the same time with `task.join([f, g])`".into(),
                     _ => match &cur.kind {
-                        Token::Lt | Token::LBracket
-                            if capital(prev) && prev.is_some_and(|p| glued(p, cur)) =>
-                        {
-                            self.type_arguments_text(prev?)
-                        }
                         Token::Eq if prev.is_some_and(|p| p.kind == Token::RParen) => {
                             "a function's body is a block: `fn add(x: Int, y: Int) -> Int { x + y }`"
                                 .into()
@@ -4083,11 +4620,6 @@ impl<'src> Parser<'src> {
                         None,
                     )
                 }
-                Token::Lt | Token::LBracket
-                    if capital(prev) && prev.is_some_and(|p| glued(p, cur)) =>
-                {
-                    error(&self.type_arguments_text(prev?), None)
-                }
                 Token::Ident(_)
                     if *expected == Token::Eq
                         && name(prev).as_deref() == Some("assert")
@@ -4100,13 +4632,14 @@ impl<'src> Parser<'src> {
                         None,
                     )
                 }
-                Token::Ident(_)
-                    if *expected == Token::Arrow && name(Some(cur)).as_deref() == Some("if") =>
-                {
-                    error(
-                        "a guard of a match arm is written `when`: `1 when x > 0 ->`",
-                        None,
-                    )
+                Token::LBrace | Token::Arrow if *expected == Token::Else => {
+                    let d = Diagnostic::error(
+                        Code::UnsupportedSyntax,
+                        cur.span,
+                        "a `when` has no block or value of its own: its `else` says what happens \
+                         when the condition is false",
+                    );
+                    Some(d.with_help(format!("to branch on a condition, {NO_IF_HELP}")))
                 }
                 Token::Ident(_)
                     if *expected == Token::Eq
@@ -4124,7 +4657,7 @@ impl<'src> Parser<'src> {
             },
             Foreign::List(what) => match &cur.kind {
                 Token::Colon
-                    if what == "function call argument list"
+                    if what == CALL_ARGUMENTS
                         && matches!(prev.map(|p| &p.kind), Some(Token::Ident(_))) =>
                 {
                     error(
@@ -4132,6 +4665,14 @@ impl<'src> Parser<'src> {
                         None,
                     )
                 }
+                Token::Eq if what == FN_PARAMETERS => error(
+                    "a parameter has no default: every call passes a value for it",
+                    None,
+                ),
+                Token::Eq if what == RECORD_TYPE => error(
+                    "a field has no default: every record gives a value for it",
+                    None,
+                ),
                 Token::Eq
                     if what == "record literal"
                         && matches!(prev.map(|p| &p.kind), Some(Token::Ident(_))) =>
@@ -4148,18 +4689,13 @@ impl<'src> Parser<'src> {
                         None,
                     )
                 }
-                Token::Ident(_) if what == "record type" && self.nl_before() => error(
+                Token::Ident(_) if what == RECORD_TYPE && self.nl_before() => error(
                     "the fields of a record type are separated by commas: `name: String,`",
                     None,
                 ),
                 _ => None,
             },
-            Foreign::Pattern => match &cur.kind {
-                Token::Else if next.is_some_and(|n| n.kind == Token::Arrow) => {
-                    error("the arm for every other value is `_ ->`", None)
-                }
-                _ => None,
-            },
+            Foreign::Pattern => None,
             Foreign::NextStatement
                 if cur.kind == Token::Not
                     && prev.is_some_and(|p| glued(p, cur))
@@ -4222,11 +4758,8 @@ impl<'src> Parser<'src> {
     /// The text for type arguments written in `<..>` or `[..]` behind the
     /// type name `name`: they are written in parentheses (and a
     /// declaration's parameters are lowercase names).
-    fn type_arguments_text(&self, name: &Tok) -> String {
-        let written = match &name.kind {
-            Token::Ident(s) => intern::resolve(*s),
-            _ => "List".to_string(),
-        };
+    fn type_arguments_text(&self, name: Symbol) -> String {
+        let written = intern::resolve(name);
         let declaring = self
             .tokens
             .get(self.pos.saturating_sub(2))
@@ -4236,27 +4769,10 @@ impl<'src> Parser<'src> {
                 "a type's parameters are written in parentheses, lowercase: `type {written}(t)`"
             );
         }
-        // The arguments as written between the `<` or `[` at hand and its
-        // partner on the line, if it has one there.
-        let (open, close) = match self.peek() {
-            Token::Lt => (Token::Lt, Token::Gt),
-            _ => (Token::LBracket, Token::RBracket),
-        };
-        let mut depth = 0usize;
-        let mut partner = None;
-        for (i, tok) in self.tokens.iter().enumerate().skip(self.pos) {
-            if i > self.pos && self.starts_line[i] {
-                break;
-            }
-            if tok.kind == open {
-                depth += 1;
-            } else if tok.kind == close {
-                depth -= 1;
-                if depth == 0 {
-                    partner = Some(i);
-                    break;
-                }
-            }
+        let partner = self.type_arguments_end();
+        // `Int[]`: a list of them.
+        if self.at(&Token::LBracket) && partner == Some(self.pos + 1) && written != "List" {
+            return format!("a list type is written `List({written})`");
         }
         // Arguments written but not shown (their partner is on another
         // line, or their text is not quotable): `...`. `Int` stands only for
@@ -4269,6 +4785,30 @@ impl<'src> Parser<'src> {
             "type arguments are written in parentheses: `{written}({})`",
             args.as_deref().unwrap_or("Int")
         )
+    }
+
+    /// The token that closes the `<` or `[` at the cursor, if its line has
+    /// one.
+    fn type_arguments_end(&self) -> Option<usize> {
+        let (open, close) = match self.peek() {
+            Token::Lt => (Token::Lt, Token::Gt),
+            _ => (Token::LBracket, Token::RBracket),
+        };
+        let mut depth = 0usize;
+        for (i, tok) in self.tokens.iter().enumerate().skip(self.pos) {
+            if i > self.pos && self.starts_line[i] {
+                break;
+            }
+            if tok.kind == open {
+                depth += 1;
+            } else if tok.kind == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        }
+        None
     }
 
     /// The type arguments between the opening bracket at the cursor and
@@ -4496,7 +5036,21 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_let_stmt(&mut self) -> Result<Stmt> {
+        let start = self.pos;
         let (pattern, ty, value) = self.parse_let()?;
+        // `let Some(x) = e else { ... }`
+        if self.at_on_line(&Token::Else) && !matches!(pattern.kind, PatternKind::Ident(_)) {
+            let d = Diagnostic::error(
+                Code::UnsupportedSyntax,
+                self.span(),
+                "a `let` has no `else`: a pattern that may not match is bound by `when let`",
+            );
+            let written = self.text_between(start, self.pos).filter(|_| ty.is_none());
+            return Err(match written {
+                Some(binding) => d.with_help(format!("write `when {binding} else {{ ... }}`")),
+                None => d,
+            });
+        }
         Ok(Stmt::Let { pattern, ty, value })
     }
 
@@ -4606,21 +5160,26 @@ impl<'src> Parser<'src> {
 
     fn parse_expr_bp(&mut self, min_bp: u8) -> Result<Expr> {
         self.nested("expression nesting exceeds maximum depth", |p| {
-            // Height accounting (see `expr_height`): start from zero for
-            // this expression's own operands, then fold the finished
-            // height into the enclosing expression's tally.
-            let enclosing_height = std::mem::replace(&mut p.expr_height, 0);
-            let mut result = p.parse_expr_bp_inner(min_bp);
-            let too_deep = match &result {
-                Ok(expr) => p.check_expr_height(expr.span).err(),
-                Err(_) => None,
-            };
-            if let Some(too_deep) = too_deep {
-                result = Err(too_deep);
-            }
-            p.expr_height = enclosing_height.max(p.expr_height + 1);
-            result
+            p.parse_expr_at_this_level(min_bp)
         })
+    }
+
+    /// `parse_expr_bp` without a level of its own.
+    fn parse_expr_at_this_level(&mut self, min_bp: u8) -> Result<Expr> {
+        // Height accounting (see `expr_height`): start from zero for
+        // this expression's own operands, then fold the finished
+        // height into the enclosing expression's tally.
+        let enclosing_height = std::mem::replace(&mut self.expr_height, 0);
+        let mut result = self.parse_expr_bp_inner(min_bp);
+        let too_deep = match &result {
+            Ok(expr) => self.check_expr_height(expr.span).err(),
+            Err(_) => None,
+        };
+        if let Some(too_deep) = too_deep {
+            result = Err(too_deep);
+        }
+        self.expr_height = enclosing_height.max(self.expr_height + 1);
+        result
     }
 
     /// `parse` one level deeper; past `MAX_DEPTH`, the error `what`.
@@ -4912,7 +5471,13 @@ impl<'src> Parser<'src> {
                     self.advance();
                     return Ok(self.mk_expr(ExprKind::Int(i64::MIN), span));
                 }
-                let expr = self.parse_expr_bp(prec::UNARY)?;
+                // (In front of a parenthesis the parenthesis is the level:
+                // the formatter writes `- -x` as `-(-x)`, which must not
+                // be nested deeper than what it was written from.)
+                let expr = match self.at(&Token::LParen) {
+                    true => self.parse_expr_at_this_level(prec::UNARY)?,
+                    false => self.parse_expr_bp(prec::UNARY)?,
+                };
                 Ok(self.mk_expr(ExprKind::Unary(UnaryOp::Neg, Box::new(expr)), span))
             }
             Token::Not => {
@@ -4991,11 +5556,12 @@ impl<'src> Parser<'src> {
                     self.advance();
                     return Ok(self.mk_expr(ExprKind::Unit, span));
                 }
-                let unclosed = |p: &Self| {
-                    p.at(&Token::Eof) || p.at_foreign_closer(&Token::RParen) || p.at_fn_decl()
-                };
-                if unclosed(self) {
-                    return Err(self.unclosed_err("parenthesized expression", ')', span));
+                let what = "parenthesized expression";
+                if self.at(&Token::Eof)
+                    || self.at_foreign_closer(&Token::RParen)
+                    || self.at_fn_decl()
+                {
+                    return Err(self.unclosed_err(what, &Token::RParen, span));
                 }
                 let first = self.parse_expr()?;
                 if self.at(&Token::Comma) {
@@ -5009,11 +5575,8 @@ impl<'src> Parser<'src> {
                         Self::parse_expr,
                     )?);
                     Ok(self.mk_expr(ExprKind::Tuple(elems), span))
-                } else if unclosed(self) {
-                    Err(self.unclosed_err("parenthesized expression", ')', span))
                 } else {
-                    // Parenthesized expression
-                    self.expect(&Token::RParen)?;
+                    self.close_bracket(what, &Token::RParen, span)?;
                     Ok(first)
                 }
             }
@@ -5067,7 +5630,15 @@ impl<'src> Parser<'src> {
                 {
                     // `{ x: ...` or `{ x, ...` starts no block and no
                     // closure: the fields of a record, without its type.
-                    Err(self.record_without_a_name(first.span))
+                    // (Or a closure but for the type of its parameter,
+                    // `{ xs: List<Int> -> ... }`.)
+                    let error = self.record_without_a_name(first.span);
+                    if let Some(Token::Ident(ty)) = self.tokens.get(self.pos + 3).map(|t| &t.kind) {
+                        let ty = *ty;
+                        self.pos += 4;
+                        self.refuse_foreign_type_arguments(ty, true)?;
+                    }
+                    Err(error)
                 } else if let Some(first) = self.tokens.get(self.pos + 1)
                     && (self.pos.checked_sub(1)).is_some_and(|at| {
                         matches!(
@@ -5110,11 +5681,7 @@ impl<'src> Parser<'src> {
             }
             _ => {
                 if self.at_double_slash() {
-                    return Err(Diagnostic::error(
-                        Code::UnsupportedSyntax,
-                        self.span(),
-                        Self::DOUBLE_SLASH_HINT,
-                    ));
+                    return Err(self.double_slash());
                 }
                 if let Some(d) = self.foreign_syntax(Foreign::Expr) {
                     return Err(d);
@@ -5177,7 +5744,7 @@ impl<'src> Parser<'src> {
         let Some(Token::Ident(name)) = self.tokens.get(at + 1).map(|tok| &tok.kind) else {
             return d;
         };
-        let d = self.unclosed_err("function body", '}', open);
+        let d = self.unclosed_err("function body", &Token::RBrace, open);
         // The innermost bracket still open, when it is not the body's
         // own `{` (a closure's, a call's), is where the `}` most likely
         // is missing.
@@ -5364,7 +5931,7 @@ impl<'src> Parser<'src> {
     fn parse_call_args(&mut self) -> Result<Vec<Expr>> {
         let open = self.expect(&Token::LParen)?.span;
         self.comma_list(
-            "function call argument list",
+            CALL_ARGUMENTS,
             open,
             ListEnd::Close(&Token::RParen),
             Self::parse_expr,
@@ -5537,7 +6104,7 @@ impl<'src> Parser<'src> {
         let stmts = self.parse_stmt_list(&Token::RBrace);
         self.bodies -= 1;
         let stmts = stmts?;
-        self.expect(&Token::RBrace)?;
+        self.close_bracket("closure", &Token::RBrace, span)?;
 
         let body = if stmts.len() == 1 {
             if let Stmt::Expr(e) = &stmts[0] {
@@ -5611,7 +6178,7 @@ impl<'src> Parser<'src> {
             Some(Box::new(expr))
         };
 
-        self.expect(&Token::LBrace)?;
+        let open = self.expect(&Token::LBrace)?.span;
 
         // (The name of the value a match on a name matches, for the help
         // of a refused `P { .. } as q` arm: `v: P`.)
@@ -5620,7 +6187,17 @@ impl<'src> Parser<'src> {
             _ => None,
         };
         let mut arms = Vec::new();
+        // The pattern of the arm above, for the error of a statement that
+        // stands where an arm should.
+        let mut above: Option<&str> = None;
         while !self.at(&Token::RBrace) && !self.at(&Token::Eof) {
+            if !arms.is_empty() && self.at_statement_not_arm() {
+                return Err(self.statement_in_arm(above));
+            }
+            let start = self.pos;
+            above = self
+                .line_text(start, |kind| *kind == Token::Arrow)
+                .map(|(pattern, _)| pattern);
             let arm = self.parse_match_arm(guardless)?;
             if !guardless {
                 self.record_as_type_helps(&arm.pattern, true, bound);
@@ -5641,7 +6218,7 @@ impl<'src> Parser<'src> {
                 return Err(self.same_line_err("match arm"));
             }
         }
-        self.expect(&Token::RBrace)?;
+        self.close_bracket("match body", &Token::RBrace, open)?;
 
         Ok(self.mk_expr(
             ExprKind::Match {
@@ -5653,6 +6230,13 @@ impl<'src> Parser<'src> {
     }
 
     fn parse_match_arm(&mut self, guardless: bool) -> Result<MatchArm> {
+        if self.at(&Token::Else) && self.next_on_line() == Some(&Token::Arrow) {
+            return Err(Diagnostic::error(
+                Code::UnsupportedSyntax,
+                self.span(),
+                "the arm for every other value is `_ ->`",
+            ));
+        }
         if guardless {
             // Guardless match: each arm's LHS is a boolean expression or `_`
             let arm_start = self.span();
@@ -5681,7 +6265,24 @@ impl<'src> Parser<'src> {
             });
         }
 
+        let start = self.pos;
         let pattern = self.parse_pattern()?;
+        if !self.nl_before() && *self.peek() == Token::Ident(intern::intern("if")) {
+            let d = Diagnostic::error(
+                Code::UnsupportedSyntax,
+                self.span(),
+                "a guard of a match arm is written `when`, not `if`",
+            );
+            let written = self
+                .text_between(start, self.pos)
+                .zip(self.line_text(self.pos + 1, |kind| *kind == Token::Arrow));
+            return Err(match written {
+                Some((pattern, (guard, _))) => {
+                    d.with_help(format!("write `{pattern} when {guard} ->`"))
+                }
+                None => d,
+            });
+        }
 
         // Optional guard: `when condition`
         let guard = if self.at(&Token::When) {
@@ -5708,6 +6309,56 @@ impl<'src> Parser<'src> {
         })
     }
 
+    /// Whether the line at the cursor, where an arm of a `match` should
+    /// start, is a statement: a `let`, `when` or `return`, or a call or
+    /// pipeline of a name with no `->` behind it before the next line
+    /// that goes on with none.
+    fn at_statement_not_arm(&self) -> bool {
+        if matches!(self.peek(), Token::Let | Token::When | Token::Return) {
+            return true;
+        }
+        let called = matches!(self.peek(), Token::Ident(name) if !is_constructor(*name))
+            && matches!(
+                self.next_on_line(),
+                Some(Token::LParen | Token::Dot | Token::Pipe)
+            );
+        if !called {
+            return false;
+        }
+        let depth = self.delim_depth_at(self.pos);
+        for at in self.pos + 1..self.tokens.len() {
+            if self.delim_depth_at(at) != depth {
+                continue;
+            }
+            let kind = &self.tokens[at].kind;
+            let line_goes_on = kind.continues_a_line()
+                || !matches!(self.tokens[at - 1].kind, Token::RParen | Token::RBrace)
+                    && !self.is_plain_value(at - 1);
+            match kind {
+                Token::Arrow => return false,
+                Token::RBrace => return true,
+                Token::Eof => return false,
+                _ if self.starts_line[at] && !line_goes_on => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// The error of a statement at the cursor behind the value of the arm
+    /// of `pattern`, or in its place.
+    fn statement_in_arm(&self, pattern: Option<&str>) -> Diagnostic {
+        Diagnostic::error(
+            Code::UnsupportedSyntax,
+            self.span(),
+            "an arm's body is one expression; statements stand in a block",
+        )
+        .with_help(format!(
+            "put them in braces, `{} -> {{ ... }}`",
+            pattern.unwrap_or("p")
+        ))
+    }
+
     /// The value of a match arm, behind its `->` (at `arrow`). Where the
     /// arm's line ends at its `->`, and what was read as its value on the
     /// next line is followed there by a `->` (`2 -> "b"`, which no value
@@ -5715,6 +6366,16 @@ impl<'src> Parser<'src> {
     /// which is the error, at its `->`.
     fn arm_body(&mut self, arrow: Span) -> Result<Expr> {
         let on_next_line = self.nl_before();
+        if self.at(&Token::Let) || self.at(&Token::When) {
+            // (The pattern stands in front of the arrow, on its line.)
+            let end = self.pos - 1;
+            let start = (0..end)
+                .rev()
+                .find(|&at| self.starts_line[at])
+                .filter(|&at| self.delim_depth_at(at) == self.delim_depth_at(end));
+            let pattern = start.and_then(|start| self.text_between(start, end));
+            return Err(self.statement_in_arm(pattern));
+        }
         let body = self.parse_expr()?;
         if on_next_line && self.at(&Token::Arrow) && !self.nl_before() {
             return Err(Diagnostic::error(
@@ -5992,14 +6653,16 @@ impl<'src> Parser<'src> {
             (PatternNumber::Float(a), Some(PatternNumber::Float(b))) => {
                 Ok(PatternKind::FloatRange(a, b))
             }
-            _ => Err(Diagnostic::error(
-                Code::ExpectedPattern,
-                self.span(),
-                match negated {
-                    true => format!("expected {word} after - in range pattern"),
-                    false => format!("expected {word} end for range pattern"),
-                },
-            )),
+            _ => Err(self.foreign_syntax(Foreign::Pattern).unwrap_or_else(|| {
+                Diagnostic::error(
+                    Code::ExpectedPattern,
+                    self.span(),
+                    match negated {
+                        true => format!("expected {word} after - in range pattern"),
+                        false => format!("expected {word} end for range pattern"),
+                    },
+                )
+            })),
         }
     }
 
@@ -6078,12 +6741,19 @@ impl<'src> Parser<'src> {
                      without fields",
                 );
             }
-            Ok(mk(PatternKind::Constructor {
+            let refused = pats.is_empty();
+            let mut pattern = mk(PatternKind::Constructor {
                 qualifier,
                 name,
                 name_span,
                 args: pats,
-            }))
+            });
+            // (What it was meant to match is not known: the checker says
+            // nothing of the number of its fields.)
+            if refused {
+                pattern.res = Some(crate::defs::Res::Error);
+            }
+            Ok(pattern)
         } else if self.at_on_line(&Token::LBrace) {
             // Record pattern: User { name, age, .. }
             let open = self.advance().span;
@@ -6144,6 +6814,20 @@ impl<'src> Parser<'src> {
                 fields,
                 has_rest,
             }))
+        } else if !self.nl_before()
+            && self.is_plain_value(self.pos)
+            && *self.peek() != Token::Ident(intern::intern("if"))
+        {
+            // `Some x ->`
+            let d = Diagnostic::error(
+                Code::UnsupportedSyntax,
+                self.span(),
+                "the fields of a variant stand in parentheses",
+            );
+            Err(match self.text_between(self.pos, self.pos + 1) {
+                Some(field) => d.with_help(format!("write `{name}({field})`")),
+                None => d,
+            })
         } else {
             Ok(mk(PatternKind::Constructor {
                 qualifier,
@@ -6289,7 +6973,7 @@ impl<'src> Parser<'src> {
                     )?);
                     Ok(mk(PatternKind::Tuple(pats)))
                 } else {
-                    self.expect(&Token::RParen)?;
+                    self.close_bracket("parenthesized pattern", &Token::RParen, start)?;
                     // Single-element parenthesized pattern
                     Ok(first)
                 }
@@ -6387,11 +7071,19 @@ impl<'src> Parser<'src> {
             _ => Err(self.foreign_syntax(Foreign::Pattern).unwrap_or_else(|| {
                 // (A match arm that ends in a bare `return`, then `|> f` on
                 // the next line: the line is read as the next arm.)
-                self.with_line_start_help(Diagnostic::error(
+                let d = Diagnostic::error(
                     Code::ExpectedPattern,
                     self.found_span(),
                     format!("expected pattern, found {}", self.found()),
-                ))
+                );
+                match (self.peek().keyword(), self.next_on_line()) {
+                    (Some(word), Some(Token::Eq | Token::Colon | Token::Comma | Token::RParen)) => {
+                        d.with_help(format!(
+                            "`{word}` is a keyword of silt and names no value: write `{word}_`"
+                        ))
+                    }
+                    _ => self.with_line_start_help(d),
+                }
             })),
         }
     }
@@ -6544,7 +7236,7 @@ fn written_twice(args: &[TypeExpr]) -> Option<Symbol> {
     twice
 }
 
-fn is_constructor(name: Symbol) -> bool {
+pub(crate) fn is_constructor(name: Symbol) -> bool {
     intern::resolve(name).starts_with(|c: char| c.is_uppercase())
 }
 
@@ -6577,7 +7269,7 @@ fn snake_case(name: &str) -> String {
 /// `name`, which starts with a capital, as a function or a field is
 /// named: in snake case, with a `_` behind it where that is a keyword
 /// (`Match` -> `match_`, `True` -> `true_`).
-fn lower_name(name: &str) -> String {
+pub(crate) fn lower_name(name: &str) -> String {
     let lower = snake_case(name);
     let keyword = |words: &[&str]| words.contains(&lower.as_str());
     match keyword(crate::lexer::KEYWORDS) || keyword(crate::lexer::KEYWORD_LITERALS) {
@@ -8515,5 +9207,16 @@ fn main() {
             vec!["a variant without fields is written bare: write `Dot`".to_string()]
         );
         assert!(found[1].1.contains("variant 'Sq'"), "{found:?}");
+    }
+
+    #[test]
+    fn a_bracket_is_closed_in_one_place_that_names_its_opener() {
+        // `close_bracket` and `comma_list` say where the bracket that is
+        // not closed starts; a bare `expect` of a closer does not.
+        let source = include_str!("parser.rs");
+        for closer in ["RParen", "RBrace", "RBracket"] {
+            let bare = format!("expect(&Token::{closer})");
+            assert!(!source.contains(&bare), "{bare}");
+        }
     }
 }

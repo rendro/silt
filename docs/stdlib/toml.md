@@ -227,7 +227,7 @@ syntax error anywhere in the text wins.
 
 ## Enums
 
-An enum type the program declares, without type parameters, is decoded from
+An enum type the program declares (a generic one with its type arguments) is decoded from
 what `toml.stringify` writes of a variant, as `json.parse` decodes one (see
 [json](json.md#enums)): a variant without fields is the string of its name,
 and a variant with fields is a table whose `variant` names it and whose

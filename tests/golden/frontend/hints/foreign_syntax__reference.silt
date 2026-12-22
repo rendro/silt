@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: silt has no references: leave out the `&`
+-- stderr-not-contains: bit_and
+type P { x: Int }
+fn show(p: P) { println(p.x) }
+fn main() {
+  show(&P { x: 1 })
+}

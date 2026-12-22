@@ -1,0 +1,8 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: did you mean `Duration`?
+import time
+fn wait(d: time.durtion) { time.sleep(d) }
+fn main() {
+  wait(time.ms(1))
+}

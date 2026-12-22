@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 0
+fn main() {
+  let type_ = 1
+  println(type_)
+}

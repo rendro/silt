@@ -455,7 +455,7 @@ Rules:
   refused, as two impls one use could mean. So silt has no
   specialization: no impl is chosen over another for being more
   specific.
-- **Binders must be distinct.** `trait X for Pair(a, a)` is a parse error.
+- **Binders must be distinct.** `trait X for Pair(a, a)` is an error.
 - **A value's type alone reaches `Display` and `json.Encode`.** A value
   is shown or encoded at any depth by the impl of its type, whatever its
   type arguments: of these traits a type has one impl, for every
@@ -982,7 +982,9 @@ be written by hand. The judgement looks into at most 4,096 types at their
 arguments in one type: a type whose fields each hold the next at two
 other arguments (`l: T1(L(a))`, `r: T1(R(a))`) holds twice as many with
 every level, and past that count it is refused ("it holds more than
-4,096 types at their arguments"), as the decoders refuse it. `Number` is the
+4,096 types at their arguments"), as the decoders refuse it. It looks 100
+types deep: in a chain of record types each holding the next, the first of
+more than 100 has none of the four. `Number` is the
 types arithmetic is on, `Int` and `Float`, and nothing else. `Functor`,
 `Applicative` and `Monad` are traits of type constructors (see
 [Functors](functors.md)).

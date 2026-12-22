@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: a field has no default
+type P {
+  x: Int = 1,
+}
+fn main() { println(P { x: 1 }.x) }

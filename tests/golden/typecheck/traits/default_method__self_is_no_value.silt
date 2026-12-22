@@ -1,11 +1,11 @@
 -- cmd: check
 -- exit: 1
--- `Self` is a type a call may be given in a trait's default body only: a
--- `let` of it, an impl's own method and a top-level function name no
--- value `Self`.
+-- `Self` is a type a call may be given in a trait's default body and an
+-- impl's own method: a `let` of it and a top-level function name no value
+-- `Self`.
 -- stderr-contains:  --> default_method__self_is_no_value.silt:14:14
--- stderr-contains:  --> default_method__self_is_no_value.silt:19:67
 -- stderr-contains:  --> default_method__self_is_no_value.silt:21:64
+-- stderr-not-contains: default_method__self_is_no_value.silt:19:67
 -- stderr-contains: error[type]: undefined variable 'Self'
 import json
 type P { x: Int }

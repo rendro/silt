@@ -1,7 +1,7 @@
 -- cmd: check
 -- exit: 1
--- Backslash + CR (CRLF line ending) is named as \\r in the unknown-escape message.
--- stderr-contains: unknown escape sequence: \\r
+-- Backslash + CR LF is a line end, as backslash + LF is.
+-- stderr-contains: a `\` at the end of a line does not join it to the next
 fn main() {
   let s = "abc\
 }
