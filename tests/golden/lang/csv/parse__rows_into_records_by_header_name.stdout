@@ -5,7 +5,7 @@ csv type mismatch: expected Bool, got 'yes' at line 2, column ok
 invalid date '2020-13-01': the month is out of range at line 2, column born
 csv type mismatch: expected Int, got an empty cell at line 2, column age
 csv syntax error at byte 23: line 2: a row of 4 fields, and the header has 5
-csv syntax error at byte 0: line 1: the header names the column `name` twice
+csv syntax error at byte 5: line 1: the header names the column `name` twice
 csv syntax error at byte 23: line 2: a quoted field is not closed
 Ok([])
 csv missing field: age

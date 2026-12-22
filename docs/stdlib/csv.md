@@ -32,7 +32,7 @@ back, quoting what needs it.
 
 | Variant | Fields | Meaning |
 |---------|--------|---------|
-| `Syntax(msg, offset)` | `String`, `Int` | Malformed CSV, `offset` being the 0-based byte of the text where it goes wrong: the opening quote of a quoted field that is not closed, the first byte after a closing quote that is no comma and no line end; for `csv.parse` also a row with another number of fields than the header (at the row's first byte) and a header that names a column twice. A message of `csv.parse` begins with the line (`line 3: ...`) |
+| `Syntax(msg, offset)` | `String`, `Int` | Malformed CSV, `offset` being the 0-based byte of the text where it goes wrong: the opening quote of a quoted field that is not closed, the first byte after a closing quote that is no comma and no line end; for `csv.parse` also a row with another number of fields than the header (at the row's first byte) and a header that names a column twice (at the second one). A message of `csv.parse` begins with the line (`line 3: ...`) |
 | `TypeMismatch(expected, got)` | `String`, `String` | `csv.parse`, `csv.parse_with`: a cell that is no value of its field's type, `got` the cell and where (`'abc' at line 3, column age`) |
 | `MissingField(name)` | `String` | `csv.parse`, `csv.parse_with`: the header has no column for a field that is no `Option`; `name` is the column the field reads (for `csv.parse`, the field's name) |
 | `Other(msg)` | `String` | unclassified failure |

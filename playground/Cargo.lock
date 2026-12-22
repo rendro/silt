@@ -552,6 +552,7 @@ dependencies = [
  "libc",
  "libmimalloc-sys",
  "md-5",
+ "memchr",
  "mimalloc",
  "parking_lot",
  "regex",

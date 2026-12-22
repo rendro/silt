@@ -1,0 +1,7 @@
+compiles
+TooBig: the pattern is longer than 16 KiB, or compiles to more than 4 MiB
+compiles
+TooBig: the pattern is longer than 16 KiB, or compiles to more than 4 MiB
+invalid regex pattern at position 16383: unclosed group
+TooBig: the pattern is longer than 16 KiB, or compiles to more than 4 MiB
+TooBig: the pattern is longer than 16 KiB, or compiles to more than 4 MiB
