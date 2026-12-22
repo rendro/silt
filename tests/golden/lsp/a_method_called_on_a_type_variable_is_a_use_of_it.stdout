@@ -1,0 +1,30 @@
+> references 13:6
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:13:6-13:10
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:17:6-17:10
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:22:5-22:9
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:25:14-25:18
+> definition 22:5
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:13:6-13:10
+> rename 22:5 none
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:13:6-13:10 => none
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:17:6-17:10 => none
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:22:5-22:9 => none
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:25:14-25:18 => none
+> rename 25:14 none
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:13:6-13:10 => none
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:17:6-17:10 => none
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:22:5-22:9 => none
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:25:14-25:18 => none
+> references 12:7
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:12:7-12:11
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:16:7-16:11
+a_method_called_on_a_type_variable_is_a_use_of_it.silt:21:30-21:34
+> completion 22:5
+zero
+> completion 25:14
+from_int
+zero
+> hover 22:5
+```silt
+Fn() -> m
+```

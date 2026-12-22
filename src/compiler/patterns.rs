@@ -249,7 +249,7 @@ impl Compiler<'_> {
                 self.emit(Asm::TestFloatRange { lo, hi }, span)?;
             }
 
-            PatternKind::Pin(name) => {
+            PatternKind::Pin(name, _) => {
                 // The name is one from outside the pattern, also where
                 // the pattern is tested again while its names are bound
                 // (the alternatives of an or-pattern).
@@ -603,7 +603,7 @@ impl Compiler<'_> {
             | PatternKind::StringLit(..)
             | PatternKind::Range(..)
             | PatternKind::FloatRange(..)
-            | PatternKind::Pin(_) => {
+            | PatternKind::Pin(..) => {
                 // No bindings to create
             }
         }

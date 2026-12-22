@@ -72,7 +72,7 @@ struct PatternCx {
 
 /// The names `pattern` pins, with what the resolver found each names.
 fn pinned_names(pattern: &Pattern, out: &mut Vec<(Symbol, Option<crate::defs::Res>)>) {
-    if let PatternKind::Pin(name) = &pattern.kind {
+    if let PatternKind::Pin(name, _) = &pattern.kind {
         out.push((*name, pattern.res));
     }
     pattern.for_each_child(|sub| pinned_names(sub, out));
@@ -267,7 +267,7 @@ impl TypeChecker {
             | PatternKind::Range(..)
             | PatternKind::FloatRange(..)
             | PatternKind::Map(..)
-            | PatternKind::Pin(_) => true,
+            | PatternKind::Pin(..) => true,
         };
         if form_can_fail {
             return Some(pattern);
@@ -309,7 +309,7 @@ impl TypeChecker {
             PatternKind::Range(..) | PatternKind::FloatRange(..) => {
                 "range patterns test a runtime value and can fail to match".to_string()
             }
-            PatternKind::Pin(_) => {
+            PatternKind::Pin(..) => {
                 "pin patterns test a runtime value and can fail to match".to_string()
             }
             PatternKind::Map(..) => {
@@ -869,7 +869,7 @@ impl TypeChecker {
                     false => Pat::Lit,
                 }
             }
-            PatternKind::Pin(name) => {
+            PatternKind::Pin(name, _) => {
                 // A pin binds nothing: it compares with the value a name
                 // has outside the pattern. A name the pattern binds
                 // itself (`(x, ^x)`) is not that name.

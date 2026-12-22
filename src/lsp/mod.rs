@@ -52,6 +52,7 @@ mod preload;
 mod project;
 mod references;
 mod rename;
+mod rename_check;
 mod selection_range;
 mod semantic_tokens;
 mod signature_help;
