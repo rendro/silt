@@ -1,0 +1,6 @@
+-- cmd: repl
+-- stdin: import channel\nlet ch = channel.new(5)\nlet keep = channel.new(5)\nfn f() { match channel.receive(ch) {\n  Some(v) -> "{v * v}"\n  None -> ""\n} }\nchannel.send(keep, { -> "x" })\n{ ->\n  channel.send(keep, f)\n  1 / 0\n}()\nlet first = channel.receive(keep)\nfn f() { "none" }\nchannel.send(ch, "a")\nchannel.send(ch, 3)\nmatch channel.receive(keep) {\n  Some(g) -> g()\n  None -> "nothing"\n}\n:quit\n
+-- An input that failed handed `f` on before it failed. It decides no
+-- type and waits for none, and yet the first `f` is in the channel when
+-- the name is given another: the String is refused, and the Int is what
+-- the kept function squares.

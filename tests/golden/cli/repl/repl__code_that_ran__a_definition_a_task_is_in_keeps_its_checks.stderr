@@ -1,0 +1,11 @@
+error[type]: this input gives a value a type an earlier input does not allow: operator '*' requires Int or Float, got 'String'
+ --> <repl:13>:1:1
+   |
+ 1 | channel.send(ch, "a")
+   | ^^^^^^^^^^^^^^^^^^^^^ this input gives a value a type an earlier input does not allow: operator '*' requires Int or Float, got 'String'
+ ::: <repl:9>:3:16
+   |
+ 3 |     let _s = "{v * v}"
+   |                ----- operator '*' requires Int or Float, got 'String'
+  = note: this input is dropped; the earlier one stands
+  = help: that 'f' can still run (a name, a value or a task leads to it): give the new type to a new value (a new channel, a new `let`)

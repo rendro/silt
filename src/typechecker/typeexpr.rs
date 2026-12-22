@@ -677,7 +677,7 @@ impl TypeChecker {
     /// more parts than a type may have.
     pub(super) fn written_whole(&mut self, ty: Type, span: Span) -> Type {
         use crate::types::canonical::{EXPANSION_LIMIT, size_within};
-        if size_within(&ty, &HashMap::new()) <= EXPANSION_LIMIT {
+        if size_within(&ty) <= EXPANSION_LIMIT {
             return ty;
         }
         (self.errors).push(Diagnostic::error(
@@ -694,39 +694,43 @@ impl TypeChecker {
     /// (a written type around a part refused so is `Type::Error` whole,
     /// `resolve_type_expr`, `spell`).
     pub(super) fn expanded(&mut self, ty: &Type, span: Span) -> Type {
-        use crate::types::canonical::{EXPANSION_LIMIT, TooLarge, expand};
-        match expand(&self.tables.resolver, ty) {
+        match crate::types::canonical::expand(&self.tables.resolver, ty) {
             Ok(ty) => ty,
-            Err(TooLarge(alias)) => {
-                self.size_refusals += 1;
-                // (A written type is reported once, at its first part
-                // too large.)
-                if self
-                    .written_told
-                    .is_some_and(|told| self.size_refusals > told + 1)
-                {
-                    return Type::Error;
-                }
-                let message = format!(
-                    "type alias '{}' expands here to more than {} parts, the most an alias may expand to",
-                    alias.name,
-                    super::shape::thousands(EXPANSION_LIMIT)
-                );
-                let params = (self.tables.resolver.lookup_alias(alias))
-                    .map(|info| info.params.iter().map(|p| resolve(*p)).collect::<Vec<_>>())
-                    .filter(|params| !params.is_empty())
-                    .map_or_else(String::new, |params| format!("({})", params.join(", ")));
-                let help = format!(
-                    "declare '{}' as a record or enum type, `type {}{params} {{ ... }}`: a record or \
-                     enum type is not expanded where it is written",
-                    alias.name, alias.name
-                );
-                (self.errors).push(
-                    Diagnostic::error(Code::InvalidTypeAnnotation, span, message).with_help(help),
-                );
+            Err(by) => {
+                self.refuse_too_large(by, span);
                 Type::Error
             }
         }
+    }
+
+    /// The error for a type written at `span` in which the alias `by`
+    /// would expand past the limit of a type.
+    pub(super) fn refuse_too_large(&mut self, by: crate::types::canonical::TooLarge, span: Span) {
+        let alias = by.0;
+        self.size_refusals += 1;
+        // (A written type is reported once, at its first part too large.)
+        if self
+            .written_told
+            .is_some_and(|told| self.size_refusals > told + 1)
+        {
+            return;
+        }
+        let message = format!(
+            "type alias '{}' expands here to more than {} parts, the most an alias may expand to",
+            alias.name,
+            super::shape::thousands(crate::types::canonical::EXPANSION_LIMIT)
+        );
+        let params = (self.tables.resolver.lookup_alias(alias))
+            .map(|info| info.params.iter().map(|p| resolve(*p)).collect::<Vec<_>>())
+            .filter(|params| !params.is_empty())
+            .map_or_else(String::new, |params| format!("({})", params.join(", ")));
+        let help = format!(
+            "declare '{}' as a record or enum type, `type {}{params} {{ ... }}`: a record or \
+             enum type is not expanded where it is written",
+            alias.name, alias.name
+        );
+        (self.errors)
+            .push(Diagnostic::error(Code::InvalidTypeAnnotation, span, message).with_help(help));
     }
 
     /// A part of a type being resolved (an argument, an element, a

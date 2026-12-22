@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: import channel\nlet ch = channel.new(5)\nlet keep = channel.new(5)\nfn f() { match channel.receive(ch) {\n  Some(v) -> "{v * v}"\n  None -> ""\n} }\nchannel.send(ch, "a")\nfn f() { match channel.receive(ch) {\n  Some(v) -> "got {v}"\n  None -> ""\n} }\nchannel.send(ch, "a")\nf()\nlet nums = channel.new(5)\nfn sq() { match channel.receive(nums) {\n  Some(v) -> "{v * v}"\n  None -> ""\n} }\nchannel.send(keep, sq)\nfn sq() { "none" }\nchannel.send(nums, "b")\nlet words = channel.new(5)\nchannel.send(words, "b")\nchannel.receive(words)\n:quit\n
+-- A refusal names the definition whose check it is, and each of its two
+-- ways out is taken here: `f` is defined again where only its name leads
+-- to it, and a new channel is used where a value has it.

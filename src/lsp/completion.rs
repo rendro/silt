@@ -7,18 +7,21 @@ use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionResponse, Documentation, Position, Uri,
 };
 
-use crate::defs::DefKind;
+use crate::ast::{Decl, Expr, ExprKind, FnDecl, ParamKind, PatternKind, Program, WhereClause};
+use crate::defs::{DefKind, ModuleId};
 use crate::intern::{Symbol, intern, resolve};
 use crate::lexer::{KEYWORD_LITERALS, Tok, Token, is_word};
 use crate::module;
+use crate::session::Session;
 use crate::typechecker::names::Binding;
 use crate::types::Type;
 
 use super::Server;
+use super::ast_walk::{Body, bodies, exprs_at};
 use super::conversions::position_to_offset;
-use super::fields::{RecordFields, record_fields_from_type};
 use super::local_bindings::{nearest_local_binding_for, visible_at};
-use super::state::{DefInfo, Document, LocalBinding};
+use super::state::{DefInfo, Document};
+use super::trait_hover::TraitMethod;
 
 impl Server {
     // ── Completion ─────────────────────────────────────────────────
@@ -29,53 +32,10 @@ impl Server {
     ) -> Option<CompletionResponse> {
         let uri = &params.text_document_position.text_document.uri;
         let pos = params.text_document_position.position;
-        // Detect dot-completion context: extract the identifier before the `.`
-        let prefix = (self.documents.get(uri))
-            .and_then(|doc| dot_receiver(doc, position_to_offset(&doc.source, &pos)));
-        if let Some(prefix) = prefix {
-            let doc = self.documents.get(uri)?;
-            let cursor = position_to_offset(&doc.source, &pos);
-            // A module before the dot: its members.
-            if let Some(items) = self.module_member_completions(doc, &prefix, cursor) {
-                return Some(CompletionResponse::Array(items));
-            }
-            // A trait's name before the dot: the methods called through
-            // it.
-            if let Some(items) = self.trait_method_completions(doc, &prefix, cursor) {
-                return Some(CompletionResponse::Array(items));
-            }
-            // A type's name before the dot: its variants, and the
-            // methods called on it.
-            if let Some(items) = self.type_member_completions(doc, &prefix, cursor) {
-                return Some(CompletionResponse::Array(items));
-            }
-            let builtin = self.bound_builtin_module(doc, &prefix, cursor);
-            // The document's program was parsed from the user's
-            // exact source. A partial expression at the cursor (`xs.|`)
-            // is a parse error that the parser's recovery currently turns
-            // into an empty function-body stub — every earlier `let`
-            // inside that fn vanishes from `program.decls`, so the
-            // receiver's binding is not there and the type-narrowing
-            // path can't find its type. Analyse a
-            // fix-up source where the partial dot is completed with a
-            // placeholder identifier so the surrounding statements (and
-            // the receiver's `let` binding) survive. Falls back to the
-            // document's analysis when the fix-up doesn't apply (no `.`
-            // right before the cursor, or the text parses).
-            let fixed = self.dot_completion_fixup(uri, &pos);
-            let doc = self.documents.get(uri)?;
-            let checked = fixed.or_else(|| self.checked_facts(doc));
-            let items = self.dot_completions(doc, checked.as_ref(), &prefix, builtin, cursor);
+        if let Some(items) = self.dot_completions(uri, &pos) {
             return Some(CompletionResponse::Array(items));
         }
         let doc = self.documents.get(uri);
-        // A dot right before the cursor that is no receiver's (in a
-        // comment, a string's text, a number, `..`): nothing to offer.
-        if let Some(doc) = doc
-            && doc.source.text[..position_to_offset(&doc.source, &pos)].ends_with('.')
-        {
-            return Some(CompletionResponse::Array(Vec::new()));
-        }
 
         // After `import `: the modules there are to import.
         if let Some(doc) = doc
@@ -94,9 +54,7 @@ impl Server {
                     .copied()
                     .find(|m| *m == module);
                 let mut items = match builtin {
-                    Some(builtin) => {
-                        self.dot_completions(doc, None, &module, Some(builtin), cursor)
-                    }
+                    Some(builtin) => self.builtin_module_completions(builtin),
                     None => self
                         .module_member_completions(doc, &module, cursor)
                         .unwrap_or_default(),
@@ -106,14 +64,12 @@ impl Server {
             }
         }
 
-        // In the braces of a record literal or pattern, at a field's
-        // name: the fields not written yet.
-        if let Some(doc) = doc
-            && let Some(items) =
-                self.record_field_completions(doc, position_to_offset(&doc.source, &pos))
-        {
+        // In the braces of a record literal, update or pattern, at a
+        // field's name: the fields not written yet.
+        if let Some(items) = self.record_field_completions(uri, &pos) {
             return Some(CompletionResponse::Array(items));
         }
+        let doc = self.documents.get(uri);
 
         // The keywords the place at the cursor can hold, and the name a
         // top-level `let` being written binds, which its value cannot
@@ -238,112 +194,119 @@ impl Server {
         Some(CompletionResponse::Array(items))
     }
 
-    /// Produce completions after a `.`: a builtin module's members, or
-    /// the fields of the receiver's type: the type of the binding the
-    /// name before the dot means there (a local, else a top-level
-    /// value). A dot after a value is a field: no trait's method is
-    /// offered there (they are offered after the trait's name).
-    fn dot_completions(
-        &self,
-        doc: &Document,
-        checked: Option<&Checked>,
-        prefix: &str,
-        builtin: Option<&str>,
-        cursor: usize,
-    ) -> Vec<CompletionItem> {
-        let mut items = Vec::new();
-
-        // 1. Builtin module → return its functions and constants with type signatures.
-        //    Module constants (e.g. `math.pi`, `float.max_value`) are distinct from
-        //    functions and must be surfaced here so editor autocompletion after
-        //    `math.` / `float.` offers them alongside `sin`, `cos`, `parse`, etc.
-        if let Some(prefix) = builtin {
-            for func in module::builtin_module_functions(prefix) {
-                let qualified = format!("{prefix}.{func}");
-                let detail = crate::typechecker::builtin_member_type(&qualified);
-                let documentation = self
-                    .builtin_docs
-                    .get(&qualified)
-                    .map(|d| Documentation::MarkupContent(super::conversions::markdown(d.clone())));
-                items.push(CompletionItem {
-                    label: func.to_string(),
-                    kind: Some(CompletionItemKind::FUNCTION),
-                    detail,
-                    documentation,
-                    ..CompletionItem::default()
-                });
-            }
-            for constant in module::builtin_module_constants(prefix) {
-                let qualified = format!("{prefix}.{constant}");
-                let detail = crate::typechecker::builtin_member_type(&qualified);
-                let documentation = self
-                    .builtin_docs
-                    .get(&qualified)
-                    .map(|d| Documentation::MarkupContent(super::conversions::markdown(d.clone())));
-                items.push(CompletionItem {
-                    label: constant.to_string(),
-                    kind: Some(CompletionItemKind::CONSTANT),
-                    detail,
-                    documentation,
-                    ..CompletionItem::default()
-                });
-            }
-            // The variants of the module's enums (e.g. `io.NotFound`,
-            // `http.GET`, `channel.Recv`, `time.Monday`,
-            // `postgres.Connect`), reached as `module.Variant`. Emitted
-            // as CONSTRUCTOR entries so editors distinguish them from
-            // module functions / constants.
-            for variant in module::builtin_module_variants(prefix) {
-                items.push(CompletionItem {
-                    label: variant.to_string(),
-                    kind: Some(CompletionItemKind::CONSTRUCTOR),
-                    ..CompletionItem::default()
-                });
-            }
-            // The module's types (`time.Weekday`, `regex.Regex`).
-            let (_, scopes) = crate::typechecker::names::builtins();
-            if let Some(exports) =
-                crate::defs::ModuleId::builtin(prefix).and_then(|id| scopes.modules.get(&id))
-            {
-                for ty in exports.types.keys() {
-                    items.push(CompletionItem {
-                        label: resolve(*ty),
-                        kind: Some(CompletionItemKind::CLASS),
-                        ..CompletionItem::default()
-                    });
-                }
-            }
-            // Deterministic ordering so clients/tests see a stable list, and
-            // dedupe in case a name was declared as both function and constant.
-            items.sort_by(|a, b| a.label.cmp(&b.label));
-            items.dedup_by(|a, b| a.label == b.label);
-            return items;
+    /// What completion offers behind the dot before the position `pos` (a
+    /// word begun there aside): the members of a module, the methods
+    /// called through a trait or on a type, an enum's variants; the
+    /// fields of any other value, of the type the checker gave the
+    /// expression that ends at the dot. (A dot after a value is a field:
+    /// no trait's method is offered there, they are offered after the
+    /// trait's name.) `None` where no dot is; nothing at one that is not
+    /// code (in a comment, a string's text, `..`).
+    fn dot_completions(&mut self, uri: &Uri, pos: &Position) -> Option<Vec<CompletionItem>> {
+        let doc = self.documents.get(uri)?;
+        let cursor = position_to_offset(&doc.source, pos);
+        let Some((dot, prefix)) = dot_receiver(doc, cursor) else {
+            return (doc.source.text[..cursor].ends_with('.')).then(Vec::new);
+        };
+        let named = (self.module_member_completions(doc, &prefix, cursor))
+            .or_else(|| self.trait_method_completions(doc, &prefix, cursor))
+            .or_else(|| self.type_member_completions(doc, &prefix, cursor))
+            .or_else(|| self.type_variable_completions(doc, &prefix, cursor))
+            .or_else(|| {
+                let module = self.bound_builtin_module(doc, &prefix, cursor)?;
+                Some(self.builtin_module_completions(module))
+            });
+        if named.is_some() {
+            return named;
         }
-
-        let Some(checked) = checked else {
-            return items;
+        // (The name behind the dot, begun or put there, starts at it.)
+        let receiver = |program: &Program| {
+            let access = |expr: &&Expr| match &expr.kind {
+                ExprKind::FieldAccess(on, _, name) if name.start as usize == dot => on.ty.clone(),
+                _ => None,
+            };
+            (exprs_at(program, dot).iter().rev()).find_map(access)
         };
-        // (A longer expression before the dot has no binding: no fields.)
-        let name = intern(prefix);
-        let receiver_ty = match nearest_local_binding_for(&checked.locals, name, cursor) {
-            Some(local) => local.ty.clone(),
-            None => checked.top_level.get(&name).cloned(),
-        };
-
-        // 2. Record fields, if the receiver is a record-shaped type.
-        if let Some(ref ty) = receiver_ty
-            && let Some(fields) = record_fields_from_type(ty, &checked.record_fields)
-        {
-            for (name, field_ty) in &fields {
-                items.push(CompletionItem {
-                    label: name.clone(),
+        let record = self.record_at(uri, cursor, dot == cursor, &receiver);
+        let mut fields = record.map_or(Vec::new(), |(_, fields)| fields);
+        fields.sort_by_key(|(name, _)| resolve(*name));
+        let doc = self.documents.get(uri)?;
+        Some(
+            (fields.into_iter())
+                .map(|(name, ty)| CompletionItem {
+                    label: resolve(name),
                     kind: Some(CompletionItemKind::FIELD),
-                    detail: Some(format!("{}", self.written_here(doc, field_ty))),
+                    detail: Some(format!("{}", self.written_here(doc, &ty))),
+                    ..CompletionItem::default()
+                })
+                .collect(),
+        )
+    }
+
+    /// The members of the builtin module `prefix`, by name.
+    fn builtin_module_completions(&self, prefix: &str) -> Vec<CompletionItem> {
+        let mut items = Vec::new();
+        // Its functions and constants with type signatures.
+        // Module constants (e.g. `math.pi`, `float.max_value`) are distinct from
+        // functions and must be surfaced here so editor autocompletion after
+        // `math.` / `float.` offers them alongside `sin`, `cos`, `parse`, etc.
+        for func in module::builtin_module_functions(prefix) {
+            let qualified = format!("{prefix}.{func}");
+            let detail = crate::typechecker::builtin_member_type(&qualified);
+            let documentation = self
+                .builtin_docs
+                .get(&qualified)
+                .map(|d| Documentation::MarkupContent(super::conversions::markdown(d.clone())));
+            items.push(CompletionItem {
+                label: func.to_string(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                detail,
+                documentation,
+                ..CompletionItem::default()
+            });
+        }
+        for constant in module::builtin_module_constants(prefix) {
+            let qualified = format!("{prefix}.{constant}");
+            let detail = crate::typechecker::builtin_member_type(&qualified);
+            let documentation = self
+                .builtin_docs
+                .get(&qualified)
+                .map(|d| Documentation::MarkupContent(super::conversions::markdown(d.clone())));
+            items.push(CompletionItem {
+                label: constant.to_string(),
+                kind: Some(CompletionItemKind::CONSTANT),
+                detail,
+                documentation,
+                ..CompletionItem::default()
+            });
+        }
+        // The variants of the module's enums (e.g. `io.NotFound`,
+        // `http.GET`, `channel.Recv`, `time.Monday`,
+        // `postgres.Connect`), reached as `module.Variant`. Emitted
+        // as CONSTRUCTOR entries so editors distinguish them from
+        // module functions / constants.
+        for variant in module::builtin_module_variants(prefix) {
+            items.push(CompletionItem {
+                label: variant.to_string(),
+                kind: Some(CompletionItemKind::CONSTRUCTOR),
+                ..CompletionItem::default()
+            });
+        }
+        // The module's types (`time.Weekday`, `regex.Regex`).
+        let (_, scopes) = crate::typechecker::names::builtins();
+        if let Some(exports) =
+            crate::defs::ModuleId::builtin(prefix).and_then(|id| scopes.modules.get(&id))
+        {
+            for ty in exports.types.keys() {
+                items.push(CompletionItem {
+                    label: resolve(*ty),
+                    kind: Some(CompletionItemKind::CLASS),
                     ..CompletionItem::default()
                 });
             }
         }
-
+        // Deterministic ordering so clients/tests see a stable list, and
+        // dedupe in case a name was declared as both function and constant.
         items.sort_by(|a, b| a.label.cmp(&b.label));
         items.dedup_by(|a, b| a.label == b.label);
         items
@@ -362,19 +325,50 @@ impl Server {
             return None;
         }
         let id = self.trait_written(doc, prefix)?;
-        let mut items: Vec<CompletionItem> = (self.trait_call_methods(doc, id).into_iter())
-            .map(|m| CompletionItem {
-                label: resolve(m.name),
-                kind: Some(CompletionItemKind::METHOD),
-                detail: Some(m.label),
-                documentation: m
-                    .doc
-                    .map(|d| Documentation::MarkupContent(super::conversions::markdown(d))),
-                ..CompletionItem::default()
-            })
+        Some(method_items(self.trait_call_methods(doc, id)))
+    }
+
+    /// The methods called on the type variable `prefix` of the signature
+    /// around byte `cursor` of `doc` (`a.empty()`): those that make a
+    /// value of it, of its bounds' traits. `None` for any other name, and
+    /// where a value of that name hides it.
+    fn type_variable_completions(
+        &self,
+        doc: &Document,
+        prefix: &str,
+        cursor: usize,
+    ) -> Option<Vec<CompletionItem>> {
+        let name = intern(prefix);
+        let (f, bounds) = function_at(doc.program.as_ref()?, cursor)?;
+        let given = (f.params.iter()).any(|p| {
+            p.kind == ParamKind::Type
+                && matches!(p.pattern.kind, PatternKind::Ident(n) if n == name)
+        });
+        if !given
+            && (local_named(doc, prefix, cursor)
+                || self.checked_module(doc)?.scope.values.contains_key(&name))
+        {
+            return None;
+        }
+        let mut traits: Vec<_> = (bounds.into_iter())
+            .filter(|bound| bound.type_param == name)
+            .map(|bound| bound.trait_res)
             .collect();
-        items.sort_by(|a, b| a.label.cmp(&b.label));
-        Some(items)
+        if traits.is_empty() {
+            return None;
+        }
+        // (A bound gives its supertraits' methods too.)
+        let mut methods: Vec<TraitMethod> = Vec::new();
+        let mut seen = HashSet::new();
+        while let Some(res) = traits.pop() {
+            if let Some((tr, made, above)) = self.trait_maker_methods(doc, res)
+                && seen.insert(tr)
+            {
+                methods.extend(made);
+                traits.extend(above);
+            }
+        }
+        Some(method_items(methods))
     }
 
     /// The variants of the enum `prefix` names in the open document `doc`
@@ -390,44 +384,26 @@ impl Server {
         if local_named(doc, prefix, cursor) {
             return None;
         }
-        let (ty, type_id) = self.type_written(doc, prefix)?;
-        let module = doc.module.as_ref()?;
-        let defs = self.projects.get(&module.project)?.session.defs();
-        let ty = &ty;
-        let mut items: Vec<CompletionItem> = (defs.variants(*ty).iter())
+        let ty = self.type_written(doc, prefix)?;
+        let (session, _) = self.session_of(doc)?;
+        let defs = session.defs();
+        let mut items: Vec<CompletionItem> = (defs.variants(ty.0).iter())
             .map(|v| CompletionItem {
                 label: resolve(defs.get(*v).name),
                 kind: Some(CompletionItemKind::CONSTRUCTOR),
                 ..CompletionItem::default()
             })
             .collect();
-        let mut makers: Vec<CompletionItem> = (self.type_maker_methods(doc, type_id).into_iter())
-            .map(|m| CompletionItem {
-                label: resolve(m.name),
-                kind: Some(CompletionItemKind::METHOD),
-                detail: Some(m.label),
-                documentation: m
-                    .doc
-                    .map(|d| Documentation::MarkupContent(super::conversions::markdown(d))),
-                ..CompletionItem::default()
-            })
-            .collect();
-        makers.sort_by(|a, b| a.label.cmp(&b.label));
-        items.extend(makers);
+        items.extend(method_items(self.type_maker_methods(doc, ty)));
         (!items.is_empty()).then_some(items)
     }
 
     /// The type `prefix` names in the open document `doc` (`T`, declared
     /// there or imported by name, or a type of the prelude; `m.T`, a
-    /// type of an imported module): its definition and its type.
-    fn type_written(
-        &self,
-        doc: &Document,
-        prefix: &str,
-    ) -> Option<(crate::defs::DefId, crate::defs::TypeId)> {
+    /// type of an imported module), an alias as the type it stands for.
+    fn type_written(&self, doc: &Document, prefix: &str) -> Option<crate::defs::TypeId> {
         let scope = &self.checked_module(doc)?.scope;
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(doc)?;
         let (_, builtin) = crate::typechecker::names::builtins();
         let binding = match prefix.split_once('.') {
             None => (scope.types.get(&intern(prefix)))
@@ -447,31 +423,54 @@ impl Server {
         let Some(Binding::Def(ty)) = binding else {
             return None;
         };
-        match session.defs().get(*ty).kind {
-            crate::defs::DefKind::Type(type_id) => Some((*ty, type_id)),
+        match (session.defs()).get(session.defs().through_alias(*ty)).kind {
+            DefKind::Type(type_id) => Some(type_id),
             _ => None,
         }
     }
 
     /// Where a field's name is written in the braces of a record literal
-    /// or a record pattern, `T { a: 1, no| }` (right after the `{` or a
-    /// comma): the fields of `T` not written there yet, each with its
-    /// type, and nothing else. `None` anywhere else.
+    /// or a record pattern, `T { a: 1, no| }`, or of a record update,
+    /// `e.{ no| }` (right after the `{` or a comma): the fields of `T`,
+    /// or of the type of `e`, not written there yet, each with its type,
+    /// and nothing else. `None` anywhere else.
     fn record_field_completions(
-        &self,
-        doc: &Document,
-        cursor: usize,
+        &mut self,
+        uri: &Uri,
+        pos: &Position,
     ) -> Option<Vec<CompletionItem>> {
-        let (before, _) = before_word(doc, cursor);
-        let (open, prefix) = record_braces(before)?;
+        let doc = self.documents.get(uri)?;
+        let cursor = position_to_offset(&doc.source, pos);
+        let (before, word) = before_word(doc, cursor);
+        let (open, name) = record_braces(before)?;
         let written: HashSet<String> = written_fields(&before[open + 1..]);
-        let (ty, type_id) = self.type_written(doc, &prefix)?;
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
-        let name = session.defs().get(ty).name;
-        let type_ref = crate::types::TypeRef { id: type_id, name };
-        let fields = session.tables().record_fields_at(type_ref, &[])?;
-        let owner = resolve(name);
+        let brace = before[open].span.start;
+        let (owner, fields) = match name {
+            Some(name) => {
+                let id = self.type_written(doc, &name)?;
+                let (session, _) = self.session_of(doc)?;
+                let name = session.defs().get(id.0).name;
+                let fields =
+                    (session.tables()).record_fields_at(crate::types::TypeRef { id, name }, &[])?;
+                (name, fields)
+            }
+            None => {
+                let base = |program: &Program| {
+                    let update = |expr: &&Expr| match &expr.kind {
+                        ExprKind::RecordUpdate { expr: base, .. } if base.span.end <= brace => {
+                            base.ty.clone()
+                        }
+                        _ => None,
+                    };
+                    (exprs_at(program, word).iter().rev()).find_map(update)
+                };
+                match self.record_at(uri, cursor, word == cursor, &base)? {
+                    (Type::Generic(ty, _), fields) if !fields.is_empty() => (ty.name, fields),
+                    _ => return None,
+                }
+            }
+        };
+        let doc = self.documents.get(uri)?;
         Some(
             (fields.into_iter())
                 .filter(|(field, _)| !written.contains(&resolve(*field)))
@@ -480,8 +479,7 @@ impl Server {
                     label: resolve(field),
                     kind: Some(CompletionItemKind::FIELD),
                     detail: Some(format!(
-                        "{owner}.{}: {}",
-                        resolve(field),
+                        "{owner}.{field}: {}",
                         self.written_here(doc, &field_ty)
                     )),
                     // (In the order the type declares them.)
@@ -542,19 +540,6 @@ impl Server {
         })
     }
 
-    /// What dot completion reads about the open document `doc`: the
-    /// session's analysis of its module.
-    fn checked_facts(&self, doc: &Document) -> Option<Checked> {
-        let checked = self.checked_module(doc)?;
-        let tables = self.checked_tables(doc)?;
-        let record_fields = self.visible_record_fields(doc, tables);
-        Some(Checked {
-            record_fields,
-            locals: doc.locals.clone(),
-            top_level: checked.top_level.clone(),
-        })
-    }
-
     /// The members of the imported module `prefix` names (`geo.`, or
     /// `g.` for `import geo as g`), unless a local binding of that name
     /// shadows it.
@@ -587,61 +572,56 @@ impl Server {
         Some(items)
     }
 
-    /// Analyse the document `uri` with the partial dot expression at
-    /// `pos` completed by a placeholder identifier, so the surrounding
-    /// statements survive parser recovery.
+    /// The type of the value that `of` picks in the checked declarations of
+    /// the open document `uri`, and its fields when it is a record whose
+    /// fields the document sees.
     ///
-    /// Background: when the cursor sits at a partial
-    /// `xs.|`, the parser's `expect_ident()` after the `.` errors out,
-    /// and `parse_let_stmt`'s `?` propagates the failure all the way to
-    /// `parse_fn_decl`, which leaves a *recovery stub* for
-    /// the enclosing function — an `FnDecl` with an empty body. Every
-    /// prior `let` in that function disappears from the AST, which means
-    /// the receiver `xs` has no binding and its fields cannot be offered.
-    ///
-    /// The fix-up gives the project's session, for a moment, a copy of
-    /// the text where the partial dot is followed by a placeholder
-    /// identifier (`silt_lsp_completion_placeholder`), so
-    /// `let _ = xs.silt_lsp_completion_placeholder` parses as a normal
-    /// field access and the receiver keeps its type; the other modules
-    /// are the session's, unsaved texts included. The document's text is
-    /// given back and the open documents are analysed again (only the
-    /// document's module and its importers are checked again).
-    ///
-    /// Returns `None` if there's no `.` immediately before the cursor or
-    /// the document parses (its own analysis is used then).
-    fn dot_completion_fixup(&mut self, uri: &Uri, pos: &Position) -> Option<Checked> {
+    /// A dot with nothing behind it (`xs.|`) is a parse error, and the
+    /// function around it is only a stub then, without the receiver. So
+    /// where `of` finds nothing and no word is begun at byte `cursor`
+    /// (`unnamed`), the project's session is given, for a moment, a copy
+    /// of the text with a name put there, and `of` is asked again. The
+    /// other modules are the session's, unsaved texts included. The
+    /// document's text is given back and the open documents are analysed
+    /// again (only the document's module and its importers are checked
+    /// again).
+    fn record_at(
+        &mut self,
+        uri: &Uri,
+        cursor: usize,
+        unnamed: bool,
+        of: &dyn Fn(&Program) -> Option<Type>,
+    ) -> Option<(Type, Vec<(Symbol, Type)>)> {
+        let found = |session: &Session, id: ModuleId| {
+            let ty = of(&session.module_analysis(id)?.ast)?;
+            let fields = match &ty {
+                Type::Generic(name, args) => {
+                    let def = session.defs().get(name.id.0);
+                    (def.vis != crate::defs::Vis::Opaque || def.module == id)
+                        .then(|| session.tables().record_fields_at(*name, args))
+                        .flatten()
+                }
+                _ => None,
+            };
+            Some((ty, fields.unwrap_or_default()))
+        };
         let doc = self.documents.get(uri)?;
-        let cursor = position_to_offset(&doc.source, pos);
-        // Sanity: the byte just before the cursor must be `.`. If not,
-        // the dot-completion context was extracted from a different
-        // configuration (e.g. `xs.first().` chained-call walk reached
-        // back through a `)`) and the fix-up isn't needed.
-        if cursor == 0 || !doc.source.text.is_char_boundary(cursor) {
-            return None;
-        }
-        let bytes = doc.source.text.as_bytes();
-        if bytes.get(cursor.checked_sub(1)?) != Some(&b'.') {
-            return None;
-        }
         let module = doc.module.clone()?;
         let project = self.projects.get_mut(&module.project)?;
-        if project
-            .session
-            .graph()
-            .module(module.id)
-            .problems
-            .is_empty()
-        {
-            return None;
+        let known = found(&project.session, module.id);
+        if known.is_some() || !unnamed {
+            return known;
         }
         // The placeholder is intentionally long-and-prefixed so it can't
         // accidentally collide with a real user method name.
         const PLACEHOLDER: &str = "silt_lsp_completion_placeholder";
-        let mut fixed = String::with_capacity(doc.source.text.len() + PLACEHOLDER.len());
-        fixed.push_str(&doc.source.text[..cursor]);
-        fixed.push_str(PLACEHOLDER);
-        fixed.push_str(&doc.source.text[cursor..]);
+        let (before, after) = doc.source.text.split_at(cursor);
+        // (A field written behind it goes on after a comma.)
+        let comma = match after.trim_start().starts_with(|c: char| c.is_alphabetic()) {
+            true if !before.ends_with('.') => ", ",
+            _ => "",
+        };
+        let fixed = format!("{before}{PLACEHOLDER}{comma}{after}");
         let original = doc.source.text.clone();
         let path = doc.path.clone();
         let open: Vec<_> = self
@@ -651,32 +631,52 @@ impl Server {
             .map(|m| m.id)
             .collect();
 
-        let id = project.set_text(&path, &Arc::from(fixed.as_str()))?;
+        let id = project.set_text(&path, &Arc::from(fixed))?;
         let file = project.file(id);
         project.session.analyze(file);
-        let tables = project.session.tables();
-        let defs = project.session.defs();
-        let record_fields = super::modules::visible_fields(tables, defs, id);
-        let checked = project.session.module_analysis(id).map(|checked| Checked {
-            record_fields,
-            locals: super::local_bindings::collect_local_bindings(
-                &checked.ast,
-                &fixed,
-                Some(&checked.top_level),
-                Some(&checked.binders),
-                &tables.record_fields(),
-                Some(tables),
-            )
-            .0,
-            top_level: checked.top_level.clone(),
-        });
+        let known = found(&project.session, id);
         project.set_text(&path, &original);
         for id in open {
             let file = project.file(id);
             project.session.analyze(file);
         }
-        checked
+        known
     }
+}
+
+/// The function or method of `program` around byte `cursor` (the last that
+/// starts before it), with the bounds of its signature and its impl's.
+fn function_at(program: &Program, cursor: usize) -> Option<(&FnDecl, Vec<&WhereClause>)> {
+    let (decl, f) = (program.decls.iter())
+        .flat_map(|decl| bodies(decl).map(move |body| (decl, body)))
+        .filter_map(|(decl, body)| match body {
+            Body::Fn { f, .. } => Some((decl, f)),
+            Body::Let { .. } => None,
+        })
+        .take_while(|(_, f)| f.span.start as usize <= cursor)
+        .last()?;
+    let outer = match decl {
+        Decl::TraitImpl(ti) => &ti.where_clauses[..],
+        _ => &[],
+    };
+    Some((f, f.where_clauses.iter().chain(outer).collect()))
+}
+
+/// The completion items of `methods`, by name.
+fn method_items(methods: Vec<TraitMethod>) -> Vec<CompletionItem> {
+    let mut items: Vec<CompletionItem> = (methods.into_iter())
+        .map(|m| CompletionItem {
+            label: resolve(m.name),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(m.label),
+            documentation: m
+                .doc
+                .map(|d| Documentation::MarkupContent(super::conversions::markdown(d))),
+            ..CompletionItem::default()
+        })
+        .collect();
+    items.sort_by(|a, b| a.label.cmp(&b.label));
+    items
 }
 
 /// The completion item of `label`, of the kind `kind`, defined by
@@ -703,20 +703,11 @@ fn def_item(
     }
 }
 
-/// What dot completion reads about a module: the session's analysis of
-/// it.
-struct Checked {
-    record_fields: RecordFields,
-    /// The local bindings of its text.
-    locals: Vec<LocalBinding>,
-    /// The type of each top-level value it binds.
-    top_level: std::collections::HashMap<Symbol, Type>,
-}
-
-/// Whether a local binding named `prefix` is visible at byte `cursor`
+/// Whether a local binding of the first name of `prefix` is visible at byte `cursor`
 /// of `doc` (and hides a module, a trait or a type of that name).
 fn local_named(doc: &Document, prefix: &str, cursor: usize) -> bool {
-    nearest_local_binding_for(&doc.locals, intern(prefix), cursor).is_some()
+    let first = prefix.split('.').next().unwrap_or(prefix);
+    nearest_local_binding_for(&doc.locals, intern(first), cursor).is_some()
 }
 
 // ── Dot-completion helpers ─────────────────────────────────────────
@@ -775,42 +766,29 @@ fn before_word(doc: &Document, cursor: usize) -> (&[Tok], usize) {
     crate::lexer::before_word(doc.tokens(), cursor)
 }
 
-/// What is written before the dot right before byte `cursor` of `doc`
-/// (a word being written after the dot aside), as the lexer reads it: a
-/// receiver `xs`, `m.T`, `xs.first()` or `arr[0]` (closed brackets
-/// before a run of names and dots, each token right behind the next).
-/// `None` where no dot of code is there: in a comment or a string's
-/// text.
-fn dot_receiver(doc: &Document, cursor: usize) -> Option<String> {
+/// The dot of code right before byte `cursor` of `doc` (a word being
+/// written after it aside), as the lexer reads it: the byte behind it, and
+/// the run of names and dots before it, each token right behind the next
+/// (`xs`, `m.T`; empty where a longer expression ends at the dot). `None`
+/// where there is none: in a comment or a string's text.
+fn dot_receiver(doc: &Document, cursor: usize) -> Option<(usize, String)> {
     let (before, end) = before_word(doc, cursor);
     let (dot, before) = before.split_last()?;
     if dot.kind != Token::Dot || dot.span.end as usize != end {
         return None;
     }
-    let mut start = dot.span.start as usize;
-    let mut i = before.len();
-    let joined = |i: usize, start: usize| i > 0 && before[i - 1].span.end as usize == start;
-    // The closed brackets, each back to its opener.
-    while joined(i, start) && matches!(before[i - 1].kind, Token::RParen | Token::RBracket) {
-        let mut depth = 0;
-        let opener = (0..i).rev().find(|&j| {
-            match before[j].kind {
-                Token::RParen | Token::RBracket => depth += 1,
-                Token::LParen | Token::LBracket | Token::HashBracket => depth -= 1,
-                _ => {}
-            }
-            depth == 0
-        });
-        let Some(opener) = opener else { break };
-        i = opener;
-        start = before[i].span.start as usize;
+    let mut start = dot.span.start;
+    for tok in before.iter().rev() {
+        if tok.span.end != start || !(is_word(tok) || tok.kind == Token::Dot) {
+            break;
+        }
+        start = tok.span.start;
     }
-    while joined(i, start) && (is_word(&before[i - 1]) || before[i - 1].kind == Token::Dot) {
-        i -= 1;
-        start = before[i].span.start as usize;
-    }
-    let receiver = &doc.source.text[start..dot.span.start as usize];
-    (!receiver.is_empty()).then(|| receiver.to_string())
+    let receiver = &doc.source.text[start as usize..dot.span.start as usize];
+    // (`f(x).y.`: `y` is no name of its own.)
+    let named = !receiver.starts_with('.');
+    let receiver = if named { receiver } else { "" };
+    Some((end, receiver.to_string()))
 }
 
 /// The module of the `import m.{ ... }` whose braces hold byte `cursor`
@@ -868,10 +846,11 @@ fn at_import_name(doc: &Document, cursor: usize) -> bool {
 }
 
 /// Where the tokens `before` a word being written end in the braces of
-/// a record literal or a record pattern at a field's name (`T { ` or
-/// `T { a: 1, `): the index of the `{` and the type written before it
-/// (`T`, `m.T`). Not the braces of a type's declaration or an impl.
-fn record_braces(before: &[Tok]) -> Option<(usize, String)> {
+/// a record literal, pattern or update at a field's name (`T { `,
+/// `T { a: 1, `, `e.{ `): the index of the `{` and the type written
+/// before it (`T`, `m.T`; `None` at an update). Not the braces of a type's
+/// declaration, an impl or a body behind a type (`-> T {`).
+fn record_braces(before: &[Tok]) -> Option<(usize, Option<String>)> {
     let mut depth = 0usize;
     let mut open = None;
     for (i, tok) in before.iter().enumerate().rev() {
@@ -898,6 +877,9 @@ fn record_braces(before: &[Tok]) -> Option<(usize, String)> {
     }
     let open = open?;
     let name_at = open.checked_sub(1)?;
+    if before[name_at].kind == Token::Dot {
+        return Some((open, None));
+    }
     let Token::Ident(name) = before[name_at].kind else {
         return None;
     };
@@ -919,8 +901,8 @@ fn record_braces(before: &[Tok]) -> Option<(usize, String)> {
     let declares = matches!(
         header,
         Some(Token::Type | Token::Trait | Token::Pub | Token::Opaque)
-    ) || matches!(header, Some(Token::Ident(word)) if resolve(*word) == "for");
-    (!declares).then_some((open, prefix))
+    ) || type_at(before, first);
+    (!declares).then_some((open, Some(prefix)))
 }
 
 /// The names of the fields `inside` (the tokens behind a record's `{`)

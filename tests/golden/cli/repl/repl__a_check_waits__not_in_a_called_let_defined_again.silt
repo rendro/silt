@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nlet c = channel.new(5)\nlet show = { -> match channel.try_receive(c) {\n  channel.Message(v) -> "{v + v}"\n  _ -> "empty"\n} }\nshow()\nlet show = { -> match channel.try_receive(c) {\n  channel.Message(v) -> "got {v}"\n  _ -> "empty"\n} }\nchannel.send(c, "hello")\nshow()\n:quit\n
+-- As `repl__a_check_waits__not_in_a_definition_called_and_replaced`, of a
+-- closure a `let` binds.

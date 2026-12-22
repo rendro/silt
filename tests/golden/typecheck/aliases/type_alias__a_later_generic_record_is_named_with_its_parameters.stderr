@@ -1,0 +1,23 @@
+error[type]: `Box` takes 1 type argument here: write `Box(item)`
+ --> type_alias__a_later_generic_record_is_named_with_its_parameters.silt:5:10
+   |
+ 5 | type P = Box
+   |          ^^^ `Box` takes 1 type argument here: write `Box(item)`
+
+error[type]: `Pr` takes 2 type arguments here: write `Pr(l, r)`
+ --> type_alias__a_later_generic_record_is_named_with_its_parameters.silt:6:10
+   |
+ 6 | type Q = Pr(Int)
+   |          ^^^^^^^ `Pr` takes 2 type arguments here: write `Pr(l, r)`
+
+error[type]: `Box` takes 1 type argument here: write `Box(item)`
+ --> type_alias__a_later_generic_record_is_named_with_its_parameters.silt:9:10
+   |
+ 9 | type S = Box
+   |          ^^^ `Box` takes 1 type argument here: write `Box(item)`
+
+error[type]: `Pr` takes 2 type arguments here: write `Pr(l, r)`
+ --> type_alias__a_later_generic_record_is_named_with_its_parameters.silt:10:10
+    |
+ 10 | type T = Pr(Int)
+    |          ^^^^^^^ `Pr` takes 2 type arguments here: write `Pr(l, r)`

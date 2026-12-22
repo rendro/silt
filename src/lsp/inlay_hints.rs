@@ -99,6 +99,9 @@ fn collect_fn_hints(f: &FnDecl, binders: &HashMap<usize, &Type>, out: &mut Vec<H
             // The type the check gave the parameter.
             if let Some(ty) = binders.get(&(param.pattern.span.start as usize))
                 && !has_unresolved_vars(ty)
+                // (`self` of `trait T for Fn`, `for Tuple`: the name alone
+                // is no type that can be written there.)
+                && !matches!(ty.to_string().as_str(), "Fn" | "Tuple")
             {
                 out.push(HintRecord {
                     ident_span: param.pattern.span,

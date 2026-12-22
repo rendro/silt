@@ -1,0 +1,3 @@
+-- cmd: repl
+-- stdin: import channel\nimport list\nlet keep = channel.new(5)\nlet ch = channel.new(5)\nfn m() { list.sort }\nfn f() { channel.send(keep, m()) }\nf()\nfn f() { () }\nmatch channel.receive(keep) {\n  Some(q) -> { println("{list.length(q([{ x -> x + 1 }, { x -> x + 2 }]))}")\n () }\n  None -> ()\n}\n:quit\n
+-- `f` handed on `list.sort`, which it has from `m`: functions have no order.

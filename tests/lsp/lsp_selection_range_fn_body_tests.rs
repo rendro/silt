@@ -155,3 +155,33 @@ fn let_eq_expr_value_extent_does_not_extend_to_eof() {
 
     client.shutdown();
 }
+
+/// Each step of the chain is wider than the one inside it, also where two
+/// nodes have one extent (a closure that is a function's whole last
+/// argument). FAIL on the base: such a step came twice.
+#[test]
+fn no_step_repeats_the_one_inside_it() {
+    let mut client = LspClient::spawn();
+    let file = "file:///tmp/silt_selection_steps.silt";
+    let src = "import list\nfn main() {\n  let xs = [1, 2]\n  println(xs |> list.map { x -> { x + 1 } })\n}\n";
+    client.did_open_and_wait(file, src);
+    for (line, text) in src.lines().enumerate() {
+        for character in 0..text.len() {
+            let resp = client.request(
+                "textDocument/selectionRange",
+                json!({
+                    "textDocument": { "uri": file },
+                    "positions": [ { "line": line, "character": character } ]
+                }),
+            );
+            let mut steps = Vec::new();
+            let chain = &resp["result"][0];
+            if !chain.is_null() {
+                walk_chain(chain, &mut |node| steps.push(range_quad(node)));
+            }
+            let all = steps.len();
+            steps.dedup();
+            assert_eq!(steps.len(), all, "{line}:{character} {steps:?}");
+        }
+    }
+}

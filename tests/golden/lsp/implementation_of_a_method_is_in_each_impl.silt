@@ -1,0 +1,19 @@
+-- cmd: lsp
+-- lsp: implementation 9:6
+-- lsp: implementation 12:6
+-- lsp: implementation 18:17
+-- lsp: implementation 8:7
+-- Go to implementation on a method's name, where it is declared, defined
+-- or called, gives its definition in each impl; on the trait, the impls.
+trait Shape {
+  fn area(self) -> Int
+}
+trait Shape for Int {
+  fn area(self) -> Int { self }
+}
+trait Shape for String {
+  fn area(self) -> Int { 1 }
+}
+fn main() {
+  println(Shape.area(1) + Shape.area("a"))
+}
