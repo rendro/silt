@@ -637,7 +637,7 @@ say `text/plain; charset=UTF-8`.) There is no `Server` header.
 | A line of a chunked body: a chunk's size and its extensions | 4 KiB | `400`, connection closed |
 | What of a chunked body is not the body: chunk sizes, extensions, line ends | 1 MiB | `400`, connection closed. (A body of 10,000,000 bytes in chunks of 100 bytes is within it; a body cut into single bytes is not.) |
 | The trailers of a chunked body | 64 KiB | `431`, connection closed |
-| Connections open at once, of all the servers of the program together | 1,024, or three quarters of the file descriptors the process may have where that is fewer (see below) | the connection, of any server, that has waited longest for its next request, and has sent nothing of it, is closed without a word to make room for the new one; if none waits so, the one that has waited longest for a request, of those that have had part of one and have waited for more than 1 s, is answered `408` and closed (a client sends its head in one round trip: one that trickles it holds no connection for long); if none does, the one refused longest ago, whose client may still be sending (see the last row of this table), is closed without a word (it has had its answer); if there is none, of the responses whose clients take nothing of them and the requests whose clients send nothing more of their bodies, one that has had no piece (16 KiB) since it began, once that is more than 1 s, the oldest first, or else the one that has gone longest without a piece, once that is more than 5 s: a response is closed without a word, a request answered `408` and closed (a client that reads its answer at 30 KB/s or more keeps its connection, measured with a Linux server and a client with its default buffers, whose system lets more of the answer come in steps of about 128 KiB, as does a client that sends its body at that pace; one that reads none, or sends none of its body, holds no connection for long: at the limit one that has had no piece may be closed after a second, so a flood of them has to bring five times as many a second to hold every connection); if there is none of these, no connection more is accepted until one ends (clients wait in the listener's queue) |
+| Connections open at once, of all the servers of the program together | 1,024, or five eighths of the file descriptors the process may have where that is fewer (see below) | the connection, of any server, that has waited longest for its next request, and has sent nothing of it, is closed without a word to make room for the new one; if none waits so, the one that has waited longest for a request, of those that have had part of one and have waited for more than 1 s, is answered `408` and closed (a client sends its head in one round trip: one that trickles it holds no connection for long); if none does, the one refused longest ago, whose client may still be sending (see the last row of this table), is closed without a word (it has had its answer); if there is none, of the responses whose clients take nothing of them and the requests whose clients send nothing more of their bodies, one that has had no piece (16 KiB) since it began, once that is more than 1 s, the oldest first, or else the one that has gone longest without a piece, once that is more than 5 s: a response is closed without a word, a request answered `408` and closed (a client that reads its answer at 30 KB/s or more keeps its connection, measured with a Linux server and a client with its default buffers, whose system lets more of the answer come in steps of about 128 KiB, as does a client that sends its body at that pace; one that reads none, or sends none of its body, holds no connection for long: at the limit one that has had no piece may be closed after a second, so a flood of them has to bring five times as many a second to hold every connection); if there is none of these, no connection more is accepted until one ends (clients wait in the listener's queue) |
 | Handlers being called | 128 | the request waits in the queue |
 | Requests that wait for a handler | 1,024 | `503` at once |
 | Time a request waits for a handler | 5 s | `503` |
@@ -828,12 +828,12 @@ When the task that serves is stopped (or its deadline passes):
   `http.serve` on it returns `()` at once.
 
 Each connection takes a file descriptor, and the servers of a program
-leave a quarter of those that the process may have open to the rest of
-the program: a handler can open a file or a connection of its own also
+together leave a quarter of those that the process may have open to the rest
+of the program: a handler can open a file or a connection of its own also
 while clients hold all the connections they can get. The `silt` command
 raises its limit of descriptors to 10,240 at its start, or as far as the
-system lets it (`ulimit -Hn`); a program that embeds silt has the limit
-it sets itself.
+system lets it (`ulimit -Hn`); a program that embeds silt has the limit it
+sets itself.
 
 An accept that fails is written to stderr, at most once a minute, and the
 server tries again when a connection has ended, or after 100 ms. Where the

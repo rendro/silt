@@ -109,9 +109,6 @@ pub struct TcpListenerHandle {
     turn: parking_lot::Condvar,
     /// The `http.serve` that has the listener to itself.
     served: Mutex<Option<Served>>,
-    /// An accept found no descriptor left
-    /// ([`TcpListenerHandle::found_no_descriptor`]).
-    no_descriptor: AtomicBool,
 }
 
 /// What an accept on a listener came to.
@@ -147,7 +144,36 @@ struct Accepting {
     /// Clients' connections that reached an accept which had been
     /// given up: the next accepts take them, oldest first, before
     /// they ask the OS.
-    kept: std::collections::VecDeque<std::net::TcpStream>,
+    kept: std::collections::VecDeque<(std::net::TcpStream, Kept)>,
+}
+
+/// How many connections hold a descriptor that no server counts, in the
+/// whole process: those that listeners keep ([`Kept`]), and those whose
+/// place a server has handed to another connection, until they end. Only
+/// so many: see [`too_many_uncounted`].
+pub(crate) static UNCOUNTED: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether there are no fewer of the [`UNCOUNTED`] than an eighth of the
+/// descriptors that the process may have.
+pub(crate) fn too_many_uncounted() -> bool {
+    descriptor_limit().is_some_and(|limit| UNCOUNTED.load(AtomicOrdering::SeqCst) >= limit / 8)
+}
+
+/// One of the [`UNCOUNTED`], for as long as it lives.
+struct Kept;
+
+impl Kept {
+    fn new() -> Kept {
+        UNCOUNTED.fetch_add(1, AtomicOrdering::SeqCst);
+        Kept
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        UNCOUNTED.fetch_sub(1, AtomicOrdering::SeqCst);
+    }
 }
 
 impl TcpListenerHandle {
@@ -160,16 +186,16 @@ impl TcpListenerHandle {
             accepting: Mutex::default(),
             turn: parking_lot::Condvar::new(),
             served: Mutex::new(None),
-            no_descriptor: AtomicBool::new(false),
         }
     }
 
-    /// Whether an accept has failed, since this was last asked, because
-    /// the process (or the system) had no descriptor left for the
-    /// connection.
+    /// Whether the process (or the system) has no descriptor left for a
+    /// connection: a second one of the socket cannot be made either.
     #[cfg(feature = "http")]
-    pub(crate) fn found_no_descriptor(&self) -> bool {
-        self.no_descriptor.swap(false, AtomicOrdering::SeqCst)
+    pub(crate) fn no_descriptor_left(&self) -> bool {
+        // (Under the lock: a close takes the socket after it.)
+        let listener = self.listener.lock();
+        (listener.as_ref()).is_some_and(|socket| socket.try_clone().is_err())
     }
 
     /// The address the listener is bound to.
@@ -310,11 +336,11 @@ impl TcpListenerHandle {
                 if given_up() {
                     return Ok(Accepted::GivenUp);
                 }
-                if let Some(stream) = accepting.kept.pop_front() {
+                if let Some(kept) = accepting.kept.pop_front() {
                     if wanted.claim() {
-                        return Ok(Accepted::Conn(stream));
+                        return Ok(Accepted::Conn(kept.0));
                     }
-                    accepting.kept.push_front(stream);
+                    accepting.kept.push_front(kept);
                     return Ok(Accepted::GivenUp);
                 }
                 if accepting.current.is_none() {
@@ -353,7 +379,7 @@ impl TcpListenerHandle {
                         if given_up() || foreign(self) || !wanted.claim() {
                             // A client's, and this accept is not to
                             // have it: it is the next accept's.
-                            accepting.kept.push_back(stream);
+                            accepting.kept.push_back((stream, Kept::new()));
                             break Ok(None);
                         }
                         break Ok(Some(stream));
@@ -364,7 +390,7 @@ impl TcpListenerHandle {
                     }
                     if let Some(kept) = accepting.kept.pop_front() {
                         if wanted.claim() {
-                            break Ok(Some(kept));
+                            break Ok(Some(kept.0));
                         }
                         accepting.kept.push_front(kept);
                         break Ok(None);
@@ -373,12 +399,7 @@ impl TcpListenerHandle {
                     // already: this one goes on.
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => {
-                    if is_no_descriptor(&e) {
-                        self.no_descriptor.store(true, AtomicOrdering::SeqCst);
-                    }
-                    break Err(e);
-                }
+                Err(e) => break Err(e),
             }
         };
         if server && matches!(result, Ok(Some(_))) {
@@ -401,16 +422,13 @@ impl TcpListenerHandle {
     /// Accept the connections that are ready, without waiting, and
     /// keep them. Called by the accept that has the turn.
     fn keep_the_ready(&self, socket: &std::net::TcpListener) {
-        /// How many at a time: the accept returns with what it has. (At
-        /// most an eighth of the descriptors the process may have: the
-        /// server counts them only when it takes them.)
+        /// How many at a time: the accept returns with what it has.
         const AT_ONCE: usize = 256;
-        let at_once = descriptor_limit().map_or(AT_ONCE, |limit| AT_ONCE.min(limit / 8));
         if socket.set_nonblocking(true).is_err() {
             return;
         }
         let mut taken = 0;
-        while taken < at_once {
+        while taken < AT_ONCE && !too_many_uncounted() {
             match socket.accept() {
                 Ok((stream, peer)) => {
                     let mut accepting = self.accepting.lock();
@@ -423,7 +441,7 @@ impl TcpListenerHandle {
                         // (Where a connection takes after its listener,
                         // it would not wait either.)
                         None if stream.set_nonblocking(false).is_ok() => {
-                            accepting.kept.push_back(stream);
+                            accepting.kept.push_back((stream, Kept::new()));
                             taken += 1;
                         }
                         None => {}
@@ -441,7 +459,7 @@ impl TcpListenerHandle {
     /// one: for a server that has the listener to itself, which takes
     /// them where it runs.
     pub fn take_kept(&self) -> Option<std::net::TcpStream> {
-        self.accepting.lock().kept.pop_front()
+        Some(self.accepting.lock().kept.pop_front()?.0)
     }
 
     /// Keep a client's connection for the next accept: one that an
@@ -451,7 +469,8 @@ impl TcpListenerHandle {
         if self.is_closed() {
             return;
         }
-        self.accepting.lock().kept.push_back(stream);
+        let kept = (stream, Kept::new());
+        self.accepting.lock().kept.push_back(kept);
         self.turn.notify_all();
         // An accept in the OS call does not see it: it is woken as
         // one that is given up is, by a connection it drops, and
@@ -545,18 +564,6 @@ pub(crate) fn descriptor_limit() -> Option<usize> {
     }
     #[cfg(not(unix))]
     None
-}
-
-/// Whether `e`, of an accept, says that the process or the system has
-/// no descriptor left (on Windows: no socket, or no memory for one).
-fn is_no_descriptor(e: &std::io::Error) -> bool {
-    #[cfg(unix)]
-    const NONE_LEFT: [i32; 2] = [libc::EMFILE, libc::ENFILE];
-    // (WSAEMFILE, WSAENOBUFS.)
-    #[cfg(not(unix))]
-    const NONE_LEFT: [i32; 2] = [10024, 10055];
-    e.raw_os_error()
-        .is_some_and(|code| NONE_LEFT.contains(&code))
 }
 
 /// What the system took of bytes that are written whole or not at all
@@ -2357,7 +2364,7 @@ mod tests {
         let listener = TcpListenerHandle::new(0, listener);
         // A connection is in the listener's queue when `connect` has
         // returned.
-        let clients: Vec<TcpStream> = (0..40)
+        let clients: Vec<TcpStream> = (0..20)
             .map(|_| TcpStream::connect(addr).expect("connect"))
             .collect();
         let flag = Wanted::of_test(Vec::new());

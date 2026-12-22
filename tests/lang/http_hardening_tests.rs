@@ -359,6 +359,82 @@ fn silent_clients_hold_no_server_with_few_descriptors() {
     }
 }
 
+/// The descriptors that are kept for the program are so with several
+/// servers too: what the listeners have taken for their servers counts
+/// once for all of them. FAILS while each listener kept an eighth of the
+/// descriptors: some handlers found none for their file.
+#[test]
+#[cfg(unix)]
+fn silent_clients_of_six_servers_leave_descriptors_for_the_program() {
+    let port_file = PortFile::new();
+    let port_path = port_file.path();
+    let src = format!(
+        r#"
+import bytes
+import http
+import io
+import list
+import string
+import task
+import tcp
+
+fn listener() {{
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else {{ panic("cannot listen") }}
+  listener
+}}
+
+fn answer(_: http.Request) -> http.Response {{
+  let text = match io.read_file("{port_path}") {{
+    Ok(_) -> "read"
+    Err(e) -> "not read: {{e}}"
+  }}
+  http.Response {{ status: 200, body: bytes.from_string(text), headers: #{{}} }}
+}}
+
+fn main() {{
+  let listeners = list.map(1..6) {{ _ -> listener() }}
+  let ports = list.map(listeners) {{ l -> "{{tcp.local_port(l)}}" }}
+  when let Some(first) = list.get(ports, 0) else {{ panic("no server") }}
+  when let Ok(_) = io.write_file("{port_path}.all", string.join(ports, " ")) else {{ panic("no file") }}
+  when let Ok(_) = io.write_file("{port_path}", "{{first}}\n") else {{ panic("no file") }}
+  task.join(list.map(listeners) {{ l -> {{ -> http.serve(l, answer) }} }})
+}}
+"#
+    );
+    let (mut child, tmp, log) = spawn_with_descriptors("six_servers", &src, 128);
+    port_file.wait();
+    let all = format!("{port_path}.all");
+    let ports: Vec<u16> = std::fs::read_to_string(&all)
+        .expect("the ports")
+        .split(' ')
+        .map(|port| port.parse().expect("a port"))
+        .collect();
+    let _ = std::fs::remove_file(&all);
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        let held: Vec<TcpStream> = (0..180).map(|i| connect_with_retry(ports[i % 6])).collect();
+        let asked: Vec<_> = (0..12)
+            .map(|i| {
+                let port = ports[i % 6];
+                std::thread::spawn(move || answer_to_a_new_client(port))
+            })
+            .collect();
+        answers.extend(asked.into_iter().map(|one| one.join().expect("joined")));
+        drop(held);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::remove_file(&log);
+    for answer in answers {
+        assert!(
+            answer.starts_with("HTTP/1.1 200") && answer.ends_with("\r\n\r\nread"),
+            "{answer:?}\n{said}"
+        );
+    }
+}
+
 /// A server whose program holds nearly every descriptor of the process
 /// cannot accept: it says so, once, and closes a connection that waits
 /// for its next request, as at the limit of connections, so that a new

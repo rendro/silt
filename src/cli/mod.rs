@@ -69,7 +69,9 @@ const SILT_STACK_SIZE: usize = 32 * 8 * 1024 * 1024;
 /// most Linux systems and 256 on macOS, kept low for programs that use
 /// `select`, and the servers of a program alone may keep 1,024
 /// connections. At most [`DESCRIPTORS`]: a program that silt starts
-/// inherits the limit, and macOS takes no more than that.
+/// inherits the limit, and macOS takes no more than that. (Such are git,
+/// curl and tar, today. A builtin that starts any program would have to
+/// give it the limit as it was.)
 #[cfg(unix)]
 fn raise_descriptor_limit() {
     const DESCRIPTORS: libc::rlim_t = 10_240;

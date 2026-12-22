@@ -1712,6 +1712,11 @@ impl Server {
         if let Some(opened) = Opened::within(budget) {
             return Ok(opened);
         }
+        // (Too many of those closed for room have not ended yet: the next
+        // one's place comes with its descriptor.)
+        if crate::runtime::handle::too_many_uncounted() {
+            return Err(self.room_after_a_failed_accept(true, now));
+        }
         // The place of the connection closed for room is the new one's.
         // (One that ended meanwhile has given its place back itself.)
         match budget.close_one_for_room(now) {
@@ -2035,13 +2040,14 @@ fn program_budget() -> Arc<Budget> {
 }
 
 /// How many connections the servers keep open together in a process that
-/// may have `descriptors` open: [`wire::CONNS_MAX`], and at most three
-/// quarters of them. The rest is for what the program opens itself: a
-/// handler that reads a file does so also while clients hold every
-/// connection they can get.
+/// may have `descriptors` open: [`wire::CONNS_MAX`], and at most five
+/// eighths of them. At most an eighth more is not counted
+/// ([`crate::runtime::handle::UNCOUNTED`]). The last quarter is for what the program
+/// opens itself: a handler that reads a file does so also while clients
+/// hold every connection they can get.
 fn conns_max(descriptors: Option<usize>) -> usize {
     descriptors.map_or(wire::CONNS_MAX, |limit| {
-        wire::CONNS_MAX.min(limit - limit / 4).max(1)
+        wire::CONNS_MAX.min(limit / 8 * 5).max(1)
     })
 }
 
@@ -2117,6 +2123,9 @@ impl Budget {
         let closed = marks.remove(key)?;
         drop(marks);
         let handed = hand && !closed.place.swap(true, Ordering::SeqCst);
+        if handed {
+            crate::runtime::handle::UNCOUNTED.fetch_add(1, Ordering::SeqCst);
+        }
         // (A send fails, as a read does, and the task ends.)
         if answered {
             let _ = closed.stream.write_last_in_turn(&timed_out());
@@ -2171,6 +2180,7 @@ impl Drop for Opened {
     fn drop(&mut self) {
         if self.handed.swap(true, Ordering::SeqCst) {
             // (Its place is another connection's now.)
+            crate::runtime::handle::UNCOUNTED.fetch_sub(1, Ordering::SeqCst);
             return;
         }
         let waiting = {
@@ -3652,7 +3662,7 @@ impl crate::vm::Native for Serve {
                         ));
                         self.told = Some(now);
                     }
-                    let no_descriptor = self.listener.found_no_descriptor();
+                    let no_descriptor = self.listener.no_descriptor_left();
                     let room = self.server.room_after_a_failed_accept(no_descriptor, now);
                     return Ok(self.wait_for_room(vm, room));
                 };
@@ -5026,8 +5036,8 @@ mod conns_max_tests {
         assert_eq!(conns_max(None), wire::CONNS_MAX);
         assert_eq!(conns_max(Some(usize::MAX)), wire::CONNS_MAX);
         assert_eq!(conns_max(Some(10_240)), wire::CONNS_MAX);
-        assert_eq!(conns_max(Some(1024)), 768);
-        assert_eq!(conns_max(Some(64)), 48);
+        assert_eq!(conns_max(Some(1024)), 640);
+        assert_eq!(conns_max(Some(64)), 40);
         assert_eq!(conns_max(Some(0)), 1);
     }
 
