@@ -20,12 +20,14 @@ empty map.
 | `difference` | `(Set(a), Set(a)) -> Set(a)` | Elements in first but not second |
 | `each` | `(Set(a), Fn(a) -> ()) -> ()` | Iterate over all elements |
 | `filter` | `(Set(a), Fn(a) -> Bool) -> Set(a)` | Keep elements matching predicate |
+| `first` | `(Set(a)) -> Option(a)` | The least element |
 | `fold` | `(Set(a), b, Fn(b, a) -> b) -> b` | Reduce to a single value |
 | `from_list` | `(List(a)) -> Set(a) where a: Hash` | Create set from list |
 | `insert` | `(Set(a), a) -> Set(a) where a: Hash` | Add an element |
 | `intersection` | `(Set(a), Set(a)) -> Set(a)` | Elements in both sets |
 | `is_empty` | `(Set(a)) -> Bool` | True if the set has no elements |
 | `is_subset` | `(Set(a), Set(a)) -> Bool` | True if first is subset of second |
+| `last` | `(Set(a)) -> Option(a)` | The greatest element |
 | `length` | `(Set(a)) -> Int` | Number of elements |
 | `map` | `(Set(a), Fn(a) -> b) -> Set(b) where b: Hash` | Transform each element |
 | `remove` | `(Set(a), a) -> Set(a) where a: Hash` | Remove an element |
@@ -144,6 +146,39 @@ fn main() {
 ```
 
 
+## `set.first`
+
+```
+set.first(s: Set(a)) -> Option(a)
+```
+
+Returns `Some` of the least element, the first in the set's order, or `None`
+if the set is empty. It does not go through the set: with `set.remove`, a set
+is a queue that gives its least element first, however many it holds.
+
+```silt
+import set
+
+fn drain(queue) {
+  match set.first(queue) {
+    Some((minute, what)) -> {
+      println("{minute}: {what}")
+      drain(set.remove(queue, (minute, what)))
+    }
+    None -> println("done")
+  }
+}
+
+fn main() {
+  drain(#[(30, "stir"), (5, "boil"), (12, "salt")])
+  -- 5: boil
+  -- 12: salt
+  -- 30: stir
+  -- done
+}
+```
+
+
 ## `set.fold`
 
 ```
@@ -248,6 +283,25 @@ import set
 fn main() {
   println(set.is_subset(#[1, 2], #[1, 2, 3])) -- true
   println(set.is_subset(#[1, 4], #[1, 2, 3])) -- false
+}
+```
+
+
+## `set.last`
+
+```
+set.last(s: Set(a)) -> Option(a)
+```
+
+Returns `Some` of the greatest element, the last in the set's order, or `None`
+if the set is empty. Like `set.first`, it does not go through the set.
+
+```silt
+import set
+
+fn main() {
+  println(set.last(#[3, 1, 2])) -- Some(3)
+  println(set.last(#[])) -- None
 }
 ```
 
