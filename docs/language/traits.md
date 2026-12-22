@@ -280,11 +280,7 @@ trait Same(t) {
 }
 
 trait Same(t) for Int where t: Same(t) {}
-
-fn main() {
-  println(Same.same(1, 2))
-}
--- error: the impl of 'Same(Int)' for 'Int' asks for itself
+-- Same.same(1, 2): error: the impl of 'Same(Int)' for 'Int' asks for itself
 ```
 
 ## Default Methods
