@@ -2122,9 +2122,15 @@ impl Budget {
             .or_else(quiet)?;
         let closed = marks.remove(key)?;
         drop(marks);
+        // (Counted before the place is given, since the connection's end may
+        // take it off at once.)
+        let uncounted = &crate::runtime::handle::UNCOUNTED;
+        if hand {
+            uncounted.fetch_add(1, Ordering::SeqCst);
+        }
         let handed = hand && !closed.place.swap(true, Ordering::SeqCst);
-        if handed {
-            crate::runtime::handle::UNCOUNTED.fetch_add(1, Ordering::SeqCst);
+        if hand && !handed {
+            uncounted.fetch_sub(1, Ordering::SeqCst);
         }
         // (A send fails, as a read does, and the task ends.)
         if answered {
