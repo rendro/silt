@@ -445,7 +445,7 @@ impl TypeChecker {
         else {
             return false;
         };
-        let ty = crate::types::canonical::canonicalize(self.tables.resolver(), &self.apply(ty));
+        let ty = self.canonical(ty);
         let decoding = decoding.of_whole().routed();
         (self.decode_refusal(&resolve(builtin), decoding, None, &ty, owner, Span::BUILTIN))
             .is_some()
@@ -856,7 +856,7 @@ impl TypeChecker {
             ))
             .with_help("call it at fewer types: each type it hands on to another parameter, or builds from its parameters' types, counts as one more"),
             GaveUp::Types => error(format!(
-                "what `{link}` gives builtins cannot be shown for its type: {}",
+                "the check of what `{link}` gives builtins gave up on its type: {}",
                 super::solve::TOO_DEEP
             )),
         });
@@ -1234,7 +1234,14 @@ impl TypeChecker {
                 true => Some(GaveUp::Types),
                 false => (self.leaf_seen.iter().any(rounds)).then_some(GaveUp::Rounds),
             };
-            if let Some(gave_up) = gave_up {
+            // (Said of the use already, of its impls' headers.)
+            let said =
+                |many: &(TraitKey, Type)| many.0 == tr && same_shape(&[&many.1], &[&receiver]);
+            if let Some(GaveUp::Types) = gave_up
+                && self.headers_asking.many.iter().any(said)
+            {
+                self.leaf_gave_up = None;
+            } else if let Some(gave_up) = gave_up {
                 self.leaf_given_up
                     .push((gave_up, tr, receiver.clone(), method_ty.clone()));
             }

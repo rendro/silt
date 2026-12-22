@@ -2950,6 +2950,31 @@ fn a_function_type_given_to_a_decoder_has_no_value_as_a_type_where_an_impl_fits(
     assert_eq!(errors.len(), given.len() + 1, "{errors:#?}");
 }
 
+/// A trait whose impl asks twice of a part doubles its asks with each level
+/// of the type, and so do the calls of a method that calls itself so. Past
+/// a number of types (`evidence::ASKED_TYPES`) the use is refused, once.
+#[test]
+fn asks_that_double_with_each_level_are_refused_past_a_number_of_types() {
+    let errors = |levels: usize| {
+        let value = format!("{}1{}", "B { v: ".repeat(levels), " }".repeat(levels));
+        check_errors(&format!(
+            "type B(a) {{ v: a }}\n\
+             trait T(t) {{ fn m(self, x: List(t)) -> Int }}\n\
+             trait T(t) for Int {{ fn m(self, x) {{ 1 }} }}\n\
+             trait T(t) for B(a) where a: T(List(t)) + T((t, Int)) {{\n  \
+             fn m(self, x) {{\n    T.m(self.v, [] as List(List(t))) + T.m(self.v, [] as List((t, Int)))\n  }}\n}}\n\
+             fn main() {{ println(T.m({value}, [\"s\"])) }}\n"
+        ))
+    };
+    assert!(errors(7).is_empty(), "{:?}", errors(7));
+    let refused = errors(14);
+    let messages: Vec<&str> = refused.iter().map(|e| e.message.as_str()).collect();
+    assert!(
+        messages.len() == 1 && messages[0].ends_with(super::solve::TOO_DEEP),
+        "{messages:?}"
+    );
+}
+
 /// Types made of the same parts in another order have hashes of their
 /// own: `leaves` keeps thousands of calls by them (a method that calls
 /// itself at `List(t)` and at `(t, Int)`), and compares those of one.
