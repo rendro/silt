@@ -1,0 +1,11 @@
+-- cmd: check
+-- exit: 1
+-- Aliases that name each other in a ring are one error, at the last of
+-- them; what names one of them is not told that it is unknown.
+type A = B
+type B = Option(A)
+type R { a: A, b: B }
+type E { V(A) }
+type C = A
+fn f(x: A) -> B { None }
+fn main() { println(1) }

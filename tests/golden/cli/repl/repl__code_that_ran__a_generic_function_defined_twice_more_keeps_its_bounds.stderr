@@ -1,0 +1,11 @@
+error[type]: this input gives a value a type an earlier input does not allow: type 'String' does not implement trait 'Number'
+ --> <repl:10>:1:1
+   |
+ 1 | match channel.receive(keep) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this input gives a value a type an earlier input does not allow: type 'String' does not implement trait 'Number'
+ ::: <repl:5>:1:29
+   |
+ 1 | fn f() { channel.send(keep, g) }
+   |                             - type 'String' does not implement trait 'Number'
+  = note: this input is dropped; the earlier one stands
+  = help: that 'f' can still run (a name, a value or a task leads to it): give the new type to a new value (a new channel, a new `let`)

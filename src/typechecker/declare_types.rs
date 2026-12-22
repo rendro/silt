@@ -136,7 +136,7 @@ impl TypeChecker {
 
         // Phase D: type aliases follow a parallel registration path
         // — resolve the target with each param bound to a fresh
-        // TyVar, detect cycles, then register into the canonical
+        // TyVar, then register into the canonical
         // alias registry. Aliases never appear in `enums` /
         // `records`, have no structural traits of their own (they
         // are the target's), and emit no constructor bindings.
@@ -422,61 +422,63 @@ impl TypeChecker {
         resolve_in(self, param_vars)
     }
 
-    /// Phase D: register a `type Foo(...) = <target>` alias.
+    /// Declare the module's type aliases, each after the aliases its
+    /// target names, wherever they are written: so an alias is declared
+    /// with the size of its whole expansion known (`Resolver::sizes`),
+    /// and once all are, every other declaration is written out at once.
     ///
-    /// Resolves `target_te` to a [`Type`] (with the alias's params bound
-    /// to fresh `TyVar`s already populated in `param_vars`), detects
-    /// cycles, then writes the entry into the typechecker's session-
-    /// scoped [`crate::types::canonical::Resolver`] via
-    /// [`crate::types::canonical::Resolver::register_alias`].
-    ///
-    /// Cycle detection traverses the resolved target looking for any
-    /// reference back to the alias being declared (or to another alias
-    /// that — transitively — references this one). Implementation: walk
-    /// the target's free `Type::Generic` heads and ask
-    /// the registry whether the head is an alias whose own target
-    /// reaches `td.name`. The walk uses an explicit "in-progress" set
-    /// keyed on alias name so a chain `A -> B -> A` produces the
-    /// expected diagnostic at one of the two ends.
-    fn register_type_alias(
-        &mut self,
-        td: &TypeDecl,
-        target_te: &TypeExpr,
-        param_vars: &mut HashMap<Symbol, Type>,
-        known: &mut DeclVars,
-    ) {
-        // The alias name itself must already be in `type_aliases` (the
-        // pre-pass placeholder loop populated it). Mark it as in-
-        // progress so any reference back to this alias inside its own
-        // target — direct or indirect — is detected as a cycle.
-        let alias = self.own_type(td.name);
-        self.tables.type_aliases.insert(alias);
-        self.tables.type_alias_arity.insert(alias, td.params.len());
-
-        // Resolve the target with this alias's params bound. We use
-        // `resolve_type_expr_inner` here (not the public canonicalising
-        // wrapper): canonicalisation would eagerly expand any alias
-        // already in the registry, collapsing a multi-step chain
-        // (`A -> B -> A`) to a one-step self-reference and obscuring
-        // the diagnostic. The inner resolver leaves alias references
-        // as `Type::Generic(alias_name, args)`, in its parts too
-        // (`alias_parts_as_written`), so `find_alias_cycle` can walk the
-        // full chain by lookup_alias-driven recursion.
-        // The outer registration step (`register_alias` below) then
-        // stores the un-expanded target — canonicalisation expands at
-        // every use site instead.
-        let outer = std::mem::replace(&mut self.alias_parts_as_written, true);
-        let target_ty = self.resolve_declared(td, target_te, known, param_vars, false);
-        self.alias_parts_as_written = outer;
-
-        // Detect cycles before registering. Build a chain that names
-        // every alias visited; if `td.name` appears, report it.
-        let mut visiting: Vec<TypeRef> = vec![alias];
-        if let Some(cycle) = self.find_alias_cycle(&target_ty, &mut visiting) {
-            // Format the cycle as `A -> B -> A` for clarity. `cycle` is
-            // the Vec of names from the original `td.name` through
-            // each alias in the chain that closes the loop.
-            let chain: Vec<String> = cycle.iter().map(|t| resolve(t.name)).collect();
+    /// Aliases that name each other in a ring (`type A = B`, `type B =
+    /// A`) stand for no type: that is one error, at the last of them, and
+    /// each stands for `Type::Error`, of which nothing more is said.
+    pub(super) fn declare_aliases(&mut self, decls: &[Decl], env: &mut TypeEnv) {
+        let aliases: Vec<(&TypeDecl, &TypeExpr)> = (decls.iter())
+            .filter_map(|decl| match decl {
+                Decl::Type(td) => match &td.body {
+                    TypeBody::Alias(target) => Some((td, target)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let mut at: HashMap<TypeRef, Vec<usize>> = HashMap::new();
+        for (i, (td, _)) in aliases.iter().enumerate() {
+            at.entry(self.own_type(td.name)).or_default().push(i);
+        }
+        let next: Vec<Vec<usize>> = (aliases.iter())
+            .map(|(_, target)| {
+                let mut named = Vec::new();
+                target.each(&mut |te| {
+                    if let TypeExprKind::Named { name, .. } | TypeExprKind::Generic { name, .. } =
+                        &te.kind
+                        && let Some(of) = self.named_type(te.res, *name).and_then(|ty| at.get(&ty))
+                    {
+                        named.extend(of);
+                    }
+                });
+                named
+            })
+            .collect();
+        let nodes: Vec<usize> = (0..aliases.len()).collect();
+        for mut part in super::order::strong_parts(&nodes, &next) {
+            let ring = super::order::is_ring(&part, &next);
+            part.sort_unstable();
+            for &i in &part {
+                self.register_type_decl(aliases[i].0, env);
+            }
+            let last = part[part.len() - 1];
+            let (td, target) = aliases[last];
+            if !ring {
+                self.judge_alias_size(self.own_type(td.name), target.span);
+                continue;
+            }
+            // (A name no type may have was refused for that.)
+            if self.rejected_types.contains(&self.own_type(td.name)) {
+                continue;
+            }
+            let way = super::order::way_to(|i| next[i].iter().map(|&to| (to, ())), last, last);
+            let chain: Vec<String> = (std::iter::once(last).chain(way.iter().map(|step| step.0)))
+                .map(|i| resolve(aliases[i].0.name))
+                .collect();
             self.error(
                 Code::InvalidTypeDeclaration,
                 format!(
@@ -484,100 +486,65 @@ impl TypeChecker {
                     td.name,
                     chain.join(" -> ")
                 ),
-                target_te.span,
+                target.span,
             );
-            // When a cycle is detected closing
-            // on the alias under registration (`td.name`), every other
-            // alias in the cycle chain was registered earlier with a
-            // target that points back through the now-known-cyclic
-            // path. With `type A = B; type B = A`, A registered first
-            // (B not yet visible) with target Generic("B"); B then
-            // detects the cycle, and A left in the alias map would make
-            // a later `let v: A = 42` report "expected B, got Int"
-            // instead of the cycle. Walk the chain (excluding
-            // td.name itself, which never registered) and unregister
-            // each entry so use-site canonicalisation no longer sees
-            // a half-built alias path.
-            for &cycle_name in &cycle {
-                if cycle_name != alias {
-                    self.tables.resolver.unregister_alias(cycle_name);
-                    self.tables.type_aliases.remove(&cycle_name);
-                    self.tables.type_alias_arity.remove(&cycle_name);
-                }
+            for &i in &part {
+                self.refuse_alias(self.own_type(aliases[i].0.name));
             }
-            // Also drop this alias's placeholder entries — registration
-            // is being skipped, and leaving the name in `type_aliases`
-            // (the placeholder set) lets later passes treat A as a
-            // valid alias that just happens to have no resolver entry.
-            self.tables.type_aliases.remove(&alias);
-            self.tables.type_alias_arity.remove(&alias);
-            // Skip registration so the canonicaliser doesn't loop on a
-            // self-referential expansion at any later use site.
-            return;
         }
+    }
 
-        // Collect the alias-param TyVar ids in source order.
-        let param_var_ids: Vec<TyVar> = td
-            .params
-            .iter()
+    /// Register a `type Foo(...) = <target>` alias in the session's
+    /// [`crate::types::canonical::Resolver`], its parameters bound to the
+    /// fresh `TyVar`s in `param_vars`.
+    ///
+    /// The target is kept as it is written, an alias it names as
+    /// `Type::Generic(alias, args)` in its parts too
+    /// (`alias_parts_as_written`): it is written out at each use.
+    fn register_type_alias(
+        &mut self,
+        td: &TypeDecl,
+        target_te: &TypeExpr,
+        param_vars: &mut HashMap<Symbol, Type>,
+        known: &mut DeclVars,
+    ) {
+        let outer = std::mem::replace(&mut self.alias_parts_as_written, true);
+        let target = self.resolve_declared(td, target_te, known, param_vars, false);
+        self.alias_parts_as_written = outer;
+        // The alias-param TyVar ids in source order.
+        let param_var_ids: Vec<TyVar> = (td.params.iter())
             .map(|p| match param_vars.get(p) {
                 Some(Type::Var(v)) => *v,
-                _ => {
-                    // Unreachable: register_type_decl seeded every
-                    // td.params entry into `param_vars` as a fresh
-                    // Type::Var before reaching this branch.
-                    unreachable!("alias param missing from param_vars")
-                }
+                // (register_type_decl made a variable of each.)
+                _ => unreachable!("alias param missing from param_vars"),
             })
             .collect();
-
         self.tables.resolver.register_alias(
-            alias,
+            self.own_type(td.name),
             crate::types::canonical::AliasInfo {
                 params: td.params.clone(),
                 param_var_ids,
-                target: target_ty,
+                target,
             },
         );
-        self.judge_alias_size(alias, target_te.span);
     }
 
     /// An alias whose target, written at `span`, would expand past the
     /// limit of a type: the error, and the alias stands for
     /// `Type::Error`, so its uses are not told again.
-    pub(super) fn judge_alias_size(&mut self, alias: TypeRef, span: Span) {
-        let Some(mut info) = self.tables.resolver.lookup_alias(alias) else {
-            return;
-        };
-        if info.target != Type::Error && self.expanded(&info.target, span) == Type::Error {
-            info.target = Type::Error;
-            self.tables.resolver.register_alias(alias, info);
+    fn judge_alias_size(&mut self, alias: TypeRef, span: Span) {
+        if let Some(by) = self.tables.resolver.past_limit(alias) {
+            self.refuse_too_large(by, span);
+            self.refuse_alias(alias);
         }
     }
 
-    /// Walk a resolved type and return the visited-alias chain that
-    /// closes a cycle, or `None` if no cycle is reachable. The
-    /// `visiting` Vec carries the alias names seen so far on this
-    /// walk; the head is the alias being declared.
-    fn find_alias_cycle(&self, ty: &Type, visiting: &mut Vec<TypeRef>) -> Option<Vec<TypeRef>> {
-        if let Type::Generic(name, _) = ty {
-            if visiting.contains(name) {
-                // Direct or indirect self-reference. Append the
-                // closing name so the diagnostic shows
-                // `A -> B -> A`.
-                let mut chain = visiting.clone();
-                chain.push(*name);
-                return Some(chain);
-            }
-            if let Some(info) = self.tables.resolver.lookup_alias(*name) {
-                visiting.push(*name);
-                let result = self.find_alias_cycle(&info.target, visiting);
-                visiting.pop();
-                if result.is_some() {
-                    return result;
-                }
-            }
+    /// The alias `alias`, refused where it is declared, stands for
+    /// `Type::Error`.
+    fn refuse_alias(&mut self, alias: TypeRef) {
+        if let Some(mut info) = self.tables.resolver.lookup_alias(alias) {
+            info.target = Type::Error;
+            self.tables.resolver.register_alias(alias, info);
         }
-        ty.parts().find_map(|t| self.find_alias_cycle(t, visiting))
     }
 }

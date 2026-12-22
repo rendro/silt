@@ -1,0 +1,3 @@
+-- cmd: repl
+-- stdin: import channel\nlet ch = channel.new(5)\nlet keep = channel.new(5)\nfn f() { match channel.receive(ch) {\n  Some(v) -> "{v * v}"\n  None -> ""\n} }\nchannel.send(keep, f)\nfn f() { "none" }\nchannel.send(ch, "a")\nchannel.send(ch, 3)\nmatch channel.receive(keep) {\n  Some(g) -> g()\n  None -> ""\n}\n:quit\n
+-- The old `f` is in the channel `keep` when `f` is defined again.

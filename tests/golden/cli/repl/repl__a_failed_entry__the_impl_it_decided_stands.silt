@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\ntrait G { fn g(self) -> String }\ntrait G for Int { fn g(self) -> String { "I{self + 1}" } }\ntrait G for String { fn g(self) -> String { "S" } }\nlet c = channel.new(5)\nfn gg() { match channel.receive(c) {\n  Some(v) -> G.g(v)\n  None -> ""\n} }\n:type channel.send(c, 1)\n{ ->\n  channel.send(c, 1)\n  1 / 0\n}()\nchannel.send(c, "a")\ngg()\nchannel.send(c, 5)\ngg()\n:quit\n
+-- The failed input sent an Int, so `gg` calls the trait's method of Int
+-- from then on: an input that would make it String's is refused.
