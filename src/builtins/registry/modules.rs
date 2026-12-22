@@ -380,7 +380,7 @@ pub(super) fn modules() -> Vec<Module> {
             opaque: [("Regex", 0)],
             error: "RegexError" => |tag, fields| shown(tag, fields, &[
                 ("InvalidPattern", "invalid regex pattern at position {1}: {0}"),
-                ("TooBig", "compiled regex exceeds size budget"),
+                ("TooBig", "the pattern is longer than 16 KiB, or compiles to more than 4 MiB"),
             ]),
             rows: [
                 f("fn captures(text: String, re: Regex) -> Option(List(String))", "Capture groups from first match", regex::captures),

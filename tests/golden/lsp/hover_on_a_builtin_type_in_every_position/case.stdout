@@ -27,7 +27,8 @@ error where it is read.
 
 - A number is an `Int` when it is a whole number in `Int`'s range (`1`,
   `1.0`, `1e3`), as for an `Int` field, and a `Float` otherwise (`1.5`,
-  a number out of that range). A number beyond `Float`'s range (`1e400`)
+  a number out of that range), which is the one nearest to the text, as
+  `float.parse` gives it. A number beyond `Float`'s range (`1e400`)
   is none: a `TypeMismatch` where it starts.
 - An object is a `Map(String, Value)`. Its keys come out sorted, not in
   the document's order, and of a key written twice the last value counts,
@@ -93,7 +94,8 @@ error where it is read.
 
 - A number is an `Int` when it is a whole number in `Int`'s range (`1`,
   `1.0`, `1e3`), as for an `Int` field, and a `Float` otherwise (`1.5`,
-  a number out of that range). A number beyond `Float`'s range (`1e400`)
+  a number out of that range), which is the one nearest to the text, as
+  `float.parse` gives it. A number beyond `Float`'s range (`1e400`)
   is none: a `TypeMismatch` where it starts.
 - An object is a `Map(String, Value)`. Its keys come out sorted, not in
   the document's order, and of a key written twice the last value counts,
@@ -159,7 +161,8 @@ error where it is read.
 
 - A number is an `Int` when it is a whole number in `Int`'s range (`1`,
   `1.0`, `1e3`), as for an `Int` field, and a `Float` otherwise (`1.5`,
-  a number out of that range). A number beyond `Float`'s range (`1e400`)
+  a number out of that range), which is the one nearest to the text, as
+  `float.parse` gives it. A number beyond `Float`'s range (`1e400`)
   is none: a `TypeMismatch` where it starts.
 - An object is a `Map(String, Value)`. Its keys come out sorted, not in
   the document's order, and of a key written twice the last value counts,
@@ -225,7 +228,8 @@ error where it is read.
 
 - A number is an `Int` when it is a whole number in `Int`'s range (`1`,
   `1.0`, `1e3`), as for an `Int` field, and a `Float` otherwise (`1.5`,
-  a number out of that range). A number beyond `Float`'s range (`1e400`)
+  a number out of that range), which is the one nearest to the text, as
+  `float.parse` gives it. A number beyond `Float`'s range (`1e400`)
   is none: a `TypeMismatch` where it starts.
 - An object is a `Map(String, Value)`. Its keys come out sorted, not in
   the document's order, and of a key written twice the last value counts,
@@ -285,7 +289,8 @@ error where it is read.
 
 - A number is an `Int` when it is a whole number in `Int`'s range (`1`,
   `1.0`, `1e3`), as for an `Int` field, and a `Float` otherwise (`1.5`,
-  a number out of that range). A number beyond `Float`'s range (`1e400`)
+  a number out of that range), which is the one nearest to the text, as
+  `float.parse` gives it. A number beyond `Float`'s range (`1e400`)
   is none: a `TypeMismatch` where it starts.
 - An object is a `Map(String, Value)`. Its keys come out sorted, not in
   the document's order, and of a key written twice the last value counts,

@@ -1,0 +1,35 @@
+-- `json.encode(f)` is what `json.parse` reads of `json.stringify(f)` for a
+-- whole `Float` past 2^53 too, whose written digits are not all of its own
+-- (2^60 is 1152921504606846976, written 1.152921504606847e+18): the `Int`
+-- of the digits, and a `Float` where that is no `Int` (-2^63).
+import json
+import list
+
+fn main() {
+  let floats = [
+    1152921504606846976.0,
+    -1152921504606846976.0,
+    9223372036854774784.0,
+    -9223372036854775808.0,
+    9223372036854775808.0,
+    9007199254740991.0,
+    9007199254740992.0,
+    9007199254740994.0,
+    -9007199254740991.0,
+    -9007199254740992.0,
+    -9007199254740994.0,
+    18014398509481984.0,
+    4503599627370497.5,
+    100000.0,
+    -0.0,
+    1.0e21,
+    2.5,
+  ]
+  list.each(floats) { f ->
+    let read = json.parse(json.stringify(f), json.Value)
+    println("{json.stringify(f)}: {json.encode(f)}, {read == Ok(json.encode(f))}, {json.stringify(json.encode(f))}, {json.decode(json.encode(f), Float) == Ok(f)}")
+  }
+  -- An Int is written with all its digits, and is itself.
+  println(json.encode([1152921504606846976, -9223372036854775807]))
+  println(json.decode(json.encode(-9223372036854775808.0), Int))
+}

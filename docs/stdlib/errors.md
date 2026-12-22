@@ -200,7 +200,7 @@ Returned by `regex.compile` for a pattern that does not compile.
 | Variant | Fields | Meaning |
 |---------|--------|---------|
 | `InvalidPattern(String, Int)` | what is wrong, and the character of the pattern where: counted from 0, as `string.slice` counts | pattern did not parse |
-| `TooBig` | — | compiled pattern exceeded size budget |
+| `TooBig` | — | the pattern is longer than 16 KiB, or compiles to more than 4 MiB |
 
 ## Example: user-side pattern matching
 

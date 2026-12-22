@@ -1,0 +1,24 @@
+-- The text of a pattern is at most 16,384 bytes: a longer one is `TooBig`
+-- before anything reads it, whatever is in it (the parser's own memory has
+-- no limit: 1.2 MB of `\pL` ended a process of 2 GB). Bytes count, not
+-- characters.
+import regex
+import string
+
+fn told(pattern: String) -> String {
+  match regex.compile(pattern) {
+    Ok(_) -> "compiles"
+    Err(regex.TooBig) -> "TooBig: {regex.TooBig}"
+    Err(e) -> "{e}"
+  }
+}
+
+fn main() {
+  println(told(string.repeat("a", 16384)))
+  println(told(string.repeat("a", 16385)))
+  println(told(string.repeat("é", 8192)))
+  println(told("{string.repeat("é", 8192)}a"))
+  println(told("{string.repeat("a", 16383)}("))
+  println(told("{string.repeat("a", 16384)}("))
+  println(told(string.repeat("""\pL""", 400_000)))
+}

@@ -3,6 +3,6 @@ json missing field: name
 toml missing field: key
 toml unknown field: drafts, expected no key
 no digits
-compiled regex exceeds size budget
+the pattern is longer than 16 KiB, or compiles to more than 4 MiB
 time out of range: month 13
 invalid hex: zz
