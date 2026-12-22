@@ -2120,6 +2120,18 @@ fn an_arm_that_is_no_result_after_a_result_arm_gets_the_ok_wrap_fix() {
     assert_eq!(titles, ["Wrap expression in `Ok(...)`"]);
 }
 
+/// The `Ok(...)` fix is not offered for a `?`: around it, `Ok(xs?)` changes
+/// nothing of what the `?` returns.
+#[test]
+fn a_question_mark_of_an_option_gets_no_ok_wrap_fix() {
+    let errors = check_errors(
+        "fn first(xs: Option(Int)) -> Result(Int, String) {\n  let x = xs?\n  Ok(x)\n}\n",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].fixes.is_empty(), "{:?}", errors[0].fixes);
+    assert!(errors[0].help[0].starts_with("turn the Option into a Result first"));
+}
+
 /// The `Ok(...)` fix writes the variant as the module can: `Result.Ok`
 /// where a type of its own has an `Ok`, and none where `Result` is another
 /// type too.
