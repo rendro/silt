@@ -106,8 +106,13 @@ pub(crate) struct Refusal {
 /// (see `check`): it parses, it is the same program, it spells every
 /// literal the same way, and it holds the same comments in the same
 /// order. A refusal is a defect of the formatter.
+///
+/// The printer and the oracle recurse over the syntax tree, as the
+/// checker and the compiler do, and run as those do on the caller's
+/// stack: `silt` gives its main thread room for the deepest tree the
+/// parser accepts.
 pub fn format(file: FileId, source: &str) -> Result<String, Diagnostic> {
-    on_own_stack(file, source, |text| text)
+    format_here(file, source, |text| text)
 }
 
 /// `format`, with `tamper` applied to the printer's result before the
@@ -117,9 +122,9 @@ pub fn format(file: FileId, source: &str) -> Result<String, Diagnostic> {
 pub fn format_with(
     file: FileId,
     source: &str,
-    tamper: impl FnOnce(String) -> String + Send + 'static,
+    tamper: impl FnOnce(String) -> String,
 ) -> Result<String, Diagnostic> {
-    on_own_stack(file, source, tamper)
+    format_here(file, source, tamper)
 }
 
 /// A refusal as a diagnostic: at its place, or at the first token.
@@ -162,155 +167,6 @@ fn refused_in(file: FileId, text: &Refusable, refusal: Refusal) -> Diagnostic {
         "this is a defect in `silt fmt`, not in your program; until it is fixed, {way_out} \
          usually lets the file format"
     ))
-}
-
-/// The stack `format` works on. The printer and the oracle recurse over
-/// the syntax tree, as the checker and the compiler do, and the tree of
-/// a chain of 2,000 operators is 2,000 levels deep: `format` works on a
-/// thread of its own with the reserve `silt` gives its main thread, so
-/// that it does not depend on the stack of its caller (a language
-/// server's request thread, a test thread of 1 MiB on Windows). The
-/// reserve is address space; only the pages that are touched are
-/// committed.
-#[cfg(not(target_arch = "wasm32"))]
-const STACK: usize = 256 << 20;
-
-/// Lex, parse, print and check on the formatter's thread.
-#[cfg(not(target_arch = "wasm32"))]
-fn on_own_stack(
-    file: FileId,
-    source: &str,
-    tamper: impl FnOnce(String) -> String + Send + 'static,
-) -> Result<String, Diagnostic> {
-    thread_local! {
-        static WORKER: Worker = Worker::start();
-    }
-
-    // The tree stays on that thread; text and diagnostics come back.
-    let source = source.to_string();
-    let job: Job = Box::new(move || {
-        let run = std::panic::AssertUnwindSafe(|| format_here(file, &source, tamper));
-        std::panic::catch_unwind(run)
-    });
-    match WORKER.with(|worker| worker.run(job)) {
-        Ok(result) => result,
-        Err(panic) => std::panic::resume_unwind(panic),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-type Formatted = std::thread::Result<Result<String, Diagnostic>>;
-#[cfg(not(target_arch = "wasm32"))]
-type Job = Box<dyn FnOnce() -> Formatted + Send>;
-
-/// The thread that formats for the thread that owns this. Starting one
-/// costs several times what formatting a file does, so it is kept; it
-/// ends when its owner does.
-///
-/// The owner's end takes no lock, and the thread allocates and frees
-/// nothing once it has answered. On Windows the exit of a process kills
-/// every other thread first, and then runs the destructors of the
-/// exiting thread's thread-locals (this one among them) and the
-/// allocator's clean-up: a lock that the formatter's thread held when
-/// it was killed would hold the exit up for ever. (It did: the jobs
-/// came on a channel, whose lock the thread took to wait for the next
-/// job right after it had answered, and whose sender, dropped at the
-/// exit, took it too. On a busy machine about one `silt fmt` in a
-/// thousand that ended there never ended.)
-#[cfg(not(target_arch = "wasm32"))]
-struct Worker {
-    handover: std::sync::Arc<Handover>,
-    thread: std::thread::Thread,
-}
-
-/// What a [`Worker`]'s owner and thread hand each other: a job, its
-/// answer, and the owner's end.
-#[cfg(not(target_arch = "wasm32"))]
-struct Handover {
-    job: std::sync::Mutex<Option<Job>>,
-    answer: std::sync::Mutex<Option<Formatted>>,
-    owner_gone: std::sync::atomic::AtomicBool,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Worker {
-    /// Start the formatter's thread of the calling thread.
-    fn start() -> Worker {
-        let handover = std::sync::Arc::new(Handover {
-            job: std::sync::Mutex::new(None),
-            answer: std::sync::Mutex::new(None),
-            owner_gone: std::sync::atomic::AtomicBool::new(false),
-        });
-        let owner = std::thread::current();
-        let serving = std::sync::Arc::clone(&handover);
-        let thread = std::thread::Builder::new()
-            .name("silt-format".into())
-            .stack_size(STACK)
-            .spawn(move || serving.serve(&owner))
-            .expect("spawning the formatter's thread")
-            .thread()
-            .clone();
-        Worker { handover, thread }
-    }
-
-    /// Run `job` on the thread and wait for its answer.
-    fn run(&self, job: Job) -> Formatted {
-        *held(&self.handover.job) = Some(job);
-        self.thread.unpark();
-        loop {
-            if let Some(answer) = held(&self.handover.answer).take() {
-                return answer;
-            }
-            std::thread::park();
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.handover
-            .owner_gone
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        self.thread.unpark();
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Handover {
-    /// The formatter's thread: each job is run and answered, until the
-    /// owner has ended.
-    fn serve(&self, owner: &std::thread::Thread) {
-        loop {
-            let job = held(&self.job).take();
-            match job {
-                Some(job) => {
-                    let formatted = job();
-                    *held(&self.answer) = Some(formatted);
-                    owner.unpark();
-                }
-                None if self.owner_gone.load(std::sync::atomic::Ordering::SeqCst) => return,
-                None => std::thread::park(),
-            }
-        }
-    }
-}
-
-/// `slot`, locked. (Nothing panics while it holds one.)
-#[cfg(not(target_arch = "wasm32"))]
-fn held<T>(slot: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    slot.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// On wasm32 there are no threads to give a stack to.
-#[cfg(target_arch = "wasm32")]
-fn on_own_stack(
-    file: FileId,
-    source: &str,
-    tamper: impl FnOnce(String) -> String + Send + 'static,
-) -> Result<String, Diagnostic> {
-    format_here(file, source, tamper)
 }
 
 fn format_here(
@@ -486,22 +342,11 @@ mod tests {
     }
 
     #[test]
-    fn a_long_chain_of_operators_is_printed() {
-        // The deepest tree the parser accepts.
-        let chain = vec!["x"; 1500].join(" + ");
-        let source = format!("fn main() {{\n  {chain}\n}}\n");
-        let once = fmt(&source);
-        assert!(once.lines().count() > 20);
-        assert_eq!(fmt(&once), once);
-    }
-
-    #[test]
-    fn the_deepest_chains_are_printed_whatever_the_caller_s_stack() {
-        // `format` brings its own stack: the deepest chains the parser
-        // accepts are printed from a thread with 1 MiB, which is what a
-        // test thread has on Windows.
-        let small = std::thread::Builder::new().stack_size(1 << 20);
-        small
+    fn the_deepest_chains_are_printed() {
+        // On the stack `silt` gives its main thread: the tree of a chain
+        // is as deep as the chain is long.
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
             .spawn(|| {
                 let chain = vec!["x"; 2000].join(" + ");
                 let source = format!("fn main() {{\n  {chain}\n}}\n");
@@ -513,49 +358,15 @@ mod tests {
                     let source = format!("fn main() {{\n  {chain}\n}}\n");
                     assert_eq!(fmt(&source), source, "{link}");
                 }
+                // A minus in front of a minus gets parentheses, which
+                // count no more levels than the minus did.
+                let source = format!("fn main() {{\n  {}x\n}}\n", "- ".repeat(100));
+                let once = fmt(&source);
+                assert!(once.contains("-(-(-(-"), "{once}");
+                assert_eq!(fmt(&once), once);
             })
             .unwrap()
             .join()
             .unwrap();
-    }
-
-    /// The end of a formatter's owner takes no lock: at a Windows exit
-    /// the formatter's thread has been killed wherever it was, and a
-    /// lock it held then stays held. Here both locks of the handover
-    /// are held, as by a thread killed while it took a job or gave an
-    /// answer, and the owner's handle still drops.
-    #[test]
-    #[cfg(not(target_arch = "wasm32"))]
-    fn the_owner_s_end_takes_no_lock_its_formatter_s_thread_takes() {
-        let worker = Worker::start();
-        assert_eq!(
-            worker
-                .run(Box::new(|| Ok(Ok("x".into()))))
-                .unwrap()
-                .unwrap(),
-            "x"
-        );
-        let handover = std::sync::Arc::clone(&worker.handover);
-        let job = held(&handover.job);
-        let answer = held(&handover.answer);
-        let (dropped, done) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            drop(worker);
-            let _ = dropped.send(());
-        });
-        let ended = done.recv_timeout(std::time::Duration::from_secs(60));
-        drop((job, answer));
-        assert!(ended.is_ok(), "the owner's end waited for a lock");
-    }
-
-    #[test]
-    fn a_panic_of_the_printer_is_the_caller_s_and_the_next_text_is_formatted() {
-        let source = "fn main() {\n  let _ = 1\n}\n";
-        let panicked = std::panic::catch_unwind(|| {
-            format_with(FileId::default(), source, |_| panic!("a defect"))
-        });
-        let payload = panicked.expect_err("the panic is passed on");
-        assert_eq!(payload.downcast_ref::<&str>(), Some(&"a defect"));
-        assert_eq!(fmt(source), source);
     }
 }

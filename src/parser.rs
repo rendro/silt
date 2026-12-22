@@ -4625,21 +4625,26 @@ impl<'src> Parser<'src> {
 
     fn parse_expr_bp(&mut self, min_bp: u8) -> Result<Expr> {
         self.nested("expression nesting exceeds maximum depth", |p| {
-            // Height accounting (see `expr_height`): start from zero for
-            // this expression's own operands, then fold the finished
-            // height into the enclosing expression's tally.
-            let enclosing_height = std::mem::replace(&mut p.expr_height, 0);
-            let mut result = p.parse_expr_bp_inner(min_bp);
-            let too_deep = match &result {
-                Ok(expr) => p.check_expr_height(expr.span).err(),
-                Err(_) => None,
-            };
-            if let Some(too_deep) = too_deep {
-                result = Err(too_deep);
-            }
-            p.expr_height = enclosing_height.max(p.expr_height + 1);
-            result
+            p.parse_expr_at_this_level(min_bp)
         })
+    }
+
+    /// `parse_expr_bp` without a level of its own.
+    fn parse_expr_at_this_level(&mut self, min_bp: u8) -> Result<Expr> {
+        // Height accounting (see `expr_height`): start from zero for
+        // this expression's own operands, then fold the finished
+        // height into the enclosing expression's tally.
+        let enclosing_height = std::mem::replace(&mut self.expr_height, 0);
+        let mut result = self.parse_expr_bp_inner(min_bp);
+        let too_deep = match &result {
+            Ok(expr) => self.check_expr_height(expr.span).err(),
+            Err(_) => None,
+        };
+        if let Some(too_deep) = too_deep {
+            result = Err(too_deep);
+        }
+        self.expr_height = enclosing_height.max(self.expr_height + 1);
+        result
     }
 
     /// `parse` one level deeper; past `MAX_DEPTH`, the error `what`.
@@ -4931,7 +4936,13 @@ impl<'src> Parser<'src> {
                     self.advance();
                     return Ok(self.mk_expr(ExprKind::Int(i64::MIN), span));
                 }
-                let expr = self.parse_expr_bp(prec::UNARY)?;
+                // (In front of a parenthesis the parenthesis is the level:
+                // the formatter writes `- -x` as `-(-x)`, which must not
+                // be nested deeper than what it was written from.)
+                let expr = match self.at(&Token::LParen) {
+                    true => self.parse_expr_at_this_level(prec::UNARY)?,
+                    false => self.parse_expr_bp(prec::UNARY)?,
+                };
                 Ok(self.mk_expr(ExprKind::Unary(UnaryOp::Neg, Box::new(expr)), span))
             }
             Token::Not => {
