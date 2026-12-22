@@ -359,14 +359,14 @@ impl TypeChecker {
 
     /// A body hands its annotation variable `r` to a decoder or an
     /// encoder (`encode`) in a definition of `owner` (none: of this
-    /// module), or on to the bound of the variable `passed` of a
-    /// definition of this module: a route of `r` (`owner_routes`). Its
-    /// own bound (a call of itself) is none.
+    /// module), or on to the bound of a variable of a definition of this
+    /// module, as `asker` says: a route of `r` (`owner_routes`). Its own
+    /// bound (a call of itself) is none.
     pub(super) fn note_owner_route(
         &mut self,
         r: RigidId,
         encode: bool,
-        (mut owners, passed): (Vec<crate::defs::ModuleId>, Option<TyVar>),
+        mut owners: Vec<crate::defs::ModuleId>,
         asker: Option<Asker>,
     ) {
         let var = self.rigid_rep_var(r.var);
@@ -375,9 +375,11 @@ impl TypeChecker {
         owners.retain(|module| module.builtin_name().is_none());
         owners.sort();
         owners.dedup();
-        let route = match (owners.is_empty(), passed.map(|p| self.rigid_rep_var(p))) {
-            (true, Some(passed)) if passed == var => return,
-            (true, Some(passed)) => OwnerRoute::Passed(passed),
+        let route = match asker.map(|asker| asker.by) {
+            Some(Asked::Bound(passed)) if owners.is_empty() => match self.rigid_rep_var(passed) {
+                passed if passed == var => return,
+                passed => OwnerRoute::Passed(passed),
+            },
             _ => OwnerRoute::Direct(owners),
         };
         let route = (route, asker);
@@ -527,32 +529,22 @@ impl TypeChecker {
         }
     }
 
-    /// What the use at the evidence `ev` hands the type to through
-    /// another module's `json.Encode` bound (`encode_asked`).
-    pub(super) fn encode_asked_of(&self, ev: Option<super::evidence::EvRef>) -> Option<Asked> {
-        (self.encode_asked).or_else(|| ev.and_then(|ev| self.encode_asked_at.get(&ev).copied()))
-    }
-
-    /// What the body hands the type of the predicate `wanted[i]`, a
-    /// `json.Encode` it owes, to: the bound of a definition of the module
-    /// the use calls, another module's definition, or the encoder; and
-    /// the function the use calls.
-    pub(super) fn encode_asker(&self, i: usize) -> Option<Asker> {
-        let wanted = &self.wanted[i];
-        let ev = Some(wanted.ev);
-        let callee = wanted.origin.callee;
-        let passing = ev.and_then(|ev| self.encode_passed.get(&ev).copied());
-        let by = match passing {
-            Some(var) => Asked::Bound(var),
-            None => (self.encode_asked_of(ev)).or_else(|| {
-                (self
-                    .owners_at(ev)
-                    .iter()
-                    .all(|module| module.builtin_name().is_some()))
+    /// What a `json.Encode` the body owes, asked by `asker` at a use of
+    /// `callee`, hands its type to: the bound of the definition the use
+    /// calls (of this module, or another's), or the encoder, where none
+    /// of the modules `owners` on its way is a program's.
+    pub(super) fn encode_asker(
+        &self,
+        asker: Option<Asker>,
+        owners: &[crate::defs::ModuleId],
+        callee: Option<Symbol>,
+    ) -> Option<Asker> {
+        let encoder = || {
+            (owners.iter().all(|module| module.builtin_name().is_some()))
                 .then_some(callee.map(Asked::Builtin))
                 .flatten()
-            })?,
         };
+        let by = asker.map(|asker| asker.by).or_else(encoder)?;
         Some(Asker { by, passer: callee })
     }
 
@@ -1487,8 +1479,7 @@ impl TypeChecker {
         subject: &Type,
         span: Span,
     ) -> Option<Diagnostic> {
-        let decided =
-            crate::types::canonical::canonicalize(self.tables.resolver(), &self.apply(subject));
+        let decided = self.canonical(subject);
         let unvalued: Vec<Symbol> = (super::inference::rigid_vars(&decided).into_iter())
             .filter(|r| !self.valued_vars.contains(&r.var))
             .map(|r| r.name)

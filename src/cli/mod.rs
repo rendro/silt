@@ -70,7 +70,7 @@ use help::{GLOBAL_FLAGS, usage_text};
 // pages are only committed as they are actually touched, so the
 // steady-state memory cost is unchanged while deep-but-legitimate
 // programs (multi-thousand-term chains, very wide records) check and run instead of aborting. All checking/compiling
-// entry points (run / check / disasm / test / repl / lsp) execute on
+// entry points (run / check / disasm / test / repl / lsp) and `silt fmt` execute on
 // this thread; `--watch` re-invokes the binary as a subprocess whose
 // own silt-main gets the same reserve.
 //

@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected ')' to close the parenthesized expression, found the `}` of the interpolation
+fn main() {
+  println("{(1 + 2}")
+}

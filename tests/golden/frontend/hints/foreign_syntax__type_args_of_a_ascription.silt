@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: type arguments are written in parentheses: `List(Int)`
+fn main() {
+  println([] as List<Int>)
+}

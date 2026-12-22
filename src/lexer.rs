@@ -946,25 +946,36 @@ impl Lexer {
                         Some('"') => text.push('"'),
                         Some('{') => text.push('{'),
                         Some('}') => text.push('}'),
-                        // Control chars (CR, TAB, U+0001, …) garble or
-                        // vanish when echoed raw — CR returns the terminal
-                        // cursor to column 0 mid-line, U+0001 is invisible
-                        // — so escape them via `escape_default` (`\r`,
-                        // `\u{1}`, …), as is done for the
-                        // `unexpected character` catch-all below. Printable
-                        // unknown escapes (`\q`, …) keep their plain form.
-                        // An unknown escape is an error of the string,
-                        // which goes on behind it.
-                        Some(c) if c.is_control() => {
-                            let at = self.span();
+                        // A line end, which a string may hold as it is.
+                        // (An unknown escape is an error of the string,
+                        // which goes on behind it.)
+                        Some(c) if c == '\n' || c == '\r' && self.peek() == Some('\n') => {
                             self.error(|| {
                                 Diagnostic::error(
                                     Code::InvalidEscape,
-                                    at,
-                                    format!("unknown escape sequence: \\{}", c.escape_default()),
+                                    esc_span,
+                                    "a `\\` at the end of a line does not join it to the next",
+                                )
+                                .with_help(
+                                    "leave out the `\\`: a string may run over lines, and holds \
+                                     the line ends",
                                 )
                             });
                         }
+                        // Another control character (a tab, U+0001, …)
+                        // garbles the line or shows nothing: it is named by
+                        // its escape. A printable one (`\q`) stands as it
+                        // is.
+                        Some(c) if c.is_control() => self.error(|| {
+                            Diagnostic::error(
+                                Code::InvalidEscape,
+                                esc_span,
+                                format!(
+                                    "a `\\` in front of the character `{}` is no escape",
+                                    c.escape_default()
+                                ),
+                            )
+                        }),
                         Some(c) => self.error(|| {
                             Diagnostic::error(
                                 Code::InvalidEscape,
@@ -1308,6 +1319,11 @@ impl Lexer {
         if digits.is_empty() {
             return self.invalid_number(start, &format!("expected {name} digit after {prefix}"));
         }
+        // `0b12`: no number, and not the number `0b1` in front of a `2`.
+        if self.peek().is_some_and(|c| c.is_ascii_digit()) {
+            self.digit_run(&mut digits, 10);
+            return self.invalid_number(start, "the digits of a binary number are `0` and `1`");
+        }
         match int_magnitude(&digits, radix) {
             Some(val) => (Token::Int(val), start),
             None => self.invalid_number(start, &format!("{name} literal too large")),
@@ -1536,6 +1552,22 @@ impl Lexer {
                     self.advance_char();
                     (Token::AndAnd, start)
                 } else {
+                    // `&x`, `&mut x`: a `&` with no value in front of it.
+                    let before = self.source[..self.pos - 1]
+                        .iter()
+                        .rev()
+                        .find(|c| !matches!(c, ' ' | '\t'));
+                    let behind_a_value = before.is_some_and(|c| {
+                        c.is_alphanumeric() || matches!(c, '_' | ')' | ']' | '}' | '"' | '?')
+                    });
+                    if !behind_a_value
+                        && (self.peek())
+                            .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '('))
+                    {
+                        return self.unexpected(start, || {
+                            "silt has no references: leave out the `&`".to_string()
+                        });
+                    }
                     let before = self.errors.len();
                     let error = self.unexpected(start, || {
                         "unexpected character '&', did you mean '&&'?".to_string()

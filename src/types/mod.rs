@@ -852,9 +852,10 @@ pub enum Pred {
         tr: TraitKey,
         args: Vec<Type>,
         subject: Type,
-        /// For `json.Decode` only: what asks it, which a refusal names
-        /// (`json.parse cannot decode ...`, with a note naming the
-        /// function that passes the type on).
+        /// What asks it, which a refusal names (`json.parse cannot decode
+        /// ...`, with a note naming the function that passes the type
+        /// on): for `json.Decode`, and, while a use owes it, for the
+        /// `json.Encode` of a definition's bound (`encoded_for`).
         asker: Option<Asker>,
     },
     /// `subject` is a type the builtin of `check` takes where its
@@ -904,7 +905,7 @@ pub enum Pred {
     },
 }
 
-/// What a `json.Decode` predicate comes from (`Pred::Trait::asker`):
+/// What a `json.Decode` or `json.Encode` predicate comes from (`Pred::Trait::asker`):
 /// what asks it, and the function or method whose scheme it is of,
 /// which passes the type on (a note names it); none for a decoder's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1036,6 +1037,16 @@ impl Pred {
             subject: Type::Var(var),
             asker: Asker::of_bound(tr, var),
         }
+    }
+
+    /// The predicate, `asked` being what asks it if it is of `json.Encode`.
+    pub(crate) fn encoded_for(mut self, asked: Option<Asker>) -> Pred {
+        if let Pred::Trait { tr, asker, .. } = &mut self
+            && tr.is_builtin("Encode")
+        {
+            *asker = asked;
+        }
+        self
     }
 
     /// The predicate with its type variables replaced as `mapping` says.
@@ -1374,49 +1385,6 @@ pub(crate) fn substitute_vars(ty: &Type, mapping: &HashMap<TyVar, Type>) -> Type
     }
 }
 
-/// Substitute enum type parameters with concrete type arguments.
-/// This is used when we know e.g. Result(Int, String) and want to
-/// resolve the type of a variant's field.
-pub(crate) fn substitute_enum_params(
-    field_ty: &Type,
-    param_var_ids: &[TyVar],
-    type_args: &[Type],
-) -> Type {
-    match field_ty {
-        Type::Var(v) => {
-            // Find which parameter position this TyVar corresponds to
-            if let Some(pos) = param_var_ids.iter().position(|id| id == v) {
-                if pos < type_args.len() {
-                    type_args[pos].clone()
-                } else {
-                    field_ty.clone()
-                }
-            } else {
-                field_ty.clone()
-            }
-        }
-        Type::Fun(params, ret) => {
-            let params = params
-                .iter()
-                .map(|p| substitute_enum_params(p, param_var_ids, type_args))
-                .collect();
-            let ret = Box::new(substitute_enum_params(ret, param_var_ids, type_args));
-            Type::Fun(params, ret)
-        }
-        Type::Container(c) => {
-            Type::Container(c.map_parts(|t| substitute_enum_params(t, param_var_ids, type_args)))
-        }
-        Type::Generic(name, args) => {
-            let args = args
-                .iter()
-                .map(|a| substitute_enum_params(a, param_var_ids, type_args))
-                .collect();
-            Type::Generic(*name, args)
-        }
-        _ => field_ty.clone(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1568,81 +1536,6 @@ mod tests {
         assert_eq!(pairs(&ty, &named), None);
         assert_eq!(pairs(&app, &app), None);
         assert_eq!(pairs(&con, &con), None);
-    }
-
-    // ── Regression: substitute_enum_params recurses into Map/Set ───────
-    // Locks in 3a4edd6 B3: prior to the fix these branches fell through
-    // to `_ => field_ty.clone()`, so a variant field typed
-    // `Map(String, a)` (or `Set(a)`) carrying the enum's parameter
-    // variable was returned unchanged, leaking the enum's internal
-    // TyVar into downstream inference instead of being replaced with
-    // the concrete instantiation.
-
-    #[test]
-    fn substitute_enum_params_recurses_into_map_value() {
-        // Simulate `type Box(a) { Carry(Map(String, a)) }` instantiated
-        // as `Box(Int)`: enum param var is TyVar 0, type_args is [Int].
-        let param_var_ids = vec![0usize];
-        let type_args = vec![Type::Int];
-        let field = Type::Container(Container::Map(
-            Box::new(Type::String),
-            Box::new(Type::Var(0)),
-        ));
-        let result = substitute_enum_params(&field, &param_var_ids, &type_args);
-        assert_eq!(
-            result,
-            Type::Container(Container::Map(Box::new(Type::String), Box::new(Type::Int))),
-            "Map value type variable must be substituted"
-        );
-    }
-
-    #[test]
-    fn substitute_enum_params_recurses_into_map_key() {
-        // A pathological but legal shape: `Map(a, Int)`.
-        let param_var_ids = vec![0usize];
-        let type_args = vec![Type::String];
-        let field = Type::Container(Container::Map(Box::new(Type::Var(0)), Box::new(Type::Int)));
-        let result = substitute_enum_params(&field, &param_var_ids, &type_args);
-        assert_eq!(
-            result,
-            Type::Container(Container::Map(Box::new(Type::String), Box::new(Type::Int))),
-            "Map key type variable must be substituted"
-        );
-    }
-
-    #[test]
-    fn substitute_enum_params_recurses_into_set() {
-        // Simulate `type Bag(a) { Contents(Set(a)) }` as `Bag(Int)`.
-        let param_var_ids = vec![0usize];
-        let type_args = vec![Type::Int];
-        let field = Type::Container(Container::Set(Box::new(Type::Var(0))));
-        let result = substitute_enum_params(&field, &param_var_ids, &type_args);
-        assert_eq!(
-            result,
-            Type::Container(Container::Set(Box::new(Type::Int))),
-            "Set element type variable must be substituted"
-        );
-    }
-
-    #[test]
-    fn substitute_enum_params_handles_nested_map_of_set() {
-        // Map(String, Set(a)) — catches a regression where only the
-        // outermost container is substituted.
-        let param_var_ids = vec![0usize];
-        let type_args = vec![Type::Int];
-        let field = Type::Container(Container::Map(
-            Box::new(Type::String),
-            Box::new(Type::Container(Container::Set(Box::new(Type::Var(0))))),
-        ));
-        let result = substitute_enum_params(&field, &param_var_ids, &type_args);
-        assert_eq!(
-            result,
-            Type::Container(Container::Map(
-                Box::new(Type::String),
-                Box::new(Type::Container(Container::Set(Box::new(Type::Int)))),
-            )),
-            "nested Set inside Map must be substituted"
-        );
     }
 
     // ── Regression: Type::Fun Display matches parser `Fn(...)` surface ──

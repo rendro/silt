@@ -166,17 +166,10 @@ pub(crate) enum Type<'a> {
 impl<'a> Arg<'a> for Type<'a> {
     fn take(value: &'a Value) -> Option<Self> {
         match value {
-            Value::PrimitiveDescriptor(name) => Some(Type::Field(match *name {
-                "Int" => FieldType::Int,
-                "Float" => FieldType::Float,
-                "String" => FieldType::String,
-                "Bool" => FieldType::Bool,
-                _ => return None,
-            })),
-            Value::TypeDescriptor(ty) => match &ty.shape {
-                crate::typeinfo::Shape::Applied(field) => Some(Type::Field(field.clone())),
-                _ => Some(Type::Named(ty)),
-            },
+            Value::TypeDescriptor(ty) => Some(match &ty.shape {
+                crate::typeinfo::Shape::Applied(field) => Type::Field(field.clone()),
+                _ => crate::typeinfo::primitive(ty.id).map_or(Type::Named(ty), Type::Field),
+            }),
             _ => None,
         }
     }

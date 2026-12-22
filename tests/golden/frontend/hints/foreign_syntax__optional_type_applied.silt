@@ -1,0 +1,4 @@
+-- cmd: check
+-- exit: 0
+fn f(x: Option(Int)) -> Bool { x == None }
+fn main() { println(f(None)) }

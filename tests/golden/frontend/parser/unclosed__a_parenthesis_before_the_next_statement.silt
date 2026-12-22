@@ -1,0 +1,8 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected ')' to close the parenthesized expression, found println
+-- stderr-contains: the parenthesized expression starts here
+fn main() {
+  let x = (1 + 2
+  println(x)
+}

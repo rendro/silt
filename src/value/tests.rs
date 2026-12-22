@@ -2423,7 +2423,6 @@ fn the_kind_of_a_value_is_a_plain_tag() {
         ("HostFn", size_of::<Arc<HostFn>>()),
         ("VariantConstructor", size_of::<Tag>()),
         ("TypeDescriptor", size_of::<Arc<TypeInfo>>()),
-        ("PrimitiveDescriptor", size_of::<&'static str>()),
         ("Channel", size_of::<Arc<Channel>>()),
         ("Bytes", size_of::<Arc<Vec<u8>>>()),
         ("TcpListener", size_of::<Arc<TcpListenerHandle>>()),

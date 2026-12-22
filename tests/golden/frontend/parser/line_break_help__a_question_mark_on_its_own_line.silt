@@ -1,6 +1,6 @@
 -- cmd: check
 -- exit: 1
--- stderr-contains: expected ), found ?
+-- stderr-contains: expected ')' to close the parenthesized expression, found ?
 -- stderr-contains: help: `?` does not cross a line break; put it at the end of the line above
 -- `?` stays on the line of what it unwraps, inside brackets too.
 import int

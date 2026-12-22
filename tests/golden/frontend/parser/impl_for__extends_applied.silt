@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 0
+trait Show: Display {
+  fn show(self) -> String
+}
+fn main() { println(1) }

@@ -1,0 +1,8 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: the result type is missing: write it behind the `->`, or leave out the `->`
+-- stderr-not-contains: a record type is declared
+fn f(x: Int) -> {
+  x
+}
+fn main() { println(f(1)) }

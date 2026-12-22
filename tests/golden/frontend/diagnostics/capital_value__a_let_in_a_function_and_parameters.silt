@@ -1,0 +1,14 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: 'N' starts with a capital
+-- stderr-contains: write `n`
+-- stderr-contains: 'First' starts with a capital
+-- stderr-contains: 'Item' starts with a capital
+-- stderr-not-contains: undefined
+import list
+fn f(First: Int) -> Int { First + 1 }
+fn main() {
+  let N = 10
+  println(N + f(N))
+  println(list.map([1]) { Item -> Item + N })
+}

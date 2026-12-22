@@ -1,0 +1,6 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: did you mean '&&'?
+fn main() {
+  println(true & false)
+}

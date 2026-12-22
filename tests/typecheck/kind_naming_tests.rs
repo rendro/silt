@@ -6,8 +6,7 @@
 //! form ("tuple"). `Vm::user_facing_type_name` differs from it only
 //! by four deliberate
 //! aliases (`Record` → record name, `Variant` → parent enum / tag,
-//! `VariantConstructor` / `TypeDescriptor` / `PrimitiveDescriptor` →
-//! the bare TitleCase head followed by the carried name).
+//! `VariantConstructor` / `TypeDescriptor` → the bare TitleCase head followed by the carried name).
 //!
 //!   1. `kind_is_titlecase_for_all_value_variants` enumerates every
 //!      `Value` variant and asserts its kind.
@@ -58,7 +57,6 @@ struct AllVariants {
     builtin_fn: Value,
     variant_constructor: Value,
     type_descriptor: Value,
-    primitive_descriptor: Value,
     channel: Value,
     bytes: Value,
     tcp_listener: Value,
@@ -109,7 +107,6 @@ fn build_all_variants() -> AllVariants {
         builtin_fn: builtin("println"),
         variant_constructor: Value::VariantConstructor(bv::SOME.tag()),
         type_descriptor: Value::TypeDescriptor(point_type()),
-        primitive_descriptor: Value::PrimitiveDescriptor("Int"),
         channel: Value::Channel(Channel::new(0, 0)),
         bytes: Value::Bytes(Arc::new(vec![1, 2, 3])),
         tcp_listener: Value::TcpListener(Arc::new(tcp_listener_handle)),
@@ -135,7 +132,6 @@ fn for_each_variant<F: FnMut(&Value, &'static str)>(av: &AllVariants, mut f: F) 
     f(&av.builtin_fn, "BuiltinFn");
     f(&av.variant_constructor, "VariantConstructor");
     f(&av.type_descriptor, "TypeDescriptor");
-    f(&av.primitive_descriptor, "PrimitiveDescriptor");
     f(&av.channel, "Channel");
     f(&av.bytes, "Bytes");
     f(&av.tcp_listener, "TcpListener");
@@ -166,8 +162,7 @@ fn user_facing_type_name_titlecase_aligned_with_kind() {
     //   - Record(name) → name
     //   - Variant(tag) → parent-enum-or-tag
     //   - VariantConstructor(name) → "VariantConstructor `name`"
-    //   - TypeDescriptor(name) / PrimitiveDescriptor(name) →
-    //     "TypeDescriptor `name`" / "PrimitiveDescriptor `name`"
+    //   - TypeDescriptor(name) → "TypeDescriptor `name`"
     //
     // For each variant, assert either equality or the documented alias
     // shape. No "a " article anywhere. No lowercase form anywhere.
@@ -201,7 +196,6 @@ fn user_facing_type_name_titlecase_aligned_with_kind() {
             Value::Variant(variant) => ufn == variant.ty().name,
             Value::VariantConstructor(tag) => ufn == format!("VariantConstructor `{tag}`"),
             Value::TypeDescriptor(ty) => ufn == format!("TypeDescriptor `{}`", ty.name),
-            Value::PrimitiveDescriptor(name) => ufn == format!("PrimitiveDescriptor `{name}`"),
             _ => ufn == tn,
         };
         assert!(

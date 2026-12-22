@@ -1,0 +1,9 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: expected `for`, found P
+-- stderr-not-contains: a record type is declared
+type P { x: Int }
+trait Display P {
+  fn display(self) -> String { "p!" }
+}
+fn main() { println(P { x: 1 }) }

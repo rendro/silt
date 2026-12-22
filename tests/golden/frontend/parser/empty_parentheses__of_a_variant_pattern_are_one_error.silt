@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: empty parentheses behind `Some`
+-- stderr-not-contains: expects 1 field
+fn main() {
+  match Some(1) {
+    Some() -> println(1)
+    None -> ()
+  }
+}

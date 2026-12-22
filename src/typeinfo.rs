@@ -98,7 +98,7 @@ impl TypeInfo {
     }
 
     /// The type `head` applied to the types `args`, each a type's value
-    /// (a `PrimitiveDescriptor` or a `TypeDescriptor`): `List` and
+    /// (a `TypeDescriptor`): `List` and
     /// `Int`, `List(Int)`; the head of a tuple of types is `Tuple`.
     pub fn applied(head: &TypeInfo, args: &[Value]) -> Arc<TypeInfo> {
         let (names, fields): (Vec<&str>, Vec<FieldType>) =
@@ -463,23 +463,27 @@ impl<'t> Fitted<'t> for &'t FieldType {
     }
 }
 
+/// The primitive type `id` (`Int`, `Float`, `String`, `Bool`), if it is
+/// one.
+pub(crate) fn primitive(id: TypeId) -> Option<FieldType> {
+    let kinds = crate::types::canonical::kind_types();
+    Some(match id {
+        id if id == kinds.int => FieldType::Int,
+        id if id == kinds.float => FieldType::Float,
+        id if id == kinds.string => FieldType::String,
+        id if id == kinds.bool => FieldType::Bool,
+        _ => return None,
+    })
+}
+
 /// The name of the type whose value `value` is, and the type as the
 /// decoders see it.
 fn type_value_parts(value: &Value) -> (&str, FieldType) {
     match value {
-        Value::PrimitiveDescriptor(name) => {
-            let field = match *name {
-                "Int" => FieldType::Int,
-                "Float" => FieldType::Float,
-                "String" => FieldType::String,
-                "Bool" => FieldType::Bool,
-                other => FieldType::NoDecoder(crate::types::TypeRef::builtin(other).id, Vec::new()),
-            };
-            (name, field)
-        }
         Value::TypeDescriptor(info) => {
             let field = match (&info.shape, info.id) {
                 (Shape::Applied(field), _) => field.clone(),
+                (_, id) if let Some(primitive) = primitive(id) => primitive,
                 (_, id) if let Some(leaf) = crate::builtins::registry::decoding::named_leaf(id) => {
                     leaf
                 }

@@ -42,13 +42,12 @@ enum ConstantKey {
     Variant(TypeId, u16),
     /// A variant without fields.
     Nullary(TypeId, u16),
-    /// A type descriptor (a record literal's or pattern's type).
+    /// A type descriptor (a record literal's or pattern's type, `Int` as
+    /// a value).
     Type(TypeId),
     /// A builtin function used as a value (`println`), by its row's
     /// id.
     Builtin(BuiltinId),
-    /// A primitive type's descriptor (`Int` as a value), by its name.
-    Primitive(&'static str),
 }
 
 // ── Global slots ───────────────────────────────────────────────────
@@ -814,7 +813,6 @@ impl Chunk {
             }
             Value::TypeDescriptor(ty) => Some(ConstantKey::Type(ty.id)),
             Value::BuiltinFn(id) => Some(ConstantKey::Builtin(*id)),
-            Value::PrimitiveDescriptor(name) => Some(ConstantKey::Primitive(name)),
             _ => None,
         };
         if let Some(&index) = key.as_ref().and_then(|k| self.constant_dedup.get(k)) {

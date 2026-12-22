@@ -1,0 +1,11 @@
+error[parse]: expected {, found Ok
+ --> missing_brace__is_one_error.silt:8:5
+   |
+ 8 |     Ok(n) -> println(n)
+   |     ^^ expected {, found Ok
+
+error[type]: undefined variable 'z'
+ --> missing_brace__is_one_error.silt:17:9
+    |
+ 17 | let y = z
+    |         ^ undefined variable 'z'
