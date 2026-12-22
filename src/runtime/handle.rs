@@ -200,12 +200,11 @@ impl TcpListenerHandle {
     /// socket is closed when the next client's connection ends it.
     pub fn close(&self) {
         let mut accepting = self.accepting.lock();
-        if self.closed.swap(true, AtomicOrdering::SeqCst) {
-            return;
-        }
+        self.closed.store(true, AtomicOrdering::SeqCst);
         // (An accept that is in the OS call holds the socket: it is
         // woken while the socket still listens, and drops it as it
-        // returns.)
+        // returns. A close that comes while another waits for that does
+        // the same: it must not return before the socket is closed.)
         drop(self.listener.lock().take());
         self.turn.notify_all();
         if accepting.current.is_some() && self.wake_the_call(&mut accepting) {
@@ -2979,8 +2978,16 @@ mod tests {
             }
             // (In the call, most likely; it need not be.)
             std::thread::sleep(std::time::Duration::from_millis(2));
-            listener.close();
-            assert!(socket.upgrade().is_none(), "round {round}: still open");
+            // Two closes at once: neither returns before the other's wait
+            // is over.
+            let close = || {
+                listener.close();
+                assert!(socket.upgrade().is_none(), "round {round}: still open");
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(close);
+                close();
+            });
             assert!(matches!(accept.join().expect("joined"), Accepted::Closed));
         }
     }

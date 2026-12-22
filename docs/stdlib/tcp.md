@@ -210,19 +210,19 @@ and the connect gives up after it.) (The whole rule, for every module:
 
 ## Listener lifetime
 
-`tcp.close_listener(listener)` stops listening. A `tcp.accept` that
-waits on the listener returns `Err(Closed)`, and so does every later
-one; an `http.serve` on it answers the requests in flight and returns
-`()` (see [Stopping a server](http.md#stopping-a-server)). Clients that had
-connected but were not yet accepted have their connections closed, and a
-client that connects afterwards is refused at once
-(`Err(Connect(...))`, "connection refused"), instead of waiting for its
-own timeout. Both hold as soon as `tcp.close_listener` returns, which
-waits for the moment an accept in flight needs to end; the port is free
-again: `tcp.listen` can bind it. Closing a
-closed listener does nothing, and `tcp.local_port` still says the port it
-had. Without `tcp.close_listener` a listener listens until the last
-reference to it is gone, also after an `http.serve` on it has ended.
+`tcp.close_listener(listener)` stops listening. A `tcp.accept` that waits on
+the listener returns `Err(Closed)`, and so does every later one; an
+`http.serve` on it answers the requests in flight and returns `()` (see
+[Stopping a server](http.md#stopping-a-server)). Clients that had connected
+but were not yet accepted have their connections closed, and a client that
+connects afterwards is refused at once (`Err(Connect(...))`, "connection
+refused"), instead of waiting for its own timeout. Both hold as soon as
+`tcp.close_listener` returns, which waits for the moment an accept in flight
+needs to end; the port is free again: `tcp.listen` can bind it. A close of a
+listener that another task is closing waits as well. Closing a closed
+listener does nothing, and `tcp.local_port` still says the port it had.
+Without `tcp.close_listener` a listener listens until the last reference to
+it is gone, also after an `http.serve` on it has ended.
 
 ## Notes
 

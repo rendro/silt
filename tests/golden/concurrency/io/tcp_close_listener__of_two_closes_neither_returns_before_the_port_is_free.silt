@@ -1,0 +1,48 @@
+-- Two tasks close a listener on which an accept waits: for each of them no
+-- client is connected once its `tcp.close_listener` has returned, not only
+-- for the one that came first. (Two rounds of sixty may meet another
+-- program that has the port by then. On Windows a connect that is refused
+-- takes two seconds: the deadline ends it, and it has not connected.)
+
+import list
+import task
+import tcp
+import time
+
+fn connects(port: Int) -> Bool {
+  match task.deadline(time.ms(200), { -> tcp.connect("127.0.0.1:{port}") }) {
+    Some(Ok(_)) -> true
+    _ -> false
+  }
+}
+
+-- Whether a client still connected after one of the two closes.
+fn is_early() -> Bool {
+  when let Ok(listener) = tcp.listen("127.0.0.1:0") else {
+    panic("cannot listen")
+  }
+  let port = tcp.local_port(listener)
+  task.background([
+    { ->
+      let _ = tcp.accept(listener)
+      ()
+    },
+  ]) { ->
+    let early = task.map([1, 2], 2) { _ ->
+      time.sleep(time.ms(3))
+      tcp.close_listener(listener)
+      connects(port)
+    }
+    list.contains(early, true)
+  }
+}
+
+fn main() {
+  let early = list.length(list.filter(list.map(1..60) { _ -> is_early() }) { early -> early })
+  println(
+    match early <= 2 {
+      true -> "closed for both"
+      false -> "a client connected in {early} of 60 rounds"
+    },
+  )
+}
