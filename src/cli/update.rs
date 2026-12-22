@@ -126,7 +126,8 @@ fn run_dependency_update(names: &[String]) {
 /// package that leaves and another of its name that comes are a line
 /// each. A line names the place after the name where the name alone
 /// does not tell which package it is about, and so does each line of a
-/// git dependency that is added.
+/// git dependency that is added. A package that changed its name is one
+/// line, under the name it had.
 fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path) -> Vec<String> {
     let dependencies = |lock: Option<&Lockfile>| -> BTreeMap<String, Vec<LockedPackage>> {
         let mut by_name: BTreeMap<String, Vec<LockedPackage>> = BTreeMap::new();
@@ -140,8 +141,29 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
         }
         by_name
     };
-    let (old, new) = (dependencies(before), dependencies(after));
-    let mut names: Vec<&String> = old.keys().chain(new.keys()).collect();
+    let (mut old, mut new) = (dependencies(before), dependencies(after));
+    let mut renamed: Vec<(String, String)> = Vec::new();
+    for (name, packages) in &mut old {
+        packages.retain(|p| {
+            let here = |q: &LockedPackage| same_origin(&p.source, &q.source, root);
+            if new.get(name).is_some_and(|same| same.iter().any(here)) {
+                return true;
+            }
+            let Some((other, at)) = (new.iter())
+                .find_map(|(other, all)| Some((other.clone(), all.iter().position(here)?)))
+            else {
+                return true;
+            };
+            let now = new.get_mut(&other).expect("found above").remove(at);
+            let mut line = format!("now named `{}`", escape_for_display(&other));
+            if let Some(change) = change(p, &now) {
+                line = format!("{line}, {change}");
+            }
+            renamed.push((name.clone(), line));
+            false
+        });
+    }
+    let mut names: Vec<&String> = (old.keys().chain(new.keys())).collect();
     names.sort();
     names.dedup();
     let mut lines = Vec::new();
@@ -175,6 +197,9 @@ fn lock_changes(before: Option<&Lockfile>, after: Option<&Lockfile>, root: &Path
             // (A path is its own place, and its pin says it.)
             let (place, pin) = (place(&new.source), pin(&new.source));
             changes.push((place.clone(), place != pin, format!("added, {pin}")));
+        }
+        for (_, line) in renamed.iter().filter(|(from, _)| from == name) {
+            lines.push(format!("{}: {line}", escape_for_display(name)));
         }
         let alone = old.len() <= 1 && new.len() <= 1 && changes.len() == 1;
         let shown = escape_for_display(name);

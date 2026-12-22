@@ -3,4 +3,8 @@ error[type]: duplicate implementation of trait 'Sum' for type 'Box': the impls f
    |
  7 | trait Sum for Box(Int) { fn sum(self) -> Int { 2 } }
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+ ::: instance_heads__overlap_refused.silt:6:1
+   |
+ 6 | trait Sum for Box(a) { fn sum(self) -> Int { 1 } }
+   | -------------------------------------------------- first written here
   = help: give each impl a type of its own, which no other impl's could be

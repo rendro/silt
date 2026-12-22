@@ -3,9 +3,11 @@ error[type]: type variable `a` is declared to implement 'Conv(Int)' and 'Conv(St
     |
  16 |   Conv.show(x)
     |             ^ type variable `a` is declared to implement 'Conv(Int)' and 'Conv(String)', and which of them this use needs is not known
+  = help: write the type of the value the use gives or takes: `let x: Int = ..`
 
 error[type]: type variable `a` is declared to implement 'Conv(Int)' and 'Conv(String)', and which of them this use needs is not known
  --> two_bounds_of_one_trait__the_help_names_the_bounds_as_written.silt:20:13
     |
  20 |   Conv.show(x)
     |             ^ type variable `a` is declared to implement 'Conv(Int)' and 'Conv(String)', and which of them this use needs is not known
+  = help: write the type of the value the use gives or takes: `let x: Int = ..`

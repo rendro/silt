@@ -1,0 +1,31 @@
+-- stdout-contains: Ok([1, 2])
+-- stdout-contains: Ok((1, 2))
+-- stdout-contains: Ok(Box { v: 3 })
+-- stdout-contains: (0, 0)
+-- `Self`, and the header's variables in a tuple type, stand as types in an
+-- impl's method.
+import json
+trait Load { fn load(text: String) -> Result(Self, json.JsonError)
+  fn twice(text: String) -> Result((Self, Self), json.JsonError) }
+type Box(a) { v: a }
+trait Load for List(a) where a: json.Decode {
+  fn load(text) { json.parse(text, Self) }
+  fn twice(text) { json.parse(text, (Self, Self)) }
+}
+trait Load for Box(a) where a: json.Decode {
+  fn load(text) { json.parse(text, Self) }
+  fn twice(text) { json.parse(text, (Self, Self)) }
+}
+trait Zero { fn zero() -> Self }
+trait Zero for Int { fn zero() -> Self { 0 } }
+trait Zero for Tuple(a, b) where a: Zero, b: Zero { fn zero() -> Self { (a.zero(), b.zero()) } }
+fn pair(text: String, type a, type b) -> Result((a, b), json.JsonError)
+where a: json.Decode, b: json.Decode {
+  json.parse(text, (a, b))
+}
+fn main() {
+  println(List(Int).load("[1, 2]"))
+  println(pair("[1, 2]", Int, Int))
+  println(Box(Int).load("""{"v": 3}"""))
+  println((Int, Int).zero())
+}

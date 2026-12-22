@@ -3,6 +3,7 @@ error[type]: type variable `a` is declared to implement 'Conv(Int)' and 'Conv(St
     |
  20 |   Conv.show(x)
     |             ^ type variable `a` is declared to implement 'Conv(Int)' and 'Conv(String)', and which of them this use needs is not known
+  = help: write the type of the value the use gives or takes: `let x: Int = ..`
 
 error[type]: ambiguous method 'make' on `type a`: provided by bounds Make(Int), Make(String)
  --> two_bounds_of_one_trait__a_method_both_give_is_ambiguous.silt:28:3

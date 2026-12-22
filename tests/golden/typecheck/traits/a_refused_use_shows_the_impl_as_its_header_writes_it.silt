@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: the matched impl is 'P((a, a))'
+trait P(t) { fn get(self) -> t }
+type T2(a) = (a, a)
+trait P(T2(a)) for Bool where a: Number { fn get(self) { (a.from_int(1), a.from_int(2)) } }
+fn need(x: a, type t) -> t where a: P(t) { P.get(x) }
+fn main() {
+  println(need(true, (Int, Float)))
+}

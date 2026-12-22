@@ -3,3 +3,4 @@ error[type]: type variable `a` is declared to implement 'Conv(Int)' and 'Conv(St
     |
  23 |   gen2(x, ys)
     |        ^ type variable `a` is declared to implement 'Conv(Int)' and 'Conv(String)', and which of them this use needs is not known
+  = help: write the type of the value the use gives or takes: `let x: Int = ..`
