@@ -66,18 +66,25 @@
 //!   (a local path or `file://` URL). Either is
 //!   `DependencyOutsideCheckout`. The project's own manifest, and its
 //!   path dependencies', may name both.
+//! - A package in the checkout of a git package, reached by a path, is a
+//!   part of that source: the lock names it by the repository, the ref,
+//!   the commit and its directory in the checkout, never by a path into
+//!   the cache of this machine, and with a checksum of its own. A path to
+//!   the root of the checkout is the git package itself.
 //! - A symbolic link in a dependency's `silt.toml` or `src/` is
 //!   `SymlinkInDependency`; a git checkout that holds one is not cached.
 //! - Under [`LockPolicy::Update`], [`LockPolicy::ReadOnly`] and
 //!   [`LockPolicy::Offline`], the
 //!   checkout of a git dependency must have the checksum the lock pins
 //!   for its repository (by any spelling of its URL) and commit, whether it came from the cache or was just
-//!   fetched, or it is `LockfileChecksum`. [`LockPolicy::Refresh`]
+//!   fetched, or it is `LockfileChecksum`; so must each package in it
+//!   that is reached by a path. [`LockPolicy::Refresh`]
 //!   fetches every git dependency afresh (a checkout in the cache is
 //!   not taken) and pins what it fetched; `refresh_packages` does so for
 //!   the project's own dependencies it names, and takes every other pin
-//!   from the lock as [`LockPolicy::Update`] does. Path dependencies are not
-//!   compared: their sources change by design.
+//!   from the lock as [`LockPolicy::Update`] does. The path dependencies of
+//!   the project and of its path dependencies are not compared: their
+//!   sources change by design.
 //!
 //! Every problem is a [`Diagnostic`] in the `silt.toml` (or `silt.lock`)
 //! it is about, a dependency's own manifest included. Nothing here
@@ -363,10 +370,10 @@ struct Resolver<'a> {
     /// The dependency that first reached each package: the package that
     /// declares it and the span of its key. `None` for the root.
     via: Vec<Option<(PackageId, Span)>>,
-    /// The checkout of the git package each package came in: its own
-    /// root for a git package, its parent's for a path dependency of
-    /// one. `None` for the project and its path dependencies.
-    inside: Vec<Option<PathBuf>>,
+    /// The git package in whose checkout each package came: a git
+    /// package itself, its parent's for a path dependency of one.
+    /// `None` for the project and its path dependencies.
+    inside: Vec<Option<PackageId>>,
     by_source: HashMap<SourceKey, PackageId>,
     /// Sources whose manifest or sources failed already: reported once.
     failed: HashSet<SourceKey>,
@@ -420,13 +427,15 @@ impl Resolver<'_> {
     ) -> Option<PackageId> {
         let base = self.nodes[from.0 as usize].root.clone();
         let key_name = intern::resolve(key);
-        // The checkout of the git package `from` came in, if it did.
-        let inside = self.inside[from.0 as usize].clone();
+        // The git package in whose checkout `from` came, if it did, and
+        // that checkout.
+        let inside = self.inside[from.0 as usize];
+        let checkout = inside.map(|git| self.nodes[git.0 as usize].root.clone());
         match &entry.source {
             Dependency::Path { path } => {
                 let dir = normalize_path(&base.join(path));
                 let shown = crate::source::shown_path(path);
-                if let Some(checkout) = &inside
+                if let Some(checkout) = &checkout
                     && !dir.starts_with(checkout)
                 {
                     self.diagnostics.push(outside_checkout_diagnostic(
@@ -470,7 +479,7 @@ impl Resolver<'_> {
                 let root = crate::source::canonical_path(&dir);
                 // (Through a link, a path inside the checkout can lead
                 // out of it.)
-                if let Some(checkout) = &inside
+                if let Some(checkout) = &checkout
                     && !root.starts_with(checkout)
                 {
                     self.diagnostics.push(outside_checkout_diagnostic(
@@ -480,17 +489,25 @@ impl Resolver<'_> {
                     ));
                     return None;
                 }
-                // Written relative to the project's directory, which the
-                // lockfile is in.
+                if inside.is_some() && checkout.as_ref() == Some(&root) {
+                    return inside;
+                }
                 let project = &self.nodes[0].root;
-                let written = crate::lockfile::relative_path(project, &root)
-                    .map_or_else(|| root.clone(), PathBuf::from);
-                let locked = LockedSource::Path { path: written };
+                let (locked, expected) = match inside {
+                    Some(git) => self.locked_inside(git, &root),
+                    // Written relative to the project's directory, which
+                    // the lockfile is in.
+                    None => {
+                        let path = crate::lockfile::relative_path(project, &root)
+                            .map_or_else(|| root.clone(), PathBuf::from);
+                        (LockedSource::Path { path }, None)
+                    }
+                };
                 self.enter(
                     SourceKey::Path(root.clone()),
                     root,
                     locked,
-                    None,
+                    expected,
                     from,
                     &key_name,
                     entry,
@@ -587,27 +604,26 @@ impl Resolver<'_> {
                     _ if afresh => (git::fetch_afresh(&url, &commit), None),
                     // (`LockPolicy::Refresh` fetches every one afresh.)
                     LockPolicy::Update | LockPolicy::ReadOnly | LockPolicy::Refresh => {
-                        let expected = self.locked_checksum(&repository, &commit);
+                        let expected = self.locked_checksum(&repository, &commit, None);
                         let fetched = git::fetch_pinned(&url, &commit, expected.as_deref());
                         (fetched, expected)
                     }
-                    LockPolicy::Offline => match git::cached_checkout(
-                        &url,
-                        &commit,
-                        self.locked_checksum(&repository, &commit).as_deref(),
-                    ) {
-                        Some(dir) => (Ok(dir), self.locked_checksum(&repository, &commit)),
-                        None => {
-                            self.diagnostics.push(not_fetched_diagnostic(
-                                entry.value,
-                                &key_name,
-                                &url,
-                                ref_spec,
-                                true,
-                            ));
-                            return None;
+                    LockPolicy::Offline => {
+                        let expected = self.locked_checksum(&repository, &commit, None);
+                        match git::cached_checkout(&url, &commit, expected.as_deref()) {
+                            Some(dir) => (Ok(dir), expected),
+                            None => {
+                                self.diagnostics.push(not_fetched_diagnostic(
+                                    entry.value,
+                                    &key_name,
+                                    &url,
+                                    ref_spec,
+                                    true,
+                                ));
+                                return None;
+                            }
                         }
-                    },
+                    }
                 };
                 let root = match fetched {
                     Ok(root) => crate::source::canonical_path(&root),
@@ -632,6 +648,7 @@ impl Resolver<'_> {
                     url: lock_url,
                     ref_spec,
                     resolved_sha: commit.clone(),
+                    path: None,
                 };
                 self.enter(source, root, locked, expected, from, &key_name, entry)
             }
@@ -682,13 +699,15 @@ impl Resolver<'_> {
         if let Some(expected) = expected
             && expected != checksum
         {
-            self.diagnostics.push(checksum_diagnostic(
-                entry.value,
-                key_name,
-                &expected,
-                &checksum,
-                &root,
-            ));
+            // (A package in the checkout of another goes with all of it:
+            // what is fetched again is the commit.)
+            let checkout = match (locked.directory(), self.inside[from.0 as usize]) {
+                (Some(_), Some(git)) => &self.nodes[git.0 as usize].root,
+                _ => &root,
+            };
+            let d =
+                checksum_diagnostic(entry.value, key_name, &expected, &checksum, &root, checkout);
+            self.diagnostics.push(d);
             self.failed.insert(source);
             return None;
         }
@@ -720,10 +739,12 @@ impl Resolver<'_> {
                         url,
                         ref_spec,
                         resolved_sha,
+                        path: None,
                     } => self.in_lock(
                         &crate::lockfile::repository_from(url, project),
                         |p, locked_url, locked_ref, locked_sha| {
                             (p.name == name
+                                && p.source.directory().is_none()
                                 && locked_sha == resolved_sha.as_str()
                                 && same_ref(ref_spec, locked_ref))
                             .then(|| locked_url.to_string())
@@ -747,15 +768,15 @@ impl Resolver<'_> {
                 return None;
             }
         }
-        // Only a git dependency's checksum is pinned: a path dependency
-        // is live, its sources change as you work on them. A git
-        // package's dependencies stay inside its checkout, a path
-        // dependency's inside the checkout its parent came in.
-        let (pinned, inside) = match locked {
-            LockedSource::Git { .. } => (checksum, Some(root.clone())),
-            LockedSource::Local | LockedSource::Path { .. } => {
-                (String::new(), self.inside[from.0 as usize].clone())
-            }
+        // Only what came over git has its checksum pinned: a path
+        // dependency of the project is live, its sources change as you
+        // work on them. A git package's dependencies stay inside its
+        // checkout, a path dependency's inside the checkout its parent
+        // came in.
+        let is_git_package = matches!(locked, LockedSource::Git { path: None, .. });
+        let pinned = match locked {
+            LockedSource::Git { .. } => checksum,
+            LockedSource::Local | LockedSource::Path { .. } => String::new(),
         };
         let id = self.add(
             source,
@@ -765,8 +786,40 @@ impl Resolver<'_> {
             pinned,
             Some((from, entry.key)),
         );
-        self.inside[id.0 as usize] = inside;
+        self.inside[id.0 as usize] = match is_git_package {
+            true => Some(id),
+            false => self.inside[from.0 as usize],
+        };
         Some(id)
+    }
+
+    /// The source of the package whose root `root` is in the checkout of
+    /// the git package `git`, as the lock writes it (that package's, and
+    /// the directory in it), and the checksum the lock pins for it. (None
+    /// for a checkout that was fetched afresh: `silt update` pins what it
+    /// fetched.)
+    fn locked_inside(&self, git: PackageId, root: &Path) -> (LockedSource, Option<String>) {
+        let checkout = &self.nodes[git.0 as usize].root;
+        let directory = crate::lockfile::relative_path(checkout, root);
+        let mut locked = self.locked[git.0 as usize].0.clone();
+        let LockedSource::Git {
+            url,
+            resolved_sha,
+            path,
+            ..
+        } = &mut locked
+        else {
+            unreachable!("only a git package has a checkout")
+        };
+        *path = directory;
+        let repository = crate::lockfile::repository_from(url, &self.nodes[0].root);
+        let afresh = (self.refreshed.iter())
+            .any(|(fetched, _, commit)| *fetched == repository && commit == resolved_sha);
+        let expected = match afresh {
+            true => None,
+            false => self.locked_checksum(&repository, resolved_sha, path.as_deref()),
+        };
+        (locked, expected)
     }
 
     /// Whether the existing lock's git URL `locked` names `repository`
@@ -789,17 +842,24 @@ impl Resolver<'_> {
                 url,
                 ref_spec,
                 resolved_sha,
+                ..
             } => pick(p, url, ref_spec, resolved_sha)
                 .filter(|_| self.locks_repository(url, repository)),
             _ => None,
         })
     }
 
-    /// The checksum the existing lock pins the checkout of `repository`
-    /// (a [`repository_form`]) at `commit` to.
-    fn locked_checksum(&self, repository: &str, commit: &str) -> Option<String> {
+    /// The checksum the existing lock pins for the package in the checkout
+    /// of `repository` (a [`repository_form`]) at `commit`: the one at
+    /// its root, or in its directory `directory`.
+    fn locked_checksum(
+        &self,
+        repository: &str,
+        commit: &str,
+        directory: Option<&str>,
+    ) -> Option<String> {
         self.in_lock(repository, |p, _, _, sha| {
-            (sha == commit).then(|| p.checksum.clone())
+            (sha == commit && p.source.directory() == directory).then(|| p.checksum.clone())
         })
     }
 
@@ -948,10 +1008,11 @@ impl Resolver<'_> {
 
     /// What the git package at `locked`, the dependency `key` of `from`,
     /// is in words, and the help for an error in its code; `None` for
-    /// another package. The help names what this package's own files can
-    /// change: the ref of the dependency in the silt.toml that declares
-    /// it, or, for one that comes with a fetched package, the ref of that
-    /// package in the silt.toml that declares it.
+    /// another package (one in the checkout of a git package is named by
+    /// that one: its files are among that one's). The help names what this
+    /// package's own files can change: the ref of the dependency in the
+    /// silt.toml that declares it, or, for one that comes with a fetched
+    /// package, the ref of that package in the silt.toml that declares it.
     fn fetched_words(
         &self,
         from: PackageId,
@@ -961,6 +1022,7 @@ impl Resolver<'_> {
         let LockedSource::Git {
             ref_spec,
             resolved_sha,
+            path: None,
             ..
         } = locked
         else {
@@ -1210,20 +1272,34 @@ fn and_list(items: &[String]) -> String {
 /// any other without a user and password (`https://ann@host/r.git` is
 /// `https://host/r.git`) and without a `/` at its end.
 pub(crate) fn repository_form(url: &str) -> String {
-    if !git::is_local_git_url(url) {
+    let Some(path) = local_repository_path(url) else {
         return git::without_userinfo(url).trim_end_matches('/').to_string();
-    }
-    let path = match url.strip_prefix("file://") {
-        Some(rest) => file_url_path(rest, cfg!(windows)),
-        None => url.to_string(),
     };
-    let canonical = crate::source::canonical_path_lenient(Path::new(&path));
-    let canonical = git_directory(&canonical).unwrap_or(canonical);
+    let canonical = git_directory(&path).unwrap_or(path);
     let shown = canonical.display().to_string();
     match shown.trim_end_matches(['/', '\\']) {
         "" => shown,
         trimmed => trimmed.to_string(),
     }
+}
+
+/// The canonical path that the local git URL `url` (absolute) names;
+/// `None` for a URL of the network.
+fn local_repository_path(url: &str) -> Option<PathBuf> {
+    if !git::is_local_git_url(url) {
+        return None;
+    }
+    let path = match url.strip_prefix("file://") {
+        Some(rest) => file_url_path(rest, cfg!(windows)),
+        None => url.to_string(),
+    };
+    Some(crate::source::canonical_path_lenient(Path::new(&path)))
+}
+
+/// Whether `url` names a repository on this machine that is not there
+/// (moved, deleted, on a drive not mounted).
+pub(crate) fn is_missing_local_repository(url: &str) -> bool {
+    local_repository_path(url).is_some_and(|path| git_directory(&path).is_none())
 }
 
 /// The git directory that git opens for the local repository at the
@@ -1505,13 +1581,17 @@ fn symlink_diagnostic(at: Span, key: &str, path: &Path) -> Diagnostic {
     .with_help("a dependency's files must be its own; replace the link with the file")
 }
 
+/// The sources in `root` of the dependency `key`, which came in the
+/// checkout `checkout`, have not the checksum the lock pins.
 fn checksum_diagnostic(
     at: Span,
     key: &str,
     expected: &str,
     found: &str,
+    root: &Path,
     checkout: &Path,
 ) -> Diagnostic {
+    let root = crate::source::shown_path(display_path(root));
     let checkout = crate::source::shown_path(display_path(checkout));
     Diagnostic::error(
         Code::LockfileChecksum,
@@ -1519,20 +1599,27 @@ fn checksum_diagnostic(
         format!("dependency `{key}`: its checkout does not match the checksum in silt.lock"),
     )
     .with_note(format!("silt.lock: {}", escape_for_display(expected)))
-    .with_note(format!("found:     {found} in {checkout}"))
+    .with_note(format!("found:     {found} in {root}"))
     .with_help(format!(
         "delete {checkout} so that the commit is fetched again; if the checksum still \
-         differs, silt.lock was changed: run `silt update`"
+         differs, silt.lock was changed: restore it, or run `silt update`, which looks \
+         every branch and tag up again"
     ))
 }
 
+/// The lock has no entry for the dependency `key` as the manifests have
+/// it. The way out is a command that writes the lock and keeps its pins,
+/// not `silt update`, which moves them.
 fn stale_diagnostic(at: Span, key: &str, reason: &str) -> Diagnostic {
     Diagnostic::error(
         Code::LockfileStale,
         at,
         format!("silt.lock is out of date for dependency `{key}`: {reason}"),
     )
-    .with_help("run `silt update` to write silt.lock again")
+    .with_help(
+        "run `silt check` to write silt.lock again; every pin in it that silt.toml still \
+         asks for is kept",
+    )
 }
 
 /// The lock pins the dependency `key`'s repository at its ref, its URL
