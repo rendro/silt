@@ -1,0 +1,55 @@
+error[type]: the type variable `a` is bound by no function around this closure, and a closure has none of its own
+ --> closure_variable__bound_by_nothing_around_is_refused.silt:6:16
+   |
+ 6 | let top = { x: a -> x }
+   |                ^ the type variable `a` is bound by no function around this closure, and a closure has none of its own
+  = help: leave the type out: `{ x -> .. }`
+
+error[type]: the type variable `b` is bound by no function around this closure, and a closure has none of its own
+ --> closure_variable__bound_by_nothing_around_is_refused.silt:9:16
+   |
+ 9 |   let f = { x: b, y: b -> (x, y) }
+   |                ^ the type variable `b` is bound by no function around this closure, and a closure has none of its own
+  = help: leave the type out: `x`
+
+error[type]: the type variable `b` is bound by no function around this closure, and a closure has none of its own
+ --> closure_variable__bound_by_nothing_around_is_refused.silt:9:22
+   |
+ 9 |   let f = { x: b, y: b -> (x, y) }
+   |                      ^ the type variable `b` is bound by no function around this closure, and a closure has none of its own
+  = help: leave the type out: `y`
+
+error[type]: the type variable `b` is bound by no function around this closure, and a closure has none of its own
+ --> closure_variable__bound_by_nothing_around_is_refused.silt:11:33
+    |
+ 11 |   println(list.map([1, 2]) { x: b -> x + 1 })
+    |                                 ^ the type variable `b` is bound by no function around this closure, and a closure has none of its own
+  = help: leave the type out: `{ x -> .. }`
+
+error[type]: the type variable `b` is bound by no function around this closure, and a closure has none of its own
+ --> closure_variable__bound_by_nothing_around_is_refused.silt:12:22
+    |
+ 12 |   let g = { (x, y): (b, Int) -> y }
+    |                      ^ the type variable `b` is bound by no function around this closure, and a closure has none of its own
+  = help: leave the type out
+
+error[type]: the type variable `b` is bound by no function around this closure, and a closure has none of its own
+ --> closure_variable__bound_by_nothing_around_is_refused.silt:14:31
+    |
+ 14 |   let h: Fn(b, b) -> b = { x: b, y -> x }
+    |                               ^ the type variable `b` is bound by no function around this closure, and a closure has none of its own
+  = help: leave the type out: `x`
+
+error[type]: the type variable `b` is bound by no function around this closure, and a closure has none of its own
+ --> closure_variable__bound_by_nothing_around_is_refused.silt:16:22
+    |
+ 16 |   let k = { xs: List(b), n: Int -> { y: c -> (xs, n, y) } }
+    |                      ^ the type variable `b` is bound by no function around this closure, and a closure has none of its own
+  = help: leave the type out: `xs`
+
+error[type]: the type variable `c` is bound by no function around this closure, and a closure has none of its own
+ --> closure_variable__bound_by_nothing_around_is_refused.silt:16:41
+    |
+ 16 |   let k = { xs: List(b), n: Int -> { y: c -> (xs, n, y) } }
+    |                                         ^ the type variable `c` is bound by no function around this closure, and a closure has none of its own
+  = help: leave the type out: `{ y -> .. }`
