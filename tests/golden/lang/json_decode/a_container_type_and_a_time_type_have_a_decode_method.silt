@@ -1,0 +1,15 @@
+-- stdout-contains: Ok([1, 2])
+-- stdout-contains: Ok((1, "a"))
+-- stdout-contains: Ok(Some(3))
+-- stdout-contains: Ok(2024-01-02)
+-- `T.decode` is there for every type `json.decode` reads.
+import json
+import time
+type Pair = (Int, String)
+fn main() {
+  let one = json.Int(1)
+  println(List(Int).decode(json.Array([one, json.Int(2)])))
+  println(Pair.decode(json.Array([one, json.String("a")])))
+  println(Option(Int).decode(json.Int(3)))
+  println(time.Date.decode(json.String("2024-01-02")))
+}

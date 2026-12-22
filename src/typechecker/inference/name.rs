@@ -36,11 +36,14 @@ impl TypeChecker {
             self.fresh_var()
         } else if name == intern("Self")
             && expr.res == Some(crate::defs::Res::Local)
-            && let Some(ty) = self.sig_type_var(name)
+            && let Some(ty) = self.sig_names.get(&name).map(|ty| self.apply(ty))
         {
-            // A trait's default body gives `Self` to a call as a
-            // type (the resolver allows it there alone).
-            Type::type_of(ty)
+            // `Self` as a type: some type in a trait's default body, the
+            // type the impl is for in its methods.
+            match self.sig_type_var(name) {
+                Some(ty) => Type::type_of(ty),
+                None => self.impl_type_value(ty, span),
+            }
         } else if expr.res == Some(crate::defs::Res::Local)
             && self.decode_params.contains(&name)
             && let Some(ty) = self.sig_type_var(name)
@@ -79,6 +82,38 @@ impl TypeChecker {
             self.error_help(Code::UndefinedVariable, (message, help), span);
             self.fresh_var()
         }
+    }
+
+    /// The type of `Self` at `span` in a method of an impl for `ty`, as a
+    /// value: refused where a type parameter of the header has no value
+    /// (written, `Box(a)`, it is refused at the `a`), but before a dot.
+    fn impl_type_value(&mut self, ty: Type, span: Span) -> Type {
+        let ty = substitute_vars(&ty, &self.rigid_of);
+        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &ty);
+        let names: Vec<Symbol> = (rigid_vars(&ty).iter().map(|r| r.name))
+            .filter(|name| !self.type_receiver && !self.decode_params.contains(name))
+            .collect();
+        if names.is_empty() {
+            return Type::type_of(ty);
+        }
+        let (said, _) = known_only_by_type(&names, &[]);
+        let decode = self.written_builtin("json.Decode");
+        let bounds: Vec<String> = names.iter().map(|n| format!("{n}: {decode}")).collect();
+        self.error_help(
+            Code::InvalidMethodCall,
+            (
+                format!(
+                    "`Self` is given as the type `{}` here, and {said}",
+                    self.show_type(&ty)
+                ),
+                Some(format!(
+                    "an impl with `where {}` has the type in full",
+                    bounds.join(", ")
+                )),
+            ),
+            span,
+        );
+        Type::Error
     }
 
     /// `infer_expr_kind` for a field access (`p.x`, `m.f`, `Shape.Circle`, `x.method`).
@@ -198,7 +233,11 @@ impl TypeChecker {
         // Could be record.field — infer the object type
         let around = std::mem::replace(
             &mut self.type_receiver,
-            matches!(obj.kind, ExprKind::Call(..)),
+            match obj.kind {
+                ExprKind::Call(..) | ExprKind::Tuple(_) => true,
+                ExprKind::Ident(name) => name == intern("Self"),
+                _ => false,
+            },
         );
         // A tuple of types before a dot is the tuple type
         // (`(Int, Int).empty()`), as `Box(Int)` is that type.

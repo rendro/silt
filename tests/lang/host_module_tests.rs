@@ -540,6 +540,53 @@ fn a_type_parameter_shows_the_variable() {
     assert_eq!(run(source, host), Ok(Value::Int(1)));
 }
 
+/// The result of a `type a` argument's type is told by its head, for every
+/// type that can be given: the type itself passes, another kind of value
+/// does not (a `()` and a regex passed for any type but the four
+/// primitive ones).
+#[test]
+fn a_result_of_each_given_type_is_checked() {
+    let host = HostModule::new("h")
+        .function("fn same(x: a, type a) -> a", |call: &HostCall| {
+            Ok(call.args[0].clone())
+        })
+        .function("fn unit(type a) -> a", |_: &HostCall| Ok(Value::Unit))
+        .function("fn kind(type a) -> a", |call: &HostCall| {
+            Ok(call.args[0].clone())
+        });
+    for (ty, value) in [
+        ("Int", "1"),
+        ("Float", "1.5"),
+        ("String", "\"s\""),
+        ("Bool", "true"),
+        ("Bytes", "bytes.from_string(\"b\")"),
+        ("List(Int)", "[1]"),
+        ("Map(String, Int)", "#{\"k\": 1}"),
+        ("Set(Int)", "#[1]"),
+        ("(Int, String)", "(1, \"s\")"),
+        ("Option(Int)", "Some(1)"),
+        ("P", "P { x: 1 }"),
+        ("regex.Regex", "re"),
+    ] {
+        let program = |call: &str| {
+            format!(
+                "import bytes\nimport h\nimport host\nimport regex\ntype P {{ x: Int }}\n\
+                 fn main() {{\n  when let Ok(re) = regex.compile(\"a\") else {{ return () }}\n  \
+                 let _ = (re, {call})\n  host.give(true)\n}}"
+            )
+        };
+        assert_eq!(
+            run(&program(&format!("h.same({value}, {ty})")), host.clone()),
+            Ok(Value::Bool(true)),
+            "{ty}"
+        );
+        for call in ["unit", "kind"] {
+            let err = run(&program(&format!("h.{call}({ty})")), host.clone()).expect_err(ty);
+            assert!(err.contains("its signature returns a, here"), "{ty}: {err}");
+        }
+    }
+}
+
 /// A Channel result is a channel; what it carries is not shown.
 #[test]
 fn a_channel_result_is_a_channel() {
@@ -1527,4 +1574,22 @@ fn an_unknown_bound_in_a_host_signature_is_reported() {
             .any(|e| e.message() == "unknown trait 'Nope3' in where clause for 'a'"),
         "{errors:?}"
     );
+}
+
+/// A `FileId` belongs to the session that gave it.
+#[test]
+#[should_panic(expected = "the FileId is not one of this session's files")]
+fn a_file_id_of_no_file_of_the_session_is_named() {
+    use silt::session::{Builtins, Config, LockPolicy, ProjectSetup, Session};
+    let session = || {
+        Session::new(Config {
+            project: ProjectSetup::None,
+            lock: LockPolicy::ReadOnly,
+            host: vec![],
+            builtins: Builtins::All,
+        })
+    };
+    let main = std::path::Path::new("main.silt");
+    let file = session().set_overlay(main, "fn main() { () }".to_string());
+    session().analyze(file);
 }

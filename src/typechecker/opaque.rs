@@ -247,6 +247,8 @@ impl TypeChecker {
     /// The opaque type of a module other than `viewer`, without a
     /// `json.Encode` impl of it, that encoding `ty` would read by its
     /// structure: `ty` itself, or a type in its parts at any depth.
+    /// (`ty` is canonical, so each of its parts is: a part is not applied
+    /// again at each level it is deep.)
     fn opaque_encoded(
         &self,
         ty: &Type,
@@ -254,8 +256,7 @@ impl TypeChecker {
         viewer: &[crate::defs::ModuleId],
     ) -> Option<(TypeRef, Symbol)> {
         let encode = TraitKey::builtin("Encode");
-        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
-        match &ty {
+        match ty {
             Type::Generic(name, args) => {
                 let head = canonical_head(&self.tables.resolver, *name);
                 if !self.by_structure(encode, head) {
@@ -267,22 +268,20 @@ impl TypeChecker {
                 // (Its arguments each time: `W(W(Email))` holds an `Email`
                 // its `W` met first does not; its fields, over its
                 // parameters, once.)
-                let mut parts: Vec<Type> = args.clone();
-                if !seen.insert(head.id) {
-                    return parts
-                        .iter()
-                        .find_map(|part| self.opaque_encoded(part, seen, viewer));
+                let new = seen.insert(head.id);
+                let found = (args.iter()).find_map(|part| self.opaque_encoded(part, seen, viewer));
+                if found.is_some() || !new {
+                    return found;
                 }
-                if let Some(info) = self.tables.records.get(&head) {
-                    parts.extend(info.fields.iter().map(|(_, t)| t.clone()));
-                } else if let Some(info) = self.tables.enums.get(&head) {
-                    for variant in &info.variants {
-                        parts.extend(variant.field_types.iter().cloned());
-                    }
-                }
-                parts
-                    .iter()
-                    .find_map(|part| self.opaque_encoded(part, seen, viewer))
+                let fields: Vec<&Type> = match self.tables.records.get(&head) {
+                    Some(info) => info.fields.iter().map(|(_, t)| t).collect(),
+                    None => (self.tables.enums.get(&head).into_iter())
+                        .flat_map(|info| &info.variants)
+                        .flat_map(|variant| &variant.field_types)
+                        .collect(),
+                };
+                (fields.into_iter())
+                    .find_map(|field| self.opaque_encoded(&self.canonical(field), seen, viewer))
             }
             Type::Container(c) => c
                 .parts()
@@ -368,6 +367,7 @@ impl TypeChecker {
         span: Span,
         owner: &[crate::defs::ModuleId],
     ) -> Option<Diagnostic> {
+        let ty = &self.canonical(ty);
         let mut found = self.opaque_encoded(ty, &mut HashSet::new(), &[self.module])?;
         if (self.def(found.0.id.0)).is_some_and(|def| owner.contains(&def.module)) {
             found = self.opaque_encoded(ty, &mut HashSet::new(), owner)?;

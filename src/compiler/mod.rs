@@ -26,7 +26,6 @@ use crate::bytecode::{
 };
 use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{Symbol, intern, resolve};
-use crate::module;
 use crate::source::Span;
 use crate::typechecker::decodable::shown;
 use crate::typeinfo::{Shape, Tag, TypeInfo, TypeTable, VariantInfo};
@@ -1615,15 +1614,19 @@ impl<'a> Compiler<'a> {
                 self.emit_global_value(def, span)?;
             }
 
-            // `Self` given to a call in a trait's default method: the type
-            // of the impl whose dictionary the method runs with.
+            // `Self` as a type: in a trait's default method the type of
+            // the impl whose dictionary the method runs with, in an
+            // impl's the type it is for.
             ExprKind::Ident(name)
-                if *name == intern("Self")
-                    && expr.res == Some(crate::defs::Res::Local)
-                    && let Some(owner) = self.default_body =>
+                if *name == intern("Self") && expr.res == Some(crate::defs::Res::Local) =>
             {
-                self.load_frame_dict(owner, span)?;
-                self.emit(Asm::DictType, span)?;
+                match self.default_body {
+                    Some(owner) => {
+                        self.load_frame_dict(owner, span)?;
+                        self.emit(Asm::DictType, span)?;
+                    }
+                    None => self.compile_full_type(written_type_of(expr), span)?,
+                }
             }
 
             // A type parameter of a written `json.Decode` impl for a
@@ -2426,11 +2429,19 @@ impl<'a> Compiler<'a> {
             return self.emit(Asm::Constant { k }, span);
         }
         if let Type::Var(_) | Type::Rigid(_) = ty {
-            let leaf = (leaves.iter())
-                .find(|leaf| written_type_of(leaf) == Some(ty))
-                .ok_or_else(|| checker_missed(span, "a type variable no type argument gives"))?;
             self.in_tail_position = false;
-            return self.compile_expr(leaf);
+            return match (
+                leaves.iter().find(|leaf| written_type_of(leaf) == Some(ty)),
+                ty,
+            ) {
+                (Some(leaf), _) => self.compile_expr(leaf),
+                // (`a` of the `Box(a)` that `Self` is.)
+                (None, Type::Rigid(r)) => self.compile_type_var(r.name, span),
+                _ => Err(checker_missed(
+                    span,
+                    "a type variable no type argument gives",
+                )),
+            };
         }
         let (head, parts) = self
             .type_parts(ty)
@@ -2544,16 +2555,6 @@ impl<'a> Compiler<'a> {
 
     /// The descriptor of the type `ty`, its value.
     pub(super) fn type_descriptor(&self, ty: crate::types::TypeRef) -> Value {
-        let name = resolve(ty.name);
-        if crate::defs::builtin_types()
-            .get(ty.id.0.0 as usize)
-            .is_some()
-            && let Some(primitive) = module::BUILTIN_PRIMITIVE_NAMES
-                .iter()
-                .find(|primitive| **primitive == name)
-        {
-            return Value::PrimitiveDescriptor(primitive);
-        }
         Value::TypeDescriptor(self.type_info(ty.id))
     }
 

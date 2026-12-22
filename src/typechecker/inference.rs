@@ -368,12 +368,17 @@ impl TypeChecker {
     /// it does. Where it declares one bound for the trait, its arguments
     /// are the ones needed; of several (`a: Conv(Int) + Conv(String)`)
     /// the one at the arguments needed, if one is.
+    ///
+    /// A use whose arguments are still unknown, of no bound or of several,
+    /// waits for the end of the function's body (`settle`:
+    /// `settle_open_bound_uses`), which may decide them.
     pub(super) fn require_declared_bound(
         &mut self,
         r: RigidId,
         trait_name: TraitKey,
         args: &[Type],
         origin: Origin,
+        settle: bool,
     ) {
         if self.unknown_bounds.contains(&r.var) {
             return;
@@ -382,8 +387,19 @@ impl TypeChecker {
             .filter(|(t, _)| *t == trait_name)
             .map(|(_, declared)| declared.clone())
             .collect();
+        let args: &[Type] = &args.iter().map(|t| self.apply(t)).collect::<Vec<_>>();
+        let open: Vec<TyVar> = args.iter().flat_map(free_vars_in).collect();
+        if of_trait.len() != 1
+            && !settle
+            && !open.is_empty()
+            && self.current_fn.is_some()
+            && !self.let_vars.contains(&r.var)
+        {
+            (self.open_bound_uses).push((r, trait_name, args.to_vec(), origin));
+            return;
+        }
         if of_trait.len() > 1 {
-            self.several_bounds(r, trait_name, args, origin, false);
+            self.several_bounds(r, trait_name, args, origin);
             return;
         }
         if let Some(declared) = of_trait.into_iter().next() {
@@ -466,7 +482,20 @@ impl TypeChecker {
                 self.method_var_name(r)
             ),
         )
-        .with_help(self.bound_help(r, trait_name, &bound));
+        .with_help(self.bound_help(r, trait_name, &{
+            // (An argument nothing decides by a name the signature has no
+            // use for.)
+            let mut letters = crate::types::var_names('a'..='z')
+                .map(|letter| intern(&letter))
+                .filter(|letter| *letter != r.name && !self.sig_names.contains_key(letter));
+            let mut names: Vec<(TyVar, Symbol)> = Vec::new();
+            for var in open {
+                if !names.iter().any(|(named, _)| *named == var) {
+                    names.extend(letters.next().map(|letter| (var, letter)));
+                }
+            }
+            self.show_named(trait_name, args, &names)
+        }));
         self.errors.push(diagnostic);
     }
 
@@ -611,18 +640,16 @@ impl TypeChecker {
 
     /// `require_declared_bound` where `r` has several bounds of
     /// `trait_name` (`a: Conv(Int) + Conv(String)`): the use needs the
-    /// one at its arguments. Arguments still unknown wait for the end of
-    /// the function's body (`settle`: `settle_open_bound_uses`), which
-    /// may decide them; unknown then, the use does not say which bound.
+    /// one at its arguments `needed`; with one still unknown at the end of
+    /// the function's body, the use does not say which bound.
     fn several_bounds(
         &mut self,
         r: RigidId,
         trait_name: TraitKey,
-        args: &[Type],
+        needed: &[Type],
         origin: Origin,
-        settle: bool,
     ) {
-        if args.is_empty() {
+        if needed.is_empty() {
             return;
         }
         let of_trait: Vec<Vec<Type>> = (self.bounds.get(&r.var).into_iter().flatten())
@@ -634,41 +661,45 @@ impl TypeChecker {
                 .collect()
             })
             .collect();
-        let needed: Vec<Type> = args.iter().map(|t| self.apply(t)).collect();
-        if of_trait.contains(&needed) {
+        if of_trait.iter().any(|declared| declared == needed) {
             return;
         }
         let open = needed.iter().any(|t| !free_vars_in(t).is_empty());
-        if open && !settle {
-            self.open_bound_uses.push((r, trait_name, needed, origin));
-            return;
-        }
         let declared: Vec<String> = (of_trait.iter())
             .map(|declared| format!("'{}'", self.show_bound(trait_name, declared)))
             .collect();
-        let message = match open {
-            true => format!(
-                "type variable `{}` is declared to implement {}, and which of them this use \
-                 needs is not known",
-                r.name,
-                declared.join(" and ")
+        let (message, help) = match open {
+            true => (
+                format!(
+                    "type variable `{}` is declared to implement {}, and which of them this \
+                     use needs is not known",
+                    r.name,
+                    declared.join(" and ")
+                ),
+                Some(format!(
+                    "write the type of the value the use gives or takes: `let x: {} = ..`",
+                    (of_trait[0].first()).map_or_else(String::new, |arg| self.show_type(arg))
+                )),
             ),
-            false => format!(
-                "type variable `{}` is declared to implement {}, not '{}'",
-                r.name,
-                declared.join(" and "),
-                self.show_bound(trait_name, &needed)
+            false => (
+                format!(
+                    "type variable `{}` is declared to implement {}, not '{}'",
+                    r.name,
+                    declared.join(" and "),
+                    self.show_bound(trait_name, needed)
+                ),
+                None,
             ),
         };
-        self.error(Code::MissingConstraint, message, origin.span);
+        self.error_help(Code::MissingConstraint, (message, help), origin.span);
     }
 
-    /// Check the uses that wait for their arguments to choose among
-    /// several bounds of one trait (`several_bounds`): at the end of a
+    /// Check the uses that wait for the arguments of a trait of an
+    /// annotation variable (`require_declared_bound`): at the end of a
     /// function's body, which decides what it can.
     pub(super) fn settle_open_bound_uses(&mut self) {
         for (r, trait_name, args, origin) in std::mem::take(&mut self.open_bound_uses) {
-            self.several_bounds(r, trait_name, &args, origin, true);
+            self.require_declared_bound(r, trait_name, &args, origin, true);
         }
     }
 
@@ -1173,6 +1204,8 @@ impl TypeChecker {
                 );
                 None
             }
+            // (A bound refused where it was written is not reported again.)
+            Type::Rigid(r) if self.unknown_bounds.contains(&r.var) => None,
             Type::Rigid(r) => {
                 // The methods of the variable's bounds. The `where`
                 // clause promises an impl at every call; the call finds
@@ -2600,6 +2633,14 @@ impl TypeChecker {
             .filter(|t| self.sees_trait(*t) && self.private_owner(*t).is_none())
             .collect();
         traits.sort_by_key(|t| self.show_trait(*t));
+        // (Code that knows its type calls the function, `list.map`, not the
+        // method of a trait of silt's, `Functor.map`.)
+        let of_silt = |t: &TraitKey| crate::defs::builtin_trait_of_id(t.id.0).is_some();
+        if traits.iter().all(of_silt)
+            && let Some(help) = self.function_help(ty, field, written, hidden)
+        {
+            return Some(help);
+        }
         if let Some(tr) = traits.first().copied() {
             if let Some(how) =
                 uncallable_builtin_written(tr, field, written, &self.written_builtin("string.from"))
@@ -2652,6 +2693,18 @@ impl TypeChecker {
                  `{on}.{field}({args})`"
             ));
         }
+        None
+    }
+
+    /// The help of `method_help` for the function `field` of the builtin
+    /// module of the type `ty`, if the module has one.
+    fn function_help(
+        &self,
+        ty: &Type,
+        field: Symbol,
+        written: &str,
+        hidden: bool,
+    ) -> Option<String> {
         let module = match ty {
             Type::Container(Container::List(_)) => "list",
             Type::String => "string",
@@ -2728,6 +2781,31 @@ impl TypeChecker {
                         .is_some_and(|d| matches!(d.kind, crate::defs::DefKind::Variant { .. }))
             })
             .map(|(id, _)| *id)
+    }
+
+    /// The record that a call of the record type `callee`, written `name`,
+    /// with the values `args` was meant to make, as it is written: a
+    /// field's value taken from the call where there is one for each.
+    fn record_of_values(&self, name: &str, callee: &Expr, args: &[&mut Expr]) -> Option<String> {
+        let ty = canonical_head(&self.tables.resolver, self.res_type(callee.res)?);
+        let fields = &self.tables.records.get(&ty)?.fields;
+        if self.opaque_outside(ty).is_some() || fields.is_empty() {
+            return None;
+        }
+        let fields: Vec<String> = (fields.iter().enumerate())
+            .map(|(i, (field, _))| {
+                let value = (args.get(i))
+                    .filter(|_| args.len() == fields.len())
+                    .and_then(|arg| match arg.kind {
+                        ExprKind::Ident(name) => Some(name.to_string()),
+                        _ => short_value(arg),
+                    })
+                    .unwrap_or_else(|| "..".to_string());
+                format!("{field}: {value}")
+            })
+            .collect();
+        let fields = fields.join(", ");
+        Some(format!("{name} {{ {fields} }}"))
     }
 
     /// What to do where the variant `variant` hides the builtin trait
@@ -4583,16 +4661,20 @@ impl TypeChecker {
                         Some(name) => resolve(name).to_string(),
                         None => self.show_type(other),
                     };
+                    let record = self.record_of_values(&name, callee, &*args);
+                    if let Some(record) = &record
+                        && self
+                            .type_args_of(other)
+                            .iter()
+                            .all(|t| self.type_args_of(t).is_empty())
+                    {
+                        let message =
+                            format!("`{name}` is a record type: a value is written `{record}`");
+                        self.error(Code::TypeMismatch, message, span);
+                        return ControlFlow::Break(Type::Error);
+                    }
                     // (The value by its text when that is short.)
-                    let text = match &arg.kind {
-                        ExprKind::Unit => Some("()".to_string()),
-                        ExprKind::Int(n) => Some(n.to_string()),
-                        ExprKind::Float(x) => Some(x.to_string()),
-                        ExprKind::Bool(b) => Some(b.to_string()),
-                        ExprKind::StringLit(s) => crate::diagnostic::short_string_literal(s),
-                        _ => None,
-                    };
-                    let message = match text {
+                    let message = match short_value(arg) {
                         Some(text) => {
                             format!("`{name}` takes a type here, and `{text}` is a value")
                         }
@@ -4601,7 +4683,8 @@ impl TypeChecker {
                             self.show_type(&ty)
                         ),
                     };
-                    self.error(Code::TypeMismatch, message, arg.span);
+                    let help = record.map(|record| format!("a value is written `{record}`"));
+                    self.error_help(Code::TypeMismatch, (message, help), arg.span);
                     Type::Error
                 }
                 (_, CallForm::Call) => {
@@ -5750,6 +5833,18 @@ fn known_only_by_type(names: &[Symbol], takeable: &[Symbol]) -> (String, Option<
         )),
     };
     (said, help)
+}
+
+/// The value `e` writes by its text, when that is short.
+fn short_value(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Unit => Some("()".to_string()),
+        ExprKind::Int(n) => Some(n.to_string()),
+        ExprKind::Float(x) => Some(x.to_string()),
+        ExprKind::Bool(b) => Some(b.to_string()),
+        ExprKind::StringLit(s) => crate::diagnostic::short_string_literal(s),
+        _ => None,
+    }
 }
 
 /// The rigid type variables in `ty`, in order.

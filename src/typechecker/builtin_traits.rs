@@ -196,9 +196,7 @@ pub(super) fn register_builtin_trait_impls(checker: &mut TypeChecker) {
     }
     // `json.Decode`: the builtin types a json decoder takes as its type
     // argument (`decode::target`). A record or enum type of the program
-    // has it by its structure; a container, a date and the other
-    // builtin types have none (a type written as a value names no
-    // container's arguments).
+    // has it by its structure.
     register_structural_traits_for(checker, JSON_DECODE_FORMS, &["Decode"]);
     checker.tables.trait_impl_set.insert((
         TraitKey::builtin("Decode"),
@@ -289,8 +287,12 @@ pub(super) const JSON_FORMS: &[&str] = &[
 ];
 
 /// The builtin types besides `json.Value` that are `json.Decode` by
-/// their structure: the primitives a json decoder takes.
-pub(super) const JSON_DECODE_FORMS: &[&str] = &["Int", "Float", "Bool", "String"];
+/// their structure, those a json decoder takes: what is in a `List(T)`
+/// the judgement of the decoder says.
+pub(super) const JSON_DECODE_FORMS: &[&str] = &[
+    "Int", "Float", "Bool", "String", "List", "Tuple", "Map", "Option", "Date", "Time", "DateTime",
+    "Instant", "Duration", "Url",
+];
 
 /// Say that each of `type_names` has each of the structural traits
 /// `trait_names`: a value of the type then has the trait's method as a

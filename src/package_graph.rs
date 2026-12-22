@@ -546,6 +546,8 @@ impl Resolver<'_> {
                     (false, Some(commit)) => Some(commit),
                     (false, None) => self.pinned_commit(&repository, ref_spec),
                 };
+                // (A rev is the same commit when it is resolved again.)
+                let pin_moves = pinned.is_some() && !matches!(ref_spec, GitRef::Rev(_));
                 let commit = match pinned {
                     Some(commit) => commit,
                     None if self.policy.reads_only() && self.existing.is_some() => {
@@ -628,13 +630,16 @@ impl Resolver<'_> {
                 let root = match fetched {
                     Ok(root) => crate::source::canonical_path(&root),
                     Err(e) => {
-                        self.diagnostics.push(git_diagnostic(
-                            entry.value,
-                            &key_name,
-                            &url,
-                            ref_spec,
-                            &e,
-                        ));
+                        let mut d = git_diagnostic(entry.value, &key_name, &url, ref_spec, &e);
+                        if pin_moves && matches!(e, GitError::RefNotFound { .. }) {
+                            d = d
+                                .with_note(
+                                    "silt.lock pins this commit, and the repository does not have \
+                                     it any more",
+                                )
+                                .with_help("run `silt update` to pin the commit there is now");
+                        }
+                        self.diagnostics.push(d);
                         return None;
                     }
                 };

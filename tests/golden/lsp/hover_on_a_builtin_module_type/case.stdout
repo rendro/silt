@@ -81,7 +81,7 @@ type csv.CsvError {
 
 ---
 
-Returned by `csv.split_line` and `csv.parse`.
+Returned by `csv.split_line`, `csv.parse` and `csv.parse_with`.
 
 | Variant | Fields | Meaning |
 |---------|--------|---------|
@@ -297,7 +297,7 @@ type time.TimeError {
 |---------|--------|---------|
 | `ParseFormat(String)` | message | the text did not match a pattern that could have given the value |
 | `OutOfRange(String)` | message | field out of valid range (e.g. month=13) |
-| `InvalidFormat(String)` | what is wrong | the pattern of `time.format`, `time.format_date`, `time.parse` or `time.parse_date` is no format, or one from which no text could give the value (no time of day for a `DateTime`, no date, empty) |
+| `InvalidFormat(String)` | what is wrong | the pattern of `time.format`, `time.format_date`, `time.parse`, `time.parse_date` or `time.parse_instant` is no format, or one from which no text could give the value (no time of day for a `DateTime`, no date, empty) |
 > hover 75:16
 ```silt
 type http.Method {

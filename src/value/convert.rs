@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use super::{Float, Record, Value};
+use super::{Float, Record, Value, dispatch_type_for_value};
 use crate::defs::TypeId;
 use crate::typeinfo::{Tag, TypeInfo, bv};
 use crate::vm::VmError;
@@ -177,16 +177,10 @@ pub enum HostStep {
     /// A key, or a value, of a map.
     Key,
     Value,
-    /// The value of a `Some`, an `Ok`, an `Err`.
-    Some,
-    Ok,
-    Err,
-    /// The `n`th part of a tuple.
-    Part(usize),
-    /// The `n`th field of a record, in the order its type declares them.
-    Field(usize),
-    /// The `n`th field of the variant of that ordinal.
-    Variant(u16, usize),
+    /// The `n`th field of the variant of that ordinal, or, of ordinal 0,
+    /// the `n`th part of a tuple or field of a record, in the order its
+    /// type declares them.
+    Part(u16, usize),
 }
 
 /// What a call's arguments show of a variable: a value of the type, or
@@ -229,6 +223,8 @@ pub enum HostShape {
     Tuple(Vec<HostShape>),
     /// A channel; what it carries is not shown by the value.
     Channel(Box<HostShape>),
+    /// A type given as a value; of a result it admits anything.
+    TypeOf(Box<HostShape>),
     /// The type variable of that index among the function's variables,
     /// and its name.
     Var(usize, String),
@@ -266,9 +262,9 @@ pub(crate) type HostTemplates = HashMap<TypeId, Vec<Vec<HostShape>>>;
 /// innermost first: `Param(i)` there is `args[i]`, which is read in the
 /// frame around it (`up`).
 #[derive(Clone, Copy)]
-struct Frame<'f> {
-    args: &'f [HostShape],
-    up: Option<&'f Frame<'f>>,
+pub(crate) struct Frame<'f> {
+    pub(crate) args: &'f [HostShape],
+    pub(crate) up: Option<&'f Frame<'f>>,
 }
 
 impl HostFn {
@@ -318,12 +314,7 @@ impl<'h> Witnesses<'h, '_> {
             let value = found_at(arg, &source.path, &mut budget)?;
             // (A type given as a value, at its place: `t: TypeOf(a)`,
             // `o: Option(TypeOf(a))`.)
-            if source.of_type
-                && !matches!(
-                    value,
-                    Value::TypeDescriptor(_) | Value::PrimitiveDescriptor(_)
-                )
-            {
+            if source.of_type && !matches!(value, Value::TypeDescriptor(_)) {
                 return None;
             }
             Some(Witness { value, source })
@@ -348,15 +339,7 @@ fn found_at(value: &Value, path: &[HostStep], budget: &mut usize) -> Option<Valu
         rest: &[HostStep],
         budget: &mut usize,
     ) -> Option<Value> {
-        for value in values {
-            if *budget == 0 {
-                return None;
-            }
-            if let Some(found) = found_at(value.borrow(), rest, budget) {
-                return Some(found);
-            }
-        }
-        None
+        (values.take(*budget)).find_map(|value| found_at(value.borrow(), rest, budget))
     }
     match (step, value) {
         (HostStep::Element, Value::List(items)) => first(items.iter(), rest, budget),
@@ -367,23 +350,14 @@ fn found_at(value: &Value, path: &[HostStep], budget: &mut usize) -> Option<Valu
         (HostStep::Value, Value::Map(entries)) => {
             first(entries.iter().map(|(_, value)| value), rest, budget)
         }
-        (HostStep::Some, Value::Variant(variant)) if variant.is(bv::SOME) => {
-            found_at(variant.fields().first()?, rest, budget)
-        }
-        (HostStep::Ok, Value::Variant(variant)) if variant.is(bv::OK) => {
-            found_at(variant.fields().first()?, rest, budget)
-        }
-        (HostStep::Err, Value::Variant(variant)) if variant.is(bv::ERR) => {
-            found_at(variant.fields().first()?, rest, budget)
-        }
-        (HostStep::Part(n), Value::Tuple(parts)) => found_at(parts.get(*n)?, rest, budget),
-        (HostStep::Field(n), Value::Record(record)) => {
-            found_at(record.fields().get(*n)?, rest, budget)
-        }
-        (HostStep::Variant(ordinal, n), Value::Variant(variant))
-            if variant.ordinal() == *ordinal =>
-        {
-            found_at(variant.fields().get(*n)?, rest, budget)
+        (HostStep::Part(ordinal, n), value) => {
+            let (of, parts) = match value {
+                Value::Tuple(parts) => (0, &parts[..]),
+                Value::Record(record) => (0, record.fields()),
+                Value::Variant(variant) => (variant.ordinal(), variant.fields()),
+                _ => return None,
+            };
+            found_at(parts.get(*n).filter(|_| of == *ordinal)?, rest, budget)
         }
         _ => None,
     }
@@ -411,8 +385,7 @@ pub(super) fn same_type(witness: &Value, value: &Value) -> bool {
     let mut work: Vec<(Value, Value)> = vec![(witness.clone(), value.clone())];
     // (What may still be added to the work, within the budget.)
     let room = |budget: usize, work: &Vec<(Value, Value)>| budget.saturating_sub(work.len());
-    let descriptor =
-        |v: &Value| matches!(v, Value::TypeDescriptor(_) | Value::PrimitiveDescriptor(_));
+    let descriptor = |v: &Value| matches!(v, Value::TypeDescriptor(_));
     while let Some((witness, value)) = work.pop() {
         if budget == 0 {
             return true;
@@ -522,36 +495,12 @@ fn shares(a: &[Value], b: &[Value]) -> bool {
 
 /// Whether `value` could be of the type `ty`, the value of a `type a`
 /// parameter: by the type's head (`Int`, `List`, a type of the program),
-/// as far as the value shows it.
+/// as far as the value shows it. A type given as a value is of no such
+/// type.
 pub(super) fn of_type(ty: &Value, value: &Value) -> bool {
-    match ty {
-        Value::PrimitiveDescriptor(name) => match (*name, value) {
-            ("Int", Value::Int(_))
-            | ("Float", Value::Float(_))
-            | ("String", Value::String(_, _))
-            | ("Bool", Value::Bool(_)) => true,
-            ("Int" | "Float" | "String" | "Bool", _) => false,
-            _ => true,
-        },
-        Value::TypeDescriptor(info) => {
-            let head = |name: &str| crate::defs::builtin_type_id(name);
-            let id = match value {
-                Value::Record(record) => Some(record.type_id()),
-                Value::Variant(variant) => Some(variant.type_id()),
-                Value::Int(_) => head("Int"),
-                Value::Float(_) => head("Float"),
-                Value::Bool(_) => head("Bool"),
-                Value::String(_, _) => head("String"),
-                Value::Bytes(_) => head("Bytes"),
-                Value::List(_) => head("List"),
-                Value::Set(_) => head("Set"),
-                Value::Map(_) => head("Map"),
-                Value::Tuple(_) => head("Tuple"),
-                Value::Channel(_) => head("Channel"),
-                _ => None,
-            };
-            id.is_none_or(|id| id == info.id)
-        }
+    match (ty, value) {
+        (Value::TypeDescriptor(_), Value::TypeDescriptor(_)) => false,
+        (Value::TypeDescriptor(info), _) => dispatch_type_for_value(value) == info.id,
         _ => true,
     }
 }
@@ -570,7 +519,6 @@ pub(crate) fn witness_type(witness: &Value) -> String {
 /// the value `Int`, `List(Int)` of `List(Int)`.
 pub(crate) fn given_type(ty: &Value) -> String {
     match ty {
-        Value::PrimitiveDescriptor(name) => (*name).to_string(),
         Value::TypeDescriptor(info) => info.name.clone(),
         other => witness_type(other),
     }
@@ -644,9 +592,7 @@ fn shown_type(value: &Value, budget: &mut usize) -> String {
             .unwrap_or_default();
             applied_of(&variant.ty().name, count, &own, variant.fields(), budget)
         }
-        Value::TypeDescriptor(_) | Value::PrimitiveDescriptor(_) => {
-            format!("type {}", given_type(value))
-        }
+        Value::TypeDescriptor(_) => format!("type {}", given_type(value)),
         value if value.is_fn() => "Fn".to_string(),
         other => other.kind().to_string(),
     }
@@ -793,7 +739,7 @@ impl HostShape {
             false => Err(HostFault::Shape),
         };
         match (self, value) {
-            (HostShape::Any, _)
+            (HostShape::Any | HostShape::TypeOf(_), _)
             | (HostShape::Int, Value::Int(_))
             | (HostShape::Float, Value::Float(_))
             | (HostShape::Bool, Value::Bool(_))
@@ -852,9 +798,7 @@ impl HostShape {
                 let inner = Frame { args, up: env };
                 all(declared.iter().zip(fields), witnesses, budget, Some(&inner))
             }
-            (HostShape::Opaque { id, .. }, value) => {
-                yes(crate::value::dispatch_type_for_value(value) == *id)
-            }
+            (HostShape::Opaque { id, .. }, value) => yes(dispatch_type_for_value(value) == *id),
             (HostShape::Param(at), value) => match env {
                 Some(frame) => match frame.args.get(usize::from(*at)) {
                     Some(arg) => arg.check_in(value, witnesses, budget, frame.up),
@@ -893,7 +837,7 @@ impl fmt::Display for HostShape {
             write!(f, ")")
         };
         match self {
-            HostShape::Any => write!(f, "_"),
+            HostShape::Any | HostShape::TypeOf(_) => write!(f, "_"),
             HostShape::Never => write!(f, "Never"),
             HostShape::Int => write!(f, "Int"),
             HostShape::Float => write!(f, "Float"),

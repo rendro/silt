@@ -614,7 +614,7 @@ impl TypeChecker {
                     d.help.push(help);
                 }
             }
-            Self::add_ok_wrap_fix(&mut d, &got, &declared);
+            self.add_ok_wrap_fix(&mut d, &got, &declared);
             if let Some((got_part, declared_part)) = &first.apart {
                 d = self.name_annotation_variables(d, declared_part, got_part);
             }
@@ -675,7 +675,7 @@ impl TypeChecker {
         }
         if let Some((got, expected)) = &fault.apart {
             if advice && !fault.nested {
-                Self::add_ok_wrap_fix(&mut d, got, expected);
+                self.add_ok_wrap_fix(&mut d, got, expected);
             }
             d = self.name_annotation_variables(d, expected, got);
         }

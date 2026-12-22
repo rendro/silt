@@ -9,4 +9,4 @@ error[type]: type 'B(a)' implements 'Tbl(a)', whose argument 'a' must implement 
     |
  42 | trait Tbl(a) for B(a) where a: Conv(String) {
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
-  = help: add `where a: Conv(Int)` to the impl
+  = help: write the bounds of the impl as `where a: Conv(String) + Conv(Int)`

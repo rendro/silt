@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: `map` is a function of module `list`: call it as `list.map(xs, ..)`
+-- stderr-contains: `flat_map` is a function of module `option`: call it as `option.flat_map(o, ..)`
+-- stderr-not-contains: Functor
+import list
+import option
+fn main() {
+  let xs = [1, 2]
+  let o = Some(1)
+  println(xs.map { x -> x + 1 })
+  println(o.flat_map { x -> Some(x) })
+  println(list.length(xs))
+  println(option.is_some(o))
+}

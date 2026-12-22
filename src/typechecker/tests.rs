@@ -2120,6 +2120,39 @@ fn an_arm_that_is_no_result_after_a_result_arm_gets_the_ok_wrap_fix() {
     assert_eq!(titles, ["Wrap expression in `Ok(...)`"]);
 }
 
+/// The `Ok(...)` fix is not offered for a `?`: around it, `Ok(xs?)` changes
+/// nothing of what the `?` returns.
+#[test]
+fn a_question_mark_of_an_option_gets_no_ok_wrap_fix() {
+    let errors = check_errors(
+        "fn first(xs: Option(Int)) -> Result(Int, String) {\n  let x = xs?\n  Ok(x)\n}\n",
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].fixes.is_empty(), "{:?}", errors[0].fixes);
+    assert!(errors[0].help[0].starts_with("turn the Option into a Result first"));
+}
+
+/// The `Ok(...)` fix writes the variant as the module can: `Result.Ok`
+/// where a type of its own has an `Ok`, and none where `Result` is another
+/// type too.
+#[test]
+fn the_ok_wrap_fix_writes_a_hidden_ok_with_its_type() {
+    let titles = |types: &str| {
+        let errors = check_errors(&format!(
+            "{types}fn checked(n: Int) -> Result(Int, String) {{\n  n\n}}\n"
+        ));
+        let error = errors.iter().find(|e| e.is_error()).expect("an error");
+        (error.fixes.iter())
+            .map(|f| f.title.clone())
+            .collect::<Vec<String>>()
+    };
+    assert_eq!(titles(""), ["Wrap expression in `Ok(...)`"]);
+    assert_eq!(
+        titles("type Mine { Ok(Int), No }\n"),
+        ["Wrap expression in `Result.Ok(...)`"]
+    );
+}
+
 #[test]
 fn a_pattern_of_another_type_than_a_result_gets_no_fix_and_no_help() {
     // The `Ok(...)` fix and the chain help are about an expression: a
@@ -2948,6 +2981,31 @@ fn a_function_type_given_to_a_decoder_has_no_value_as_a_type_where_an_impl_fits(
         "{errors:#?}"
     );
     assert_eq!(errors.len(), given.len() + 1, "{errors:#?}");
+}
+
+/// What encoding a type copies of it is in proportion to its depth, not
+/// to the square of it: the walk for an opaque type in it
+/// (`opaque_encoded`) makes the type canonical once, not each part at
+/// each level.
+#[test]
+fn the_walk_for_an_opaque_type_copies_an_encoded_type_once() {
+    let copied = |depth: usize| {
+        let ty = format!("{}Int{}", "Option(List(".repeat(depth), "))".repeat(depth));
+        let source = format!(
+            "import json\nfn text(x: {ty}) -> String {{ json.stringify(x) }}\n\
+             fn main() {{ println(text(None)) }}\n"
+        );
+        super::solve::CANONICAL.set(0);
+        let errors = check_errors(&source);
+        assert!(errors.is_empty(), "{errors:?}");
+        super::solve::CANONICAL.get()
+    };
+    let (small, large) = (copied(10), copied(40));
+    assert!(small > 0);
+    assert!(
+        large < small * 6,
+        "{large} types copied at 80 levels, {small} at 20"
+    );
 }
 
 /// The checker's walk through a decoded type for the type variables in
