@@ -17,8 +17,6 @@ mod analysis;
 mod cells;
 #[cfg(any(feature = "lsp", feature = "repl"))]
 mod declared;
-#[cfg(all(test, feature = "repl"))]
-pub(crate) use cells::reach_steps;
 mod entry;
 mod graph;
 mod host;
@@ -547,19 +545,8 @@ impl Session {
         let holds_fn = |def| {
             (self.tables.scheme_of(def)).is_none_or(|scheme| self.tables.can_hold_fn(&scheme.ty))
         };
-        let is_fn = |def| {
-            (self.tables.scheme_of(def)).is_none_or(|scheme| matches!(scheme.ty, Type::Fun(..)))
-        };
-        let impl_type = |ti: &ast::TraitImpl| {
-            crate::compiler::impl_type(ti, &self.defs, self.tables.resolver())
-        };
-        let tables = cells::CellTables {
-            holds_fn: &holds_fn,
-            is_fn: &is_fn,
-            impl_type: &impl_type,
-        };
         if let Some(before) =
-            (self.cells).commit(id, &analysis.ast, &result.modules, &self.defs, &tables)
+            (self.cells).commit(id, &analysis.ast, &result.modules, &self.defs, &holds_fn)
         {
             self.release_cell(before);
         }
@@ -1525,27 +1512,10 @@ impl Session {
             return typechecker::shape::check(ast, text, &self.defs);
         }
         let taken = takes.values().copied().collect();
-        let mut earlier = match takes.is_empty() {
+        let earlier = match takes.is_empty() {
             true => Vec::new(),
             false => self.cells.earlier_nodes(&taken),
         };
-        // (What a value was made of is the version of each
-        // function its initialiser named then, also one that no slot runs
-        // any more: a node of its own, with no slot. So is what the
-        // functions it ran named then.)
-        let mut i = 0;
-        while i < earlier.len() {
-            let made_of: Vec<_> = (earlier[i].0.made_of.iter())
-                .map(|(_, node)| node.clone())
-                .chain(earlier[i].0.reaches.iter().map(|(_, _, node)| node.clone()))
-                .collect();
-            for node in made_of {
-                if !(earlier.iter()).any(|(known, _)| Arc::ptr_eq(known, &node)) {
-                    earlier.push((node, Vec::new()));
-                }
-            }
-            i += 1;
-        }
         let slot_of = |def: crate::defs::DefId| self.cells.globals.def(def);
         let text_of =
             |file: crate::source::FileId| self.sources.get(file).map(|source| &*source.text);
