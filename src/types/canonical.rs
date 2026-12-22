@@ -249,15 +249,22 @@ impl Resolver {
                 Type::Var(v) => {
                     return of(&given, *v).map_or_else(|| ty.clone(), |ty| Type::clone(ty));
                 }
-                Type::Generic(name, args) if let Some(info) = self.aliases.get(&name.id) => {
+                Type::Generic(name, args)
+                    if let Some(info) = self.aliases.get(&name.id)
+                        && let Some(target) = self.sizes.get(&name.id) =>
+                {
                     if self.size_of(ty).refused {
                         return Type::Error;
                     }
-                    let args = args.iter().map(|arg| match arg {
-                        Type::Var(v) if let Some(ty) = of(&given, *v) => ty.clone(),
-                        _ => Rc::new(self.written_out(arg, &given)),
-                    });
-                    let args = info.param_var_ids.iter().copied().zip(args).collect();
+                    // (An argument the target has no place for is not
+                    // written out: the size does not count it.)
+                    let args = (info.param_var_ids.iter().copied().zip(args))
+                        .filter(|(var, _)| target.vars.contains_key(var))
+                        .map(|(var, arg)| match arg {
+                            Type::Var(v) if let Some(ty) = of(&given, *v) => (var, ty.clone()),
+                            _ => (var, Rc::new(self.written_out(arg, &given))),
+                        })
+                        .collect();
                     (ty, given) = (&info.target, Cow::Owned(args));
                 }
                 _ => return ty.map_parts(|part| self.written_out(part, &given)),

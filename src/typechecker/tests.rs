@@ -3051,3 +3051,24 @@ fn declaring_aliases_takes_the_time_of_reading_them() {
     let took = start.elapsed();
     assert!(took.as_secs() < 60, "{took:?}");
 }
+
+/// An argument that an alias has no place for is not written out where
+/// the alias is used: of aliases that each give two of the one before to
+/// one that names none of its parameters, the last is `Int`, wherever it
+/// is written. (Each was written out in full: 26 of them took 36 s, 40
+/// would take days.)
+#[test]
+fn an_argument_an_alias_leaves_out_is_not_written_out() {
+    let mut source = String::from("type D(x) = Int\ntype K(x, y) = List(y)\ntype A0 = Int\n");
+    for i in 1..40 {
+        source += &format!("type A{i} = D((A{0}, A{0}))\n", i - 1);
+    }
+    source += "type P(a) { x: A39, y: K((A39, A39), a) }\ntype E { V(A39), W(K(A39, A39)) }\n";
+    source += "trait T(a) {\n  fn go(self, x: A39) -> a\n}\n";
+    source +=
+        "trait T(K(A39, A39)) for A39 {\n  fn go(self, x: A39) -> List(A39) { [x + self] }\n}\n";
+    source += "trait T(Int) for K((A39, A39), A39) {\n  fn go(self, x) { x }\n}\n";
+    source += "fn f(x: A39) -> K(A39, Int) {\n  let y: A39 = x + 1\n  [y]\n}\n";
+    source += "fn main() {\n  let p = P { x: 1, y: f(2) }\n  let _ = [V(p.x), W(p.y)]\n}\n";
+    assert_no_errors(&source);
+}
