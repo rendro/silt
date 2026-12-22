@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\ntrait Area { fn area(self) -> Int }\ntype Sq { s: Int }\ntrait Area for Sq { fn area(self) -> Int { self.s * self.s } }\nlet shapes = channel.new(5)\nfn next() { match channel.try_receive(shapes) {\n  channel.Message(v) -> Area.area(v)\n  _ -> 0\n} }\nnext()\nfn next() { match channel.try_receive(shapes) {\n  channel.Message((name, v)) -> { println("{name}")\n    Area.area(v) }\n  _ -> 0\n} }\nnext()\nchannel.send(shapes, ("a", Sq { s: 3 }))\nnext()\n:quit\n
+-- The corrected `next` itself decides the type of what the channel has,
+-- to one the first, called and gone, did not allow.

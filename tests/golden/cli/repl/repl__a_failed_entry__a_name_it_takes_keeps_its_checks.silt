@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: import channel\nlet c = channel.new(5)\nlet w = { -> match channel.receive(c) {\n  Some(v) -> "{v * v}"\n  None -> ""\n} }\nlet w = { ->\n  channel.send(c, "a")\n  1 / 0\n}()\nchannel.send(c, 3)\nw()\n:quit\n
+-- An entry that takes the name `w` and runs code may fail, and then
+-- `w` is the first closure still: what the entry decides of the channel
+-- must suit that one.

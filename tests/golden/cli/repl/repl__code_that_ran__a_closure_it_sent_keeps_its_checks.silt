@@ -1,0 +1,3 @@
+-- cmd: repl
+-- stdin: import channel\nimport stream\nlet d = channel.new(5)\nlet o = channel.new(5)\nlet keep = channel.new(5)\nchannel.send(keep, stream.from_fn { _ -> match channel.receive(d) {\n  Some(v) -> {\n    channel.send(o, v * v)\n    ()\n  }\n  None -> ()\n} })\nchannel.send(d, "a")\nchannel.send(d, 3)\nchannel.receive(o)\n:quit\n
+-- The closure is in a task, though no name of the session leads to it.

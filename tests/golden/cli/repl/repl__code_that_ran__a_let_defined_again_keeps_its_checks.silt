@@ -1,0 +1,3 @@
+-- cmd: repl
+-- stdin: import channel\nimport stream\nlet d = channel.new(5)\nlet o = channel.new(5)\nlet w = stream.from_fn { _ -> match channel.receive(d) {\n  Some(v) -> {\n    channel.send(o, v * v)\n    ()\n  }\n  None -> ()\n} }\nlet w = 0\nchannel.send(d, "a")\nchannel.send(d, 3)\nchannel.receive(o)\n:quit\n
+-- The task goes on when the name `w` is given to another value.

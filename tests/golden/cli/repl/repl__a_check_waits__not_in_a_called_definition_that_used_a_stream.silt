@@ -1,0 +1,5 @@
+-- cmd: repl
+-- stdin: import channel\nimport stream\nimport time\nlet ch = channel.new(9)\nfn sq(x) { x * x }\nfn show() { let s = stream.from_fn { out -> channel.send(out, 2) }\n let _ = channel.receive(s)\n match channel.try_receive(ch) { channel.Message(v) -> "{sq(v)}"\n _ -> "empty" } }\nshow()\ntime.sleep(time.ms(50))\nfn show() { match channel.try_receive(ch) { channel.Message(v) -> "got {v}"\n _ -> "empty" } }\nchannel.send(ch, "hello")\nshow()\n:quit\n
+-- The first `show` read a stream of its own. `stream.from_fn` asks nothing
+-- of a type, so nothing `show` used can still ask it. (The sleep lets the
+-- stream end: a task that runs on makes all code count as held.)
