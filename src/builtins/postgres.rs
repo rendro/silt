@@ -2707,9 +2707,11 @@ impl Helper {
     /// Wait for the task `handle` of a batch to end: how it ended if not
     /// with every row sent (or its stream closed): the error of the row
     /// after them (`Ok`), which the stream ends with; or the failure of
-    /// an impl (`Err`), `None` if the program ended first.
+    /// an impl (`Err`), `None` if the program ended first. (It waits for
+    /// the task's stop too: a task that is stopped with the program's
+    /// others has no result.)
     fn ended(scheduler: &Scheduler, handle: &TaskHandle) -> Option<Result<Value, Option<VmError>>> {
-        let wait = Wait::new(vec![Arm::Cell(handle.done())]);
+        let wait = Wait::new(vec![Arm::Cell(handle.done()), Arm::Cell(handle.stopped())]);
         let _ = scheduler.block_thread(wait, crate::scheduler::Blocks::Thread);
         match handle.try_get() {
             Some(Ok(Value::Variant(result))) if result.is(bv::OK) => None,
@@ -4249,6 +4251,23 @@ fn end_tx(entry: Option<TxEntry>, returned: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The wait for a batch of rows is over when its task has ended
+    /// without a result: one that was stopped, with the program's other
+    /// tasks, before its first slice. (The program never ended.)
+    #[test]
+    fn a_batch_whose_task_was_stopped_has_ended() {
+        let vm = Vm::new(crate::HostIo::buffer(&crate::Buffer::new()));
+        let handle = Arc::new(TaskHandle::with_owner(0, 0));
+        handle.stop(vm.scheduler().wake());
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ended = Helper::ended(vm.scheduler(), &handle);
+            let _ = tell.send(matches!(ended, Some(Err(None))));
+        });
+        let ended = told.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(ended, Ok(true));
+    }
 
     /// The record the module builds has the fields of its type, in the
     /// type's order (`Value::builtin_record` says so in a debug build),

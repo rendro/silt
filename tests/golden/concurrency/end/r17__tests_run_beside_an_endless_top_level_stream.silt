@@ -1,0 +1,22 @@
+-- cmd: test
+-- repeat: 5
+-- stdout-contains: 1 test: 1 passed, 0 failed
+-- The function of the stream never returns: the tests do not wait for it.
+import channel
+import stream
+import test
+import time
+
+fn beat() -> () {
+  time.sleep(time.ms(1))
+  beat()
+}
+
+let ticks: Channel(Int) = stream.from_fn { ch ->
+  channel.send(ch, 0)
+  beat()
+}
+
+fn test_reads_the_first_tick() {
+  test.assert_eq(channel.receive(ticks), Some(0))
+}

@@ -89,3 +89,53 @@ fn a_report_that_cannot_be_written_fails_the_test_run() {
         "{err}"
     );
 }
+
+/// So it is for what every other command says: the help of each, the
+/// version, the JSON of `check`, the lines of `init`, `add` and
+/// `remove`, the values of the REPL. (Each ended as a bug in silt, exit
+/// 101.)
+#[test]
+fn a_command_that_cannot_write_to_stdout_says_so() {
+    let dir = std::env::temp_dir().join(format!("silt_stdout_failure_{}_all", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("dep/src")).unwrap();
+    std::fs::create_dir_all(dir.join("app")).unwrap();
+    let dep = "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n";
+    std::fs::write(dir.join("dep/silt.toml"), dep).unwrap();
+    std::fs::write(dir.join("dep/src/lib.silt"), "pub fn one() -> Int { 1 }\n").unwrap();
+    let commands: &[(&[&str], &str)] = &[
+        (&["help"], "silt"),
+        (&["--help"], "silt"),
+        (&["--version"], "silt"),
+        (&["help", "fmt"], "silt"),
+        (&["run", "--help"], "silt run"),
+        (&["check", "--help"], "silt check"),
+        (&["test", "--help"], "silt test"),
+        (&["update", "--help"], "silt update"),
+        (&["init"], "silt init"),
+        (&["add", "dep", "--path", "../dep"], "silt add"),
+        (&["check", "--format", "json"], "silt check"),
+        (&["disasm"], "silt disasm"),
+        (&["remove", "dep"], "silt remove"),
+        #[cfg(feature = "repl")]
+        (&["repl"], "silt repl"),
+    ];
+    for (args, name) in commands {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .expect("/dev/full");
+        let output = Command::new(env!("CARGO_BIN_EXE_silt"))
+            .args(*args)
+            .current_dir(dir.join("app"))
+            .stdin(Stdio::null())
+            .stdout(full)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {err}");
+        let said = format!("error: {name}: cannot write to stdout: ");
+        assert!(err.contains(&said), "{args:?}: {err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

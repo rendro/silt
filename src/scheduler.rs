@@ -31,13 +31,10 @@
 //!
 //! - If the program's own thread is in a wait then, the program is
 //!   deadlocked: the wait fails with the error.
-//! - If the program's own code has returned and its thread waits for
-//!   the program to end (`Scheduler::settle`), it has ended: the tasks
-//!   that still wait are dropped.
 //!
 //! A timer that will close a channel which no task waits on wakes
-//! nobody, and holds nothing up. After an error of the program's own
-//! code nothing is waited for: `Scheduler::stop_tasks` ends the
+//! nobody, and holds nothing up. Once the program's own code has
+//! ended, nothing is waited for: `Scheduler::stop_tasks` ends the
 //! owner's tasks where they are.
 //!
 //! # A panic of the runtime
@@ -422,6 +419,10 @@ struct Inner {
     /// has done its work (`Scheduler::count_a_stage_stop`).
     #[cfg(test)]
     stage_stops: AtomicUsize,
+    /// Test-only: how many inputs the merges of streams have looked at
+    /// or waited for ([`Scheduler::count_looks`]).
+    #[cfg(test)]
+    looks: AtomicUsize,
 }
 
 /// The panic of a thread of the runtime ([`Inner::fail`]).
@@ -530,9 +531,6 @@ enum MainWaits {
     /// In a wait of the program's code: when no task it waits on can
     /// go on, that is a deadlock, and the wait fails.
     Blocked(TaskId),
-    /// For its tasks to come to a stop, its own code having returned
-    /// ([`Scheduler::settle`]).
-    Settling(Arc<ThreadPark>),
     /// For its tasks to have ended, each stopped where it was
     /// ([`Scheduler::stop_tasks`]).
     Stopping(Arc<ThreadPark>),
@@ -553,24 +551,32 @@ impl Drop for External {
 }
 
 thread_local! {
-    /// Whether the thread is counted as running silt code: it is a
-    /// worker in a slice, or holds a [`Running`].
-    static COUNTED: Cell<bool> = const { Cell::new(false) };
-    /// The spawned task whose slice the thread is running.
-    static RUNNING_TASK: Cell<Option<usize>> = const { Cell::new(None) };
-    /// Its handle: the spawner of a task the slice starts
-    /// (`runtime::family`).
-    static RUNNING_HANDLE: std::cell::RefCell<Option<Arc<TaskHandle>>> =
-        const { std::cell::RefCell::new(None) };
+    /// What silt code the thread is running: it is a worker in a slice,
+    /// or holds a [`Running`], and is counted for it.
+    static CURRENT: RefCell<Option<Current>> = const { RefCell::new(None) };
+}
+
+/// The silt code that a thread runs, which is of one scheduler. A host
+/// function may run a program in a `Vm` of its own: the thread runs that
+/// program's code then, until it returns, and nothing of the program
+/// around it (its task, its owner) is the inner one's.
+struct Current {
+    /// The scheduler ([`Inner::id`]).
+    scheduler: u64,
+    /// The task whose slice it is: the spawner of a task the slice
+    /// starts (`runtime::family`), which has its owner. None for the
+    /// program's own code.
+    task: Option<Arc<TaskHandle>>,
 }
 
 /// A thread that is running silt code of its own, from
 /// [`Scheduler::enter`] until it is dropped: it counts as a task.
 pub(crate) struct Running {
     inner: Arc<Inner>,
-    /// The tasks it counts with; `None` for a guard taken on a thread
-    /// that was counted already.
-    counted: Option<Arc<Group>>,
+    /// The tasks it counts with, and what the thread ran before (code of
+    /// another scheduler, or nothing); `None` for a guard taken on a
+    /// thread that was counted already.
+    counted: Option<(Arc<Group>, Option<Current>)>,
     /// The code ended by a failure ([`Running::failed`]).
     failed: bool,
     /// The feeders its takes hold back until it waits or ends
@@ -589,7 +595,7 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if let Some(group) = &self.counted {
+        if let Some((group, before)) = self.counted.take() {
             // What the code printed is written out before the call
             // that ran it returns (and the thread still counts while
             // it waits for that).
@@ -601,9 +607,9 @@ impl Drop for Running {
             if let Some(holding) = self.holding.take() {
                 holding.end(&self.inner.parking);
             }
-            let _ = COUNTED.try_with(|counted| counted.set(false));
+            let _ = CURRENT.try_with(|current| current.replace(before));
             group.live.fetch_sub(1, Ordering::SeqCst);
-            self.inner.check(group);
+            self.inner.check(&group);
         }
     }
 }
@@ -664,6 +670,8 @@ impl Scheduler {
                 panic_in_a_builtin_of_a_task: AtomicBool::new(false),
                 #[cfg(test)]
                 stage_stops: AtomicUsize::new(0),
+                #[cfg(test)]
+                looks: AtomicUsize::new(0),
             }
         });
         Scheduler {
@@ -753,19 +761,22 @@ impl Scheduler {
     /// scheduler's alone: another VM's goes on printing its own.
     ///
     /// A failure that is not taken is never reported: the front end
-    /// takes them when the program has ended ([`Vm::settle`]), after
+    /// takes them when the program has ended ([`Vm::stop_tasks`]), after
     /// which no task can fail.
     pub(crate) fn collect_unread_failures(&self) {
         self.inner.collecting.store(true, Ordering::SeqCst);
     }
 
-    /// Take every failure of this scheduler's tasks that has been
+    /// Take every failure of the current owner's tasks that has been
     /// recorded since the last take, that nothing read and that no
-    /// cancel dismissed. Each failure is given out once.
+    /// cancel dismissed. Each failure is given out once. Those of
+    /// another owner stay: a stream of a test file's top-level code may
+    /// be read by a later test.
     pub(crate) fn take_unread_failures(&self) -> UnreadFailures {
+        let owner = self.inner.current_owner();
         // The lock is released at the end of this statement; the
         // handles are dropped after that.
-        let given = self.inner.failed_tasks.lock().take();
+        let given = self.inner.failed_tasks.lock().take(owner);
         let failures = given
             .shown
             .into_iter()
@@ -835,8 +846,7 @@ impl Scheduler {
         // when the stream's readers let it go. The spawner may still hand
         // the stream on in its last steps, and whoever has it then reads
         // it whole.
-        let spawner = RUNNING_HANDLE.with(|running| running.borrow().clone());
-        if let Some(spawner) = spawner
+        if let Some(spawner) = self.inner.in_slice(Arc::clone)
             && crate::runtime::family::spawned(&spawner, &handle)
             && handle.stage_of().is_none()
         {
@@ -927,12 +937,18 @@ impl Scheduler {
 
     /// The calling thread starts to run silt code of its own: it counts
     /// as a task until the guard is dropped. Nothing changes for a
-    /// thread that counts already.
+    /// thread that counts already, with this scheduler's tasks.
     pub(crate) fn enter(&self) -> Running {
-        let counted = (!COUNTED.with(|counted| counted.replace(true))).then(|| {
+        let scheduler = self.inner.id;
+        let ours = |current: &RefCell<Option<Current>>| {
+            (current.borrow().as_ref()).is_some_and(|current| current.scheduler == scheduler)
+        };
+        let counted = (!CURRENT.with(ours)).then(|| {
             let group = self.inner.group(self.inner.current_owner());
             group.live.fetch_add(1, Ordering::SeqCst);
-            group
+            let task = None;
+            let before = CURRENT.with(|it| it.replace(Some(Current { scheduler, task })));
+            (group, before)
         });
         Running {
             inner: self.inner.clone(),
@@ -956,6 +972,12 @@ impl Scheduler {
     #[cfg(test)]
     pub(crate) fn count_a_stage_stop(&self) {
         self.inner.stage_stops.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Test-only: a merge looks at `inputs` inputs, or waits for them.
+    #[cfg(test)]
+    pub(crate) fn count_looks(&self, inputs: usize) {
+        self.inner.looks.fetch_add(inputs, Ordering::SeqCst);
     }
 
     /// The owner tag of a task spawned here and now.
@@ -985,46 +1007,33 @@ impl Scheduler {
         External(self.inner.clone(), group)
     }
 
-    /// The program's own code has returned: wait until the program has
-    /// ended. That is when none of its tasks can go on: each of them
-    /// has ended or waits, and no sleep, timeout or I/O operation of theirs
-    /// is pending. The tasks that still wait then are dropped; they
-    /// could never be woken. Called by the thread that ran the code,
-    /// for the owner it ran it for (`Vm::set_task_owner`): a test waits
-    /// for its own tasks only.
-    pub(crate) fn settle(&self) {
-        // The stops of the streams that the tasks left are run before
-        // the end, here if a thread outside a slice let one go (the
-        // timer's, as it ended a task by its deadline): a stop may wake
-        // a task again.
-        // (They are run here first: the look that ends the wait finds
-        // none pending, and one that came after it is run here too.)
-        loop {
-            run_deferred();
-            let _ = self.wait_for(MainWaits::Settling);
-            if !DEFERRED_ANY.load(Ordering::SeqCst) {
-                break;
-            }
-        }
-        // What still waits is dropped, in one act: dropping a task can
-        // wake another (a stage that is dropped closes its output, and
-        // whoever reads that wakes), and the program has ended, so
-        // that one runs no further either.
-        self.stop_tasks();
+    /// The program's own code fails with an error that nothing
+    /// catches: what its tasks have failed with by now is reported,
+    /// though the frames it leaves let go of the streams they held.
+    /// Called before those are dropped, by the thread that ran the code.
+    pub(crate) fn keep_failures(&self) {
+        let owner = self.inner.current_owner();
+        self.inner.failed_tasks.lock().keep(owner);
     }
 
-    /// The program's own code has failed: its tasks are stopped where
+    /// The program's own code has ended: its tasks are stopped where
     /// they are. One that waits is dropped; one that runs ends with
     /// the slice it is in; none starts a wait or another slice.
     /// Returns when all have ended. What they had failed with by then
     /// stays to be reported; I/O that they started is not waited for.
-    /// Called like [`Scheduler::settle`], for the same owner.
+    /// Called by the thread that ran the code, for the owner it ran it
+    /// for (`Vm::set_task_owner`): a test stops its own tasks only.
     pub(crate) fn stop_tasks(&self) {
         let group = self.inner.group(self.inner.current_owner());
+        // The streams that the code left were left while it ran: their
+        // failures are dismissed (a stop may still be to run, of a thread
+        // outside a slice: the timer's, as it ended a task by its
+        // deadline).
+        run_deferred();
         // What has failed by now is reported: a task that is dropped
         // lets go of the streams it held, and the stops of their stages
         // dismiss no failure of theirs, whenever they run.
-        self.inner.failed_tasks.lock().keep(group.owner);
+        self.keep_failures();
         // The flag first: a task on its way into a wait reads it.
         group.stopped.store(true, Ordering::SeqCst);
         self.drop_waiting(&group);
@@ -1033,7 +1042,7 @@ impl Scheduler {
             run_deferred();
             eprintln!("silt test hook: the deferred stops ran after the end");
         }
-        let _ = self.wait_for(MainWaits::Stopping);
+        self.wait_until_stopped(&group);
         group.stopped.store(false, Ordering::SeqCst);
     }
 
@@ -1048,14 +1057,6 @@ impl Scheduler {
         for task in left {
             inner.parking.end(task);
         }
-    }
-
-    /// Wait until the tasks of the calling thread's owner have come to
-    /// a stop, as [`Scheduler::settle`] does, and leave those that
-    /// wait where they are: code that the thread runs next may wake
-    /// them.
-    pub(crate) fn wait_until_idle(&self) {
-        let _ = self.wait_for(MainWaits::Settling);
     }
 
     /// What `look` gives, called while every task of the calling
@@ -1081,20 +1082,19 @@ impl Scheduler {
         None
     }
 
-    /// The calling thread, the program's own, waits for its tasks:
-    /// `waits` says for what. Gives the owner's tasks.
-    fn wait_for(&self, waits: fn(Arc<ThreadPark>) -> MainWaits) -> Arc<Group> {
+    /// The calling thread, the program's own, waits for the tasks of
+    /// `group`, which have been told to stop, to have ended.
+    fn wait_until_stopped(&self, group: &Arc<Group>) {
         let inner = &self.inner;
-        let group = inner.group(inner.current_owner());
         let park = Arc::new(ThreadPark {
             state: Mutex::default(),
             wake: Condvar::new(),
             task: None,
             group: group.clone(),
         });
-        let main = Main::of_this_thread(inner, group.clone(), waits(park.clone()));
-        *inner.main.lock() = Some(main);
-        inner.check(&group);
+        let waits = MainWaits::Stopping(park.clone());
+        *inner.main.lock() = Some(Main::of_this_thread(inner, group.clone(), waits));
+        inner.check(group);
         inner.waiting_threads.lock().push(park.clone());
         let _ = inner.sleep_thread(&park);
         inner
@@ -1104,7 +1104,6 @@ impl Scheduler {
         *inner.main.lock() = None;
         // The wait is over too when a thread of the runtime panicked.
         inner.give_panic_on();
-        group
     }
 
     /// The calling thread waits for `wait` and gets how it ended. It
@@ -1116,10 +1115,11 @@ impl Scheduler {
     pub(crate) fn block_thread(&self, wait: Wait, who: Blocks) -> Result<Fired, VmError> {
         let main = matches!(who, Blocks::Program);
         let inner = &self.inner;
-        // The feeders that the code held back go on before it waits
-        // (`Holding`): it may wait for what they do.
-        let_go_held(&inner.parking);
         let _counted = self.enter();
+        // The feeders that the code held back go on before it waits
+        // (`Holding`): it may wait for what they do. (Not those of a
+        // program around this one: `enter` has put its list aside.)
+        let_go_held(&inner.parking);
         let group = inner.group(inner.current_owner());
         // The names of spawned tasks count up from 0.
         let id = TaskId(u64::MAX - inner.next_thread_wait.fetch_add(1, Ordering::Relaxed));
@@ -1131,7 +1131,7 @@ impl Scheduler {
         let park = Arc::new(ThreadPark {
             state: Mutex::default(),
             wake: Condvar::new(),
-            task: RUNNING_TASK.with(|task| task.get()),
+            task: inner.in_slice(|task| task.id),
             group: group.clone(),
         });
         let sleeper = Sleeper::Thread(park.clone());
@@ -1139,12 +1139,14 @@ impl Scheduler {
         // (`ready`: not as late as when the thread has woken), or was
         // over at once.
         group.parking.fetch_add(1, Ordering::SeqCst);
-        // (A thread of a program that has exited begins no wait.)
-        let exited = || inner.exit.get().is_some();
+        // (As a task, a thread begins no wait once the program has exited
+        // or the tasks that it counts with are being stopped: whoever
+        // stops them has been through those that wait.)
+        let refused = || group.stopped.load(Ordering::SeqCst) || inner.exit.get().is_some();
         // What the code let go of before it waits is stopped first, as
         // for a task.
         run_deferred();
-        let resumed = match inner.parking.park(id, sleeper, wait, exited) {
+        let resumed = match inner.parking.park(id, sleeper, wait, refused) {
             Some((_, resumed)) => {
                 group.parking.fetch_sub(1, Ordering::SeqCst);
                 resumed
@@ -1978,11 +1980,18 @@ impl Inner {
     /// The owner tag of a task spawned here and now: that of the task
     /// whose slice the thread runs, or the one set for the program.
     fn current_owner(&self) -> u64 {
-        RUNNING_TASK_OWNER
-            .try_with(|owner| owner.get())
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| self.owner.load(Ordering::SeqCst))
+        (self.in_slice(|task| task.owner())).unwrap_or_else(|| self.owner.load(Ordering::SeqCst))
+    }
+
+    /// What `read` says of the task of this scheduler whose slice the
+    /// thread runs, if it runs one ([`Current`]).
+    fn in_slice<T>(&self, read: impl FnOnce(&Arc<TaskHandle>) -> T) -> Option<T> {
+        let task = |current: &RefCell<Option<Current>>| {
+            let current = current.borrow();
+            let current = current.as_ref().filter(|it| it.scheduler == self.id)?;
+            current.task.as_ref().map(read)
+        };
+        CURRENT.try_with(task).ok().flatten()
     }
 
     /// The tasks of `owner`. A thread keeps the group it asked for
@@ -2523,10 +2532,11 @@ impl Inner {
         self.panic_for_test(|at| at == PanicAt::Task(task.id) && task.ran);
         // The tasks that this slice spawns belong to the owner of this
         // task. See `Vm::set_task_owner`.
-        let outer = RUNNING_TASK_OWNER.with(|owner| owner.replace(Some(task.handle.owner())));
-        let counted = COUNTED.with(|counted| counted.replace(true));
-        let running = RUNNING_TASK.with(|running| running.replace(Some(task.id)));
-        let spawner = RUNNING_HANDLE.with(|running| running.replace(Some(task.handle.clone())));
+        let runs = Current {
+            scheduler: self.id,
+            task: Some(task.handle.clone()),
+        };
+        let before = CURRENT.with(|current| current.replace(Some(runs)));
         let slice = task.vm.slice_steps();
         // A task whose time is over runs on for a counted number of
         // steps and is ended, by its deadline, where they are used up:
@@ -2553,11 +2563,8 @@ impl Inner {
                 false => (task.vm.execute_slice(slice), false),
             });
         task.ran = true;
-        RUNNING_TASK.with(|was| was.set(running));
-        // (The handle this gives back is dropped out of the borrow.)
-        let _ = RUNNING_HANDLE.with(|was| was.replace(spawner));
-        COUNTED.with(|was| was.set(counted));
-        RUNNING_TASK_OWNER.with(|owner| owner.set(outer));
+        // (What this gives back is dropped out of the borrow.)
+        let _ = CURRENT.with(|current| current.replace(before));
 
         match result {
             SliceResult::Yielded | SliceResult::Blocked(_) if spent => {
@@ -2667,13 +2674,16 @@ impl Inner {
         }
         // Stopped tasks have ended when none is left: whatever is
         // pending for them has nobody to wake.
-        if let MainWaits::Stopping(park) = &main.waits {
-            if main.group.live.load(Ordering::SeqCst) == 0 {
-                park.state.lock().resumed = Some(Resumed::Cancelled);
-                park.wake.notify_one();
+        let id = match &main.waits {
+            MainWaits::Blocked(id) => *id,
+            MainWaits::Stopping(park) => {
+                if main.group.live.load(Ordering::SeqCst) == 0 {
+                    park.state.lock().resumed = Some(Resumed::Cancelled);
+                    park.wake.notify_one();
+                }
+                return;
             }
-            return;
-        }
+        };
         if group.external.load(Ordering::SeqCst) > 0 {
             return;
         }
@@ -2714,31 +2724,17 @@ impl Inner {
             let stopped = own.len() == count(|g| &g.live)
                 && !own.iter().any(will_end)
                 && count(|g| &g.external) == 0;
-            stopped.then(|| match &main.waits {
-                MainWaits::Settling(_) | MainWaits::Stopping(_) => None,
-                MainWaits::Blocked(id) => Some(verdict(&own, *id)),
-            })
+            stopped.then(|| verdict(&own, id))
         });
-        let Some(verdict) = stopped else {
-            return;
-        };
-        match main.waits {
-            MainWaits::Settling(park) | MainWaits::Stopping(park) => {
-                park.state.lock().resumed = Some(Resumed::Cancelled);
-                park.wake.notify_one();
+        // (No verdict of tasks that have stopped: the program's thread is
+        // not among those that wait, its wait is over or not yet begun.)
+        if let Some(verdict) = stopped.flatten() {
+            #[cfg(test)]
+            {
+                *self.verdict_given_at.lock() = GivenAt::now();
             }
-            MainWaits::Blocked(id) => {
-                // `None`: the program's thread is not among those that
-                // wait (its wait is over, or not yet begun).
-                if let Some(verdict) = verdict.flatten() {
-                    #[cfg(test)]
-                    {
-                        *self.verdict_given_at.lock() = GivenAt::now();
-                    }
-                    *self.deadlock.lock() = Some(verdict);
-                    self.parking.end(id);
-                }
-            }
+            *self.deadlock.lock() = Some(verdict);
+            self.parking.end(id);
         }
     }
 
@@ -2834,8 +2830,13 @@ fn verdict(own: &[&Waiting<'_, Sleeper>], main: TaskId) -> Option<VmError> {
 /// each, for the deadlock report. A line about a stream stage names the
 /// stage and the call that started it: the place of the call, where the
 /// line has `{at}`, is shown by whoever renders the report.
+///
+/// The tasks of a `task.join` or a `task.background` come first, and
+/// last the stages that wait for their output to be read: beside a task
+/// that is stuck, the streams that nobody reads yet say little. Tasks with
+/// the same line are one line, with their number.
 fn waits_of_the_others(own: &[&Waiting<'_, Sleeper>], main: TaskId) -> Vec<(String, Option<Span>)> {
-    /// How many tasks are listed.
+    /// How many lines are listed.
     const LISTED: usize = 8;
     // (A stage that only relays what another task of its call sends is
     // left out: that task's line names the call, and its wait.)
@@ -2843,104 +2844,137 @@ fn waits_of_the_others(own: &[&Waiting<'_, Sleeper>], main: TaskId) -> Vec<(Stri
         Sleeper::Task(task) => task.handle.stage_of().is_some_and(|stage| stage.relays),
         Sleeper::Thread(_) => false,
     };
-    let others: Vec<&&Waiting<'_, Sleeper>> = own
+    let rank = |waiting: &Waiting<'_, Sleeper>| {
+        let Sleeper::Task(task) = waiting.sleeper else {
+            return 1;
+        };
+        let Some(stage) = task.handle.stage_of() else {
+            return usize::from(task.handle.together().is_none());
+        };
+        let on_its_reader = |source: &Source| match source {
+            Source::Send(channel) => stage.output == channel.id(),
+            Source::Demand(..) => true,
+            Source::Recv(_) | Source::Cell(_) => false,
+        };
+        1 + usize::from(waiting.on.iter().all(on_its_reader))
+    };
+    let mut others: Vec<&&Waiting<'_, Sleeper>> = own
         .iter()
         .filter(|waiting| waiting.task != main && !relays(waiting))
         .collect();
-    let mut lines: Vec<(String, Option<Span>)> = others
-        .iter()
-        .take(LISTED)
-        .map(|waiting| {
-            let stage = match waiting.sleeper {
-                Sleeper::Task(task) => task.handle.stage_of(),
-                Sleeper::Thread(_) => None,
+    others.sort_by_key(|waiting| rank(waiting));
+    let line = |waiting: &Waiting<'_, Sleeper>| {
+        let stage = match waiting.sleeper {
+            Sleeper::Task(task) => task.handle.stage_of(),
+            Sleeper::Thread(_) => None,
+        };
+        // What feeds the stream of a builtin waits for its stop too,
+        // which comes when the readers let the stream go: no task's
+        // doing, not named.
+        let feeds = stage.is_none() && waiting.on.iter().any(|s| matches!(s, Source::Demand(..)));
+        // A wait for a task's result is one for its stop too, which has
+        // no name: the task is named once.
+        let named = |s: &Source| matches!(s, Source::Cell(cell) if cell.label().is_some());
+        let names_a_task = waiting.on.iter().any(named);
+        let unsaid = |s: &Source| matches!(s, Source::Cell(cell) if feeds || names_a_task && cell.label().is_none());
+        let mut on: Vec<String> = waiting
+            .on
+            .iter()
+            .filter(|source| !unsaid(source))
+            .map(|source| match source {
+                // A stream stage receives from its inputs; a channel
+                // that its function receives from is named.
+                Source::Recv(channel)
+                    if stage.is_some_and(|stage| stage.inputs.contains(&channel.id())) =>
+                {
+                    "for its input".to_string()
+                }
+                Source::Recv(channel) => format!("to receive from <channel:{}>", channel.id()),
+                // A stream stage sends on its output, and waits there
+                // for its reader to ask for a value or to make room;
+                // a channel that its function sends to is named.
+                Source::Send(channel)
+                    if stage.is_some_and(|stage| stage.output == channel.id()) =>
+                {
+                    "for its output to be read".to_string()
+                }
+                // What feeds the stream of a builtin waits for room
+                // as a send does (`postgres.stream`).
+                Source::Demand(channel, ..) if stage.is_none() => match channel.upgrade() {
+                    Some(channel) => format!("to send to <channel:{}>", channel.id()),
+                    None => "for its output to be read".to_string(),
+                },
+                Source::Demand(..) => "for its output to be read".to_string(),
+                Source::Send(channel) => format!("to send to <channel:{}>", channel.id()),
+                Source::Cell(cell) => match cell.label() {
+                    Some(label) => format!("for {label} to end"),
+                    None => "for a task to end".to_string(),
+                },
+            })
+            .collect();
+        // (A stage that waits on several inputs waits for its input.)
+        on.dedup();
+        let on = on.join(", or ");
+        if let Some(&StageOf {
+            name, source, at, ..
+        }) = stage
+        {
+            // A source is told apart from the stages after it, as
+            // the docs of `stream` tell them apart.
+            let what = match source {
+                true => "source",
+                false => "stage",
             };
-            // What feeds the stream of a builtin waits for its stop too,
-            // which comes when the readers let the stream go: no task's
-            // doing, not named.
-            let feeds =
-                stage.is_none() && waiting.on.iter().any(|s| matches!(s, Source::Demand(..)));
-            let mut on: Vec<String> = waiting
-                .on
-                .iter()
-                .filter(|source| !(feeds && matches!(source, Source::Cell(_))))
-                .map(|source| match source {
-                    // A stream stage receives from its inputs; a channel
-                    // that its function receives from is named.
-                    Source::Recv(channel)
-                        if stage.is_some_and(|stage| stage.inputs.contains(&channel.id())) =>
-                    {
-                        "for its input".to_string()
-                    }
-                    Source::Recv(channel) => format!("to receive from <channel:{}>", channel.id()),
-                    // A stream stage sends on its output, and waits there
-                    // for its reader to ask for a value or to make room;
-                    // a channel that its function sends to is named.
-                    Source::Send(channel)
-                        if stage.is_some_and(|stage| stage.output == channel.id()) =>
-                    {
-                        "for its output to be read".to_string()
-                    }
-                    // What feeds the stream of a builtin waits for room
-                    // as a send does (`postgres.stream`).
-                    Source::Demand(channel, ..) if stage.is_none() => match channel.upgrade() {
-                        Some(channel) => format!("to send to <channel:{}>", channel.id()),
-                        None => "for its output to be read".to_string(),
-                    },
-                    Source::Demand(..) => "for its output to be read".to_string(),
-                    Source::Send(channel) => format!("to send to <channel:{}>", channel.id()),
-                    Source::Cell(cell) => match cell.label() {
-                        Some(label) => format!("for {label} to end"),
-                        None => "for a task to end".to_string(),
-                    },
-                })
-                .collect();
-            // (A stage that waits on several inputs waits for its input.)
-            on.dedup();
-            let on = on.join(", or ");
-            if let Some(&StageOf {
-                name, source, at, ..
-            }) = stage
-            {
-                // A source is told apart from the stages after it, as
-                // the docs of `stream` tell them apart.
-                let what = match source {
-                    true => "source",
-                    false => "stage",
-                };
-                return match at {
-                    Some(at) => (
-                        format!("the `{name}` {what} at {{at}} waits {on}"),
-                        Some(at),
-                    ),
-                    None => (format!("the `{name}` {what} waits {on}"), None),
-                };
-            }
-            // A task of a `task.join` or a `task.background` is named
-            // by what it is there, and the place of its function (of a
-            // worker, which has none of its own: the call).
-            if let Sleeper::Task(task) = waiting.sleeper
-                && let Some((_, role)) = task.handle.together()
-            {
-                let what = role.what();
-                return match task.handle.start_site() {
-                    Some(at) => (format!("{what} at {{at}} waits {on}"), Some(at)),
-                    None => (format!("{what} waits {on}"), None),
-                };
-            }
-            let task = match waiting.sleeper {
-                Sleeper::Task(task) => Some(task.id),
-                Sleeper::Thread(park) => park.task,
+            return match at {
+                Some(at) => (
+                    format!("the `{name}` {what} at {{at}} waits {on}"),
+                    Some(at),
+                ),
+                None => (format!("the `{name}` {what} waits {on}"), None),
             };
-            let who = match task {
-                Some(id) => format!("task <handle:{id}>"),
-                None => "a thread of the runtime".to_string(),
+        }
+        // A task of a `task.join` or a `task.background` is named
+        // by what it is there, and the place of its function (of a
+        // worker, which has none of its own: the call).
+        if let Sleeper::Task(task) = waiting.sleeper
+            && let Some((_, role)) = task.handle.together()
+        {
+            let what = role.what();
+            return match task.handle.start_site() {
+                Some(at) => (format!("{what} at {{at}} waits {on}"), Some(at)),
+                None => (format!("{what} waits {on}"), None),
             };
-            (format!("{who} waits {on}"), None)
+        }
+        let task = match waiting.sleeper {
+            Sleeper::Task(task) => Some(task.id),
+            Sleeper::Thread(park) => park.task,
+        };
+        let who = match task {
+            Some(id) => format!("task <handle:{id}>"),
+            None => "a thread of the runtime".to_string(),
+        };
+        (format!("{who} waits {on}"), None)
+    };
+    // The lines, in their order, each with how many tasks have it.
+    let mut counted: Vec<((String, Option<Span>), usize)> = Vec::new();
+    let mut places = std::collections::HashMap::new();
+    for waiting in &others {
+        let line = line(waiting);
+        let next = counted.len();
+        match *places.entry(line.clone()).or_insert(next) {
+            at if at == next => counted.push((line, 1)),
+            at => counted[at].1 += 1,
+        }
+    }
+    let left: usize = counted.iter().skip(LISTED).map(|(_, tasks)| tasks).sum();
+    let mut lines: Vec<(String, Option<Span>)> = (counted.into_iter().take(LISTED))
+        .map(|((line, at), tasks)| match tasks {
+            1 => (line, at),
+            _ => (format!("{line} ({tasks} of them)"), at),
         })
         .collect();
-    if others.len() > LISTED {
-        lines.push((format!("{} more tasks wait", others.len() - LISTED), None));
+    if left > 0 {
+        lines.push((format!("{left} more tasks wait"), None));
     }
     lines
 }
@@ -3223,40 +3257,35 @@ impl FailedTasks {
         }
     }
 
-    /// Empty the record, and give out each failure it held that nothing
-    /// has read and no cancel has dismissed, once: up to
-    /// `MAX_SHOWN_FAILURES` of each owner with their errors, in the
-    /// order of the owners and then of the failures; of the rest, per
-    /// owner, how many there are. The handles are dropped by the
-    /// caller, after it has released the lock on the record.
-    fn take(&mut self) -> Given {
-        let mut given = Given::default();
-        for (owner, failed) in std::mem::take(&mut self.owners) {
-            let mut shown = 0;
-            let mut not_shown = (failed.counted > 0).then_some(NotShown {
-                owner,
+    /// Take the record of `owner` out, and give out each failure it held
+    /// that nothing has read and no cancel has dismissed, once: up to
+    /// `MAX_SHOWN_FAILURES` with their errors, in the order of the
+    /// failures; of the rest, how many there are. The handles are dropped
+    /// by the caller, after it has released the lock on the record.
+    fn take(&mut self, owner: u64) -> Given {
+        let failed = self.owners.remove(&owner).unwrap_or_default();
+        let mut given = Given {
+            not_shown: (failed.counted > 0).then_some(NotShown {
                 count: failed.counted,
                 first_at: failed.first_counted,
-            });
-            for handle in failed.handles {
-                match handle.take_unread_failure() {
-                    Some(error) if shown < MAX_SHOWN_FAILURES => {
-                        shown += 1;
-                        given.shown.push((handle, error));
-                    }
-                    Some(_) => {
-                        let first = not_shown.get_or_insert_with(|| NotShown {
-                            owner,
-                            count: 0,
-                            first_at: started_at(&handle),
-                        });
-                        first.count += 1;
-                        given.rest.push(handle);
-                    }
-                    None => given.rest.push(handle),
+            }),
+            ..Given::default()
+        };
+        for handle in failed.handles {
+            match handle.take_unread_failure() {
+                Some(error) if given.shown.len() < MAX_SHOWN_FAILURES => {
+                    given.shown.push((handle, error));
                 }
+                Some(_) => {
+                    let first = given.not_shown.get_or_insert_with(|| NotShown {
+                        count: 0,
+                        first_at: started_at(&handle),
+                    });
+                    first.count += 1;
+                    given.rest.push(handle);
+                }
+                None => given.rest.push(handle),
             }
-            given.not_shown.extend(not_shown);
         }
         given
     }
@@ -3267,8 +3296,8 @@ impl FailedTasks {
 struct Given {
     /// The failures to show: each task's handle, and its error.
     shown: Vec<(Arc<TaskHandle>, VmError)>,
-    /// Per owner, how many more failures there were.
-    not_shown: Vec<NotShown>,
+    /// How many more failures there were, if any.
+    not_shown: Option<NotShown>,
     /// The other handles, to be dropped with the rest.
     rest: Vec<Arc<TaskHandle>>,
 }
@@ -3318,7 +3347,7 @@ fn report_unread_failures(inner: &Inner) -> usize {
     {
         return 0;
     }
-    let given = inner.failed_tasks.lock().take();
+    let given = inner.failed_tasks.lock().take(inner.current_owner());
     // (Nor after a `process.exit` that ended the run: what had failed
     // before it is dropped.)
     if inner.exit.get().is_some() {
@@ -3335,8 +3364,10 @@ fn report_unread_failures(inner: &Inner) -> usize {
         report.push_str(&crate::diagnostic::render_human(&no_files, &d));
         report.push('\n');
     }
-    let not_shown: usize = given.not_shown.iter().map(|n| n.count).sum();
-    if not_shown > 0 {
+    if let Some(NotShown {
+        count: not_shown, ..
+    }) = given.not_shown
+    {
         reported += not_shown;
         let d = crate::diagnostic::Diagnostic::error(
             crate::diagnostic::Code::UnreadFailure,
@@ -3480,22 +3511,10 @@ fn stops_pending(inner: &Inner) -> bool {
     pending
 }
 
-/// Test-only: where [`force_the_stop_race`] hands the stops to a thread
-/// of its own.
+/// Test-only: a stop race was forced ([`force_the_stop_race`]), and has not
+/// been run yet.
 #[cfg(any(test, feature = "test-hooks"))]
-#[doc(hidden)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum StopRace {
-    /// The program's first stop comes as a task lets go of a stream (as
-    /// the test's task ends).
-    TaskEnd,
-    /// The program's first stop comes as `main` lets go of a stream (as it
-    /// returns).
-    MainReturns,
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
-static STOP_RACE: std::sync::Mutex<Option<StopRace>> = std::sync::Mutex::new(None);
+static STOP_RACE: AtomicBool = AtomicBool::new(false);
 
 /// Test-only: whether a look has found taken stops pending since the
 /// race was forced.
@@ -3503,22 +3522,22 @@ static STOP_RACE: std::sync::Mutex<Option<StopRace>> = std::sync::Mutex::new(Non
 static STOP_RACE_WAITED: (std::sync::Mutex<bool>, std::sync::Condvar) =
     (std::sync::Mutex::new(false), std::sync::Condvar::new());
 
-/// Test-only (`SILT_TEST_STOP_RACE=task-end` or `main-returns` in a build with
-/// `test-hooks`): the first stop that is deferred (the test's program says
-/// where, `at` names it) is taken, as it is deferred, by a thread of the
+/// Test-only (`SILT_TEST_STOP_RACE` in a build with `test-hooks`): the
+/// first stop that is deferred (the test's program defers it as a task
+/// lets go of a stream) is taken, as it is deferred, by a thread of the
 /// hook's own, which counts
 /// for nothing, as a worker after its slice does, and which runs it only
 /// once a look at the tasks has found it pending ([`stops_pending`]). (It
 /// is never in the queue, so no other thread can take it first.)
 /// That is the order in which such a worker took a stop an ending task
 /// had just deferred: the task stopped counting with its stop not yet
-/// run, and the program was judged deadlocked, or ended.
+/// run, and the program was judged deadlocked.
 /// Forced so, it needs no time; the hook says on stderr when the stops
 /// have run.
 #[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
-pub(crate) fn force_the_stop_race(at: StopRace) {
-    *STOP_RACE.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+pub(crate) fn force_the_stop_race() {
+    STOP_RACE.store(true, Ordering::SeqCst);
 }
 
 /// Test-only: `stop` is deferred; the hook's thread takes it if a race
@@ -3526,15 +3545,12 @@ pub(crate) fn force_the_stop_race(at: StopRace) {
 /// back to be queued.
 #[cfg(any(test, feature = "test-hooks"))]
 fn stop_race(stop: Box<dyn FnOnce() + Send>) -> Option<Box<dyn FnOnce() + Send>> {
-    let mut race = STOP_RACE.lock().unwrap_or_else(|e| e.into_inner());
     // (Whatever thread defers it: a stream's output is let go of last by
     // whoever drops it last, the task or main, or a stage's park that held
     // it for a moment.)
-    if race.is_none() {
+    if !STOP_RACE.swap(false, Ordering::SeqCst) {
         return Some(stop);
     }
-    *race = None;
-    drop(race);
     // (Counted as taken from this moment: never in the queue.)
     TAKEN.lock().unwrap_or_else(|e| e.into_inner()).batches += 1;
     let taken = Taken(vec![stop]);
@@ -3650,12 +3666,6 @@ thread_local! {
 
 // ── Who started a task, and the failures that nothing read ──────────
 
-thread_local! {
-    /// On a worker thread, while it runs a slice of a task: the owner
-    /// tag of that task.
-    static RUNNING_TASK_OWNER: Cell<Option<u64>> = const { Cell::new(None) };
-}
-
 /// Whose thread waits in [`Scheduler::block_thread`].
 #[derive(Clone, Copy)]
 pub(crate) enum Blocks {
@@ -3688,8 +3698,6 @@ fn unread_stage_failure_headline(stage: &str, message: &str) -> String {
 /// started). Given out by `Scheduler::take_unread_failures`.
 #[derive(Debug, Clone)]
 pub struct UnreadFailure {
-    /// The owner tag the task was started under. See `Vm::set_task_owner`.
-    pub owner: u64,
     /// The name of the stream stage the task ran (`stream.map`): its
     /// failure was in its output, which nobody read.
     pub stage: Option<&'static str>,
@@ -3704,7 +3712,6 @@ impl UnreadFailure {
     /// The failure `error` of the task `handle`.
     fn of(handle: &TaskHandle, error: VmError) -> UnreadFailure {
         UnreadFailure {
-            owner: handle.owner(),
             stage: handle.stage(),
             stage_call: handle.stage_call_of_a_failed_input(),
             error,
@@ -3740,18 +3747,16 @@ impl UnreadFailure {
 #[derive(Debug, Default)]
 pub struct UnreadFailures {
     /// The failures to show, in the order in which the tasks failed:
-    /// at most `MAX_SHOWN_FAILURES` of each owner.
+    /// at most `MAX_SHOWN_FAILURES`.
     pub failures: Vec<UnreadFailure>,
-    /// Per owner, the failed tasks that are not shown.
-    pub not_shown: Vec<NotShown>,
+    /// The failed tasks that are not shown, if any.
+    pub not_shown: Option<NotShown>,
 }
 
-/// The failures of one owner's tasks beyond the `MAX_SHOWN_FAILURES`
+/// The failures beyond the `MAX_SHOWN_FAILURES`
 /// that are shown.
 #[derive(Debug, Clone)]
 pub struct NotShown {
-    /// The owner tag the tasks were started under.
-    pub owner: u64,
     /// How many failed.
     pub count: usize,
     /// Where the first of them was started (the call of its stage), if
@@ -3783,11 +3788,6 @@ fn not_shown_help(count: usize) -> String {
 }
 
 impl UnreadFailures {
-    /// True if there is nothing to report.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.failures.is_empty() && self.not_shown.is_empty()
-    }
-
     /// The message that reports `count` more failures, which are not
     /// shown. It names no place: which tasks they were is not told.
     pub(crate) fn not_shown_message(count: usize) -> String {
@@ -3993,15 +3993,6 @@ fn busy(woke) {
   }
 }
 
--- A task that goes on after `main`: the function of a stream that a
--- top-level binding holds, which waits for `main` to let it go on.
-let gate: Channel(()) = channel.new(1)
-let late: Channel(Int) = stream.from_fn { _ ->
-  let _ = channel.receive(gate)
-  time.sleep(time.ms(5))
-  println("a task after main")
-}
-
 fn main() {
   -- main never waits here: the task's sleep ends all the same.
   let woke = channel.new(1)
@@ -4029,7 +4020,6 @@ fn main() {
     _ -> println("something else")
   }
   println("main returns")
-  channel.send(gate, ())
   let _ = sleeper
 }
 "#,
@@ -4039,13 +4029,13 @@ fn main() {
         let mut vm = Vm::new(HostIo::new(out.clone(), out.clone()));
         *vm.scheduler().inner.timer_lock.lock() = super::TimerThread::Unavailable;
         let result = vm.run_program(&program);
-        vm.settle();
+        vm.stop_tasks();
         assert_eq!(result.map_err(|e| e.message), Ok(()));
         let printed: Vec<String> = out.0.lock().iter().map(|(text, _)| text.clone()).collect();
         assert_eq!(
             printed.concat(),
             "a task woke while main was busy\nmain slept\ngot 1\nthe timeout channel closed\n\
-             main returns\na task after main\n"
+             main returns\n"
         );
         assert!(*vm.scheduler().inner.timer_lock.lock() == super::TimerThread::Unavailable);
     }
@@ -4408,7 +4398,7 @@ fn main() {
         let stage = failed_stage(&scheduler, 7);
         let (stops, stopped) = (scheduler.clone(), stage.clone());
         super::defer(move || stops.cancel(&stopped));
-        scheduler.settle();
+        scheduler.stop_tasks();
         assert_eq!(scheduler.report_unread_failures(), 0, "{}", out.take());
     }
 
@@ -4441,7 +4431,7 @@ fn main() {
         let out = crate::vm::Buffer::new();
         let mut vm = Vm::new(HostIo::buffer(&out));
         let result = vm.run_program(&program);
-        vm.settle();
+        vm.stop_tasks();
         assert_eq!(result.map_err(|e| e.message), Ok(()));
         assert_eq!(out.take(), "Some(300)\nthe input holds 1 of 1\n");
         let stops = vm.scheduler().inner.stage_stops.load(Ordering::SeqCst);
@@ -4449,6 +4439,62 @@ fn main() {
             stops, 300,
             "the stops of 300 stages did their work {stops} times"
         );
+    }
+
+    /// A `stream.merge` does not look at every input for every value: of
+    /// 1,000 inputs with 10 values each, all there, it looks at one or
+    /// two for each value. (It waited for all of them each time: 5
+    /// million, and 4,000 inputs took 27 s.)
+    #[test]
+    fn a_merge_does_not_look_at_every_input_for_each_value() {
+        let program = crate::session::testing::compile_str(
+            r#"
+import channel
+import list
+import stream
+
+fn main() {
+  let inputs = list.map(1..1000) { i ->
+    let ch = channel.new(10)
+    list.each(1..10) { n -> channel.send(ch, i * n) }
+    channel.close(ch)
+    ch
+  }
+  println(stream.merge(inputs) |> stream.fold(0) { sum, n -> sum + n })
+}
+"#,
+        )
+        .expect("the program compiles");
+        let out = crate::vm::Buffer::new();
+        let mut vm = Vm::new(HostIo::buffer(&out));
+        let result = vm.run_program(&program);
+        assert_eq!(result.map_err(|e| e.message), Ok(()));
+        assert_eq!(out.take(), "27527500\n");
+        let looks = vm.scheduler().inner.looks.load(Ordering::SeqCst);
+        assert!(looks <= 2 * 10_000, "{looks} looks for 10,000 values");
+    }
+
+    /// A thread that is not the program's own (one of the I/O pool that
+    /// sends the rows of a stream) and comes to a wait after the stop of
+    /// the tasks has been through those that wait gets no wait: nothing
+    /// would end it, and the stop waited for the thread for ever.
+    #[test]
+    fn a_thread_begins_no_wait_while_the_tasks_are_stopped() {
+        use crate::runtime::sync::{Arm, Wait};
+        let out = HostIo::buffer(&crate::vm::Buffer::new());
+        let scheduler = Arc::new(super::Scheduler::new(out));
+        let group = scheduler.inner.group(scheduler.current_owner());
+        group.stopped.store(true, Ordering::SeqCst);
+        let (tell, told) = std::sync::mpsc::channel();
+        let on_the_thread = scheduler.clone();
+        std::thread::spawn(move || {
+            let never = Arc::new(super::TaskHandle::new(0));
+            let wait = Wait::new(vec![Arm::Cell(never.done())]);
+            let ended = on_the_thread.block_thread(wait, super::Blocks::Thread);
+            let _ = tell.send(ended.is_err());
+        });
+        assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok(true));
+        assert_eq!(group.live.load(Ordering::SeqCst), 0);
     }
 
     /// A look at the tasks while a thread takes stops out of the queue
@@ -4489,7 +4535,7 @@ fn main() {
         let mut vm = Vm::new(HostIo::buffer(&out));
         let result = vm.run_program(&program);
         assert_eq!(result.map_err(|e| e.message), Ok(()));
-        vm.settle();
+        vm.stop_tasks();
         let most = vm.scheduler().inner.failed_tasks.lock().most_held;
         let printed = out.take();
         let shown = printed.matches(what).count();
@@ -4527,9 +4573,13 @@ fn main() {
         // `stream.buffered` had not read yet.
         vm.collect_unread_failures();
         assert_eq!(vm.run_program(&program).map_err(|e| e.message), Ok(()));
-        vm.settle();
+        let tasks = vm.scheduler().inner.group(0);
+        while tasks.live.load(Ordering::SeqCst) > 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        vm.stop_tasks();
         let taken = vm.take_unread_failures();
-        let counted: usize = taken.not_shown.iter().map(|n| n.count).sum();
+        let counted = taken.not_shown.map_or(0, |more| more.count);
         assert_eq!(taken.failures.len(), super::MAX_SHOWN_FAILURES);
         assert_eq!(taken.failures.len() + counted, 100);
         assert!(

@@ -1,0 +1,19 @@
+-- exit: 1
+-- repeat: 5
+-- Twelve streams that nobody reads yet wait beside the piece that is
+-- stuck, and ten equal pieces: the pieces come first, and equal lines
+-- are one.
+import channel
+import list
+import stream
+import task
+import time
+
+fn main() {
+  let idle = list.map(1..12) { _ -> stream.from_range(1, 100) }
+  time.sleep(time.ms(20))
+  let never: Channel(Int) = channel.new(0)
+  let same = list.map(1..10) { _ -> { -> println(channel.receive(never)) } }
+  task.join([..same, { -> channel.send(never, stream.length(channel.new(0))) }])
+  println(list.length(idle))
+}

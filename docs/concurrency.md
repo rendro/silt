@@ -1237,7 +1237,7 @@ fn main() {
 A program ends when `main` returns. Every task that a call started has
 ended by then, since each call returns only when its tasks have. A
 stream that `main` still holds when it returns is stopped with its
-stages.
+stages, and so is one that a top-level binding holds.
 
 - **A piece that never returns keeps its call, and the program, going.**
   A server in a piece of a `task.join` serves until its listener is
@@ -1263,7 +1263,8 @@ silt sees that at the moment it becomes true, and the wait of `main`
 fails with a runtime error that starts with `deadlock on main thread`;
 the program exits with status 1. When `main` waits in a call, the error
 names the call and has a line for each of its tasks that waits, placed
-where the task's function is written:
+where the task's function is written (eight lines at most; tasks with the
+same line are one, with their number):
 
 ```silt
 -- noexec

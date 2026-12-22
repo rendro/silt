@@ -1,0 +1,23 @@
+-- cmd: test
+-- exit: 1
+-- repeat: 3
+-- stdout-contains: r17__top_level_code_that_fails_reports_its_failed_streams.silt: the file's top-level code failed:
+-- stdout-contains: deadlock on main thread: channel receive with no counterparty
+-- stdout-contains: a `stream.buffered` stage failed and its output was never read: division by zero
+import channel
+import stream
+
+let answers: Channel(Int) = channel.new(4)
+
+let worker = stream.from_list([0])
+  |> stream.map { n ->
+    channel.send(answers, 12 / n)
+    n
+  }
+  |> stream.buffered(4)
+
+let first = channel.receive(answers)
+
+fn test_never_runs() {
+  println(first)
+}

@@ -1,0 +1,10 @@
+  PASS r17__a_top_level_stream_whose_failure_no_test_reads_fails_the_file.silt::test_waits_until_the_stream_has_failed
+  FAIL r17__a_top_level_stream_whose_failure_no_test_reads_fails_the_file.silt (a stream of the file's top-level code failed)
+    error[runtime]: a `stream.buffered` stage failed and its output was never read: division by zero
+     --> r17__a_top_level_stream_whose_failure_no_test_reads_fails_the_file.silt:15:6
+        |
+     15 |   |> stream.buffered(1)
+        |      ^^^^^^^^^^^^^^^^^^ a `stream.buffered` stage failed and its output was never read: division by zero
+      = help: read its output, where the failure is raised, or drop the stage if you don't need it
+
+1 test: 1 passed, 0 failed, 0 skipped (a top-level stream of 1 file failed)

@@ -3,13 +3,16 @@
 -- `stream.buffered` reads ahead without being asked: it asks the map,
 -- which fails on its second value; buffered reads the failure and
 -- fails with it. Nobody reads buffered (a top-level binding holds it
--- to the end, so it is not left): one report, for buffered.
+-- to the end, so it is not left): one report, for buffered, which has
+-- failed before main returns.
 import stream
+import time
 
 let src = stream.from_list([1, 2, 3])
 let a = stream.map(src) { x -> 10 / (x - 2) }
 let b = stream.buffered(a, 4)
 
 fn main() {
+  time.sleep(time.ms(500))
   println("done")
 }

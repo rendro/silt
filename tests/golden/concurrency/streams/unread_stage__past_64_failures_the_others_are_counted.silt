@@ -5,7 +5,9 @@
 -- A top-level binding holds 100 stages to the end, and each fails:
 -- `stream.buffered` reads ahead without being asked. 64 of the failures
 -- are shown with their errors, and the other 36 are counted, at the
--- call of the stage.
+-- call of the stage. (The program ends by its deadlock, which is found
+-- when every stage has failed.)
+import channel
 import list
 import stream
 
@@ -14,5 +16,6 @@ let held: List(Channel(Int)) = list.map(1..100) { i ->
 }
 
 fn main() {
-  ()
+  let never: Channel(Int) = channel.new(0)
+  println(channel.receive(never))
 }

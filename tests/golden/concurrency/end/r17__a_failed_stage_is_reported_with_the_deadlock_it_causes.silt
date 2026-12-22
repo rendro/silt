@@ -1,0 +1,20 @@
+-- exit: 1
+-- repeat: 10
+-- The stage that main waits for has failed: nothing sends the second
+-- answer. main holds the stream when the deadlock ends the program, so
+-- the report of the stage's failure stands with the deadlock's.
+import channel
+import stream
+
+fn main() {
+  let answers: Channel(Int) = channel.new(4)
+  let worker = stream.from_list([3, 0])
+    |> stream.map { n ->
+      channel.send(answers, 12 / n)
+      n
+    }
+    |> stream.buffered(4)
+  println(channel.receive(answers))
+  println(channel.receive(answers))
+  println(stream.length(worker))
+}

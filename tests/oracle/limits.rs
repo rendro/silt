@@ -16,7 +16,7 @@ fn run_whole(source: &str, prepare: impl FnOnce(&mut Vm)) -> (Result<Value, VmEr
         .run_program(&program)
         .map(|()| given.last().unwrap_or(Value::Unit));
     if result.is_ok() {
-        vm.settle();
+        vm.stop_tasks();
     }
     drop(vm);
     (result, out.contents())
@@ -208,6 +208,24 @@ fn the_budget_ends_the_tasks_of_a_program_too() {
     // slice does not start.)
     let message = &error.message;
     assert!(message.ends_with("the step budget is used up"), "{error:?}");
+}
+
+/// The stages and the sinks of streams that call no function of the
+/// program take steps too: a pipeline of builtins alone that never ends
+/// is ended by the budget.
+#[test]
+fn the_budget_ends_a_pipeline_of_builtins_alone() {
+    for pipeline in [
+        "stream.repeat(1) |> stream.length",
+        "stream.from_range(1, 1000000000000) |> stream.length",
+        "stream.repeat(1) |> stream.dedup |> stream.length",
+        "stream.merge([stream.repeat(1), stream.repeat(2)]) |> stream.last",
+    ] {
+        let source = format!("import stream\nfn main() {{\n  println({pipeline})\n}}\n");
+        let (result, _) = run_whole(&source, |vm| vm.set_step_budget(1_000_000));
+        let error = result.unwrap_err();
+        assert!(error.out_of_steps, "{pipeline}: {error:?}");
+    }
 }
 
 /// Two tasks that hand a value to and fro for ever never run a slice to

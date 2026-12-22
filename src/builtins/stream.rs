@@ -40,6 +40,7 @@
 //! Every stage and every sink is one `Pipe`: a frame that does the
 //! waiting, around a function (`Logic`) that says what comes next.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
@@ -294,8 +295,12 @@ struct Pipe {
     handle: Option<Arc<TaskHandle>>,
     logic: Logic,
     state: State,
-    /// Which input a wait for any of them tries first: each in turn.
+    /// Which input a take from any of them tries first: each in turn.
     turn: usize,
+    /// The inputs that had something when they were last looked at, and
+    /// how many values were taken since ([`Pipe::take_ready`]).
+    ready: VecDeque<usize>,
+    since_look: usize,
     finished: bool,
     /// A sink that reads its input to the end, and has not yet said so.
     drains: bool,
@@ -370,6 +375,11 @@ impl Armed {
 /// the other tasks.
 const BURST: usize = 256;
 
+/// Up to how many inputs a merge waits for all of them each time, and
+/// does not look for one that has something first: a wait on so few costs
+/// little more than the look, and is needed after most looks.
+const FEW_INPUTS: usize = 32;
+
 /// The error of an I/O operation of a pipe that could not run.
 fn io_failure(failure: crate::vm::IoFailure<'_>) -> Value {
     err_io_unknown(failure.text())
@@ -411,6 +421,8 @@ impl Pipe {
             logic: Box::new(logic),
             state: State::Go(Got::Start),
             turn: 0,
+            ready: VecDeque::new(),
+            since_look: 0,
             drains: false,
             finished: false,
             stop: None,
@@ -534,9 +546,20 @@ impl Pipe {
     }
 
     /// Do `next`, and what the logic says after each step, until the
-    /// pipe waits or ends, or for [`BURST`] steps.
-    fn run(&mut self, vm: &mut Vm, mut next: Next) -> Result<Step, VmError> {
-        for _ in 0..BURST {
+    /// pipe waits or ends, or for [`BURST`] steps. The steps come off the
+    /// step budget: a pipeline of builtins alone runs no other code that
+    /// is counted. (No slice starts once the budget is used up.)
+    fn run(&mut self, vm: &mut Vm, next: Next) -> Result<Step, VmError> {
+        let mut steps = 0;
+        let ran = self.burst(vm, next, &mut steps);
+        let _ = vm.runtime.charge(steps);
+        ran
+    }
+
+    /// [`Pipe::run`], which counts `steps`.
+    fn burst(&mut self, vm: &mut Vm, mut next: Next, steps: &mut usize) -> Result<Step, VmError> {
+        while *steps < BURST {
+            *steps += 1;
             let got = match next {
                 // A task that was cancelled, or whose time is over,
                 // takes nothing new, though it still runs for some
@@ -598,6 +621,12 @@ impl Pipe {
                     }
                 }
                 Next::TakeAny => {
+                    if self.inputs.len() > FEW_INPUTS
+                        && let Some(got) = self.take_ready(vm)?
+                    {
+                        next = (self.logic)(got)?;
+                        continue;
+                    }
                     let arms: Vec<usize> = (0..self.inputs.len())
                         .filter(|index| self.open[*index])
                         .collect();
@@ -608,8 +637,11 @@ impl Pipe {
                     let Some(recv) = arms.iter().map(recv).collect::<Option<Vec<Arm>>>() else {
                         return Ok(self.stopped(vm));
                     };
-                    let wait = Wait::new(recv).first(self.turn);
-                    self.turn = self.turn.wrapping_add(1);
+                    #[cfg(test)]
+                    vm.scheduler().count_looks(arms.len());
+                    let first = arms.partition_point(|index| *index < self.turn);
+                    let wait = Wait::new(recv).first(first);
+                    self.turn = (self.turn + 1) % self.inputs.len();
                     self.state = State::Taking(arms);
                     return Ok(Step::park(wait));
                 }
@@ -706,6 +738,56 @@ impl Pipe {
         }
         self.state = State::Then(next);
         Ok(Step::Yield)
+    }
+}
+
+impl Pipe {
+    /// What one of the inputs has now, for [`Next::TakeAny`]: each that
+    /// has something in turn. `None` when none has, or the pipe is
+    /// stopped: the wait for all of them says which.
+    ///
+    /// A wait on every input costs their number, and so does a look at
+    /// each: the inputs that a look found with a value are asked first
+    /// (`ready`), and all are looked at again when none of those has one
+    /// left, or after as many values as there are inputs, so that none is
+    /// passed over for longer. (For [`FEW_INPUTS`] the wait alone is
+    /// cheaper.) That second look asks the inputs that have
+    /// nothing for a value, as the wait would.
+    fn take_ready(&mut self, vm: &Vm) -> Result<Option<Got>, VmError> {
+        let wake = vm.scheduler().wake();
+        let inputs = self.inputs.len();
+        let ask = !self.ready.is_empty();
+        if !ask || self.since_look >= inputs {
+            self.since_look = 0;
+            #[cfg(test)]
+            vm.scheduler().count_looks(inputs);
+            let from = self.turn;
+            let has_one = |index: &usize| {
+                self.open[*index]
+                    && (self.input(*index))
+                        .is_some_and(|input| input.has_something(ask.then_some(wake)))
+            };
+            self.ready = (0..inputs)
+                .map(|n| (from + n) % inputs)
+                .filter(has_one)
+                .collect();
+        }
+        while let Some(index) = self.ready.pop_front() {
+            let taken = (self.input(index))
+                .and_then(|input| input.try_receive_unless(vm.cancelled.as_deref(), wake));
+            match taken {
+                Some(TryReceive::Value(value)) => {
+                    self.ready.push_back(index);
+                    self.since_look += 1;
+                    self.turn = (index + 1) % inputs;
+                    return Ok(Some(Got::Value(index, value)));
+                }
+                Some(TryReceive::Closed(close)) => return self.ended(index, close).map(Some),
+                Some(TryReceive::Empty) => {}
+                None => return Ok(None),
+            }
+        }
+        Ok(None)
     }
 }
 
