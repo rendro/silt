@@ -2601,7 +2601,7 @@ fn what_still_runs_is_found_in_one_pass_over_a_long_chain() {
     };
     let last = [DefId(n - 1)].into_iter();
     let runs = StillRuns::new(&tables, &[], last.clone(), &HashMap::new());
-    assert_eq!(runs.walk(last, |id| [id, id]).len(), n as usize);
+    assert_eq!(runs.walk(last, &HashMap::new(), true).len(), n as usize);
 }
 
 // ── Guesses of unknown types ────────────────────────────────────

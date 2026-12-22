@@ -1254,24 +1254,16 @@ impl TypeChecker {
         self.tables.waiting.remove(&self.module);
         let names = self.tables.named.clone();
         let runs = StillRuns::new(&self.tables, &[], names.values().copied(), &HashMap::new());
-        let waits: Vec<Vec<Wanted>> = (self.tables.waiting.values())
-            .map(|cell| {
-                let waits = cell.wanted.iter().filter(|w| runs.because(w).is_some());
-                waits.cloned().collect()
-            })
+        let waits: Vec<bool> = (self.tables.waiting.values())
+            .flat_map(|cell| &cell.wanted)
+            .map(|w| runs.because(w).is_some())
             .collect();
-        let held = |decl: &CellDecl| self.tables.held.iter().any(|at| decl.span.contains(at));
-        let failed: Vec<CellDecl> = self
-            .tables
-            .failed
-            .iter()
-            .filter(|d| held(d))
-            .cloned()
-            .collect();
-        self.tables.failed = failed;
-        for (cell, waits) in self.tables.waiting.values_mut().zip(waits) {
-            cell.wanted = waits;
+        let mut waits = waits.into_iter();
+        for cell in self.tables.waiting.values_mut() {
+            cell.wanted.retain(|_| waits.next() == Some(true));
         }
+        let held = &self.tables.held;
+        (self.tables.failed).retain(|decl| held.iter().any(|at| decl.span.contains(at)));
         // The cell takes names from earlier definitions, a function's
         // place too. (Not one that runs code: it may fail, and then the
         // names are the earlier definitions' again, but what it decided

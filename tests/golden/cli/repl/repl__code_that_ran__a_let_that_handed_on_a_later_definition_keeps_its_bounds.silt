@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nlet keep = channel.new(5)\nlet ch = channel.new(5)\nfn g(x) { println(x * x) }\nlet f = { -> channel.send(keep, g) }\nfn g(x) { println("v2 {x * x}") }\nfn g(x) { println("v3 {x * x}") }\nf()\nlet f = 0\nmatch channel.receive(keep) {\n  Some(q) -> q("text")\n  None -> ()\n}\n:quit\n
+-- As `repl__code_that_ran__a_generic_function_defined_twice_more_keeps_its_bounds`,
+-- of a closure a `let` binds.

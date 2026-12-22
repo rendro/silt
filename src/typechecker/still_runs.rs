@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::tables::{CellDecl, Tables};
-use super::{Wanted, order};
+use super::{Wanted, builtin_scheme, order};
 use crate::ast::{Decl, Expr, ExprKind, Program};
 use crate::defs::{DefId, DefKind, DefTable, ModuleId, Res};
 use crate::intern::{Symbol, resolve};
@@ -86,7 +86,9 @@ impl CellDecl {
                 && let Some(module) = def.module.builtin_name()
             {
                 let named = mention.expr.is_none_or(|e| !called.contains(&e.span));
-                self.hands_on |= named || module == "stream";
+                // (One without a bound asks nothing of a type.)
+                let asks = builtin_scheme(def).is_none_or(|s| !s.preds.is_empty());
+                self.hands_on |= asks && (named || module == "stream");
             } else if !self.refers.contains(&id) {
                 self.refers.push(id);
             }
@@ -161,25 +163,15 @@ impl<'a> StillRuns<'a> {
                 _ => runs.held_elsewhere = true,
             }
         }
-        let newest = |id: DefId| {
-            let mut id = id;
-            while let Some(next) = tables.replaced.get(&id) {
-                id = *next;
-            }
-            id
-        };
         let stays = (runs.decls.iter())
             .filter(|decl| decl.stays)
             .flat_map(|decl| decl.refers.iter().copied());
-        runs.named = runs.walk(named.chain(stays), |id| {
-            let id = newest(id);
-            [taken.get(&id).copied().unwrap_or(id); 2]
-        });
+        runs.named = runs.walk(named.chain(stays), taken, false);
         let running = runs
             .held_decls
             .iter()
             .flat_map(|&i| runs.decls[i].refers.iter().copied());
-        runs.reached = runs.walk(running, |id| [newest(id); 2]);
+        runs.reached = runs.walk(running, &HashMap::new(), false);
         runs
     }
 
@@ -190,17 +182,21 @@ impl<'a> StillRuns<'a> {
     }
 
     /// The definitions that `from` leads to through the declarations of
-    /// each; `runs` says which definitions a reference to one runs. Each
-    /// is followed once, however many lead to it.
+    /// each. A function that was defined again (or is, `taken`) leads to
+    /// its newest definition, which is what a call by its name runs now;
+    /// with `every` also to itself and each one between, which such a
+    /// call may have run. Each is followed once, however many lead to it.
     pub(super) fn walk(
         &self,
         from: impl Iterator<Item = DefId>,
-        runs: impl Fn(DefId) -> [DefId; 2],
+        taken: &HashMap<DefId, DefId>,
+        every: bool,
     ) -> HashSet<DefId> {
         let mut seen = HashSet::new();
         let mut next: Vec<DefId> = from.collect();
         while let Some(id) = next.pop() {
-            for id in runs(id) {
+            let later = self.replaced.get(&id).or_else(|| taken.get(&id));
+            if later.is_none() || every {
                 if !seen.insert(id) {
                     continue;
                 }
@@ -208,6 +204,7 @@ impl<'a> StillRuns<'a> {
                     next.extend(self.decls[i].refers.iter().filter(|id| !seen.contains(id)));
                 }
             }
+            next.extend(later);
         }
         seen
     }
@@ -229,14 +226,13 @@ impl<'a> StillRuns<'a> {
         // An operator's check is of its own code. Any other may be what
         // a function the code used asks of the type (`send(keep, show)`,
         // `start(ch)`), and that one, or a closure it made, may be held
-        // though the code that used it is gone.
+        // though the code that used it is gone; or be a builtin's, which
+        // is not counted.
         let handed_on = || {
             decl.hands_on || self.held_elsewhere || {
-                let used = self.walk(decl.refers.iter().copied(), |id| {
-                    [id, self.replaced.get(&id).copied().unwrap_or(id)]
-                });
+                let used = self.walk(decl.refers.iter().copied(), &HashMap::new(), true);
                 let mut used = used.iter().filter_map(|id| self.of_def.get(id)).flatten();
-                used.any(|i| self.held_decls.contains(i))
+                used.any(|i| self.held_decls.contains(i) || self.decls[*i].hands_on)
             }
         };
         let held = leads(&self.reached) || (w.origin.op.is_none() && handed_on());
