@@ -105,7 +105,7 @@ missing belong to codes that are gone.
 
 | Code | Meaning |
 |------|---------|
-| `E0401` | An import of a module that is not there. |
+| `E0401` | An import of a module that is not there, or a file that cannot be read. |
 | `E0402` | Modules that import each other in a cycle. |
 | `E0405` | Something the bytecode cannot express: too many constants, locals, arguments, a jump too far. |
 | `E0409` | A defect in silt: the compiler lost track of its own state. |

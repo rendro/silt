@@ -144,6 +144,11 @@ returns Int, but it returned String "three"`). No value is of `Never`:
 a `-> Never` function that returns a value is that error too, and it
 can only fail (return `Err`).
 
+A host function runs on the thread of the task that calls it and holds it
+until it returns, a sleep or a read included: only as many tasks as the
+scheduler has workers are in host functions at once, and the others wait.
+(The I/O of silt's own modules has threads of its own.)
+
 A type variable of the result is checked against the type the call's
 arguments show it has: the argument of that type, the first element
 of a list of it, the value in an option of it, the type a `type a`
@@ -329,6 +334,11 @@ silt types:
 | `Vec<Value>` | `List(a)` | |
 | `Option<T>` | `Option(a)` | Return only |
 | `Result<T, String>` | `Result(a, String)` | Return only |
+
+A value of another type is made as a `Value`: a tuple with
+`Value::Tuple(parts.into())` from a `Vec<Value>`, a map with
+`Value::map(pairs)`, a set with `Value::set(members)`, `Bytes` with
+`Value::Bytes(Arc::new(bytes))` from a `Vec<u8>`.
 
 ```rust
 let users = HostModule::new("users")
@@ -572,8 +582,9 @@ there is no other set-up.
 test functions: `program.entry` is `EntryPoint::Tests(tests)`, a
 `TestFn` for each, with its `name` and its `kind` (`TestKind::Run`, or
 `TestKind::Skip` for a `skip_test_` function, which is reported and not
-called). `vm.call_test(&test)` runs one, as `silt test` does: `Ok(())`
-when it passed, its error when it failed.
+called). `vm.run_program(&program)` comes first: it runs the top-level
+code. Then `vm.call_test(&test)` runs a test, as `silt test` does:
+`Ok(())` when it passed, its error when it failed.
 
 **The end of a program.** `run_program` returns when `main` has
 returned; the stages of streams that the program still holds (a
@@ -654,11 +665,12 @@ let session = Session::new(Config {
 });
 ```
 
-**Memory.** There is no limit on the memory a program uses: one call
-of a builtin can build a list of millions of elements within a step,
-so the step budget bounds the time a program runs, not its memory. A
-host that runs programs it did not write runs them in a process it can
-end, with the memory limit of the operating system.
+**Memory and time.** Nothing here limits the memory a program uses or
+the time it takes: one call of a builtin can build a list of millions of
+elements, or run for seconds, within a step, and the step budget counts
+steps. A host that runs programs it did not write runs them in a process
+it can end, with a time limit and the memory limit of the operating
+system.
 
 **Time slice.** `vm.set_time_slice(steps)` makes the program run in
 slices of that many steps: a task gives way to the other tasks after
@@ -784,8 +796,9 @@ and do not run two programs that change it at once.
 The session hands out five more types, which a function of yours can
 take and a struct of yours can keep: `silt::session::{FileId, Span, SourceMap, Diagnostic, Severity}`.
 
-- `FileId` names a file of the session: what `session.set_overlay`
-  returns, and what `session.analyze` and `session.compile` take.
+- `FileId` names a file of its session: what `session.set_overlay`
+  returns, and what `session.analyze` and `session.compile` take. In
+  another session it names another file or none, which is a panic.
 - `Span` is a place, the bytes `start..end` of the file `file`: where a
   diagnostic is (`d.span()`) and where a runtime error happened
   (`e.span`).

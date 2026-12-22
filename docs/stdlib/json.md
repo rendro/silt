@@ -189,7 +189,7 @@ empty list or map too).
 
 ## Enums
 
-An enum type the program declares, without type parameters, is decoded from
+An enum type the program declares (a generic one with its type arguments) is decoded from
 what `json.stringify` writes of a variant, so a variant written with
 `json.stringify` reads back as the same variant:
 
@@ -266,7 +266,7 @@ json.stringify: the value is nested more than 1000 levels deep
 ```
 
 The parser stops sooner: `json.parse` reads a document whose arrays and objects are nested up to
-127 levels deep, and give a `Syntax` error (`recursion limit exceeded`) for
+127 levels deep, and gives a `Syntax` error (`recursion limit exceeded`) for
 one nested deeper. A value written at more levels than that is valid JSON
 that silt itself does not read back.
 
