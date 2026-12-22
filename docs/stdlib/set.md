@@ -165,7 +165,7 @@ fn drain(queue) {
       println("{minute}: {what}")
       drain(set.remove(queue, (minute, what)))
     }
-    None -> println("done")
+    None -> return println("done")
   }
 }
 

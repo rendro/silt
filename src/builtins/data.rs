@@ -29,9 +29,9 @@ use crate::vm::VmError;
 /// a level further in than what holds them (the content of a `Some` is
 /// not: it is written in its place; nor is a `json.Value`'s). The
 /// writers go down a value on the native stack, and one nested without
-/// bound would overflow it: a value at the bound takes some 5 MiB of it in a debug
-/// build, a third of the least a thread that runs silt code has
-/// (`scheduler::WORKER_STACK_BYTES`). (A parser stops far sooner:
+/// bound would overflow it: a value at the bound takes some 5 MiB of it
+/// in a debug build, a third of the least a thread that runs silt code
+/// has (`scheduler::WORKER_STACK_BYTES`). (A parser stops far sooner:
 /// `json.parse` at 127 levels of a document, `toml.parse` at 79.)
 pub(crate) const MAX_ENCODE_DEPTH: usize = 1000;
 
