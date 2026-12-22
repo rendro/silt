@@ -2,7 +2,7 @@
 -- exit: 1
 -- stderr-contains: twice_asks_one_type.silt:21:17
 -- stderr-contains: twice_asks_one_type.silt:22:19
--- stderr-contains: type `Box((Int, String))` does not implement trait `Sh`: the only impl is for `Box((_, _))`
+-- stderr-contains: type `Box((Int, String))` does not implement trait `Sh`: the only impl is for `Box((a, a))`
 -- An alias inside an impl header's argument (`Box(P(a))`, `P(a) = (a, a)`)
 -- writes the variable twice: both places must be one type, through a
 -- bound as well as at a direct use. (The `(1, 2)` uses check.)

@@ -130,6 +130,11 @@ const STRUCTURE_DEPTH: usize = 100;
 
 const TOO_DEEP: &str = "it is nested too deeply, or its definition recurs at ever larger types";
 
+/// The judgement's reason for a type whose parts, none of them of a type
+/// it is inside, go on past `STRUCTURE_DEPTH`: its message names the
+/// number (`gap_message`).
+const DEEP: &str = "it is too many types deep";
+
 /// The judgement's reason for a type holding more types at their
 /// arguments than it looks into (`decodable::INSTANCE_LIMIT`): its
 /// message names the count (`gap_message`).
@@ -173,6 +178,15 @@ pub(super) struct Gap {
 }
 
 impl Gap {
+    /// The gap of the type whose part `what` this one is of: a limit of
+    /// the judgement is the whole type's, and has no way to a part.
+    fn within(mut self, what: String) -> Gap {
+        if ![Some(TOO_DEEP), Some(DEEP), Some(TOO_MANY)].contains(&self.why) {
+            self.path.insert(0, what);
+        }
+        self
+    }
+
     /// Whether it is the type itself that lacks the trait, not a part
     /// of it.
     pub(super) fn is_whole(&self) -> bool {
@@ -1143,6 +1157,11 @@ impl TypeChecker {
                     self.errors.push(diagnostic);
                     return;
                 }
+                // (`Ok(..)` around the `?` changes nothing of what it
+                // returns.)
+                for d in &mut self.errors[before..] {
+                    d.fixes.clear();
+                }
                 // An Option's `?` in a function that returns a Result:
                 // the None has no error to return.
                 if head == "Option" && n.is_builtin("Result") {
@@ -1763,7 +1782,7 @@ impl TypeChecker {
                     args: bound_trait_args.to_vec(),
                 },
             );
-            self.require_declared_bound(r, trait_name, bound_trait_args, origin);
+            self.require_declared_bound(r, trait_name, bound_trait_args, origin, false);
             return;
         }
         // An annotation's type constructor variable applied (`m(Int)`):
@@ -2100,18 +2119,23 @@ impl TypeChecker {
     /// not implement trait 'Display'`).
     pub(super) fn gap_message(&self, tr: TraitKey, ty: &Type, gap: &Gap) -> String {
         let tr = self.show_trait(tr);
-        if gap.why == Some(TOO_DEEP) {
-            return format!(
-                "type '{}' cannot be shown to implement trait '{tr}': {TOO_DEEP}",
-                shown_short(self, &self.apply(ty))
-            );
-        }
-        if gap.why == Some(TOO_MANY) {
-            return format!(
-                "type '{}' cannot be shown to implement trait '{tr}': it holds more than {} types \
-                 at their arguments, more than the structural traits look into",
-                shown_short(self, &self.apply(ty)),
+        let limit = match gap.why {
+            Some(TOO_DEEP) => Some(TOO_DEEP.to_string()),
+            Some(DEEP) => Some(format!(
+                "it is more than {STRUCTURE_DEPTH} types deep, more than the structural traits \
+                 look into"
+            )),
+            Some(TOO_MANY) => Some(format!(
+                "it holds more than {} types at their arguments, more than the structural traits \
+                 look into",
                 super::shape::thousands(super::decodable::INSTANCE_LIMIT)
+            )),
+            _ => None,
+        };
+        if let Some(limit) = limit {
+            return format!(
+                "type '{}' cannot be shown to implement trait '{tr}': {limit}",
+                shown_short(self, &self.apply(ty))
             );
         }
         match (gap.path.is_empty(), gap.why) {
@@ -2175,7 +2199,11 @@ impl TypeChecker {
             })
         };
         if depth > STRUCTURE_DEPTH {
-            return leaf(self, walk, Some(TOO_DEEP));
+            // (Inside a type that comes up in itself at other arguments,
+            // it may be one that grows.)
+            let mut around = std::collections::HashSet::new();
+            let again = !(walk.state.way.iter()).all(|(id, _)| around.insert(*id));
+            return leaf(self, walk, Some(if again { TOO_DEEP } else { DEEP }));
         }
         let plain = walk.arena.plain(id);
         if plain && walk.plain.get(&(id, tr)).is_some_and(|fine| depth <= *fine) {
@@ -2189,12 +2217,7 @@ impl TypeChecker {
         let first = |this: &Self, walk: &mut Walk, parts: Vec<(String, super::arena::Id)>| {
             parts.into_iter().find_map(|(what, part)| {
                 this.structure_gap_at(tr, part, walk, depth + 1)
-                    .map(|mut gap| {
-                        if gap.why != Some(TOO_DEEP) && gap.why != Some(TOO_MANY) {
-                            gap.path.insert(0, what);
-                        }
-                        gap
-                    })
+                    .map(|gap| gap.within(what))
             })
         };
         let unit = || Box::new(Type::Unit);
@@ -2339,12 +2362,7 @@ impl TypeChecker {
             };
             walk.state.constant = if builtin { around } else { constant };
             self.structure_gap_at(tr, part, walk, depth + 1)
-                .map(|mut gap| {
-                    if gap.why != Some(TOO_DEEP) && gap.why != Some(TOO_MANY) {
-                        gap.path.insert(0, what);
-                    }
-                    gap
-                })
+                .map(|gap| gap.within(what))
         });
         walk.state.constant = around;
         walk.state.way.pop();
@@ -2697,13 +2715,27 @@ impl TypeChecker {
         // skipped. Impls without a stored self type (the stamps of the
         // structural traits) skip the check.
         let obligated_args = self.type_args_of(&resolved);
+        // The impl's types in a message: a variable of its own by the name
+        // the header gives it (`P((a, a))`), one that is a part of the
+        // subject by now as that part.
+        let as_written = |checker: &Self, ty: &Type| {
+            let names: Vec<(TyVar, Symbol)> = (checker.impl_names(&lookup).iter())
+                .filter_map(|(var, name)| match checker.apply(fresh.get(var)?) {
+                    Type::Var(now) => Some((now, *name)),
+                    _ => None,
+                })
+                .filter(|(now, _)| !free_vars_in(&checker.apply(&resolved)).contains(now))
+                .collect();
+            checker.with_names(ty, &names)
+        };
         // Whether the impl's variables are the subject's parts by now.
         let mut linked = false;
         if let Some(impl_self) = &impl_self {
             let impl_self = substitute_vars(impl_self, &fresh);
             let impl_args = self.type_args_of(&impl_self);
             let only_one = |checker: &Self| {
-                let (obligated, only) = checker.show_apart(&resolved, &impl_self);
+                let (obligated, only) =
+                    checker.show_apart(&resolved, &as_written(checker, &impl_self));
                 let bound = checker.show_bound(trait_name, bound_trait_args);
                 not_implemented(&obligated, &bound, &[only])
             };
@@ -2765,10 +2797,13 @@ impl TypeChecker {
                     true => checker.show_type(&checker.apply(&resolved)),
                     false => checker.show_subject(&resolved, type_name, trait_name),
                 };
+                let args: Vec<Type> = (impl_trait_args.iter())
+                    .map(|arg| as_written(checker, arg))
+                    .collect();
                 format!(
                     "type '{subject}' does not implement trait '{}': the matched impl is '{}'",
                     checker.show_bound(trait_name, bound_trait_args),
-                    checker.show_bound(trait_name, &impl_trait_args),
+                    checker.show_bound(trait_name, &args),
                 )
             };
             if !fitted

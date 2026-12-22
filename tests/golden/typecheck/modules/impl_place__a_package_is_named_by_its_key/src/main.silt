@@ -1,0 +1,19 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: it may be written in module 'geo', which declares the trait
+-- stderr-contains: it may be written in module 'geo', which declares the type
+-- stderr-not-contains: 'lib'
+-- The library of a dependency is named as the file imports it.
+import geo.{ Pt, Sh }
+
+trait Sh for String {
+  fn sh(self) { self }
+}
+
+trait Display for Pt {
+  fn display(self) { "{self.x}" }
+}
+
+fn main() {
+  println(Sh.sh("a"))
+}

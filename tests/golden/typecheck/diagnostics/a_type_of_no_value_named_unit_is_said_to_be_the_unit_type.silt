@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: unknown type 'Unit'
+-- stderr-contains: unknown type 'Void'
+-- stderr-contains: help: the type with no value of interest is `()`: write `()`, or leave a function's result type out
+-- stderr-not-contains: did you mean
+fn a() -> Unit { println("a") }
+fn b() -> Void { println("b") }
+fn main() {
+  a()
+  b()
+}

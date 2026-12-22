@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: which of them this use needs is not known
+-- stderr-contains: help: write the type of the value the use gives or takes: `let x: Int = ..`
+trait A(t) { fn a(self) -> t }
+fn h(u: q) where q: A(Int) + A(String) {
+  let r = A.a(u)
+  println("{r}")
+}
+fn main() {
+  println(1)
+}

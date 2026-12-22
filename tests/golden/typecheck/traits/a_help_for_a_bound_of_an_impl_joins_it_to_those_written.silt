@@ -1,0 +1,12 @@
+-- cmd: check
+-- exit: 1
+-- stderr-contains: help: write the bounds of the impl as `where a: Hash + Compare`
+-- stderr-contains: help: did you mean `shown`?
+trait K: Compare { fn k(self) -> Bool { self < self } }
+type B(a) { v: a }
+trait K for B(a) where a: Hash {}
+trait Show { fn shown(self) -> String }
+trait Show for Int { fn show(self) { "a" } }
+fn main() {
+  println(1)
+}
