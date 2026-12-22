@@ -989,17 +989,11 @@ fn of_document(
     documents: &mut Documents,
 ) -> Result<Value, Mismatch> {
     let parts = documents.supplying.next().unwrap_or_else(Parts::finding);
-    let Ok(decoded) = json::decode_field(rt, text, field, &parts) else {
-        return Err(malformed_document(rt, c, field));
-    };
+    let decoded = json::decode_field(rt, text, field, &parts);
+    let mismatch = |why| Mismatch::new(rt, field, of_a_document(c, why));
+    let decoded = decoded.map_err(mismatch)?;
     documents.found.push(parts.into_found());
-    decoded.map_err(|why| Mismatch::new(rt, field, of_a_document(c, why)))
-}
-
-/// The mismatch of a cell of the column `c` whose document the server
-/// sent malformed.
-fn malformed_document(rt: &Reader, c: &ColumnPlan, field: &FieldType) -> Mismatch {
-    Mismatch::new(rt, field, of_a_document(c, MALFORMED.into()))
+    decoded.map_err(mismatch)
 }
 
 /// A cell as the server sent it, in the binary format: `None` for NULL.
@@ -1049,7 +1043,8 @@ fn cell(
         // A document is the field's as json.parse decodes it: `null` is
         // an `Option`'s `None`.
         (Col::Json | Col::Jsonb, _) => {
-            let text = document(col, raw).map_err(|_| malformed_document(rt, c, field))?;
+            let malformed = |_| Mismatch::new(rt, field, of_a_document(c, MALFORMED.into()));
+            let text = document(col, raw).map_err(malformed)?;
             of_document(rt, c, field, text, documents)?
         }
         (_, F::Option(inner)) => {
@@ -1177,15 +1172,15 @@ fn dynamic(rt: &Runtime, c: &ColumnPlan, col: &Col, raw: &[u8]) -> Result<Value,
                 .to_string(),
         ),
         Col::Json | Col::Jsonb => {
-            let malformed = || Mismatch::new(rt, &field, of_a_document(c, MALFORMED.into()));
-            let text = document(col, raw).map_err(|_| malformed())?;
+            let mismatch = |why| Mismatch::new(rt, &field, of_a_document(c, why));
+            let text = document(col, raw).map_err(|_| mismatch(MALFORMED.into()))?;
             let none = |_, _: &dyn Arguments| decode::Impl::None;
             let reader = Reader::with_written(rt, &none);
             // A document is a json.Value, save one with a number beyond
             // `Float`: that is the column's mismatch, as of a plain column.
             json::decode_field(&reader, text, &FieldType::JsonValue, &Parts::finding())
-                .map_err(|_| malformed())?
-                .map_err(|why| Mismatch::new(rt, &field, of_a_document(c, why)))?
+                .and_then(|decoded| decoded)
+                .map_err(mismatch)?
         }
         Col::Void => Value::variant(bv::JSON_NULL, []),
         Col::Array(element) => {
@@ -1274,14 +1269,16 @@ fn array(raw: &[u8]) -> Result<(Vec<usize>, Vec<Option<&[u8]>>), WireError> {
     }
 }
 
-/// The JSON text of a `json` or `jsonb` cell.
+/// The JSON text of a `json` or `jsonb` cell, which is UTF-8.
 fn document<'r>(col: &Col, raw: &'r [u8]) -> Result<&'r [u8], WireError> {
-    Ok(match (col, raw) {
+    let text = match (col, raw) {
         // A `jsonb` cell begins with the version of its format, 1.
         (Col::Jsonb, [1, text @ ..]) => text,
         (Col::Jsonb, _) => return Err("a jsonb cell of an unknown version".into()),
         _ => raw,
-    })
+    };
+    std::str::from_utf8(text)?;
+    Ok(text)
 }
 
 /// The text of a text, `"char"` or uuid cell.
@@ -1652,6 +1649,7 @@ mod tests {
         #[derive(Clone, Copy)]
         enum Read {
             Text,
+            Date,
             Time,
             DateTime,
         }
@@ -1676,8 +1674,9 @@ mod tests {
                 "5",
             ),
             (date(2026, 10, 19), Read::Text, "2026-10-19"),
-            // (No TOML literal holds the year: a string of the text.)
-            (date(12345, 3, 15), Read::Text, "12345-03-15"),
+            // (No TOML literal holds the year: a string of the text.
+            // Postgres reads no year with a `+`.)
+            (date(12345, 3, 15), Read::Date, "+12345-03-15"),
             (make_time(time), Read::Time, "12:30:00.250"),
             (make_datetime(at), Read::DateTime, "2026-10-19 12:30:05.500"),
         ];
@@ -1701,6 +1700,8 @@ mod tests {
             let pg = sent(&value).expect("a parameter");
             let texts = match read {
                 Read::Text => [json, toml, pg],
+                Read::Date => [json, toml, pg]
+                    .map(|text| decode::parse_date(&text).expect("a date").to_string()),
                 Read::Time => [json, toml, pg].map(|text| {
                     decode::parse_time(&text)
                         .expect("a time")

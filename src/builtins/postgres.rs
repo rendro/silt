@@ -1484,7 +1484,11 @@ fn connect_error_value(e: &tokio_postgres::Error) -> Value {
     let mut timed_out = false;
     let causes = std::iter::successors(std::error::Error::source(e), |cause| cause.source());
     for cause in causes {
-        text = format!("{text}: {cause}");
+        // (A TLS error's text has its cause's in it.)
+        let why = cause.to_string();
+        if !text.contains(&why) {
+            text = format!("{text}: {why}");
+        }
         let io = cause.downcast_ref::<std::io::Error>();
         timed_out |= io.is_some_and(|io| io.kind() == std::io::ErrorKind::TimedOut);
         tls |= is_tls_failure(cause);
@@ -2134,9 +2138,13 @@ fn without_ssl_options(s: &str) -> Result<(String, SslUrlParams), String> {
                     path: option.value,
                 });
             }
-            // `sslcert` / `sslkey` (client certs) are v2 — silently
-            // ignore for now so URLs aren't rejected outright.
-            "sslcert" | "sslkey" => {}
+            // Dropped in silence, the connect would go on without the
+            // certificate, and its error would not say so.
+            key @ ("sslcert" | "sslkey") => {
+                return Err(format!(
+                    "{key} is not supported: silt connects with no client certificate"
+                ));
+            }
             _ => continue,
         }
         cut.push(option.span);
@@ -2369,9 +2377,16 @@ fn build_tls_connector(
         };
         let pem = fs::read(path)
             .map_err(|e| pg_tls(format!("postgres: failed to read sslrootcert{named}: {e}")))?;
-        let cert = native_tls::Certificate::from_pem(&pem)
-            .map_err(|e| pg_tls(format!("postgres: invalid sslrootcert PEM{at}: {e}")))?;
-        builder.add_root_certificate(cert);
+        // (Each certificate of the file: a bundle holds several.)
+        let invalid = |why: &str| pg_tls(format!("postgres: invalid sslrootcert PEM{at}: {why}"));
+        let certs =
+            native_tls::Certificate::stack_from_pem(&pem).map_err(|e| invalid(&e.to_string()))?;
+        if certs.is_empty() {
+            return Err(invalid("it holds no certificate"));
+        }
+        for cert in certs {
+            builder.add_root_certificate(cert);
+        }
     }
 
     let connector = builder
@@ -3277,8 +3292,8 @@ fn do_cursor_close(cursor_id: u64, wanted: &Wanted) -> Value {
 // `listen(pool, channel_name)` pins a single pool connection for the
 // listener's lifetime, attaches a listener to it, runs `LISTEN
 // "<channel_name>"` (quoted, so that it keeps its case), and returns a
-// bounded silt `Channel` of `Notification` records. The connection's
-// protocol task hands each notification to the listener as it comes;
+// bounded silt `Channel` of `Ok(Notification)`, with `Err(Closed)` as its
+// last element if the connection is lost. The connection's protocol task hands each notification to the listener as it comes;
 // the worker waits for one a tick (200 ms) at a time, so that
 // `channel.close(ch)` is observed within one tick.
 //
@@ -3329,10 +3344,10 @@ fn refused_channel_name(caller: &str, name: &str) -> Option<Value> {
     })
 }
 
-/// The channel name `name` as the identifier of `LISTEN` / `UNLISTEN`:
+/// `name` as an identifier of SQL (the channel of a `LISTEN`, a column):
 /// in double quotes, a quote in it doubled, so that the server keeps
 /// its case, as `pg_notify` does, and takes a keyword.
-fn quoted_channel(name: &str) -> String {
+fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
@@ -3375,28 +3390,27 @@ fn do_listen_worker(
 ) {
     let tick = Duration::from_millis(LISTEN_POLL_TICK_MS);
     let open = || !ch.is_closed() && lookup_pool(pool).is_some();
-    'pump: while open() {
-        match conn.wait(async { tokio::time::timeout(tick, told.recv()).await.ok() }) {
-            Some(Some(n)) => {
-                let mut rec = notification_to_record(&n);
-                loop {
-                    match ch.try_send(rec, scheduler.wake()) {
-                        TrySend::Sent => break,
-                        TrySend::Closed(_) => break 'pump,
-                        TrySend::Full(back) => rec = back,
-                    }
-                    if !open() {
-                        break 'pump;
-                    }
-                    std::thread::sleep(Duration::from_millis(LISTEN_ROOM_TICK_MS));
-                }
+    let mut lost = false;
+    'pump: while !lost && open() {
+        let heard = conn.wait(async { tokio::time::timeout(tick, told.recv()).await.ok() });
+        let mut item = match heard {
+            Some(Some(n)) => ok(notification_to_record(&n)),
+            // The connection was lost: the last element says so, as a
+            // stream's does (the end alone is the program's own close).
+            Some(None) => {
+                lost = true;
+                err(pg_closed())
             }
-            // The connection has ended. We don't surface that on the
-            // channel because the silt-side contract is a stream of
-            // Notification records, not a Result wrapper.
-            Some(None) => break,
             // No notification in this tick: look at the channel again.
-            None => {}
+            None => continue,
+        };
+        while open() {
+            match ch.try_send(item, scheduler.wake()) {
+                TrySend::Sent => continue 'pump,
+                TrySend::Closed(_) => break 'pump,
+                TrySend::Full(back) => item = back,
+            }
+            std::thread::sleep(Duration::from_millis(LISTEN_ROOM_TICK_MS));
         }
     }
 
@@ -3405,7 +3419,7 @@ fn do_listen_worker(
     // back into the pool, and r2d2 will recycle a broken conn on next
     // checkout anyway. The notifications that come before its answer
     // are dropped meanwhile, so that none holds the connection up.
-    let unlisten_sql = format!("UNLISTEN {}", quoted_channel(&channel_name));
+    let unlisten_sql = format!("UNLISTEN {}", quoted(&channel_name));
     let unlisten = conn.client().batch_execute(&unlisten_sql);
     let mut unlisten = std::pin::pin!(unlisten);
     let _ = conn.wait(std::future::poll_fn(|cx| {
@@ -3468,10 +3482,9 @@ pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
             let text =
                 format!("postgres type mismatch on column `{col}`: expected {exp}, got {act}");
             match mend(exp, act) {
-                Mend::Cast(ty) => format!("{text}; cast it in SQL, for example {col}::{ty}"),
-                Mend::Timestamptz { array } => {
-                    let brackets = if array { "[]" } else { "" };
-                    format!("{text}; cast it in SQL, for example {col}::timestamptz{brackets}")
+                Mend::Cast(ty) => {
+                    let col = column_in_sql(col);
+                    format!("{text}; cast it in SQL, for example {col}::{ty}")
                 }
                 Mend::Instant { array } => {
                     let arrays = if array { " or an array of them" } else { "" };
@@ -3504,18 +3517,35 @@ pub(crate) fn error_text(tag: &str, fields: &[Value]) -> Option<String> {
     })
 }
 
+/// The column `name` as SQL names it: in quotes if the server would
+/// fold it, or read it as a word of its own.
+fn column_in_sql(name: &str) -> std::borrow::Cow<'_, str> {
+    /// The words that are no bare name of a column (`pg_get_keywords()`
+    /// of PostgreSQL 16, the categories R and T).
+    const RESERVED: &str = "all analyse analyze and any array as asc asymmetric authorization \
+        binary both case cast check collate collation column concurrently constraint create \
+        cross current_catalog current_date current_role current_schema current_time \
+        current_timestamp current_user default deferrable desc distinct do else end except \
+        false fetch for foreign freeze from full grant group having ilike in initially inner \
+        intersect into is isnull join lateral leading left like limit localtime \
+        localtimestamp natural not notnull null offset on only or order outer overlaps \
+        placing primary references returning right select session_user similar some symmetric \
+        system_user table tablesample then to trailing true union unique user using variadic \
+        verbose when where window with";
+    let plain = !name.starts_with(|c: char| c.is_ascii_digit())
+        && (name.bytes()).all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'));
+    match plain && !name.is_empty() && !RESERVED.split(' ').any(|word| word == name) {
+        true => name.into(),
+        false => quoted(name).into(),
+    }
+}
+
 /// What the message of a `TypeMismatch` says to do.
 #[derive(Debug, PartialEq)]
 enum Mend {
     /// Cast the column in SQL, to this type: the column type that fills
     /// the field.
     Cast(String),
-    /// Cast the `timestamp` column (an array of them: `array`) to a
-    /// `timestamptz`, the one column type but a document's that fills an
-    /// `Instant`.
-    Timestamptz {
-        array: bool,
-    },
     /// Nothing but a `timestamptz` or a json document (in a list: or an
     /// array of them) fills the field, an `Instant`.
     Instant {
@@ -3557,12 +3587,16 @@ fn lists_in_full(expected: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// What the message of a `TypeMismatch` of a field of the type
-/// `expected` whose actual part is `actual` says to do. Nothing for a
-/// NULL, which a cast leaves NULL, nor for what a `json` or `jsonb`
+/// `expected` whose actual part is `actual` says to do. Nothing where
+/// that is a cell's value or its number of dimensions and not the
+/// column's type (a NULL, a `NaN`, `24:00:00`, a date out of range, a
+/// text that is no URL; each but the first few is words, and Postgres's
+/// own types have names without a space): the column has the type that
+/// fills the field, and a cast to it changes nothing (a `json.Value`
+/// is filled by a cast to text all the same). Nor for what a `json` or `jsonb`
 /// column holds (the decoder builds those with the column's type at
 /// their head, or as the whole actual part when the plan refuses the
-/// column), as casting a document to text is rarely what mends it, nor
-/// for a text that is no URL, whose own error says what is wrong. A
+/// column), as casting a document to text is rarely what mends it. A
 /// field that only a document fills (a record, a map, a tuple, a type
 /// with a `json.Decode` impl: any type but those a column of another
 /// type holds, and lists of them) says so; any other is cast.
@@ -3570,9 +3604,11 @@ fn lists_in_full(expected: &str) -> std::borrow::Cow<'_, str> {
 /// lists or more as `List^n(..)`.)
 fn mend(expected: &str, actual: &str) -> Mend {
     let expected = &*lists_in_full(expected);
+    let a_value =
+        actual.contains(' ') || ["NaN", "Infinity", "-Infinity", "24:00:00"].contains(&actual);
     let head = actual.split(':').next().unwrap_or(actual);
-    let no_url = actual.starts_with("invalid url.Url");
-    if actual == "NULL" || no_url || matches!(head.trim_end_matches("[]"), "json" | "jsonb") {
+    let of_a_document = matches!(head.trim_end_matches("[]"), "json" | "jsonb");
+    if actual == "NULL" || of_a_document || (a_value && expected != "json.Value") {
         return Mend::None;
     }
     // The column type that fills a field of the type `ty` (as
@@ -3611,21 +3647,18 @@ fn mend(expected: &str, actual: &str) -> Mend {
         element = inner;
     }
     // An `Instant` is filled from a `timestamptz` and a document: a
-    // `timestamp` is cast to the one; a `timestamptz` that is no
-    // `Instant` (infinity, out of its range, of more dimensions than the
-    // list) says what is wrong, which no cast mends; any other column
-    // says which columns fill one.
+    // `timestamp` is cast to the one; any other column says which
+    // columns fill one.
     if element == "time.Instant" {
-        let cell = ["Infinity", "-Infinity"].contains(&actual);
         let list = expected.starts_with("List(");
         // (A cast keeps the column's shape: a `timestamp` mends a field
         // that is no list, a `timestamp[]` one that is.)
-        match actual {
-            "timestamp" if !list => return Mend::Timestamptz { array: false },
-            "timestamp[]" if list => return Mend::Timestamptz { array: true },
-            _ if cell || actual.contains("timestamp") => return Mend::None,
-            _ => return Mend::Instant { array: list },
-        }
+        return match actual {
+            "timestamp" if !list => Mend::Cast("timestamptz".to_string()),
+            "timestamp[]" if list => Mend::Cast("timestamptz[]".to_string()),
+            _ if actual.starts_with("timestamp") => Mend::None,
+            _ => Mend::Instant { array: list },
+        };
     }
     match (column_of(expected), expected.starts_with("List(")) {
         (Some(column), _) => Mend::Cast(column),
@@ -3862,8 +3895,9 @@ builtins! {
 
     // `postgres.listen(pool, channel_name)` — open a notification
     // listener. Returns `Result(Channel, PostgresError)`. On success the channel
-    // yields `Notification` records until the underlying conn dies or the
-    // caller calls `channel.close`.
+    // yields `Ok(Notification)` until the caller calls `channel.close`
+    // or closes the pool, and `Err(Closed)` last if its connection is
+    // lost.
     //
     // The LISTEN statement is issued synchronously inside this function (on
     // the io_pool) so LISTEN errors — e.g. a pool checkout
@@ -3910,7 +3944,7 @@ builtins! {
             // now on.
             let (listener, told) = tokio::sync::mpsc::channel(LISTEN_CHANNEL_CAPACITY);
             *conn.told.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener);
-            let listen_sql = format!("LISTEN {}", quoted_channel(&channel_name));
+            let listen_sql = format!("LISTEN {}", quoted(&channel_name));
             if let Err(e) = conn.wait(conn.client().batch_execute(&listen_sql)) {
                 conn.told.lock().unwrap_or_else(|e| e.into_inner()).take();
                 return err(pg_error_to_variant(&e));
@@ -4253,6 +4287,18 @@ mod tests {
             shown("u", "url.Url", "int4"),
             format!("{head} `u`: expected url.Url, got int4; cast it in SQL, for example u::text")
         );
+        // A name the server would fold or read as its own is quoted.
+        for (col, named) in [
+            ("order", "\"order\""),
+            ("Id", "\"Id\""),
+            ("a\"b", "\"a\"\"b\""),
+        ] {
+            let text = shown(col, "Int", "text");
+            assert!(
+                text.ends_with(&format!("for example {named}::bigint")),
+                "{text}"
+            );
+        }
         // A text that is no URL: its own error is the whole text.
         let no_url =
             "invalid url.Url: a URL starts with a scheme, such as `https://` (character 0)";
@@ -4264,14 +4310,7 @@ mod tests {
 
     #[test]
     fn the_hint_is_a_cast_but_for_null_documents_and_what_only_a_document_fills() {
-        for actual in [
-            "float8",
-            "int4[] with 2 dimensions",
-            "NaN",
-            "-Infinity",
-            "MyType",
-            "24:00:00",
-        ] {
+        for actual in ["float8", "int4[]", "MyType"] {
             let cast = |column: &str| Mend::Cast(column.to_string());
             for (expected, column) in [
                 ("Int", "bigint"),
@@ -4303,11 +4342,8 @@ mod tests {
             assert_eq!(mend("List(Option(List^4(Meta)))", actual), Mend::JsonArray);
             // (An `Instant` is filled from a `timestamptz` or a document.)
             let instant = |array| Mend::Instant { array };
-            // (An infinity is no Instant whatever the column: below.)
-            if actual != "-Infinity" {
-                assert_eq!(mend("time.Instant", actual), instant(false), "{actual}");
-                assert_eq!(mend("List(Option(time.Instant))", actual), instant(true));
-            }
+            assert_eq!(mend("time.Instant", actual), instant(false), "{actual}");
+            assert_eq!(mend("List(Option(time.Instant))", actual), instant(true));
             assert_eq!(
                 mend("List(List(Meta))", actual),
                 Mend::JsonArray,
@@ -4320,14 +4356,26 @@ mod tests {
             "json[]",
             "jsonb: json type mismatch: expected Int, got string",
             "jsonb[]: a value the server sent malformed",
+            // A value of a column that has the right type.
+            "int4[] with 2 dimensions",
+            "NaN",
+            "-Infinity",
+            "24:00:00",
+            "a date out of Date's range",
         ] {
-            for expected in ["Int", "Meta", "List(Meta)"] {
+            for expected in ["Int", "Float", "time.Time", "Meta", "List(Meta)"] {
                 assert_eq!(mend(expected, not), Mend::None, "{expected} {not}");
             }
         }
+        // (The text of any value fills a json.Value.)
+        assert_eq!(mend("json.Value", "NaN"), Mend::Cast("text".to_string()));
+        assert_eq!(mend("json.Value", "jsonb: json error: x"), Mend::None);
         // A timestamp is cast to a timestamptz; a timestamptz that is no
         // Instant has no cast that mends it.
-        let pair = |a| Mend::Timestamptz { array: a };
+        let pair = |array| match array {
+            true => Mend::Cast("timestamptz[]".to_string()),
+            false => Mend::Cast("timestamptz".to_string()),
+        };
         assert_eq!(mend("time.Instant", "timestamp"), pair(false));
         // (A record of the program named `Instant` is no `time.Instant`.)
         assert_eq!(mend("Instant", "timestamp"), Mend::Json);
@@ -4886,6 +4934,82 @@ mod tests {
         );
     }
 
+    /// A connect to a server that has TLS with a certificate of the
+    /// authority `trusted` signs, its root certificates the file `pem`:
+    /// whether the server's certificate was taken, and the error.
+    #[cfg(all(feature = "postgres-tls", feature = "tcp-tls", target_os = "linux"))]
+    fn with_tls(name: &str, pem: &str, server: rustls::ServerConfig) -> (bool, String) {
+        use std::io::{Read, Write};
+        let file = std::env::temp_dir().join(format!("silt-{}-{name}.pem", std::process::id()));
+        std::fs::write(&file, pem).expect("write the bundle");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let net = Some(Duration::from_secs(30));
+            stream.set_read_timeout(net).expect("timeout");
+            stream.read_exact(&mut [0; 8]).expect("the SSLRequest");
+            stream.write_all(b"S").expect("the answer");
+            let mut tls = rustls::ServerConnection::new(Arc::new(server)).expect("a server");
+            // (The startup message comes once the certificate is taken.)
+            let mut startup = [0; 4];
+            rustls::Stream::new(&mut tls, &mut stream)
+                .read_exact(&mut startup)
+                .is_ok()
+        });
+        let result = do_connect(format!(
+            "postgres://u@127.0.0.1:{port}/db?sslmode=verify-full&sslrootcert={}",
+            file.display()
+        ));
+        let _ = std::fs::remove_file(&file);
+        (server.join().expect("the server"), result.to_string())
+    }
+
+    /// Each certificate of the `sslrootcert` file is trusted, wherever
+    /// it stands; a refusal says why once.
+    #[test]
+    #[cfg(all(feature = "postgres-tls", feature = "tcp-tls", target_os = "linux"))]
+    fn every_root_certificate_of_a_bundle_is_trusted() {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+        let authority = |name: &str| {
+            let key = KeyPair::generate().expect("a key");
+            let mut params = CertificateParams::new(Vec::new()).expect("params");
+            params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            (params.distinguished_name).push(rcgen::DnType::CommonName, name);
+            (params.self_signed(&key).expect("a certificate"), key)
+        };
+        let ((ca, ca_key), (other, _)) = (authority("silt one"), authority("silt two"));
+        let server = || {
+            let key = KeyPair::generate().expect("a key");
+            let names = vec!["127.0.0.1".to_string()];
+            let cert = (CertificateParams::new(names).expect("params"))
+                .signed_by(&key, &ca, &ca_key)
+                .expect("signed");
+            let key = rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der());
+            rustls::ServerConfig::builder_with_provider(crate::builtins::tls_provider())
+                .with_safe_default_protocol_versions()
+                .expect("versions")
+                .with_no_client_auth()
+                .with_single_cert(vec![cert.der().clone()], key.expect("a PKCS#8 key"))
+                .expect("a config")
+        };
+        let (ca, other) = (ca.pem(), other.pem());
+        for (name, pem) in [
+            ("first", format!("{ca}{other}")),
+            ("last", format!("{other}{ca}")),
+        ] {
+            let (taken, error) = with_tls(name, &pem, server());
+            assert!(taken, "{name}: {error}");
+        }
+        let (taken, error) = with_tls("none", &other, server());
+        assert!(!taken, "{error}");
+        assert_eq!(
+            error.matches("certificate verify failed").count(),
+            1,
+            "{error}"
+        );
+    }
+
     /// With sslmode=prefer the client goes on without TLS, as libpq's
     /// `prefer` does, in either form of the connection string.
     #[test]
@@ -5023,6 +5147,14 @@ mod tests {
                 Some("unknown sslmode".to_string()),
                 "{s}"
             );
+        }
+        // A client certificate is refused, not dropped.
+        for (key, s) in [
+            ("sslcert", "postgres://u@h/db?sslcert=c.pem&sslkey=c.key"),
+            ("sslkey", "host=h user=u sslkey=c.key sslmode=disable"),
+        ] {
+            let why = without_ssl_options(s).err().expect("refused");
+            assert!(why.starts_with(&format!("{key} is not supported")), "{why}");
         }
         // An error names the file of root certificates only where it is
         // no piece of a password.

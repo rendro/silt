@@ -601,7 +601,7 @@ pub(super) fn modules() -> Vec<Module> {
                 f("fn cursor(tx: PgTx, sql: String, params: p, batch_size: Int, type r) -> Result(PgCursor(r), PostgresError)", "Declare a server-side cursor with batch size", postgres::cursor).statement().decodes(Decoding::POSTGRES),
                 f("fn cursor_next(cursor: PgCursor(r)) -> Result(List(r), PostgresError)", "Fetch the next batch of decoded rows from a cursor", postgres::cursor_next),
                 f("fn cursor_close(cursor: PgCursor(r)) -> Result((), PostgresError)", "Release a cursor and its underlying connection", postgres::cursor_close),
-                f("fn listen(pool: PgPool, channel: String) -> Result(Channel(Notification), PostgresError)", "LISTEN on a channel; delivers async notifications", postgres::listen),
+                f("fn listen(pool: PgPool, channel: String) -> Result(Channel(Result(Notification, PostgresError)), PostgresError)", "LISTEN on a channel; delivers async notifications", postgres::listen),
                 f("fn notify(conn: a, channel: String, payload: String) -> Result((), PostgresError)", "NOTIFY a channel with a payload", postgres::notify).connection(),
             ],
         },
