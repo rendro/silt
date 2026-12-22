@@ -475,7 +475,7 @@ const SOCKS: &str = "a socks proxy is not supported";
 
 /// No URL of a proxy. (What is wrong with it is not said: the text of
 /// it, and so of a fault in it, may be a part of the password.)
-const NO_PROXY_URL: &str = "its value is not the URL of a proxy, such as `http://proxy.example:3128` (a port is a number from 1 to 65535)";
+const NO_PROXY_URL: &str = "its value is not the URL of a proxy, such as `http://user:password@proxy.example:3128` (a port is a number from 1 to 65535; in a user or password write %40 for `@`, %25 for `%`, %2F for `/`, %3F for `?`, %23 for `#`)";
 
 impl Picked {
     /// The proxy that the variable `name` names with `value`: a URL,
@@ -4251,6 +4251,8 @@ mod proxy_tests {
             "user:s3cret@h.test:",
             "http://user:s3cret/x@h.test:1",
             "http://user:12345678/x@h.test:1",
+            "http://user:s3@cret@h.test:1",
+            "http://user:s3%cret@h.test:1",
             "http://",
             "ftp://h.test:1",
         ] {
@@ -4278,14 +4280,24 @@ mod proxy_tests {
             let through = through(&good, "http://a.test/");
             assert_eq!(through.as_deref(), Some(at), "{value}");
         }
-        let named = proxies(&[("http_proxy", "us%40er:p%2Fw@h.test:3128")]);
-        let Ok(Some(proxy)) = named.of_url(&url_of("http://a.test/")) else {
-            panic!("no proxy");
-        };
-        assert_eq!(
-            (proxy.username(), proxy.password()),
-            (Some("us@er"), Some("p/w"))
-        );
+        // The text says how the characters that end a user or password are
+        // written: so written, each reaches the proxy as itself.
+        for sign in ["@", "%", "/", "?", "#"] {
+            let (_, forms) =
+                (NO_PROXY_URL.split_once("in a user or password write ")).expect("the forms");
+            let form = (forms.split(", "))
+                .filter_map(|form| form.split_once(" for "))
+                .find_map(|(written, of)| of.contains(sign).then_some(written))
+                .expect("the text names its form");
+            let value = format!("http://us{form}er:p{form}w@h.test:3128");
+            let named = proxies(&[("http_proxy", &value)]);
+            let Ok(Some(proxy)) = named.of_url(&url_of("http://a.test/")) else {
+                panic!("no proxy: {value}");
+            };
+            let (user, password) = (format!("us{sign}er"), format!("p{sign}w"));
+            assert_eq!(proxy.username(), Some(&*user), "{value}");
+            assert_eq!(proxy.password(), Some(&*password), "{value}");
+        }
     }
 
     /// An IPv6 address in `NO_PROXY` is the same written bare or in
