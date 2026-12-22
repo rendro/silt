@@ -43,6 +43,10 @@
 //! a build with the test API reports any other (`unreachable_pub`), and
 //! tests/meta/public_items.txt lists them all.
 
+// That a `Vm` may go to another thread is proved through every type it
+// holds, values, tasks and channels in one another: near the 128 steps
+// rustc takes on its own.
+#![recursion_limit = "256"]
 #![allow(clippy::mutable_key_type)]
 #![cfg_attr(any(test, feature = "test-hooks"), warn(unreachable_pub))]
 // On wasm32 the library is the playground's: the command, and what only

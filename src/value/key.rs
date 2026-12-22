@@ -442,7 +442,11 @@ fn runs<'a, const N: usize, V: Visit<N>>(
     match values[0] {
         // (Every value equals itself, a `Float` too, which is never
         // `nan`: values that share their parts are not gone through.)
-        _ if N > 1 && values[1..].iter().all(|value| share_parts(values[0], value)) => {
+        _ if N > 1
+            && values[1..]
+                .iter()
+                .all(|value| share_parts(values[0], value)) =>
+        {
             Continue(Runs::Done)
         }
         Value::Tuple(_) | Value::Variant(_) | Value::VmClosure(_) => {

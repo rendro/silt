@@ -232,8 +232,10 @@ fn begin<'a>(
 ) -> Result<Option<Open<'a>>, fmt::Error> {
     let shown = match mode {
         Mode::Shown(written) => {
-            if matches!(value, Value::Record(..) | Value::Variant(..) | Value::List(..))
-                && let Some(done) = written(value, f)
+            if matches!(
+                value,
+                Value::Record(..) | Value::Variant(..) | Value::List(..)
+            ) && let Some(done) = written(value, f)
             {
                 return done.map(|()| None);
             }
