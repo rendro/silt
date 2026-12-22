@@ -1239,8 +1239,8 @@ struct StdinLines {
 }
 
 impl StdinLines {
-    /// The next line of `reader`, stdin or a line it held; `None` at the
-    /// end. A line that is no UTF-8 ends the source with an error, as
+    /// The next line of `reader`, which is stdin; `None` at the end. A
+    /// line that is no UTF-8 ends the source with an error, as
     /// `file_lines` ends, and so does a read that fails.
     fn next(&mut self, reader: &mut impl std::io::BufRead) -> Option<Value> {
         if self.ended {
@@ -1275,8 +1275,8 @@ fn stdin_line_reads() -> (HeldItem, impl FnMut() -> Vec<Value> + Send + 'static)
     let held: HeldItem = Arc::new(move || {
         let mut lines = lines.lock();
         // (After the end no line is taken.)
-        let line = (!lines.ended).then(super::stdin::held_line)??;
-        lines.next(&mut &line[..])
+        let mut stdin = (!lines.ended).then(super::stdin::with_line_held)??;
+        lines.next(&mut *stdin)
     });
     let read = move || reads.lock().next(&mut *super::stdin::stdin());
     (held, one_a_read(read))
