@@ -273,9 +273,11 @@ What a header asks must come to an end. An impl that asks, by itself or
 through other impls, for itself at the same type, or at larger ones
 without end, gives no type its trait: it is refused where the trait is
 asked of a type, by a use or by the header of another impl. Asks count as
-without end where impls ask one another more than 500 deep, or where an
-impl asks for itself at types made of over 1,000 types more than those it
-was first asked at.
+without end where impls ask one another more than 500 deep, where an impl
+asks for itself at types made of over 1,000 types more than those it was
+first asked at, or where the types one use asks at are made of over
+1,000,000 types together: an impl that asks twice of a part doubles its asks
+with each level of a type.
 
 ```silt
 trait Same(t) {

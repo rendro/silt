@@ -345,7 +345,7 @@ fn main() {
 /// a count, each said as that.
 #[test]
 fn the_asks_of_a_header_end() {
-    use super::{ASK_GROWTH, ASK_LEVELS, ASKS, Again, Way};
+    use super::{ASK_GROWTH, ASK_LEVELS, ASKED_TYPES, Again, Way};
     use crate::defs::ImplArgs;
     use crate::source::Span;
     use crate::types::{Container, TraitKey, Type, TypeRef};
@@ -412,10 +412,14 @@ fn the_asks_of_a_header_end() {
     }
     assert_eq!(ask(&mut way, "Bool", 0, 0), Err(Some(Again::Deep)));
     (0..ASK_LEVELS).for_each(|_| way.leave());
-    assert_eq!(ask(&mut way, "Int", 0, 0), Ok(()));
-    for _ in 1..ASKS {
-        assert_eq!(ask(&mut way, "Bool", 0, 0), Ok(()));
+    // All of them together are at so many types, and the first is named.
+    assert_eq!(ask(&mut way, "Int", 1, 2), Ok(()));
+    for _ in 1..ASKED_TYPES / 500 {
+        assert_eq!(ask(&mut way, "Bool", 0, 498), Ok(()));
         way.leave();
     }
-    assert_eq!(ask(&mut way, "Bool", 0, 0), Err(Some(Again::Many)));
+    assert_eq!(ask(&mut way, "Bool", 0, 493), Ok(()));
+    let many = way.enter(of("Bool"), at, vec![nested(0)], nested(0));
+    let first = (Again::Many, (of("Int").0, vec![nested(1)]), nested(2));
+    assert_eq!(many, Err(Some(first)));
 }

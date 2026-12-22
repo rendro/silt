@@ -128,7 +128,8 @@ fn replace_part(ty: &Type, part: &Type) -> Type {
 /// `structure_gap`).
 const STRUCTURE_DEPTH: usize = 100;
 
-const TOO_DEEP: &str = "it is nested too deeply, or its definition recurs at ever larger types";
+pub(super) const TOO_DEEP: &str =
+    "it is nested too deeply, or its definition recurs at ever larger types";
 
 /// The judgement's reason for a type whose parts, none of them of a type
 /// it is inside, go on past `STRUCTURE_DEPTH`: its message names the
@@ -359,7 +360,7 @@ impl TypeChecker {
         if !matches!(check, BuiltinCheck::Decodes { .. }) {
             return;
         }
-        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(subject));
+        let ty = self.canonical(subject);
         if self.refused.contains(&self.refused_argument(span, &ty)) {
             self.refused_calls.push(span);
         }
@@ -387,16 +388,12 @@ impl TypeChecker {
                 .filter(|(call, _)| within(at, *call))
                 .min_by_key(|(call, _)| call.end - call.start);
             if let Some((call, result)) = call {
-                let result = crate::types::canonical::canonicalize(
-                    &self.tables.resolver,
-                    &self.apply(result),
-                );
+                let result = self.canonical(result);
                 refused.push((*call, result));
             }
         }
         for (span, message, tr, subject) in std::mem::take(&mut self.trait_reports) {
-            let subject =
-                crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(&subject));
+            let subject = self.canonical(&subject);
             let of_refused = refused.iter().any(|(call, result)| {
                 if !within(*call, span) {
                     return false;
@@ -468,7 +465,7 @@ impl TypeChecker {
         }
         let mut vars: HashMap<TyVar, usize> = HashMap::new();
         let mut text = |ty: &Type| {
-            let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
+            let ty = self.canonical(ty);
             key_text(&ty, &mut vars)
         };
         let parts: Vec<String> = args.iter().map(&mut text).collect();
@@ -514,7 +511,7 @@ impl TypeChecker {
     /// instantiations of its type only (`is_instance`).
     pub(super) fn impl_instance(&self, key: &ImplKey) -> Option<Type> {
         let ty = self.tables.impl_self_types.get(key)?;
-        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
+        let ty = self.canonical(ty);
         self.is_instance(&ty).then_some(ty)
     }
 
@@ -542,9 +539,7 @@ impl TypeChecker {
         if a.len() != b.len() {
             return None;
         }
-        let canon = |ty: &Type| {
-            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty))
-        };
+        let canon = |ty: &Type| self.canonical(ty);
         let mut subst: HashMap<TyVar, Type> = HashMap::new();
         (a.iter().zip(b))
             .all(|(a, b)| probe_unify(&canon(a), &canon(b), &mut subst))
@@ -562,9 +557,7 @@ impl TypeChecker {
         args: &[Type],
     ) -> Vec<ImplKey> {
         let impls = self.tables.impl_args_of(tr, head);
-        let subject = subject.map(|subject| {
-            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(subject))
-        });
+        let subject = subject.map(|subject| self.canonical(subject));
         let for_subject = |key: &ImplKey| match (&subject, self.impl_instance(key)) {
             (Some(subject), Some(instance)) => probe_unify(subject, &instance, &mut HashMap::new()),
             _ => true,
@@ -591,11 +584,7 @@ impl TypeChecker {
                 .filter(for_subject)
                 .collect();
         }
-        let args: Vec<Type> = (args.iter())
-            .map(|arg| {
-                crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(arg))
-            })
-            .collect();
+        let args: Vec<Type> = (args.iter()).map(|arg| self.canonical(arg)).collect();
         let index = self.impl_index(tr, head);
         // (Only the impls whose first trait argument has the use's outer
         // type, or is a variable, are unified with the use's.)
@@ -648,8 +637,7 @@ impl TypeChecker {
         let (Some(subject), Some(self_ty)) = (subject, self.tables.impl_self_types.get(key)) else {
             return true;
         };
-        let self_ty =
-            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(self_ty));
+        let self_ty = self.canonical(self_ty);
         let shared = free_vars_in(&self_ty);
         if !written_vars.iter().any(|v| shared.contains(v)) {
             return true;
@@ -679,14 +667,7 @@ impl TypeChecker {
         for (i, args) in impls.iter().enumerate() {
             let key = (tr, head, *args);
             let canon: std::rc::Rc<[Type]> = match self.tables.impl_trait_args.get(&key) {
-                Some(written) => (written.iter())
-                    .map(|arg| {
-                        crate::types::canonical::canonicalize(
-                            &self.tables.resolver,
-                            &self.apply(arg),
-                        )
-                    })
-                    .collect(),
+                Some(written) => (written.iter()).map(|arg| self.canonical(arg)).collect(),
                 // (A trait without parameters has no trait arguments to
                 // know.)
                 None => {
@@ -801,8 +782,7 @@ impl TypeChecker {
         if (args.iter()).any(|arg| matches!(self.apply(arg), Type::Error)) {
             return false;
         }
-        let subject =
-            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(subject));
+        let subject = self.canonical(subject);
         let Some(head) = self.type_name_for_impl(&subject) else {
             return false;
         };
@@ -855,9 +835,7 @@ impl TypeChecker {
     /// with nothing the use leaves open decided by them: a type variable
     /// of the use meets only one of the impl's, which stands for it.
     fn fixes_nothing(&self, written: &[Type], args: &[Type]) -> bool {
-        let canon = |ty: &Type| {
-            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty))
-        };
+        let canon = |ty: &Type| self.canonical(ty);
         let mut mapping: HashMap<TyVar, Type> = HashMap::new();
         written.len() == args.len()
             && (written.iter().zip(args))
@@ -1010,8 +988,7 @@ impl TypeChecker {
             Some(args) => Type::Fun(args, Box::new(result)),
             None => result,
         };
-        let resolved =
-            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(recv));
+        let resolved = self.canonical(recv);
         match &resolved {
             Type::Error | Type::Never => {}
             Type::Var(_) => unreachable!("a selection waits while its receiver is unknown"),
@@ -1723,56 +1700,32 @@ impl TypeChecker {
         if encodes {
             let owners = self.owners_at(ev);
             (self.encoded_owner.entry(span)).or_insert(owners);
-            if let Some(asked) = self.encode_asked_of(ev) {
-                (self.encoded_asked.entry(span)).or_insert(asked);
-            }
         }
         // An annotation variable implements what its bounds say.
         if let Type::Rigid(r) = resolved {
-            if encodes {
+            if encodes || Self::is_decode(trait_name) {
                 let mut owner = self.owners_at(ev);
                 if owner.is_empty() {
-                    owner = self.encoded_owner.get(&span).cloned().unwrap_or_default();
+                    let given = match encodes {
+                        true => &self.encoded_owner,
+                        false => &self.decoded_owner,
+                    };
+                    owner = given.get(&span).cloned().unwrap_or_default();
                 }
-                let passing = (self.encode_passing)
-                    .or_else(|| ev.and_then(|ev| self.encode_passed.get(&ev).copied()));
-                // (What the route hands the type to, as the call writes
-                // it: a bound of the module, another module's definition,
-                // or the encoder.)
-                let asked = match passing {
-                    Some(var) => Some(Asked::Bound(var)),
-                    None => (self.encode_asked_of(ev))
-                        .or_else(|| self.encoded_asked.get(&span).copied())
-                        .or_else(|| {
-                            (owner.iter().all(|module| module.builtin_name().is_some()))
-                                .then_some(origin.callee.map(Asked::Builtin))
-                                .flatten()
-                        }),
-                };
-                let asker = asked.map(|by| Asker {
-                    by,
-                    passer: origin.callee,
-                });
-                self.note_owner_route(r, true, (owner, passing), asker);
-            }
-            if Self::is_decode(trait_name) {
                 // (A note names the function the body passes it to as the
                 // call writes it: `helper.load`.)
-                let asker = asker.map(|asker| Asker {
-                    passer: asker.passer.map(|passer| self.passer_at(passer, &origin)),
-                    ..asker
-                });
-                self.note_bound_asker(r, asker);
-                self.note_bound_within(r, asker, span);
-                let mut owner = self.owners_at(ev);
-                if owner.is_empty() {
-                    owner = self.decoded_owner.get(&span).cloned().unwrap_or_default();
-                }
-                let passed = match asker.map(|asker| asker.by) {
-                    Some(Asked::Bound(passed)) => Some(passed),
-                    _ => None,
+                let asker = match encodes {
+                    true => self.encode_asker(asker, &owner, origin.callee),
+                    false => asker.map(|asker| Asker {
+                        passer: asker.passer.map(|passer| self.passer_at(passer, &origin)),
+                        ..asker
+                    }),
                 };
-                self.note_owner_route(r, false, (owner, passed), asker);
+                if !encodes {
+                    self.note_bound_asker(r, asker);
+                    self.note_bound_within(r, asker, span);
+                }
+                self.note_owner_route(r, encodes, owner, asker);
             }
             self.ev_set(
                 ev,
@@ -1952,17 +1905,15 @@ impl TypeChecker {
             {
                 // (Handed to a bound of a definition of the module: its
                 // owner, known once the module's bodies are, decides.)
-                let passing = (self.encode_passing)
-                    .or_else(|| ev.and_then(|ev| self.encode_passed.get(&ev).copied()));
-                match passing {
-                    Some(var) if owners.is_empty() => {
+                match asker.map(|asker| asker.by) {
+                    Some(Asked::Bound(var)) if owners.is_empty() => {
                         let at = (resolved.clone(), origin.span, var, origin.callee);
                         self.encode_deferred.push(at);
                     }
                     // (Through another module's definition: the way its
                     // bound takes, in a note.)
-                    _ => {
-                        let note = (self.encode_asked_of(ev).zip(origin.callee))
+                    asked => {
+                        let note = (asked.zip(origin.callee))
                             .and_then(|(asked, passer)| self.encode_note(passer, asked, &resolved));
                         let refusal = match note {
                             Some(note) => refusal.with_note(note),
@@ -2010,13 +1961,13 @@ impl TypeChecker {
                                 tr: trait_name,
                                 args: Vec::new(),
                                 subject: part,
-                                asker: None,
+                                asker,
                             },
                             origin,
                         );
                     }
                     for part in walk.written {
-                        self.verify_impl(trait_name, &[], &part, origin, (None, None));
+                        self.verify_impl(trait_name, &[], &part, origin, (asker, None));
                     }
                 }
             }
@@ -2174,7 +2125,7 @@ impl TypeChecker {
         walk: &mut Walk,
         depth: usize,
     ) -> Option<Gap> {
-        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
+        let ty = self.canonical(ty);
         let id = walk.arena.intern(&ty);
         self.structure_gap_at(tr, id, walk, depth)
     }
@@ -2832,9 +2783,7 @@ impl TypeChecker {
         // that holds itself through the impl's variables, `Rec { f:
         // Slot(List(Rec)) }` of `Slot(a) where a: Display`, comes back to
         // the same impl at the same type. A dictionary would hold itself.)
-        let canon = |ty: &Type| {
-            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty))
-        };
+        let canon = |ty: &Type| self.canonical(ty);
         let at = (
             bound_trait_args.iter().map(canon).collect(),
             canon(&resolved),
@@ -2873,7 +2822,12 @@ impl TypeChecker {
                 ..origin
             };
             let ev = match linked {
-                true => self.want(pred.substitute(&fresh), origin),
+                // (What an encoder's impl asks to encode is asked on the
+                // route its type took.)
+                true => {
+                    let route = asker.filter(|_| trait_name.is_builtin("Encode"));
+                    self.want(pred.substitute(&fresh).encoded_for(route), origin)
+                }
                 false => None,
             };
             if dictionary {

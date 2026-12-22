@@ -57,7 +57,7 @@ impl TypeChecker {
     /// `ty`, as far as it is known, when it is an opaque type of another
     /// module: the type and its module.
     pub(super) fn opaque_value(&self, ty: &Type) -> Option<(TypeRef, Symbol)> {
-        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
+        let ty = self.canonical(ty);
         match ty {
             Type::Generic(r, _) => self.opaque_outside(r).map(|module| (r, module)),
             _ => None,
@@ -428,7 +428,7 @@ impl TypeChecker {
         span: Span,
         owner: &[crate::defs::ModuleId],
     ) -> Option<Diagnostic> {
-        let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
+        let ty = self.canonical(ty);
         let Type::Generic(head, args) = &ty else {
             return None;
         };
