@@ -978,7 +978,7 @@ pub(crate) fn render_human_in(view: &dyn SourceView, d: &Diagnostic, c: &Colors)
     if let Some(help) = place_help
         && d.is_error()
         && !runtime
-        && !matches!(d.code(), Code::LockfileStale | Code::LockfileChecksum)
+        && !matches!(d.code, Code::LockfileStale | Code::LockfileChecksum)
     {
         write_body(&mut out, c, "= help:", &visible_text(help));
     }

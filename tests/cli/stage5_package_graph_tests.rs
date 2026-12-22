@@ -2575,21 +2575,24 @@ fn a_checkout_is_the_same_bytes_under_any_git_configuration() {
 
     let attributes = ws.join("attributes");
     fs::write(&attributes, "* text eol=crlf\n").unwrap();
-    // A template of the user's, with an attributes file and a hook; the
-    // hook also by `core.hooksPath`.
+    // A template of the user's, with an attributes file and hooks; the
+    // hooks also by `core.hooksPath`.
     let template = ws.join("template");
-    let hook = template.join("hooks").join("post-checkout");
     fs::create_dir_all(template.join("info")).unwrap();
     fs::create_dir_all(template.join("hooks")).unwrap();
     fs::copy(&attributes, template.join("info").join("attributes")).unwrap();
     let shown = |path: &Path| path.display().to_string().replace('\\', "/");
     let marker = ws.join("hook_ran");
     let script = format!("#!/bin/sh\necho ran > '{}'\n", shown(&marker));
-    fs::write(&hook, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    // (The second runs in a clone that writes no files too.)
+    for name in ["post-checkout", "reference-transaction"] {
+        let hook = template.join("hooks").join(name);
+        fs::write(&hook, &script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
     let (attributes, template) = (shown(&attributes), shown(&template));
     for config in [

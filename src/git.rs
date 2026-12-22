@@ -1641,10 +1641,11 @@ pub(crate) fn fetch_rev(url: &str, rev: &str) -> Result<(String, PathBuf), GitEr
     // (`finish_checkout`, which also writes the files). `--` ends option
     // parsing so neither the URL nor the path can be read as an option.
     // No template: one of the user's (`init.templateDir`) can hold an
-    // attributes file and hooks.
-    let clone = ["clone", "--quiet", "--template=", "--no-checkout", "--"];
-    let result = run_git(&[&clone[..], &[url, tmp_str]].concat())
-        .and_then(|_| finish_checkout(url, &rev, &tmp, tmp_str));
+    // attributes file and hooks. No hook of the user's either.
+    let clone = "-c core.hooksPath=/dev/null clone --quiet --template= --no-checkout --";
+    let mut args: Vec<&str> = clone.split(' ').collect();
+    args.extend([url, tmp_str]);
+    let result = run_git(&args).and_then(|_| finish_checkout(url, &rev, &tmp, tmp_str));
     // Whatever happened, the temporary directory is this process's own:
     // gone after a rename, removed otherwise.
     let _ = remove_checkout(&tmp);
