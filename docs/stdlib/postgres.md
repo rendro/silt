@@ -712,7 +712,7 @@ alike. What becomes of the statement in the server differs:
   connection is left to finish; its connection then goes back to the
   pool.
 - Inside `postgres.transact`, the server is asked to cancel a
-  statement that has the connection. When the task that ends is the one that runs `transact`
+  statement that has the connection, until the statement has ended. When the task that ends is the one that runs `transact`
   (or the callback fails with an error of the program), the
   transaction is rolled back. When the deadline is one
   the callback set around the statement itself, the statement fails

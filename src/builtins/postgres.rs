@@ -261,7 +261,8 @@ impl Canceller {
     }
 
     /// Ask once. The server does not say whether a statement was
-    /// cancelled, and a request that comes when none runs does nothing.
+    /// cancelled, and a request that comes when none runs does nothing
+    /// ([`TxCell::cancel_the_statement`] asks again).
     fn cancel(&self) {
         self.mark();
         if let Ok(runtime) = new_runtime() {
@@ -844,6 +845,28 @@ impl TxCell {
         holder.stream_waits = waits;
         self.changed.notify_all();
         true
+    }
+
+    /// Have the server cancel the statement that holds the connection:
+    /// ask until it has let the connection go. One request is not enough:
+    /// the server does nothing with one that comes before the statement
+    /// does, or between two messages of it, and the statement then ran for
+    /// as long as it liked, with everything that waited for the connection.
+    /// (No request can meet another's statement: the connection is not
+    /// used again, [`Canceller::sent`].)
+    fn cancel_the_statement(&self, canceller: &Canceller) {
+        let mut pause = Duration::from_millis(20);
+        loop {
+            canceller.cancel();
+            let (holder, _) = (self.changed)
+                .wait_timeout_while(self.holder(), pause, |holder| holder.held)
+                .unwrap_or_else(|e| e.into_inner());
+            if !holder.held {
+                return;
+            }
+            drop(holder);
+            pause = (2 * pause).min(Duration::from_secs(1));
+        }
     }
 
     /// Whether the transaction ends.
@@ -4051,7 +4074,7 @@ fn statement_then(
                 }
                 canceller.mark();
                 runtime.io_pool.background(pg_timeout_err, move || {
-                    canceller.cancel();
+                    cell.cancel_the_statement(&canceller);
                     Value::Unit
                 });
             })
@@ -4208,7 +4231,7 @@ fn roll_back_abandoned(entry: TxEntry) {
         Ok(conn) => conn,
         Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         Err(TryLockError::WouldBlock) => {
-            entry.canceller.cancel();
+            entry.cell.cancel_the_statement(&entry.canceller);
             entry.cell.conn.lock().unwrap_or_else(|e| e.into_inner())
         }
     };
