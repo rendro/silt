@@ -361,7 +361,7 @@ impl TcpListenerHandle {
             });
         }
         let result = loop {
-            match socket.accept() {
+            match next_client(&socket) {
                 Ok((stream, peer)) => {
                     // Whoever wakes an accept holds this lock until the
                     // address of its connection is noted.
@@ -428,7 +428,10 @@ impl TcpListenerHandle {
             return;
         }
         let mut taken = 0;
-        while taken < AT_ONCE && !too_many_uncounted() {
+        // (With no descriptor free, the clients stay in the system's queue:
+        // see [`next_client`].)
+        let room = || socket.try_clone().is_ok();
+        while taken < AT_ONCE && !too_many_uncounted() && room() {
             match socket.accept() {
                 Ok((stream, peer)) => {
                     let mut accepting = self.accepting.lock();
@@ -1647,6 +1650,26 @@ fn wait_readable(conn: usize) {
             return;
         }
     }
+}
+
+/// The next client of `socket`: waited for, and taken off the system's
+/// queue only when there is a descriptor for it. On macOS an accept that
+/// finds none has taken the client off the queue already, and closes its
+/// connection. (Linux looks for the descriptor first.) So one is held while
+/// the accept waits, and given back right before the client is taken:
+/// without one, the accept fails before it waits, and the client stays in
+/// the queue. (What is left: another thread that opens a file between the
+/// two calls and takes the last descriptor.)
+fn next_client(
+    socket: &std::net::TcpListener,
+) -> std::io::Result<(std::net::TcpStream, std::net::SocketAddr)> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let held = socket.try_clone()?;
+        wait_readable(held.as_raw_fd() as usize);
+    }
+    socket.accept()
 }
 
 #[cfg(windows)]
