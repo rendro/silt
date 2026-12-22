@@ -1,0 +1,10 @@
+-- cmd: check
+-- exit: 1
+-- The receiver of `Q.q` in the impl of `P` grows each round, and fits
+-- no impl of `Q`: the check ends.
+trait P(t) { fn p(self, x: t) -> Int { 1 } }
+trait Q(t): P(List(t)) { fn q(self, x: t) -> Int { P.p(self, [x]) } }
+type B(a) { v: a }
+trait P(t) for B(a) where a: Q(t) { fn p(self, x) { Q.q(self.v, x) } }
+trait Q(List(a)) for B(B(a)) where a: Q(List(a)) {}
+fn main() { println(P.p(B { v: B { v: 2 } }, [[1]])) }

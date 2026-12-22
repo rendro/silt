@@ -243,13 +243,12 @@ impl TypeChecker {
         if in_scope.iter().any(|(t, a)| *t == trait_name && *a == args) {
             return;
         }
-        in_scope.push((trait_name, args.clone()));
-        let Some(info) = self.tables.traits.get(&trait_name) else {
-            return;
-        };
-        for (i, super_name) in info.supertraits.iter().enumerate() {
-            let super_args: Vec<Type> = info.supertrait_args_at(i, &args);
-            self.bound_closure(in_scope, *super_name, super_args);
+        let supers = self.supers_at(trait_name, &args);
+        in_scope.push((trait_name, args));
+        for sup in supers {
+            if !(in_scope.iter()).any(|(t, a)| *t == sup.tr && *a == sup.args) {
+                in_scope.push((sup.tr, sup.args));
+            }
         }
     }
 

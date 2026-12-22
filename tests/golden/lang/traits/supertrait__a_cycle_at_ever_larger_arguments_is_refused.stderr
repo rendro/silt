@@ -1,0 +1,5 @@
+error[type]: trait 'A' is its own supertrait: A -> B -> A
+ --> supertrait__a_cycle_at_ever_larger_arguments_is_refused.silt:4:13
+   |
+ 4 | trait A(t): B(List(t)) { fn a(self) -> t }
+   |             ^ trait 'A' is its own supertrait: A -> B -> A

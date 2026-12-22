@@ -1,0 +1,19 @@
+-- `bytes.index_of`, `contains` and `split` compared the needle at every
+-- place: of two million bytes `a`, a needle of a million `a` and a `b` took
+-- each of them half a minute, and both can be a peer's (a body and the
+-- boundary its head names).
+import bytes
+import list
+import string
+
+fn main() {
+  let hay = bytes.from_string(string.repeat("a", 2_000_000))
+  let needle = bytes.from_string("{string.repeat("a", 1_000_000)}b")
+  println(bytes.contains(hay, needle))
+  println(bytes.index_of(hay, needle))
+  println(list.length(bytes.split(hay, needle)))
+  -- And one that is there, at the end, and twice.
+  let found = bytes.concat(hay, bytes.from_string("b"))
+  println(bytes.index_of(found, needle))
+  println(bytes.split(bytes.concat(found, found), needle) |> list.map(bytes.length))
+}

@@ -1,0 +1,13 @@
+error[type]: type 'B(a)' implements 'Name' but does not implement supertrait 'Low(String)': 'a' needs 'Low(String)'
+ --> evidence__a_bound_at_another_argument_does_not_give_the_supertrait.silt:13:1
+    |
+ 13 | trait Name for B(a) where a: Mid(Int) {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type 'B(a)' implements 'Name' but does not implement supertrait 'Low(String)': 'a' needs 'Low(String)'
+  = help: add `where a: Low(String)` to the impl
+
+error[type]: type 'Int' implements 'Q(a)', whose argument 'a' must implement 'Low(String)' (trait 'Q' declares `where t: Low(String)`)
+ --> evidence__a_bound_at_another_argument_does_not_give_the_supertrait.silt:15:1
+    |
+ 15 | trait Q(a) for Int where a: Mid(Int) {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+  = help: add `where a: Low(String)` to the impl

@@ -400,6 +400,19 @@ fn tokens_are_the_lexers_with_utf16_offsets() {
     assert_eq!(got, want);
 }
 
+/// The playground's manifest names serde_json's features itself: without
+/// `float_roundtrip` `json.parse` reads a neighbour of some floats.
+#[test]
+fn json_parse_reads_the_float_nearest_to_the_text() {
+    let ran = run_it(
+        "import json\nfn main() {\n  println(json.parse(\"1887.9235451973186\", Float))\n  println(json.parse(\"-3.2551760159481355e-13\", json.Value))\n}\n",
+    );
+    assert_eq!(
+        ran.output, "Ok(1887.9235451973186)\nOk(Float(-0.00000000000032551760159481355))\n",
+        "{ran:?}"
+    );
+}
+
 #[test]
 fn a_text_with_errors_has_tokens_too() {
     let flat = tokens("let x = \"open\nfn § main");

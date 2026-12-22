@@ -918,10 +918,9 @@ pub(crate) struct TypeChecker {
     /// no error of its own.
     pub(super) refused_written: Vec<RefusedImpl>,
     pub(super) refused_impls: HashMap<(TraitKey, TypeRef), Vec<(Vec<Type>, Type)>>,
-    /// The asks of the headers of impls of traits found by the value
-    /// going on, each by the place of its use and the type it asks at
-    /// (`verify_impl`): not made again inside themselves.
-    pub(super) headers_asking: Vec<(ImplKey, Span, Type)>,
+    /// The impls whose headers are being asked, each by the place of its
+    /// use and the type it is asked at (`verify_impl`).
+    pub(super) headers_asking: evidence::Way,
     /// The trait arguments each impl of the module writes, with the
     /// names of their type variables, for a message that names them.
     pub(super) impl_written: HashMap<ImplKey, declare_traits::WrittenImpl>,
@@ -1608,6 +1607,7 @@ impl TypeChecker {
             }
         }
         self.refuse_supertrait_cycles(&program.decls);
+        self.refuse_wide_traits(&program.decls);
         self.refuse_impls();
         // Each supertrait is given as many arguments as it has
         // parameters: checked where it is written, once every trait of

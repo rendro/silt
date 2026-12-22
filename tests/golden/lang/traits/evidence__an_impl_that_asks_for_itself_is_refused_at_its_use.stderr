@@ -1,0 +1,31 @@
+error[type]: the impl of 'P1(Int)' for 'Int' asks for itself
+ --> evidence__an_impl_that_asks_for_itself_is_refused_at_its_use.silt:23:20
+    |
+ 23 |   println(P1.p1(1, 2))
+    |                    ^ the impl of 'P1(Int)' for 'Int' asks for itself
+  = note: the impl of 'P1(t)' for 'Int' asks `t: P1(t)`
+
+error[type]: the impl of 'P2(Int)' for 'Int' asks for itself
+ --> evidence__an_impl_that_asks_for_itself_is_refused_at_its_use.silt:24:20
+    |
+ 24 |   println(P2.p2(1, 2))
+    |                    ^ the impl of 'P2(Int)' for 'Int' asks for itself
+  = note: the impl of 'Q2(t)' for 'Int' asks `t: P2(Int)`
+  = note: the impl of 'P2(t)' for 'Int' asks `t: Q2(Int)`
+
+error[type]: the impl of 'Q3(B(Int))' for 'Int' asks for itself
+ --> evidence__an_impl_that_asks_for_itself_is_refused_at_its_use.silt:25:11
+    |
+ 25 |   println(P3.p3(B { v: 1 }))
+    |           ^^^^^ the impl of 'Q3(B(Int))' for 'Int' asks for itself
+  = note: the impl of 'P3' for 'B(a)' asks `a: Q3(B(a))`
+  = note: the impl of 'Q3(t)' for 'Int' asks `t: P3`
+
+error[type]: the impl of 'P4(Int)' for 'B(Int)' asks for itself at ever larger types
+ --> evidence__an_impl_that_asks_for_itself_is_refused_at_its_use.silt:26:20
+    |
+ 26 |   println(P4.p4(1, 2))
+    |                    ^ the impl of 'P4(Int)' for 'B(Int)' asks for itself at ever larger types
+  = note: the impl of 'Q4(u)' for 'Int' asks `u: P4(Int)`
+  = note: the impl of 'P4(t)' for 'B(a)' asks `t: Q4(B(B(a)))`
+  = note: the impl of 'P4(t)' for 'Int' asks `t: Q4(B(t))`

@@ -1,0 +1,25 @@
+-- The impl asks for itself at a trait argument that is larger each time,
+-- as one part of it grows by more than the other shrinks: the asks end
+-- with the part that shrinks, in a use and in another impl's header.
+type S(a) { v: a }
+type Z { z: Int }
+trait P(t, s) { fn p(self, x: List(t), y: List(s)) -> Int }
+trait P((Z, b), s) for Int { fn p(self, x, y) { 1 } }
+trait P((S(a), b), s) for Int where s: P((a, List(List(List(b)))), s) {
+  fn p(self, x, y) {
+    match y {
+      [z, ..] -> 1 + P.p(z, [], y)
+      _ -> 0
+    }
+  }
+}
+trait C: P((S(S(S(S(S(S(S(S(S(S(S(S(Z)))))))))))), Int), Int) {}
+trait C for Int {}
+fn go(x: a) -> Int where a: C { P.p(x, [], [1]) }
+fn main() {
+  let a12 = S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: Z { z: 0 } } } } } } } } } } } } }
+  let a40 = S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: S { v: Z { z: 0 } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }
+  println(go(1))
+  println(P.p(1, [(a12, 1)], [1]))
+  println(P.p(1, [(a40, 1)], [1]))
+}

@@ -13,7 +13,7 @@ use std::process::Command;
 /// 4,000,000 bytes, at hand.
 fn error_of(body: &str) -> String {
     let source = format!(
-        "import bytes\nimport io\nimport string\nimport url\n\
+        "import bytes\nimport io\nimport regex\nimport string\nimport time\nimport url\n\
          fn main() {{\n  let s = string.repeat(\"ab\", 2_000_000)\n  {body}\n}}\n"
     );
     run_str(&source).expect_err(body)
@@ -42,6 +42,18 @@ fn a_text_past_the_limit_is_an_error_of_what_makes_it() {
         (
             "match bytes.from_hex(string.repeat(\"ff\", 4_000_000)) {\n    Ok(b) -> { let _ = bytes.to_string_lossy(b) }\n    Err(_) -> ()\n  }",
             "bytes.to_string_lossy",
+        ),
+        (
+            "let _ = regex.escape(string.repeat(\".\", 6_000_000))",
+            "regex.escape",
+        ),
+        (
+            "let _ = time.format_date(time.today(), string.repeat(\"%Y\", 2_900_000))",
+            "time.format_date",
+        ),
+        (
+            "let _ = time.format(time.to_datetime(time.now(), 0), string.repeat(\"%c\", 600_000))",
+            "time.format",
         ),
     ] {
         let err = error_of(body);

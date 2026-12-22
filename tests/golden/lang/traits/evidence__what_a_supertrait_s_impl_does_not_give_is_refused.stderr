@@ -1,0 +1,24 @@
+error[type]: impl C(t) for V requires impl P((t, Int)) for V, but found impl P((Int, Int)) for V
+ --> evidence__what_a_supertrait_s_impl_does_not_give_is_refused.silt:9:1
+   |
+ 9 | trait C(t) for V {}
+   | ^^^^^^^^^^^^^^^^^^^ impl C(t) for V requires impl P((t, Int)) for V, but found impl P((Int, Int)) for V
+
+error[type]: type 'W(t)' implements 'Two' but does not implement supertrait 'One'
+ --> evidence__what_a_supertrait_s_impl_does_not_give_is_refused.silt:15:1
+    |
+ 15 | trait Two for W(t) {}
+    | ^^^^^^^^^^^^^^^^^^^^^ type 'W(t)' implements 'Two' but does not implement supertrait 'One'
+
+error[type]: type 'L(Fn(Int) -> Int)' implements 'F' but does not implement supertrait 'E'
+ --> evidence__what_a_supertrait_s_impl_does_not_give_is_refused.silt:23:1
+    |
+ 23 | trait F for L(Fn(Int) -> Int) {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ type 'L(Fn(Int) -> Int)' implements 'F' but does not implement supertrait 'E'
+
+error[type]: type 'M(a)' implements 'F' but does not implement supertrait 'E': 'a' needs 'Equal'
+ --> evidence__what_a_supertrait_s_impl_does_not_give_is_refused.silt:24:1
+    |
+ 24 | trait F for M(a) {}
+    | ^^^^^^^^^^^^^^^^^^^ type 'M(a)' implements 'F' but does not implement supertrait 'E': 'a' needs 'Equal'
+  = help: add `where a: Equal` to the impl

@@ -2952,9 +2952,9 @@ fn a_pattern_that_does_not_compile_is_refused_once() {
     // and the next calls get the remembered refusal.
     let cache = parking_lot::Mutex::new(runtime::RegexCache::new());
     for _ in 0..5 {
-        assert!(runtime::RegexCache::get(&cache, "a(").is_err());
-        let error = runtime::RegexCache::get(&cache, r"\pL{300}").expect_err("too big");
-        assert!(error.size_limit().is_some(), "{error}");
+        let refused = |pattern| runtime::RegexCache::get(&cache, pattern).expect_err(pattern);
+        assert!(matches!(refused("a("), Refusal::Invalid(_)));
+        assert!(matches!(refused(r"\pL{300}"), Refusal::TooBig));
     }
     let (kept, _, refused, compiled) = cache.lock().kept();
     assert_eq!((kept, refused, compiled), (0, 2, 2));
@@ -2966,12 +2966,40 @@ fn a_pattern_compiles_to_at_most_the_size_limit() {
     // pattern (both compiled under the regex crate's own 10 MiB);
     // `^\w{3,32}$`, about 1.8 MB, and `^\w{1,64}$`, about 3.6 MB, are not.
     for pattern in [r"\w{100}", r"^.{8,4096}$"] {
-        let error = runtime::RegexCache::compile(pattern).expect_err(pattern);
-        assert!(error.size_limit().is_some(), "{pattern}: {error}");
+        let refusal = runtime::RegexCache::compile(pattern).expect_err(pattern);
+        assert!(matches!(refusal, Refusal::TooBig), "{pattern}: {refusal:?}");
     }
     for pattern in [r"^\w{3,32}$", r"^\w{1,64}$"] {
         assert!(runtime::RegexCache::compile(pattern).is_ok(), "{pattern}");
     }
+}
+
+#[test]
+fn a_pattern_text_past_its_limit_is_refused_unread() {
+    // What the parser makes of a text has no limit of its own (`\pL`
+    // 400,000 times took 2.6 GB before the answer `TooBig`): a longer text is
+    // not parsed, not compiled and not kept. The longest one compiles.
+    let cache = parking_lot::Mutex::new(runtime::RegexCache::new());
+    let longest = "a".repeat(runtime::RegexCache::PATTERN_TEXT_MOST);
+    // (No regex: if it were read, it would be `Invalid`.)
+    for longer in [format!("{longest}a"), format!("{longest}(")] {
+        let refusal = runtime::RegexCache::get(&cache, &longer).expect_err("too long");
+        assert!(matches!(refusal, Refusal::TooBig), "{refusal:?}");
+    }
+    assert_eq!(cache.lock().kept(), (0, 0, 0, 0));
+    assert!(runtime::RegexCache::get(&cache, &longest).is_ok());
+}
+
+#[test]
+fn the_oldest_refusal_goes_when_there_are_too_many() {
+    let cache = parking_lot::Mutex::new(runtime::RegexCache::new());
+    for n in 0..=runtime::RegexCache::REFUSALS_MOST {
+        assert!(runtime::RegexCache::get(&cache, &format!("{n}(")).is_err());
+    }
+    let mut cache = cache.lock();
+    assert_eq!(cache.kept().2, runtime::RegexCache::REFUSALS_MOST);
+    assert!(cache.lookup("0(").is_none(), "the oldest is forgotten");
+    assert!(cache.lookup("1(").is_some(), "the next is remembered");
 }
 
 #[test]

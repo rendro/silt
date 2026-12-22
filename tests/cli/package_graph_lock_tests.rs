@@ -84,6 +84,7 @@ fn a_pinned_git_dependency_resolves_without_git() {
                     url: url.to_string(),
                     ref_spec: GitRef::Branch(ref_name.to_string()),
                     resolved_sha: resolved_sha.to_string(),
+                    path: None,
                 },
                 // The checkout's own: a git checkout is compared with
                 // the checksum the lock pins.

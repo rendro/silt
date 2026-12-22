@@ -1,0 +1,20 @@
+-- The names of a header are looked through once: each was compared with
+-- all before it, so a header of 160,000 columns (1.4 MB) took 20 s, which
+-- no deadline stops. A name that comes twice is still found, at its byte.
+import csv
+import list
+import string
+
+type C { c1: Int, c160000: Int }
+
+fn main() {
+  let columns = 1..160000 |> list.map { n -> "c{n}" }
+  let header = string.join(columns, ",")
+  let row = 1..160000 |> list.map { n -> "{n}" } |> string.join(",")
+  println(csv.parse("{header}\n{row}\n", C))
+  println(string.byte_length(header))
+  match csv.parse("{header},c77\n", C) {
+    Ok(_) -> println("read")
+    Err(e) -> println("{e}")
+  }
+}

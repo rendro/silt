@@ -2,7 +2,7 @@ use super::arena::Step;
 use super::inference::*;
 use super::*;
 pub(super) use crate::builtins::registry::decoding::impls_named;
-use crate::builtins::registry::decoding::{grows_at, shown_short};
+use crate::builtins::registry::decoding::shown_short;
 
 /// A predicate a use owes (`TypeChecker::want`), until it is solved:
 /// checked against the impls once its subject is known, or against the
@@ -1326,7 +1326,9 @@ impl TypeChecker {
         let said: Vec<&(TraitKey, Vec<Type>)> = (in_scope.iter())
             .filter(|bound| {
                 !(in_scope.iter())
-                    .any(|other| other != *bound && self.supers_at(other).contains(bound))
+                    .filter(|other| other != bound)
+                    .flat_map(|(t, args)| self.supers_at(*t, args))
+                    .any(|sup| sup.tr == bound.0 && sup.args == bound.1)
             })
             .collect();
         let giving: Vec<&(TraitKey, Vec<Type>)> = (said.iter().copied())
@@ -1418,28 +1420,6 @@ impl TypeChecker {
                  only one of them"
             )];
         }
-    }
-
-    /// The supertraits the bound `bound` brings into scope, at the
-    /// arguments it gives them, theirs too: what `declare_bound` adds
-    /// with it.
-    fn supers_at(&self, bound: &(TraitKey, Vec<Type>)) -> Vec<(TraitKey, Vec<Type>)> {
-        let mut found: Vec<(TraitKey, Vec<Type>)> = Vec::new();
-        let mut next = vec![bound.clone()];
-        while let Some((t, args)) = next.pop() {
-            let Some(info) = self.tables.traits.get(&t) else {
-                continue;
-            };
-            for (i, super_name) in info.supertraits.iter().enumerate() {
-                let super_args: Vec<Type> = info.supertrait_args_at(i, &args);
-                let reached = (*super_name, super_args);
-                if !found.contains(&reached) {
-                    found.push(reached.clone());
-                    next.push(reached);
-                }
-            }
-        }
-        found
     }
 
     /// The supertraits of the trait `t`, theirs too.
@@ -2794,35 +2774,38 @@ impl TypeChecker {
         // What the impl's header asks of its variables, which are the
         // subject's parts now, is owed by the same use. (The impl for
         // every tuple or function says nothing of the parts.)
-        // (Of a trait found by the value, an ask of the header going on at
-        // this place at this type is not made again inside it, as the walks
-        // of a type meet each type once: a type that holds itself through
-        // the impl's variables, `Rec { f: Slot(List(Rec)) }` of `Slot(a)
-        // where a: Display`, comes back to the same impl at the same type.
-        // Nor at ever larger types, as the walks follow no type that grows:
-        // `Rec(b) { f: Slot(Rec(List(b))) }`.)
-        let at =
-            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(&resolved));
-        let guarded = linked && !super::evidence::has_dictionary(trait_name);
-        let asking: Vec<Type> = (self.headers_asking.iter())
-            .filter(|(key, place, _)| guarded && *key == lookup && *place == span)
-            .map(|(_, _, ty)| ty.clone())
-            .collect();
-        let size = |ty: &Type| crate::builtins::registry::decoding::size_of(&self.type_args_of(ty));
-        let way: super::decodable::Way = asking.iter().map(|ty| (type_name.id, size(ty))).collect();
-        let grows = grows_at(&way, type_name.id, size(&at));
-        if grows {
-            let gap = Gap {
-                path: Vec::new(),
-                full: String::new(),
-                why: Some(TOO_DEEP),
+        // (Not where the header's asks would have no end (`Way`). Of a
+        // trait found by the value, an ask going on at this place at this
+        // type holds, as the walks of a type meet each type once: a type
+        // that holds itself through the impl's variables, `Rec { f:
+        // Slot(List(Rec)) }` of `Slot(a) where a: Display`, comes back to
+        // the same impl at the same type. A dictionary would hold itself.)
+        let canon = |ty: &Type| {
+            crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty))
+        };
+        let at = (
+            bound_trait_args.iter().map(canon).collect(),
+            canon(&resolved),
+        );
+        if linked && let Err(endless) = self.headers_asking.enter(lookup, span, at.0, at.1) {
+            linked = false;
+            let message = match endless {
+                Some(endless) if super::evidence::has_dictionary(trait_name) => {
+                    Some(self.endless_message(&endless))
+                }
+                None | Some((super::evidence::Again::Same, ..)) => None,
+                Some((.., ty)) => {
+                    let gap = Gap {
+                        path: Vec::new(),
+                        full: String::new(),
+                        why: Some(TOO_DEEP),
+                    };
+                    Some(self.gap_message(trait_name, &ty, &gap))
+                }
             };
-            let message = self.gap_message(trait_name, &asking[0], &gap);
-            self.error(Code::MissingTraitImpl, message, span);
-        }
-        let linked = linked && !grows && !asking.contains(&at);
-        if guarded && linked {
-            self.headers_asking.push((lookup, span, at));
+            if let Some(message) = message {
+                self.error(Code::MissingTraitImpl, message, span);
+            }
         }
         // (What the impl asks is asked on the route the type took.)
         if Self::is_decode(trait_name)
@@ -2845,8 +2828,8 @@ impl TypeChecker {
                 subs.push(ev);
             }
         }
-        if guarded && linked {
-            self.headers_asking.pop();
+        if linked {
+            self.headers_asking.leave();
         }
         // (A written impl decodes it: what the impl's method asks of the
         // types it is at is owed here, as a call of it here owes it.)

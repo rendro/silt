@@ -287,6 +287,30 @@ impl TypeChecker {
         ty
     }
 
+    /// The type the parameter `param` of a function or a method writes: of
+    /// `type a`, which brings `a` into scope for the rest of the signature
+    /// and its `where` clauses, the type's run-time value, `TypeOf(a)`;
+    /// else its annotation. None without one.
+    pub(super) fn written_param_type(
+        &mut self,
+        param: &Param,
+        names: &mut HashMap<Symbol, Type>,
+    ) -> Option<Type> {
+        match param.kind {
+            ParamKind::Type => {
+                let PatternKind::Ident(name) = param.pattern.kind else {
+                    unreachable!("parser guarantees `type` params use an Ident pattern")
+                };
+                let var = self.type_param_var(names, name, param.pattern.span);
+                if let Type::Var(v) = var {
+                    self.valued_vars.insert(v);
+                }
+                Some(Type::type_of(var))
+            }
+            ParamKind::Data => Some(self.resolve_type_expr(param.ty.as_ref()?, names)),
+        }
+    }
+
     /// The type the impl `ti` is for, as impls are keyed: the canonical
     /// head of its target (an alias is the type it stands for).
     pub(super) fn impl_target(&self, ti: &TraitImpl) -> Option<TypeRef> {

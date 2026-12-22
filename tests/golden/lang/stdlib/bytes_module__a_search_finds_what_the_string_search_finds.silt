@@ -1,0 +1,34 @@
+-- `bytes.index_of`, `contains` and `split` give what `string.index_of`,
+-- `contains` and `split` give of the same ASCII text: every text of up to
+-- seven `a` and `b`, with every separator of up to three.
+import bytes
+import list
+import option
+import string
+
+fn words(longest: Int) -> List(String) {
+  1..longest
+    |> list.fold([[""]]) { all, _ ->
+      let last = list.last(all) |> option.unwrap_or([])
+      list.append(all, list.flat_map(last) { w -> ["{w}a", "{w}b"] })
+    }
+    |> list.flatten
+}
+
+fn main() {
+  let texts = words(7)
+  let needles = words(3)
+  let wrong = list.flat_map(texts) { text ->
+    let b = bytes.from_string(text)
+    list.filter(needles) { needle ->
+      let n = bytes.from_string(needle)
+      let pieces = bytes.split(b, n) |> list.map(bytes.to_string_lossy)
+      bytes.index_of(b, n) != string.index_of(text, needle)
+        || bytes.contains(b, n) != string.contains(text, needle)
+        || pieces != string.split(text, needle)
+    }
+      |> list.map { needle -> (text, needle) }
+  }
+  println((list.length(texts), list.length(needles)))
+  println(wrong)
+}

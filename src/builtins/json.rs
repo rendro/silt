@@ -1,7 +1,7 @@
 //! The `json.*` builtin functions and the typed decoding `toml.*` shares.
 
 use super::data::{self, Data, Format};
-use super::decode::{self, Decoder, I64_MAX_PLUS_ONE, Numbers, Rules};
+use super::decode::{self, Decoder, Numbers, Rules};
 use super::registry::decoding::Family;
 use super::typed::{self, Type, builtins};
 use crate::typeinfo::FieldType;
@@ -115,18 +115,23 @@ fn syntax_offset(err: &serde_json::Error, text: &[u8]) -> usize {
     at.min(text.len())
 }
 
-/// `json`, which is made of data, with every number that is a whole
-/// number in `Int`'s range held as an `i64`, as `json.parse` reads one
-/// of a text.
+/// `json`, which is made of data, with every `f64` that `json.parse` reads
+/// as an `Int` held as that `i64`: that of the digits `json.stringify`
+/// writes of it. Below 2^53 they are the number's own; past it they are
+/// rounded (`1152921504606847000` for 2^60) and can be out of `Int`'s
+/// range (-2^63), so they are read, as `json.parse` reads them.
 fn whole_numbers(json: &mut serde_json::Value) {
     match json {
         serde_json::Value::Number(n) => {
-            if let Some(f) = n.as_f64()
-                && n.as_i64().is_none()
-                && f.fract() == 0.0
-                && (-I64_MAX_PLUS_ONE..I64_MAX_PLUS_ONE).contains(&f)
+            const OWN_DIGITS_BELOW: f64 = (1u64 << 53) as f64;
+            if n.is_f64()
+                && let Some(f) = n.as_f64().filter(|f| f.fract() == 0.0)
+                && let Some(whole) = match f.abs() < OWN_DIGITS_BELOW {
+                    true => Some(f as i64),
+                    false => exact_int(n.to_string().as_bytes()),
+                }
             {
-                *n = (f as i64).into();
+                *n = whole.into();
             }
         }
         serde_json::Value::Array(items) => items.iter_mut().for_each(whole_numbers),
@@ -749,6 +754,28 @@ mod tests {
         assert_eq!(at(&[key("o"), key("b"), Index(5)]), find("[true"));
         assert_eq!(at(&[key("none")]), 1);
     }
+
+    /// A whole `Float` below 2^53 is cast, one past it is read from its
+    /// digits: on both sides of the border the cast and the digits are one
+    /// number, so where the border is cannot be seen.
+    #[test]
+    fn a_whole_float_is_the_int_of_its_digits_on_both_sides_of_the_cast() {
+        let border = 2f64.powi(53);
+        for f in [0.0, 1.0, 1e15, border - 1.0, border, border + 2.0] {
+            for f in [f, -f] {
+                let mut json = serde_json::Value::from(f);
+                let digits = exact_int(json.to_string().as_bytes());
+                assert_eq!(digits, Some(f as i64), "{f}");
+                whole_numbers(&mut json);
+                assert_eq!(json, serde_json::Value::from(f as i64), "{f}");
+            }
+        }
+        // Further out the digits are rounded, and count.
+        let mut json = serde_json::Value::from(2f64.powi(60));
+        whole_numbers(&mut json);
+        assert_eq!(json, serde_json::Value::from(1152921504606847000i64));
+    }
+
     use crate::builtins::decode::shown;
     use crate::typeinfo::{FieldType, TypeInfo};
 

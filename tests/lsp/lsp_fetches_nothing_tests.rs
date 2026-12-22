@@ -388,3 +388,94 @@ fn a_rename_edits_no_fetched_git_dependency() {
     client.shutdown();
     let _ = fs::remove_dir_all(&ws);
 }
+
+/// A silt.lock that is out of date for a package in the checkout of a git
+/// dependency (it names it by a path) is an error whose help keeps the
+/// pins: `silt check`, not `silt update`. After it the server reads the
+/// package, at the same commit though the branch has moved. FAILS on the
+/// base: "run `silt update`".
+#[test]
+fn an_out_of_date_lock_is_mended_without_moving_a_pin() {
+    if !git_installed() {
+        eprintln!("SKIP: `git` is not installed");
+        return;
+    }
+    let ws = std::env::temp_dir().join(format!("silt_lsp_old_lock_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&ws);
+    fs::create_dir_all(&ws).unwrap();
+    let ws = silt::testing::source::canonical_path(&ws);
+    fs::write(ws.join("gitconfig"), "").unwrap();
+    let package = |dir: &Path, name: &str, deps: &str, file: &str, body: &str| {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}\n"
+        );
+        fs::write(dir.join("silt.toml"), manifest).unwrap();
+        fs::write(dir.join("src").join(file), body).unwrap();
+    };
+    let repo = ws.join("dep");
+    let inner = "pub fn one() -> Int {\n  1\n}\n";
+    package(&repo.join("inner"), "inner", "", "lib.silt", inner);
+    let lib = "import inner\n\npub fn two() -> Int {\n  inner.one() + 1\n}\n";
+    package(
+        &repo,
+        "dep",
+        "inner = { path = \"inner\" }",
+        "lib.silt",
+        lib,
+    );
+    git(&ws, &repo, &["init", "-q", "-b", "main"]);
+    git(&ws, &repo, &["add", "."]);
+    git(&ws, &repo, &["commit", "-q", "-m", "dep"]);
+    let app = ws.join("app");
+    let main = "import dep\n\nfn main() {\n  println(dep.two())\n}\n";
+    let dep = "dep = { git = \"../dep\", branch = \"main\" }";
+    package(&app, "app", dep, "main.silt", main);
+    let check = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_silt"))
+            .arg("check")
+            .current_dir(&app)
+            .envs(hermetic_env(&ws))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        fs::read_to_string(app.join("silt.lock")).unwrap()
+    };
+    let lock = check();
+    let entry = lock.find("name = \"inner\"").expect("an entry of `inner`");
+    let old = "name = \"inner\"\nversion = \"0.1.0\"\nsource = { path = \"../elsewhere/inner\" }\n";
+    fs::write(app.join("silt.lock"), format!("{}{old}", &lock[..entry])).unwrap();
+    fs::write(repo.join("src/later.silt"), "pub fn three() { 3 }\n").unwrap();
+    git(&ws, &repo, &["add", "."]);
+    git(&ws, &repo, &["commit", "-q", "-m", "later"]);
+
+    let main_uri = path_to_uri(&app.join("src/main.silt"));
+    let env = hermetic_env(&ws);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let mut client = LspClient::spawn_with_root_and_env(Some(&path_to_uri(&app)), &env);
+    client.did_open(&main_uri, main);
+    let published = client.recv_until("the error of the lock", |msg| {
+        messages(msg)
+            .iter()
+            .any(|m| m.starts_with("silt.lock is out of date for dependency `inner`"))
+    });
+    let found = messages(&published).join("\n");
+    assert!(
+        found.contains("help: run `silt check` to write silt.lock again")
+            && !found.contains("silt update")
+            && !found.contains("fixed in its repository"),
+        "{found}"
+    );
+    client.shutdown();
+
+    assert_eq!(check(), lock);
+    let mut client = LspClient::spawn_with_root_and_env(Some(&path_to_uri(&app)), &env);
+    let published = client.did_open_and_wait(&main_uri, main);
+    assert_eq!(
+        messages(&published),
+        Vec::<String>::new(),
+        "got {published}"
+    );
+    client.shutdown();
+    let _ = fs::remove_dir_all(&ws);
+}

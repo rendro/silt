@@ -785,6 +785,7 @@ dependencies = [
  "lsp-server",
  "lsp-types",
  "md-5",
+ "memchr",
  "mimalloc",
  "parking_lot",
  "percent-encoding",

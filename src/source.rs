@@ -6,7 +6,7 @@
 //! carry byte offsets, and whoever prints a position asks the map for it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The identity of a file in a [`SourceMap`]. The first file added to a
 /// map gets `FileId::default()`, so a tool that works on one text alone
@@ -119,6 +119,8 @@ pub struct SourceFile {
     /// one, whose lines are `line_starts` (see `lsp_lines`).
     #[cfg(feature = "lsp")]
     lsp_line_starts: Option<Vec<u32>>,
+    /// The text as `hiding_userinfo` gives it, made when it is first asked for.
+    hidden: OnceLock<Box<SourceFile>>,
 }
 
 impl SourceFile {
@@ -138,7 +140,19 @@ impl SourceFile {
             line_starts,
             #[cfg(feature = "lsp")]
             lsp_line_starts,
+            hidden: OnceLock::new(),
         }
+    }
+
+    /// This file, a manifest, with the user and password of each URL in
+    /// it shown as `*`s (`git::mask_manifest_text`): the same lines, and
+    /// in each as many characters. Made once, however many diagnostics
+    /// show a line of it.
+    pub(crate) fn hiding_userinfo(&self) -> &SourceFile {
+        self.hidden.get_or_init(|| {
+            let hidden = crate::git::mask_manifest_text(&self.text);
+            Box::new(SourceFile::new(self.path.clone(), hidden.into()))
+        })
     }
 
     /// `at` moved back onto the text: no further than its end, and onto
