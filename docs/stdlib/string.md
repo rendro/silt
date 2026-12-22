@@ -473,10 +473,10 @@ fn main() {
 string.lines(s: String) -> List(String)
 ```
 
-Splits `s` on `\n` newline characters. A trailing newline does *not* produce
-an empty final element, so `"a\nb\n"` yields `["a", "b"]`. A trailing `\r`
-on each line is stripped, which normalises `\r\n` line endings from Windows
-sources.
+The lines of `s`, without their line ends, `\n` or `\r\n`. A trailing
+newline does *not* produce an empty final element, so `"a\nb\n"` yields
+`["a", "b"]`. A `\r` with no `\n` after it is a character of its line, as
+for `io.read_line` and `stream.file_lines`.
 
 ```silt
 import string
@@ -487,9 +487,6 @@ fn main() {
   println(string.lines("")) -- []
 }
 ```
-
-Input containing `\r\n` sequences (Windows line endings) has the trailing
-`\r` on each line stripped automatically.
 
 
 ## `string.pad_left`

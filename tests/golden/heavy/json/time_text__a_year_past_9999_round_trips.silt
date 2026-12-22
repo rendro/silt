@@ -1,6 +1,7 @@
--- A date of a year past 9999 is shown without a sign (12026-01-01), and
--- json and toml write it so; their decoders read such a year back, for
--- a Date and a DateTime field, so it round-trips like any other date.
+-- A date of a year past 9999 is shown with a sign (+12026-01-01), and
+-- json and toml write it so; their decoders read such a year back, with
+-- the sign or without one, for a Date and a DateTime field, so it
+-- round-trips like any other date.
 -- (TOML's literal has four digits for the year: toml writes a string.)
 -- A year before 0 is shown with its sign and reads back too. A year
 -- padded with zeros is no text silt writes, and stays refused.
