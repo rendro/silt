@@ -1157,18 +1157,27 @@ impl TypeChecker {
     /// than its trait has parameters (`trait Bad: Holds(Int, String)` for
     /// `trait Holds(a)`).
     pub(super) fn check_trait_arity(&mut self, t: &TraitDecl) {
-        for m in &t.methods {
-            for wc in &m.where_clauses {
-                if let Some(tr) = (self.named_trait(wc.trait_res, wc.trait_name))
-                    .filter(|tr| self.tables.traits.contains_key(tr))
-                {
-                    self.trait_args_fit(
-                        tr,
-                        (wc.trait_module, wc.trait_name),
-                        wc.trait_args.len(),
-                        (m.span, false),
-                    );
-                }
+        let header = (t.param_where_clauses.iter()).map(|wc| (wc, wc.trait_name_span));
+        let methods =
+            (t.methods.iter()).flat_map(|m| m.where_clauses.iter().map(|wc| (wc, m.span)));
+        for (wc, span) in header.chain(methods) {
+            if let Some(tr) = (self.named_trait(wc.trait_res, wc.trait_name))
+                .filter(|tr| self.tables.traits.contains_key(tr))
+            {
+                let written = (wc.trait_module, wc.trait_name);
+                self.trait_args_fit(tr, written, wc.trait_args.len(), (span, false));
+            }
+        }
+        // (No impl of the trait is asked a bound that is an error.)
+        let key = self.own_trait(t.name);
+        if let Some(mut asked) = (self.tables.traits.get_mut(&key))
+            .map(|info| std::mem::take(&mut info.param_where_clauses))
+        {
+            asked.retain(|(_, bound, args)| {
+                (self.tables.traits.get(bound)).is_none_or(|info| info.params.len() == args.len())
+            });
+            if let Some(info) = self.tables.traits.get_mut(&key) {
+                info.param_where_clauses = asked;
             }
         }
         let own: std::collections::HashSet<Symbol> = t.params.iter().copied().collect();
@@ -1300,49 +1309,34 @@ impl TypeChecker {
             let outer_signature = std::mem::replace(&mut self.resolving_signature, true);
             let mut param_types = Vec::new();
             for param in &m.params {
-                let ty = match param.kind {
-                    ParamKind::Type => {
-                        let name = match &param.pattern.kind {
-                            PatternKind::Ident(n) => *n,
-                            _ => {
-                                unreachable!("parser guarantees `type` params use an Ident pattern")
-                            }
-                        };
-                        let var = self.type_param_var(&mut param_map, name, param.pattern.span);
-                        if let Type::Var(v) = var {
-                            self.valued_vars.insert(v);
-                        }
-                        Type::type_of(var)
+                let ty = match self.written_param_type(param, &mut param_map) {
+                    Some(ty) => ty,
+                    // Bare `self` is `Self`.
+                    None if matches!(&param.pattern.kind,
+                        PatternKind::Ident(n) if *n == intern("self")) =>
+                    {
+                        self_var.clone()
                     }
-                    ParamKind::Data => {
-                        if let Some(te) = &param.ty {
-                            self.resolve_type_expr(te, &mut param_map)
-                        } else if matches!(&param.pattern.kind,
-                            PatternKind::Ident(n) if *n == intern("self"))
-                        {
-                            // Bare `self` is `Self`.
-                            self_var.clone()
-                        } else {
-                            let what = match &param.pattern.kind {
-                                PatternKind::Ident(n) => format!("parameter '{n}'"),
-                                _ => "a parameter".to_string(),
-                            };
-                            self.errors.push(
-                                Diagnostic::error(
-                                    Code::InvalidTraitDeclaration,
-                                    param.pattern.span,
-                                    format!(
-                                        "{what} of trait method '{}.{}' has no type annotation",
-                                        t.name, m.name
-                                    ),
-                                )
-                                .with_help(
-                                    "a trait declares complete signatures: annotate each \
-                                     parameter but `self` (`other: Self`, `x: Int`, `x: a`)",
+                    None => {
+                        let what = match &param.pattern.kind {
+                            PatternKind::Ident(n) => format!("parameter '{n}'"),
+                            _ => "a parameter".to_string(),
+                        };
+                        self.errors.push(
+                            Diagnostic::error(
+                                Code::InvalidTraitDeclaration,
+                                param.pattern.span,
+                                format!(
+                                    "{what} of trait method '{}.{}' has no type annotation",
+                                    t.name, m.name
                                 ),
-                            );
-                            Type::Error
-                        }
+                            )
+                            .with_help(
+                                "a trait declares complete signatures: annotate each \
+                                 parameter but `self` (`other: Self`, `x: Int`, `x: a`)",
+                            ),
+                        );
+                        Type::Error
                     }
                 };
                 param_types.push(ty);
@@ -1462,6 +1456,18 @@ impl TypeChecker {
                     }
                     return None;
                 };
+                // (A parameter the trait does not have is reported by its
+                // name.)
+                if let Some(var) = param_names.get(&wc.type_param).cloned()
+                    && !self.bound_fits_kind(
+                        &var,
+                        (wc.type_param, false),
+                        bound,
+                        wc.trait_name_span,
+                    )
+                {
+                    return None;
+                }
                 let args: Vec<Type> = (wc.trait_args.iter())
                     .map(|te| self.resolve_type_expr(te, &mut param_names))
                     .collect();
@@ -3351,35 +3357,22 @@ impl TypeChecker {
     ) -> (Vec<Type>, Type) {
         let mut param_types = Vec::new();
         for (i, param) in method.params.iter().enumerate() {
-            let ty = match param.kind {
-                ParamKind::Type => {
-                    let name = match &param.pattern.kind {
-                        PatternKind::Ident(n) => *n,
-                        _ => {
-                            unreachable!("parser guarantees `type` params use an Ident pattern")
-                        }
-                    };
-                    let var = self.type_param_var(param_map, name, param.pattern.span);
-                    if let Type::Var(v) = var {
-                        self.valued_vars.insert(v);
-                    }
-                    Type::type_of(var)
+            let ty = match (
+                self.written_param_type(param, param_map),
+                expected_params.get(i),
+            ) {
+                (Some(ty), _) => ty,
+                (None, Some(declared)) => declared.clone(),
+                // Bare `self` of a method the trait does not declare
+                // (reported above): the impl's type.
+                (None, None)
+                    if i == 0
+                        && matches!(&param.pattern.kind,
+                            PatternKind::Ident(n) if *n == self_sym) =>
+                {
+                    body_self.clone()
                 }
-                ParamKind::Data => {
-                    if let Some(te) = &param.ty {
-                        self.resolve_type_expr(te, param_map)
-                    } else if let Some(declared) = expected_params.get(i) {
-                        declared.clone()
-                    } else if i == 0
-                        && matches!(&param.pattern.kind, PatternKind::Ident(n) if *n == self_sym)
-                    {
-                        // Bare `self` of a method the trait does not
-                        // declare (reported above): the impl's type.
-                        body_self.clone()
-                    } else {
-                        self.fresh_var()
-                    }
-                }
+                (None, None) => self.fresh_var(),
             };
             param_types.push(ty);
         }
