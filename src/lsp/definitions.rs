@@ -13,8 +13,7 @@ use super::state::DefInfo;
 // ── Build definitions map from declarations ────────────────────────
 
 /// `defs`, the definitions of the module `module` of `session`, with
-/// the signature the checker writes for each of its generic functions,
-/// for hover.
+/// the signature of each of its functions.
 pub(super) fn with_signatures(
     mut defs: HashMap<Symbol, DefInfo>,
     session: &crate::session::Session,
@@ -27,7 +26,6 @@ pub(super) fn with_signatures(
         if let Some(crate::typechecker::names::Binding::Def(id)) = analysis.scope.values.get(name)
             && session.defs().get(*id).module == module
             && let Some(signature) = session.tables().signature_of(*id)
-            && signature.generic
         {
             def.signature = Some(signature.clone());
         }

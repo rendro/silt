@@ -152,39 +152,23 @@ impl Server {
         }
     }
 
-    /// The text of the signature `s` as the open document `doc` writes it:
-    /// its types by [`Server::written_here`], its bounds' traits by
-    /// [`Server::written_trait_here`].
+    /// The signature `s` as the open document `doc` writes it, the
+    /// function called `name` (`fn m.f`): its types by
+    /// [`Server::written_here`], its bounds' traits by
+    /// [`Server::written_trait_here`]; a `()` result only with `unit`.
     pub(super) fn written_signature(
         &self,
         doc: &Document,
         s: &crate::typechecker::Signature,
-    ) -> String {
-        let name = format!("fn {}", s.parts.name);
+        name: &str,
+        unit: bool,
+    ) -> (String, Vec<[u32; 2]>) {
         s.written(
-            &name,
-            false,
-            &|t| format!("{}", self.written_here(doc, t)),
+            name,
+            unit,
+            &|t| self.written_here(doc, t).to_string(),
             &|t| self.written_trait_here(doc, t),
         )
-    }
-
-    /// The definition `def` with its types as [`Server::written_here`]
-    /// writes them in `doc`, and its signature's text with them and its
-    /// bounds' traits as `doc` writes them.
-    pub(super) fn written_def(&self, doc: &Document, def: &DefInfo) -> DefInfo {
-        DefInfo {
-            ty: def.ty.as_ref().map(|ty| self.written_here(doc, ty)),
-            signature: (def.signature.as_ref()).map(|s| crate::typechecker::Signature {
-                text: self.written_signature(doc, s),
-                generic: s.generic,
-                ty: self.written_here(doc, &s.ty),
-                parts: s.parts.clone(),
-            }),
-            params: def.params.clone(),
-            fields: def.fields.clone(),
-            doc: def.doc.clone(),
-        }
     }
 
     /// The module the name `name` stands for in the open document `doc`:

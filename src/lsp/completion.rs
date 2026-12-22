@@ -135,23 +135,15 @@ impl Server {
         let mut groups = vec![3; keywords_end];
         for (label, kind) in names {
             let name = intern(&label);
-            let written = |doc, t: &Type| self.written_here(doc, t);
             let (group, item) = if let Some(doc) = doc
                 && let Some(def) = doc.definitions.get(&name)
             {
-                let item = def_item(label, kind, Some(def), &|t| written(doc, t), &|s| {
-                    s.text.clone()
-                });
-                (1, item)
+                (1, self.def_item(doc, label, kind, Some(def)))
             } else if let Some(doc) = doc
                 && let Some(view) = self.item_module(doc, name)
             {
                 let def = view.definitions.get(&name);
-                let signature = |s: &_| self.written_signature(doc, s);
-                (
-                    1,
-                    def_item(label, kind, def, &|t| written(doc, t), &signature),
-                )
+                (1, self.def_item(doc, label, kind, def))
             } else {
                 let documentation = (self.builtin_docs.get(&label))
                     .map(|d| Documentation::MarkupContent(super::conversions::markdown(d.clone())));
@@ -558,13 +550,8 @@ impl Server {
             .members
             .iter()
             .map(|(member, kind)| {
-                def_item(
-                    resolve(*member),
-                    *kind,
-                    view.definitions.get(member),
-                    &|t| self.written_here(doc, t),
-                    &|s| self.written_signature(doc, s),
-                )
+                let def = view.definitions.get(member);
+                self.def_item(doc, resolve(*member), *kind, def)
             })
             .collect();
         items.sort_by(|a, b| a.label.cmp(&b.label));
@@ -679,27 +666,32 @@ fn method_items(methods: Vec<TraitMethod>) -> Vec<CompletionItem> {
     items
 }
 
-/// The completion item of `label`, of the kind `kind`, defined by
-/// `def`: with its signature or type as `signature` and `written` write
-/// them, and its doc.
-fn def_item(
-    label: String,
-    kind: CompletionItemKind,
-    def: Option<&DefInfo>,
-    written: &dyn Fn(&Type) -> Type,
-    signature: &dyn Fn(&crate::typechecker::Signature) -> String,
-) -> CompletionItem {
-    CompletionItem {
-        label,
-        kind: Some(kind),
-        detail: def.and_then(|d| match &d.signature {
-            Some(s) => Some(signature(s)),
-            None => d.ty.as_ref().map(|t| format!("{}", written(t))),
-        }),
-        documentation: def
-            .and_then(|d| d.doc.clone())
-            .map(|d| Documentation::MarkupContent(super::conversions::markdown(d))),
-        ..CompletionItem::default()
+impl Server {
+    /// The completion item of `label`, of the kind `kind`, defined by
+    /// `def`: with its signature, if it is a generic function, or its type
+    /// as the open document `doc` writes them, and its doc.
+    fn def_item(
+        &self,
+        doc: &Document,
+        label: String,
+        kind: CompletionItemKind,
+        def: Option<&DefInfo>,
+    ) -> CompletionItem {
+        let detail = def.and_then(|def| match &def.signature {
+            Some(s) if s.generic => {
+                Some(self.written_signature(doc, s, &format!("fn {}", s.name), false).0)
+            }
+            _ => (def.ty.as_ref()).map(|ty| self.written_here(doc, ty).to_string()),
+        });
+        CompletionItem {
+            label,
+            kind: Some(kind),
+            detail,
+            documentation: def
+                .and_then(|d| d.doc.clone())
+                .map(|d| Documentation::MarkupContent(super::conversions::markdown(d))),
+            ..CompletionItem::default()
+        }
     }
 }
 

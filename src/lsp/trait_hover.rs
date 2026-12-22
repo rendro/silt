@@ -7,7 +7,7 @@ use crate::ast::{
     Decl, FnDecl, PatternKind, TraitDecl, TypeBody, TypeDecl, TypeExpr, TypeExprKind,
 };
 use crate::builtins::registry::docs::{
-    Qualify, opaque_declaration, signature, trait_declaration, type_declaration, type_expr,
+    Qualify, declared_trait, declared_type, signature, trait_declaration, type_expr,
 };
 use crate::defs::{DefKind, Res, TraitId, TypeId};
 use crate::intern::resolve;
@@ -68,19 +68,10 @@ impl Server {
             return Some((decl.clone(), None));
         }
         let (name, module) = crate::defs::builtin_trait_of_id(id.0)?;
-        match module {
-            None => crate::typechecker::builtin_trait_decls()
-                .into_iter()
-                .find(|t| resolve(t.name) == name)
-                .map(|decl| (decl, None)),
-            Some(module) => {
-                let registry = crate::builtins::registry::registry();
-                let of = registry.modules.iter().find(|m| m.name == module)?;
-                let program = crate::builtins::registry::parse(of.traits);
-                let decl = declared(&program.decls, |t| resolve(t.name) == name)?;
-                Some((decl.clone(), Some(Qualify::of(of))))
-            }
-        }
+        declared_trait(&match module {
+            None => name.to_string(),
+            Some(module) => format!("{module}.{name}"),
+        })
     }
 
     /// The trait `prefix` names in the open document `doc` (`Greet`, a
@@ -275,28 +266,14 @@ impl Server {
         let def = session.defs().get(id.0);
         let name = resolve(def.name);
         let impls = (self.impls_line(doc, id)).map_or(String::new(), |line| format!("\n\n{line}"));
-        let Some(module) = def.module.builtin_name() else {
-            return prelude_type_declaration(&name)
-                .map(|text| super::conversions::code_block(&text) + &impls);
+        let name = match def.module.builtin_name() {
+            Some(module) => format!("{module}.{name}"),
+            None => name,
         };
-        let registry = crate::builtins::registry::registry();
-        let of = registry.modules.iter().find(|m| m.name == module)?;
-        let q = Qualify::of(of);
-        let program = crate::builtins::registry::parse(of.types);
-        let declaration = match program.decls.iter().find_map(|decl| match decl {
-            Decl::Type(td) if resolve(td.name) == name => Some(td),
-            _ => None,
-        }) {
-            Some(td) => type_declaration(td, Some(&q), true),
-            // An opaque handle: its name and its type arguments.
-            None => {
-                let (_, arity) = of.opaque.iter().find(|(opaque, _)| *opaque == name)?;
-                opaque_declaration(&format!("{module}.{name}"), *arity)
-            }
-        };
+        let (declaration, _) = declared_type(&name)?;
         let mut value = super::conversions::code_block(&declaration) + &impls;
         if let Some(text) = crate::builtins::registry::docs::type_docs()
-            .get(&format!("{module}.{name}"))
+            .get(&name)
             .map(|section| below_signature(section))
             .filter(|text| !text.is_empty())
         {
@@ -304,27 +281,6 @@ impl Server {
         }
         Some(value)
     }
-}
-
-/// The declaration of the prelude's type `name`: an enum's
-/// (`Option(a)`), one variant a line; another's its name and its type
-/// parameters (`type Int`, `type Map(k, v)`). `None` for a name no
-/// program writes (`TypeOf`).
-fn prelude_type_declaration(name: &str) -> Option<String> {
-    let program = crate::builtins::registry::parse(crate::builtins::registry::PRELUDE_TYPES);
-    if let Some(td) = program.decls.iter().find_map(|decl| match decl {
-        Decl::Type(td) if resolve(td.name) == name => Some(td),
-        _ => None,
-    }) {
-        return Some(type_declaration(td, None, true));
-    }
-    let params = match crate::types::builtins::lookup(name)?.arity? {
-        0 => "",
-        1 => "(a)",
-        2 => "(k, v)",
-        _ => return None,
-    };
-    Some(format!("type {name}{params}"))
 }
 
 /// The fields of silt's own variant `qualified` (`Some` of the prelude,

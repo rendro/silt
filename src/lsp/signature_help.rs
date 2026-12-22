@@ -5,6 +5,7 @@ use lsp_types::{
     Documentation, ParameterInformation, ParameterLabel, SignatureHelp, SignatureInformation,
 };
 
+use crate::builtins::registry::docs::with_params;
 use crate::intern::{intern, resolve};
 use crate::lexer::{Tok, Token};
 use crate::types::Type;
@@ -46,33 +47,18 @@ impl Server {
         {
             let m = (self.trait_call_methods(doc, id).into_iter())
                 .find(|m| resolve(m.name) == method)?;
-            let params_info = (m.params.iter())
-                .map(|range| ParameterInformation {
-                    label: ParameterLabel::LabelOffsets(*range),
-                    documentation: None,
-                })
-                .collect();
-            return Some(self.signature(m.label, params_info, m.doc, active_param));
+            return Some(self.signature((m.label, m.params), m.doc, active_param));
         }
 
         // What the name called means where it is written, as hover finds
         // it: a local (or a parameter) that is spelled like a function is
         // not that function, and a definition is the one the name reaches.
-        let (label, params_info, doc_text) = match self.callee(uri, doc, &fn_name, callee_at) {
+        let (label, doc_text) = match self.callee(uri, doc, &fn_name, callee_at) {
             Callee::Local(ty) => {
-                let (label, params_info) = local_signature(&self.written_here(doc, &ty?))?;
-                (label, params_info, None)
+                (local_signature(&self.written_here(doc, &ty?))?, None)
             }
-            Callee::Own(def) => {
-                let (label, params_info) =
-                    build_signature_from_def(&fn_name, &self.written_def(doc, def));
-                (label, params_info, def.doc.clone())
-            }
-            Callee::Definition(def) => {
-                let (label, params_info) =
-                    build_signature_from_def(&fn_name, &self.written_def(doc, &def));
-                (label, params_info, def.doc)
-            }
+            Callee::Own(def) => (self.def_signature(doc, &fn_name, def), def.doc.clone()),
+            Callee::Definition(def) => (self.def_signature(doc, &fn_name, &def), def.doc),
             Callee::Builtin(name) => self.builtin_signature(&name)?,
             Callee::Unknown => {
                 // No analysis says it: by the name, in definitions first,
@@ -89,17 +75,13 @@ impl Server {
                         .and_then(|mut view| view.definitions.remove(&fn_sym)),
                 };
                 match doc.definitions.get(&fn_sym).or(imported.as_ref()) {
-                    Some(def) => {
-                        let (label, params_info) =
-                            build_signature_from_def(&fn_name, &self.written_def(doc, def));
-                        (label, params_info, def.doc.clone())
-                    }
+                    Some(def) => (self.def_signature(doc, &fn_name, def), def.doc.clone()),
                     None => self.builtin_signature(&fn_name)?,
                 }
             }
         };
 
-        Some(self.signature(label, params_info, doc_text, active_param))
+        Some(self.signature(label, doc_text, active_param))
     }
 
     /// What the callee `fn_name`, whose last name starts at byte `at` of
@@ -160,62 +142,72 @@ impl Server {
     /// prelude, a variant: `Some`, `channel.Message`), with each parameter
     /// where the signature writes it, and its stdlib markdown: its own
     /// section (of the globals page, for one of the prelude).
-    fn builtin_signature(
-        &self,
-        name: &str,
-    ) -> Option<(String, Vec<ParameterInformation>, Option<String>)> {
-        let doc_text = self.builtin_docs.get(name).cloned();
-        // A variant: as its enum declares it, `Some(a)`.
-        let Some(row) = crate::builtins::registry::registry().named(name) else {
-            let def = DefInfo {
-                ty: None,
-                signature: None,
-                params: Vec::new(),
-                fields: Some(super::trait_hover::builtin_variant_fields(name)?),
-                doc: None,
-            };
-            let (label, params_info) = build_signature_from_def(name, &def);
-            return Some((label, params_info, doc_text));
+    fn builtin_signature(&self, name: &str) -> Option<(Label, Option<String>)> {
+        let label = match crate::builtins::registry::registry().named(name) {
+            Some(row) => row.qualified_signature(row.module)?,
+            // A variant: as its enum declares it, `Some(a)`.
+            None => {
+                let fields = super::trait_hover::builtin_variant_fields(name)?;
+                with_params(format!("{name}("), fields.into_iter())
+            }
         };
-        let (label, ranges) = row.qualified_signature(row.module)?;
-        let params_info = ranges
-            .into_iter()
-            .map(|range| ParameterInformation {
-                label: ParameterLabel::LabelOffsets(range),
-                documentation: None,
-            })
-            .collect::<Vec<_>>();
-        Some((label, params_info, doc_text))
+        Some((label, self.builtin_docs.get(name).cloned()))
     }
 
-    /// The help of a call of the signature `label`, whose parameters are
-    /// `params_info`, documented by `doc_text`, at its parameter
+    /// The definition `def`, a function or a variant called `name`, as the
+    /// open document `doc` writes it: a variant as its enum declares it,
+    /// `Rect(Float, Float)`; a function with its bounds, `fn m.f(a: Int)
+    /// -> Int`; one no check typed with its parameters' names, `fn f(x)`.
+    pub(super) fn def_signature(&self, doc: &Document, name: &str, def: &DefInfo) -> Label {
+        if let Some(fields) = &def.fields {
+            return with_params(format!("{name}("), fields.iter().cloned());
+        }
+        let name = format!("fn {name}");
+        if let Some(signature) = &def.signature {
+            return self.written_signature(doc, signature, &name, true);
+        }
+        let label = format!("{name}(");
+        // (A `let` of a function names no parameters.)
+        let Some(Type::Fun(params, ret)) = &def.ty else {
+            return with_params(label, def.params.iter().cloned());
+        };
+        let params = params.iter().enumerate().map(|(i, ty)| {
+            let param = def.params.get(i).map_or("_", String::as_str);
+            match ty {
+                // (`type a`, whose type is `TypeOf(a)`.)
+                Type::Generic(head, args)
+                    if head.is_builtin(crate::defs::TYPE_OF) && args.len() == 1 =>
+                {
+                    format!("type {param}")
+                }
+                _ => format!("{param}: {}", self.written_here(doc, ty)),
+            }
+        });
+        let (text, ranges) = with_params(label, params);
+        (format!("{text} -> {}", self.written_here(doc, ret)), ranges)
+    }
+
+    /// The help of a call of the signature `label`, documented by `doc_text`, at its parameter
     /// `active_param`.
     fn signature(
         &self,
-        label: String,
-        params_info: Vec<ParameterInformation>,
+        (label, params): Label,
         doc_text: Option<String>,
         active_param: u32,
     ) -> SignatureHelp {
         // A client that does not read label offsets gets each
         // parameter as its text, a substring of the label.
-        let params_info = if self.label_offsets {
-            params_info
-        } else {
-            params_info
-                .into_iter()
-                .map(|p| match p.label {
-                    ParameterLabel::LabelOffsets([start, end]) => ParameterInformation {
-                        label: ParameterLabel::Simple(
-                            label[start as usize..end as usize].to_string(),
-                        ),
-                        documentation: p.documentation,
-                    },
-                    ParameterLabel::Simple(_) => p,
-                })
-                .collect()
-        };
+        let parameters = (params.into_iter())
+            .map(|[start, end]| ParameterInformation {
+                label: match self.label_offsets {
+                    true => ParameterLabel::LabelOffsets([start, end]),
+                    false => {
+                        ParameterLabel::Simple(label[start as usize..end as usize].to_string())
+                    }
+                },
+                documentation: None,
+            })
+            .collect();
 
         let documentation =
             doc_text.map(|d| Documentation::MarkupContent(super::conversions::markdown(d)));
@@ -224,7 +216,7 @@ impl Server {
             signatures: vec![SignatureInformation {
                 label,
                 documentation,
-                parameters: Some(params_info),
+                parameters: Some(parameters),
                 active_parameter: Some(active_param),
             }],
             active_signature: Some(0),
@@ -234,6 +226,9 @@ impl Server {
 }
 
 // ── Signature help helpers ─────────────────────────────────────────
+
+/// A signature's text and where each parameter is in it (byte offsets).
+type Label = (String, Vec<[u32; 2]>);
 
 /// What a call's callee is.
 enum Callee<'a> {
@@ -252,104 +247,12 @@ enum Callee<'a> {
 /// The signature of a local of the type `ty`, as hover writes the type
 /// (`Fn(Int) -> Int`), each parameter's type a parameter; `None` for a
 /// local that is no function.
-fn local_signature(ty: &Type) -> Option<(String, Vec<ParameterInformation>)> {
+fn local_signature(ty: &Type) -> Option<Label> {
     let Type::Fun(params, ret) = super::ast_walk::written_with_letters(ty) else {
         return None;
     };
-    let mut label = "Fn(".to_string();
-    let mut params_info = Vec::new();
-    for (i, param) in params.iter().enumerate() {
-        if i > 0 {
-            label.push_str(", ");
-        }
-        let start = label.len() as u32;
-        label.push_str(&param.to_string());
-        params_info.push(ParameterInformation {
-            label: ParameterLabel::LabelOffsets([start, label.len() as u32]),
-            documentation: None,
-        });
-    }
-    label.push_str(&format!(") -> {ret}"));
-    Some((label, params_info))
-}
-
-pub(super) fn build_signature_from_def(
-    name: &str,
-    def: &DefInfo,
-) -> (String, Vec<ParameterInformation>) {
-    // A variant: as its enum declares it, `Rect(Float, Float)`.
-    if let Some(fields) = &def.fields {
-        let mut label = format!("{name}(");
-        let mut params_info = Vec::new();
-        for (i, field) in fields.iter().enumerate() {
-            if i > 0 {
-                label.push_str(", ");
-            }
-            let start = label.len() as u32;
-            label.push_str(field);
-            params_info.push(ParameterInformation {
-                label: ParameterLabel::LabelOffsets([start, label.len() as u32]),
-                documentation: None,
-            });
-        }
-        label.push(')');
-        return (label, params_info);
-    }
-
-    let mut label = format!("fn {name}(");
-    let mut params_info = Vec::new();
-
-    // (A generic function with its variables named, `xs: m(Int)`.)
-    let ty = def.signature.as_ref().map(|s| &s.ty).or(def.ty.as_ref());
-    if let Some(Type::Fun(param_types, ret)) = ty {
-        for (i, pty) in param_types.iter().enumerate() {
-            let pname = def.params.get(i).map(|s| s.as_str()).unwrap_or("_");
-            // `type a` parameters carry compile-time type `TypeOf(a)` in the
-            // scheme. Render them as `type a` rather than leaking the
-            // internal descriptor name.
-            let param_label = match pty {
-                Type::Generic(sym, args)
-                    if sym.is_builtin(crate::defs::TYPE_OF) && args.len() == 1 =>
-                {
-                    format!("type {pname}")
-                }
-                _ => format!("{pname}: {pty}"),
-            };
-            let start = label.len() as u32;
-            label.push_str(&param_label);
-            let end = label.len() as u32;
-            if i + 1 < param_types.len() {
-                label.push_str(", ");
-            }
-            params_info.push(ParameterInformation {
-                label: ParameterLabel::LabelOffsets([start, end]),
-                documentation: None,
-            });
-        }
-        label.push_str(&format!(") -> {ret}"));
-        // The bounds, as hover writes them (`where a: Display`).
-        if let Some((_, bounds)) =
-            (def.signature.as_ref()).and_then(|s| s.text.split_once(" where "))
-        {
-            label.push_str(&format!(" where {bounds}"));
-        }
-    } else {
-        for (i, pname) in def.params.iter().enumerate() {
-            let start = label.len() as u32;
-            label.push_str(pname);
-            let end = label.len() as u32;
-            if i + 1 < def.params.len() {
-                label.push_str(", ");
-            }
-            params_info.push(ParameterInformation {
-                label: ParameterLabel::LabelOffsets([start, end]),
-                documentation: None,
-            });
-        }
-        label.push(')');
-    }
-
-    (label, params_info)
+    let (text, ranges) = with_params("Fn(".to_string(), params.iter().map(Type::to_string));
+    Some((format!("{text} -> {ret}"), ranges))
 }
 
 /// The call that the end of `tokens` is in, as the name written in
@@ -431,42 +334,4 @@ fn call_site(tokens: &[Tok]) -> Option<(String, u32, usize)> {
         return Some((format!("{module}.{name}"), piped(3), at));
     }
     Some((name, piped(1), at))
-}
-
-// ── Tests ─────────────────────────────────────────────────────────
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // ── build_signature_from_def ─────────────────────────────────
-
-    #[test]
-    fn test_build_signature_simple() {
-        let def = DefInfo {
-            signature: None,
-            fields: None,
-            ty: Some(Type::Fun(vec![Type::Int, Type::Int], Box::new(Type::Int))),
-            params: vec!["a".into(), "b".into()],
-            doc: None,
-        };
-        let (label, params) = build_signature_from_def("add", &def);
-        assert!(label.starts_with("fn add("));
-        assert!(label.contains("-> Int"));
-        assert_eq!(params.len(), 2);
-    }
-
-    #[test]
-    fn test_build_signature_no_type() {
-        let def = DefInfo {
-            signature: None,
-            fields: None,
-            ty: None,
-            params: vec!["x".into(), "y".into()],
-            doc: None,
-        };
-        let (label, params) = build_signature_from_def("foo", &def);
-        assert_eq!(label, "fn foo(x, y)");
-        assert_eq!(params.len(), 2);
-    }
 }

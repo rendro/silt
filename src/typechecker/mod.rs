@@ -2128,94 +2128,111 @@ fn rejected_type_name(name: &str) -> bool {
 
 pub(crate) use crate::types::canonical::{canonical_head, head_of_canon as head_of};
 
-/// A function's signature as an editor writes it. (The language server
-/// reads it, and the REPL's `:doc`.)
+/// A function's signature, for the language server and the REPL's
+/// `:doc`, which write it as the module that asks names its types and
+/// traits (`Signature::written`).
 #[derive(Debug, Clone)]
 #[cfg_attr(not(any(feature = "lsp", feature = "repl")), allow(dead_code))]
 pub struct Signature {
-    /// `fn twice(xs: m(Int)) -> m(Int) where m: Functor`, as the module
-    /// that declares the function writes it.
-    pub text: String,
-    /// Whether the function's type holds a type variable of its own: an
-    /// editor shows the signature of a generic function only.
-    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
-    pub generic: bool,
-    /// The function's type, its variables by those names
-    /// (`Fn(m(Int)) -> m(Int)`).
-    pub ty: Type,
-    /// The parts `Signature::written` writes the text from as another
-    /// module writes its types and traits.
-    pub parts: Box<SignatureParts>,
-}
-
-/// The parts of a [`Signature`]: the function's name, its parameters'
-/// names (with whether each is a `type` parameter) and its bounds, each
-/// variable's traits with their arguments.
-#[derive(Debug, Clone)]
-#[cfg_attr(not(any(feature = "lsp", feature = "repl")), allow(dead_code))]
-pub struct SignatureParts {
     /// (The editor writes the function by it; `:doc` by the name asked.)
     #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
     pub name: Symbol,
+    /// The parameters' names, with whether each is a `type` parameter.
     pub params: Vec<(String, bool)>,
-    pub bounds: Vec<(String, Vec<(TraitKey, Vec<Type>)>)>,
+    pub(crate) bounds: Bounds,
+    /// The function's type, its variables by the names the text shows
+    /// (`Fn(m(Int)) -> m(Int)`).
+    pub ty: Type,
+    /// Whether the function's type holds a type variable of its own.
+    #[cfg_attr(not(feature = "lsp"), allow(dead_code))]
+    pub generic: bool,
+}
+
+/// The bounds of a signature: each variable's traits with their
+/// arguments.
+pub(crate) type Bounds = Vec<(String, Vec<(TraitKey, Vec<Type>)>)>;
+
+/// The bounds `preds` states, each once, the variable bound first in
+/// front; `named` gives a type its variables' names.
+pub(crate) fn bounds_of(preds: &[Pred], named: &dyn Fn(&Type) -> Type) -> Bounds {
+    let mut bounds = Bounds::new();
+    for pred in preds {
+        let Pred::Trait {
+            tr, args, subject, ..
+        } = pred
+        else {
+            continue;
+        };
+        let Type::Rigid(subject) = named(subject) else {
+            continue;
+        };
+        let subject = resolve(subject.name);
+        let bound = (*tr, args.iter().map(named).collect());
+        match bounds.iter_mut().find(|(s, _)| *s == subject) {
+            Some((_, traits)) if traits.contains(&bound) => {}
+            Some((_, traits)) => traits.push(bound),
+            None => bounds.push((subject, vec![bound])),
+        }
+    }
+    bounds
+}
+
+/// ` where a: d.Area + Display` of `bounds`, each type written by `ty`
+/// and each trait by `tr`; nothing for none.
+#[cfg(any(feature = "lsp", feature = "repl"))]
+pub(crate) fn written_bounds(
+    bounds: &Bounds,
+    ty: &dyn Fn(&Type) -> String,
+    tr: &dyn Fn(TraitKey) -> String,
+) -> String {
+    let bound = |(t, args): &(TraitKey, Vec<Type>)| match args.is_empty() {
+        true => tr(*t),
+        false => {
+            let args: Vec<String> = args.iter().map(ty).collect();
+            format!("{}({})", tr(*t), args.join(", "))
+        }
+    };
+    let bounds: Vec<String> = (bounds.iter())
+        .map(|(subject, traits)| {
+            let traits: Vec<String> = traits.iter().map(bound).collect();
+            format!("{subject}: {}", traits.join(" + "))
+        })
+        .collect();
+    match bounds.is_empty() {
+        true => String::new(),
+        false => format!(" where {}", bounds.join(", ")),
+    }
 }
 
 #[cfg(any(feature = "lsp", feature = "repl"))]
 impl Signature {
     /// The text as a module writes it, the function called `name`
-    /// (`fn twice`; `:doc` writes a `()` result too, as it does a
-    /// builtin's): each type by `ty`, each
-    /// trait by `tr` (the editor's names: `Session::written_type_name`,
-    /// `Session::written_trait_name`).
+    /// (`fn twice`): each type by `ty`, each trait by `tr`, a `()` result
+    /// only with `unit`; and where each parameter is in it (byte offsets).
     pub(crate) fn written(
         &self,
         name: &str,
         unit: bool,
         ty: &dyn Fn(&Type) -> String,
         tr: &dyn Fn(TraitKey) -> String,
-    ) -> String {
-        let Type::Fun(param_types, ret) = &self.ty else {
-            return self.text.clone();
+    ) -> (String, Vec<[u32; 2]>) {
+        let (param_types, ret) = match &self.ty {
+            Type::Fun(params, ret) => (&params[..], Some(ret)),
+            _ => (&[][..], None),
         };
-        let params: Vec<String> = (self.parts.params.iter().zip(param_types))
-            .map(|((param, is_type), t)| match is_type {
+        let params = (self.params.iter().zip(param_types)).map(|((param, is_type), t)| {
+            match is_type {
                 true => format!("type {param}"),
                 false => format!("{param}: {}", ty(t)),
-            })
-            .collect();
-        let mut text = format!("{name}({})", params.join(", "));
-        if unit || !matches!(**ret, Type::Unit) {
+            }
+        });
+        let (mut text, ranges) =
+            crate::builtins::registry::docs::with_params(format!("{name}("), params);
+        if let Some(ret) = ret.filter(|ret| unit || !matches!(***ret, Type::Unit)) {
             text.push_str(&format!(" -> {}", ty(ret)));
         }
-        if let Some(bounds) = self.written_bounds(ty, tr) {
-            text.push_str(&format!(" where {bounds}"));
-        }
-        text
-    }
-
-    /// The bounds as a module writes them (`a: d.Area + Display`), or None
-    /// where there are none.
-    pub(crate) fn written_bounds(
-        &self,
-        ty: &dyn Fn(&Type) -> String,
-        tr: &dyn Fn(TraitKey) -> String,
-    ) -> Option<String> {
-        let bounds: Vec<String> = (self.parts.bounds.iter())
-            .map(|(subject, traits)| {
-                let traits: Vec<String> = (traits.iter())
-                    .map(|(t, args)| match args.is_empty() {
-                        true => tr(*t),
-                        false => {
-                            let args: Vec<String> = args.iter().map(ty).collect();
-                            format!("{}({})", tr(*t), args.join(", "))
-                        }
-                    })
-                    .collect();
-                format!("{subject}: {}", traits.join(" + "))
-            })
-            .collect();
-        (!bounds.is_empty()).then(|| bounds.join(", "))
+        text.push_str(&written_bounds(&self.bounds, ty, tr));
+        (text, ranges)
     }
 }
 

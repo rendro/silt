@@ -20,7 +20,8 @@ use crate::lexer::Lexer;
 use crate::session::{Config, Entry, LockPolicy, ProjectSetup, Session};
 use crate::source::{FileId, SourceMap, Span};
 use crate::typechecker::names::Binding;
-use crate::types::{Pred, Scheme, Type, substitute_vars};
+use crate::typechecker::{bounds_of, written_bounds};
+use crate::types::{Scheme, Type, substitute_vars};
 use crate::value::Value;
 use crate::vm::Vm;
 
@@ -519,39 +520,11 @@ pub(crate) fn written_scheme(
     };
     let mut text = show(&substitute_vars(&scheme.ty, &letters));
     // Each lettered variable's bounds, in the order of the letters.
-    let mut bounds: Vec<(String, Vec<String>)> = Vec::new();
-    for pred in &scheme.preds {
-        let Pred::Trait {
-            tr, args, subject, ..
-        } = pred
-        else {
-            continue;
-        };
-        let subject = substitute_vars(subject, &letters);
-        if !matches!(subject, Type::Rigid(_)) {
-            continue;
-        }
-        let mut bound = named(tr.id.0, tr.name).unwrap_or_else(|| tr.to_string());
-        if !args.is_empty() {
-            let args: Vec<String> = (args.iter())
-                .map(|arg| show(&substitute_vars(arg, &letters)))
-                .collect();
-            bound.push_str(&format!("({})", args.join(", ")));
-        }
-        let subject = subject.to_string();
-        match bounds.iter_mut().find(|(s, _)| *s == subject) {
-            Some((_, traits)) if traits.contains(&bound) => {}
-            Some((_, traits)) => traits.push(bound),
-            None => bounds.push((subject, vec![bound])),
-        }
-    }
+    let mut bounds = bounds_of(&scheme.preds, &|ty| substitute_vars(ty, &letters));
     bounds.sort_by(|(a, _), (b, _)| a.cmp(b));
-    if !bounds.is_empty() {
-        let bounds: Vec<String> = (bounds.iter())
-            .map(|(subject, traits)| format!("{subject}: {}", traits.join(" + ")))
-            .collect();
-        text.push_str(&format!(" where {}", bounds.join(", ")));
-    }
+    text.push_str(&written_bounds(&bounds, &show, &|tr| {
+        named(tr.id.0, tr.name).unwrap_or_else(|| tr.to_string())
+    }));
     text
 }
 
@@ -613,15 +586,17 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
         }
         return Some(text);
     }
-    if let Some(line) = docs::type_line(name) {
-        return Some(with_summary(line, docs::type_summary(name)));
-    }
-    if let Some(line) = docs::trait_line(name) {
-        let summary = match name.contains('.') {
-            true => docs::section_summary(name),
-            false => docs::prelude_trait_summary(name),
+    if let Some((text, remark)) = docs::declared_type(name) {
+        // (Of `List`, what the page of its module says first.)
+        let summary = match remark {
+            "  -- builtin" => docs::module_docs().get(name.to_lowercase().as_str()).cloned(),
+            _ => docs::type_summary(name),
         };
-        return Some(with_summary(line, summary));
+        return Some(with_summary(text + remark, summary));
+    }
+    if let Some((decl, q)) = docs::declared_trait(name) {
+        let summary = docs::trait_summary(name, &decl);
+        return Some(with_summary(docs::trait_declaration(&decl, q.as_ref(), true), summary));
     }
     if let Some((line, enum_name)) = docs::variant_enum(name) {
         let variant = name.rsplit('.').next().unwrap_or(name);
@@ -647,23 +622,7 @@ pub(crate) fn doc_text(name: &str) -> Option<String> {
         }
         return docs::trait_method_text(owner, member);
     }
-    let builtin = (crate::types::builtins::BUILTIN_TYPES.iter()).find(|t| {
-        t.name == name
-            && t.name.chars().all(char::is_alphabetic)
-            && crate::types::builtins::is_prelude_name(t.name)
-    })?;
-    let params: Vec<String> = (b'a'..)
-        .take(builtin.arity? as usize)
-        .map(|c| char::from(c).to_string())
-        .collect();
-    let line = match params.is_empty() {
-        true => format!("type {name}  -- builtin"),
-        false => format!("type {name}({})  -- builtin", params.join(", ")),
-    };
-    let summary = docs::module_docs()
-        .get(name.to_lowercase().as_str())
-        .cloned();
-    Some(with_summary(line, summary))
+    None
 }
 
 /// A REPL session: one compilation session, to which each input is
@@ -976,14 +935,11 @@ impl Repl {
                 .map(|k| crate::defs::DefId(k as u32)),
             None => crate::defs::builtin_type_id(name).map(|ty| ty.0),
         };
-        let impls = def.and_then(|def| self.impls_line(def));
-        let Some(impls) = impls else {
+        let Some(impls) = def.and_then(|def| self.impls_line(def)) else {
             return Some(text);
         };
-        let declaration = (crate::builtins::registry::docs::type_line(name))
-            .filter(|line| text.starts_with(line.as_str()))
-            .unwrap_or_else(|| text.lines().next().unwrap_or_default().to_string());
-        let (declaration, rest) = text.split_at(declaration.len());
+        let (declaration, remark) = crate::builtins::registry::docs::declared_type(name)?;
+        let (declaration, rest) = text.split_at_checked(declaration.len() + remark.len())?;
         Some(format!("{declaration}\n{impls}{rest}"))
     }
 
@@ -1139,7 +1095,7 @@ impl Repl {
                 })?;
                 let file = session.cell_file(committed)?;
                 let named = |def, name| session.shadowed_cell_name(file, def, name);
-                let text = session.tables().signature_of(def)?.written(
+                let (text, _) = session.tables().signature_of(def)?.written(
                     &format!("fn {name}"),
                     true,
                     &|ty| Type::show_all(&[ty], |r, _| named(r.id.0, r.name)).remove(0),
@@ -1502,10 +1458,15 @@ mod tests {
         let mut repl = repl();
         assert!(repl.eval("import task\nimport channel\nimport time").committed);
         assert!(repl.eval("fn on(n: Int) -> Int { on(n + 1) }").committed);
+        // (A receive that a task could still answer is no deadlock.)
+        let receives = "fn receives() {\n  let c = channel.new(1)\n  let _ = task.spawn { ->\n    \
+                        time.sleep(time.seconds(1000))\n    channel.send(c, 1)\n  }\n  \
+                        channel.receive(c)\n}";
+        assert!(repl.eval(receives).committed);
         let scheduler = repl.vm.scheduler().clone();
         let waits = [
             "on(0)",
-            "channel.receive(channel.new(1))",
+            "receives()",
             "task.join(task.spawn { -> on(0) })",
             "time.sleep(time.seconds(1000))",
         ];
