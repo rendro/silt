@@ -668,13 +668,8 @@ impl SourceMap {
         if matches!(file.path, SourceName::Manifest(_)) {
             // Masked as a part of the whole text: a line can be one of a
             // multi-line string.
-            let masked = crate::git::mask_manifest_text(&file.text);
-            let masked_line = masked
-                .split('\n')
-                .nth(line.saturating_sub(1))
-                .unwrap_or("")
-                .trim_end_matches('\r');
-            line_text = crate::git::escape_for_display(masked_line);
+            let hidden = file.hiding_userinfo().line_text(line as u32);
+            line_text = crate::git::escape_for_display(hidden.unwrap_or("").trim_end_matches('\r'));
         }
         Some(Position {
             line,
@@ -974,7 +969,8 @@ pub(crate) fn render_human_in(view: &dyn SourceView, d: &Diagnostic, c: &Colors)
     }
     // An error found in the code of a fetched dependency, not at run
     // time (where this package's own call can be the cause): the way out
-    // is in a silt.toml or upstream.
+    // is in a silt.toml or upstream. (Not so where silt.lock or the cache is
+    // at fault, at whatever line of a silt.toml.)
     let place_help = located
         .as_ref()
         .and_then(|l| l.shown.as_ref())
@@ -982,6 +978,7 @@ pub(crate) fn render_human_in(view: &dyn SourceView, d: &Diagnostic, c: &Colors)
     if let Some(help) = place_help
         && d.is_error()
         && !runtime
+        && !matches!(d.code, Code::LockfileStale | Code::LockfileChecksum)
     {
         write_body(&mut out, c, "= help:", &visible_text(help));
     }
@@ -1608,6 +1605,35 @@ mod tests {
                 code.id()
             );
         }
+    }
+
+    /// Each line of a manifest is shown out of one text with its users and
+    /// passwords hidden, made once: the lines of n errors do not cost n
+    /// times the manifest. FAILS on the base: the whole text was read
+    /// again for each (here 4,000 times 1 MB).
+    #[test]
+    fn the_lines_of_a_manifest_are_hidden_once() {
+        let mut text =
+            "# a comment, to make the file long, of about 64 characters ....\n".repeat(16_000);
+        let at = text.len() as u32;
+        text.push_str("lib = { git = \"https://é:pw@host/r.git\" }\r\n");
+        let mut map = SourceMap::new();
+        let file = map.add(SourceName::Manifest("silt.toml".into()), text.into());
+        let started = std::time::Instant::now();
+        for _ in 0..4_000 {
+            let shown = map.position(Span::point(file, at)).unwrap();
+            assert_eq!(shown.line, 16_001);
+            assert_eq!(
+                shown.line_text,
+                "lib = { git = \"https://****@host/r.git\" }"
+            );
+        }
+        let taken = started.elapsed();
+        assert!(taken.as_secs() < 20, "{taken:?}");
+        assert!(std::ptr::eq(
+            map.file(file).hiding_userinfo(),
+            map.file(file).hiding_userinfo()
+        ));
     }
 
     #[test]

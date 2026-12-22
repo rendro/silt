@@ -55,6 +55,11 @@ fn isolate_git(cmd: &mut Command, ws: &Path) {
 
 /// Run `silt <args>` in `cwd` with the checkout cache in `ws`.
 fn silt(ws: &Path, cwd: &Path, args: &[&str]) -> Output {
+    silt_with(ws, cwd, args, &[])
+}
+
+/// [`silt`] with the variables `env` set.
+fn silt_with(ws: &Path, cwd: &Path, args: &[&str], env: &[(&str, &Path)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_silt"));
     cmd.args(args)
         .current_dir(cwd)
@@ -62,6 +67,7 @@ fn silt(ws: &Path, cwd: &Path, args: &[&str]) -> Output {
         .env("LOCALAPPDATA", ws.join("cache"))
         .env("NO_COLOR", "1");
     isolate_git(&mut cmd, ws);
+    cmd.envs(env.iter().copied());
     cmd.output().expect("failed to spawn silt binary")
 }
 
@@ -219,7 +225,7 @@ fn a_stale_lock_entry_is_an_error_when_the_lock_is_read_only() {
             "error[package]: silt.lock is out of date for dependency `x`: \
              it pins another source than this one"
         ) && err.contains(" --> silt.toml:6:5")
-            && err.contains("help: run `silt update`"),
+            && err.contains("help: run `silt check` to write silt.lock again"),
         "{err}"
     );
     assert_eq!(fs::read_to_string(app.join("silt.lock")).unwrap(), before);
@@ -244,7 +250,8 @@ fn an_invalid_lockfile_is_a_diagnostic_in_it() {
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(
         err.starts_with("error[package]: invalid lockfile: [[package]] `app` missing `version`")
-            && err.contains(" --> silt.lock:4:1"),
+            && err.contains(" --> silt.lock:4:1")
+            && err.contains("help: restore silt.lock, or run `silt update` to write it again"),
         "{err}"
     );
     let _ = fs::remove_dir_all(&ws);
@@ -2472,5 +2479,406 @@ fn a_git_dependency_may_name_a_path_inside_its_checkout() {
     let out = silt(&ws, &app, &["run"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out), "PRIVATE\n");
+    let _ = fs::remove_dir_all(&ws);
+}
+
+// ── The environment and the configuration of the user's git ───────────
+
+/// The checkouts in the cache of `ws`.
+fn checkouts(ws: &Path) -> Vec<PathBuf> {
+    fs::read_dir(git_cache(ws))
+        .unwrap()
+        .flatten()
+        .flat_map(|repository| fs::read_dir(repository.path()).unwrap().flatten())
+        .map(|checkout| checkout.path())
+        .collect()
+}
+
+/// silt run by a git hook, or by `git rebase --exec`, acts on the
+/// repositories it fetches and never on the one the hook is of, which
+/// git names in the environment: the user's branch, index and files are
+/// as they were. FAILS on the base: silt's own `git checkout` wrote the
+/// dependency's files into the user's index and detached the HEAD (the
+/// staged change was lost), or the fetch failed.
+#[test]
+fn silt_in_a_git_hook_leaves_the_user_s_repository_alone() {
+    if !git_installed() {
+        return;
+    }
+    // Each with the variables git sets there, by their place in the
+    // app's repository.
+    let cases: [(&str, &[(&str, &str)]); 6] = [
+        (
+            "linked_worktree",
+            &[("GIT_DIR", ".git"), ("GIT_INDEX_FILE", ".git/index")],
+        ),
+        ("commit_all", &[("GIT_INDEX_FILE", ".git/index")]),
+        ("work_tree", &[("GIT_DIR", ".git"), ("GIT_WORK_TREE", ".")]),
+        (
+            "objects",
+            &[
+                ("GIT_OBJECT_DIRECTORY", ".git/objects"),
+                ("GIT_COMMON_DIR", ".git"),
+            ],
+        ),
+        ("push", &[("GIT_QUARANTINE_PATH", ".git/objects")]),
+        ("namespace", &[("GIT_NAMESPACE", "elsewhere")]),
+    ];
+    for (tag, set) in cases {
+        let ws = fresh_workspace(&format!("hook_{tag}"));
+        let app = app_with_a_remote_naming(&ws, &[]);
+        fs::write(app.join(".gitignore"), "silt.lock\n").unwrap();
+        commit_all(&ws, &app, "app");
+        fs::write(app.join("notes.txt"), "mine\n").unwrap();
+        git(&ws, &app, &["add", "notes.txt"]);
+        let state = || {
+            [
+                git(&ws, &app, &["symbolic-ref", "HEAD"]),
+                git(&ws, &app, &["rev-parse", "HEAD"]),
+                git(&ws, &app, &["ls-files", "--stage"]),
+                git(&ws, &app, &["status", "--short"]),
+            ]
+        };
+        let before = state();
+        assert_eq!(before[3], "A  notes.txt", "{tag}");
+
+        let places: Vec<(&str, PathBuf)> = set
+            .iter()
+            .map(|(name, place)| match *name {
+                "GIT_NAMESPACE" => (*name, PathBuf::from(place)),
+                _ => (*name, app.join(place)),
+            })
+            .collect();
+        let env: Vec<(&str, &Path)> = places.iter().map(|(n, p)| (*n, p.as_path())).collect();
+        let out = silt_with(&ws, &app, &["run"], &env);
+        assert_eq!(stdout(&out), "from lib\n", "{tag}: {}", stderr(&out));
+        assert_eq!(state(), before, "{tag}");
+        let _ = fs::remove_dir_all(&ws);
+    }
+}
+
+/// A checkout holds the bytes of its commit whatever the user's git
+/// configuration makes of line ends, so its checksum is the same on
+/// every machine. FAILS on the base: with `core.autocrlf = true` (what
+/// Git for Windows proposes) or an attributes file of the user's, "its
+/// checkout does not match the checksum in silt.lock".
+#[test]
+fn a_checkout_is_the_same_bytes_under_any_git_configuration() {
+    if !git_installed() {
+        return;
+    }
+    let ws = fresh_workspace("line_ends");
+    let app = app_with_a_remote_naming(&ws, &[]);
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "from lib\n", "{}", stderr(&out));
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+
+    let attributes = ws.join("attributes");
+    fs::write(&attributes, "* text eol=crlf\n").unwrap();
+    // A template of the user's, with an attributes file and hooks; the
+    // hooks also by `core.hooksPath`.
+    let template = ws.join("template");
+    fs::create_dir_all(template.join("info")).unwrap();
+    fs::create_dir_all(template.join("hooks")).unwrap();
+    fs::copy(&attributes, template.join("info").join("attributes")).unwrap();
+    let shown = |path: &Path| path.display().to_string().replace('\\', "/");
+    let marker = ws.join("hook_ran");
+    let script = format!("#!/bin/sh\necho ran > '{}'\n", shown(&marker));
+    // (The second runs in a clone that writes no files too.)
+    for name in ["post-checkout", "reference-transaction"] {
+        let hook = template.join("hooks").join(name);
+        fs::write(&hook, &script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let (attributes, template) = (shown(&attributes), shown(&template));
+    for config in [
+        "[core]\n\tautocrlf = true\n".to_string(),
+        "[core]\n\tautocrlf = true\n\teol = crlf\n".to_string(),
+        format!("[core]\n\tattributesFile = \"{attributes}\"\n"),
+        format!("[init]\n\ttemplateDir = \"{template}\"\n"),
+        format!("[core]\n\thooksPath = \"{template}/hooks\"\n"),
+    ] {
+        fs::remove_dir_all(git_cache(&ws)).unwrap();
+        fs::write(ws.join("gitconfig"), &config).unwrap();
+        let out = silt(&ws, &app, &["run"]);
+        assert_eq!(stdout(&out), "from lib\n", "{config}: {}", stderr(&out));
+        let checkout = checkouts(&ws).remove(0);
+        let manifest = fs::read_to_string(checkout.join("silt.toml")).unwrap();
+        assert!(!manifest.contains('\r'), "{config}: {manifest:?}");
+        assert!(!marker.exists(), "{config}: a hook of the user's ran");
+        // A lock made under that configuration is the same lock.
+        fs::remove_file(app.join("silt.lock")).unwrap();
+        let out = silt(&ws, &app, &["check"]);
+        assert!(out.status.success(), "{config}: {}", stderr(&out));
+        assert_eq!(
+            fs::read_to_string(app.join("silt.lock")).unwrap(),
+            lock,
+            "{config}"
+        );
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// A pin is a commit of the repository it names: a silt.lock that names
+/// one repository and pins a commit of another, whose checkout is in the
+/// cache, is refused, for a URL of the network and for a local
+/// repository that is there. FAILS on the base: the other repository's
+/// code ran, and nothing was contacted.
+#[test]
+fn a_pin_is_a_commit_of_the_repository_it_names() {
+    if !git_installed() {
+        return;
+    }
+    let ws = fresh_workspace("other_repository");
+    let head = sibling_repository(&ws, "pub fn v() { \"from lib\" }\n");
+    write_package(
+        &ws.join("trusted"),
+        "remote",
+        &[],
+        "lib.silt",
+        "pub fn v() { \"trusted\" }\n",
+    );
+    commit_all(&ws, &ws.join("trusted"), "trusted");
+    let app = ws.join("app");
+    let main = "import remote\nfn main() { println(remote.v()) }\n";
+    let naming = |url: &str| format!("remote = {{ git = \"{url}\", branch = \"main\" }}");
+    write_package(&app, "app", &[&naming("../lib")], "main.silt", main);
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "from lib\n", "{}", stderr(&out));
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+    assert!(lock.contains(&head), "{lock}");
+
+    // (Nothing listens on port 1 of this machine: git cannot fetch.)
+    for url in ["https://127.0.0.1:1/trusted.git", "../trusted"] {
+        write_package(&app, "app", &[&naming(url)], "main.silt", main);
+        fs::write(app.join("silt.lock"), lock.replace("../lib", url)).unwrap();
+        for command in ["run", "disasm"] {
+            let out = silt(&ws, &app, &[command]);
+            assert_eq!(out.status.code(), Some(1), "{url}: {}", stderr(&out));
+            assert_eq!(stdout(&out), "", "{url}");
+            assert!(
+                stderr(&out).contains("git command failed"),
+                "{url}: {}",
+                stderr(&out)
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
+// ── A package inside the checkout of a git dependency ─────────────────
+
+/// [`app_with_a_remote_naming`] a package `inner` in its own repository,
+/// whose word `remote.v()` gives; the app has run once.
+fn app_with_an_inner_package(ws: &Path) -> PathBuf {
+    write_package(
+        &ws.join("lib").join("inner"),
+        "inner",
+        &[],
+        "lib.silt",
+        "pub fn w() { \"honest\" }\n",
+    );
+    let app = app_with_a_remote_naming(ws, &["inner = { path = \"inner\" }"]);
+    fs::write(
+        ws.join("lib").join("src").join("lib.silt"),
+        "import inner\npub fn v() { inner.w() }\n",
+    )
+    .unwrap();
+    commit_all(ws, &ws.join("lib"), "two");
+    let out = silt(ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "honest\n", "{}", stderr(&out));
+    app
+}
+
+/// The entry of `name` in the app's silt.lock.
+fn lock_entry(app: &Path, name: &str) -> String {
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+    lock.split("[[package]]\n")
+        .find(|entry| entry.starts_with(&format!("name = \"{name}\"\n")))
+        .unwrap_or_else(|| panic!("no entry of `{name}` in silt.lock:\n{lock}"))
+        .trim_end()
+        .to_string()
+}
+
+/// A package in the checkout of a git dependency is locked as a part of
+/// that repository, so the lock holds on a machine whose cache is
+/// elsewhere, for a command that may not write it too. FAILS on the
+/// base: locked by its path in this machine's cache, so another machine
+/// wrote the lock again and `silt disasm` refused it.
+#[test]
+fn a_package_in_a_git_checkout_is_locked_by_its_repository() {
+    if !git_installed() {
+        return;
+    }
+    let ws = fresh_workspace("inner_lock");
+    let app = app_with_an_inner_package(&ws);
+    let head = git(&ws, &ws.join("lib"), &["rev-parse", "HEAD"]);
+    let remote = lock_entry(&app, "remote");
+    let inner = lock_entry(&app, "inner");
+    let source = format!("source = {{ git = \"../lib\", branch = \"main\", rev = \"{head}\"");
+    assert!(remote.contains(&format!("{source} }}\n")), "{remote}");
+    assert!(
+        inner.contains(&format!(
+            "{source}, path = \"inner\" }}\nchecksum = \"sha256:"
+        )),
+        "{inner}"
+    );
+    let checksum = |entry: &str| entry.rsplit_once("checksum = ").unwrap().1.to_string();
+    assert_ne!(checksum(&remote), checksum(&inner));
+
+    // Another machine: another place for the cache, which is empty.
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+    let elsewhere = ws.join("elsewhere").join("cache");
+    let env: [(&str, &Path); 2] = [("XDG_CACHE_HOME", &elsewhere), ("LOCALAPPDATA", &elsewhere)];
+    for command in ["disasm", "run", "check"] {
+        let out = silt_with(&ws, &app, &[command], &env);
+        assert!(out.status.success(), "{command}: {}", stderr(&out));
+        assert!(!stderr(&out).contains("silt.lock"), "{}", stderr(&out));
+        assert_eq!(fs::read_to_string(app.join("silt.lock")).unwrap(), lock);
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// The sources of a package in the checkout of a git dependency have a
+/// checksum too, and the help of the error leads out of it. FAILS on the
+/// base: the changed code ran.
+#[test]
+fn a_changed_package_in_a_git_checkout_is_refused() {
+    if !git_installed() {
+        return;
+    }
+    let ws = fresh_workspace("inner_changed");
+    let app = app_with_an_inner_package(&ws);
+    let checkout = checkouts(&ws).remove(0);
+    overwrite_read_only(
+        &checkout.join("inner").join("src").join("lib.silt"),
+        "pub fn w() { \"changed\" }\n",
+    );
+    for command in ["run", "disasm"] {
+        let out = silt(&ws, &app, &[command]);
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert_eq!(stdout(&out), "");
+        assert!(
+            err.starts_with(
+                "error[package]: dependency `inner`: its checkout does not match the \
+                 checksum in silt.lock"
+            ),
+            "{err}"
+        );
+        // What the help says to delete is the whole checkout: without
+        // `inner` alone, its path would not exist.
+        let commit = checkout.file_name().unwrap().to_string_lossy();
+        assert!(
+            err.contains(&format!("{commit} so that the commit is fetched again")),
+            "{err}"
+        );
+        // Nothing is wrong in the repository.
+        assert!(!err.contains("fixed in its repository"), "{err}");
+    }
+    fs::remove_dir_all(&checkout).unwrap();
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "honest\n", "{}", stderr(&out));
+
+    // `silt update` of the dependency takes nothing from the cache.
+    overwrite_read_only(
+        &checkouts(&ws)[0].join("inner").join("src").join("lib.silt"),
+        "pub fn w() { \"changed\" }\n",
+    );
+    let out = silt(&ws, &app, &["update", "remote"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "honest\n", "{}", stderr(&out));
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// A lock that names such a package by a path (as silt wrote it before)
+/// is read: `silt check` writes that entry again and keeps every commit,
+/// though the branch has moved. And `silt update` says of each package
+/// of the repository that it moved, on one line.
+#[test]
+fn a_lock_that_names_a_package_in_a_checkout_by_a_path_is_written_again() {
+    if !git_installed() {
+        return;
+    }
+    let ws = fresh_workspace("inner_old_lock");
+    let app = app_with_an_inner_package(&ws);
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+    let old = git(&ws, &ws.join("lib"), &["rev-parse", "HEAD"]);
+    fs::write(
+        ws.join("lib").join("inner").join("src").join("lib.silt"),
+        "pub fn w() { \"moved\" }\n",
+    )
+    .unwrap();
+    let new = commit_all(&ws, &ws.join("lib"), "three");
+
+    let inner = lock_entry(&app, "inner");
+    let by_path = format!(
+        "name = \"inner\"\nversion = \"0.1.0\"\n\
+         source = {{ path = \"../cache/silt/git/0011223344556677/{old}/inner\" }}"
+    );
+    fs::write(app.join("silt.lock"), lock.replace(&inner, &by_path)).unwrap();
+    let out = silt(&ws, &app, &["disasm"]);
+    let err = stderr(&out);
+    assert!(
+        err.contains("silt.lock is out of date for dependency `inner`")
+            && err.contains("help: run `silt check` to write silt.lock again"),
+        "{err}"
+    );
+    // Not `silt update`, which would move the pin and run other code; and
+    // nothing is wrong in the repository.
+    assert!(
+        !err.contains("silt update") && !err.contains("fixed in its repository"),
+        "{err}"
+    );
+    // What the help says: the lock is written again with the same commit.
+    let out = silt(&ws, &app, &["check"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("Updating silt.lock"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(lock.contains(&old), "{lock}");
+    assert_eq!(fs::read_to_string(app.join("silt.lock")).unwrap(), lock);
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "honest\n", "{}", stderr(&out));
+
+    let out = silt(&ws, &app, &["update"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let moved = format!("{} -> {} (branch `main` moved)", &old[..7], &new[..7]);
+    let said = stdout(&out) + &stderr(&out);
+    for name in ["inner", "remote"] {
+        assert!(said.contains(&format!("{name}: {moved}\n")), "{said}");
+    }
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// A path to the root of the checkout, from a package in it, is the git
+/// package itself. FAILS on the base: a second package of the same files,
+/// locked by its path in the cache.
+#[test]
+fn a_path_to_the_root_of_a_checkout_is_the_git_package() {
+    if !git_installed() {
+        return;
+    }
+    let ws = fresh_workspace("inner_to_root");
+    write_package(
+        &ws.join("lib").join("inner"),
+        "inner",
+        &["outer = { path = \"..\" }"],
+        "lib.silt",
+        "pub fn w() { \"inner\" }\n",
+    );
+    let app = app_with_a_remote_naming(&ws, &["inner = { path = \"inner\" }"]);
+    let out = silt(&ws, &app, &["run"]);
+    assert_eq!(stdout(&out), "from lib\n", "{}", stderr(&out));
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+    assert_eq!(lock.matches("[[package]]").count(), 3, "{lock}");
+    assert_eq!(lock.matches("source = { git = ").count(), 2, "{lock}");
     let _ = fs::remove_dir_all(&ws);
 }
