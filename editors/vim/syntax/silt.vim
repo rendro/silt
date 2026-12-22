@@ -60,11 +60,6 @@ syntax match siltModule "\<\(io\|string\|int\|float\|list\|map\|result\|option\|
 " `pub deep fn`); everywhere else it is a name.
 syntax match siltKeyword "\<deep\ze\s\+fn\>"
 
-" ── Comments ────────────────────────────────────────────────────────
-syntax match siltLineComment "--.*$" contains=siltTodo
-syntax region siltBlockComment start="{-" end="-}" contains=siltBlockComment,siltTodo
-syntax keyword siltTodo TODO FIXME NOTE XXX HACK contained
-
 " ── Strings ─────────────────────────────────────────────────────────
 " Regular strings with interpolation
 syntax region siltString start='"' skip='\\"' end='"' contains=siltStringInterp,siltStringEscape
@@ -76,7 +71,9 @@ syntax region siltString start='"' skip='\\"' end='"' contains=siltStringInterp,
 " Parity lock: tests/meta/editor_grammar_string_escapes_tests.rs.
 syntax match siltStringEscape '\\[nrt0\\"{}]' contained
 syntax match siltStringEscape '\\u{\x\{1,6}}' contained
-syntax region siltStringInterp start='{' end='}' contained contains=TOP
+" The matchgroup keeps the brace itself from being read again as the
+" start of a comment (`"{-x}"`) or of a brace of its own.
+syntax region siltStringInterp matchgroup=siltStringInterp start='{' end='}' contained contains=TOP
 
 " Triple-quoted raw strings (no escapes, no interpolation). A run of
 " quotes ends one with its last three: the ones before are text.
@@ -114,8 +111,6 @@ syntax match siltOperator "<="
 syntax match siltOperator ">="
 syntax match siltOperator "!"
 " Single-character arithmetic / assignment / relational operators.
-" The line-comment region (`--.*$`) and block-comment region (`{-`/`-}`)
-" take priority over `match` so `-` here will not eat comment markers.
 syntax match siltOperator "+"
 syntax match siltOperator "-"
 syntax match siltOperator "\*"
@@ -136,8 +131,18 @@ syntax match siltTraitDef "\<trait\s\+\zs\w\+"
 
 " ── Special syntax ──────────────────────────────────────────────────
 " Collection literals
-syntax match siltCollectionPrefix "#\[" " set
-syntax match siltCollectionPrefix "#{"  " map
+syntax match siltCollectionPrefix "#\["
+" Braces nest: the `}` of a closure, a record or a map (`#{`) inside an
+" interpolation closes that, and not the interpolation.
+syntax region siltBraces transparent start='{' end='}' contains=TOP
+syntax region siltBraces transparent matchgroup=siltCollectionPrefix start='#{' matchgroup=NONE end='}' contains=TOP
+
+" ── Comments ────────────────────────────────────────────────────────
+" Behind the operator `-` and the brace: of two items that start at the
+" same column vim takes the one defined last.
+syntax match siltLineComment "--.*$" contains=siltTodo
+syntax region siltBlockComment start="{-" end="-}" contains=siltBlockComment,siltTodo
+syntax keyword siltTodo TODO FIXME NOTE XXX HACK contained
 
 " ── Highlight links ─────────────────────────────────────────────────
 highlight default link siltKeyword      Keyword
