@@ -37,7 +37,6 @@ mod diagnostic_pull;
 mod diagnostics;
 mod document_highlight;
 mod document_symbols;
-mod fields;
 mod folding;
 mod formatting;
 mod hover;
