@@ -58,11 +58,9 @@ steps, since the source waits once per read, not once per line.
 
 `stdin_lines` gives the lines of stdin, without their `\n` or `\r\n`, and
 ends at the end of stdin; the text after the last `\n` is the last line. A
-read takes what stdin has at that moment, up to 64 KiB, so a pipe gives many
-lines a read and a line typed at a terminal comes as soon as it is typed. A
-line that is not UTF-8 ends the stream with `Err(InvalidInput(...))` after
-the lines before it, as for `file_lines`; its number counts the lines this
-stream gave. A line of `stdin_lines` or `file_lines` is as long as the input
+line typed at a terminal comes as soon as it is typed. A line that is not
+UTF-8 ends the stream with `Err(InvalidInput(...))` after the lines before
+it, as for `file_lines`; its number counts the lines this stream gave. A line of `stdin_lines` or `file_lines` is as long as the input
 makes it, as for `io.read_line` and `io.read_file`; a line of `tcp_lines` is
 at most 10,000,000 bytes, since the peer chooses it (see [tcp](tcp.md)).
 `stdin_lines` does not work ahead of its reader: it takes a line only when it

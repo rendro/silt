@@ -1230,51 +1230,58 @@ fn one_a_read(
     move || read().into_iter().collect()
 }
 
-/// The reads of `stream.stdin_lines`: each gives the next line,
-/// without its `\n` or `\r\n`, reading until it is complete or stdin
-/// ends; at the end, the bytes after the last `\n` are the last line, if
-/// there are any. A read takes from the process's one stdin buffer
-/// ([`super::stdin`]) what it holds, or what stdin has, up to
-/// [`READ_AT_ONCE`] bytes, and never past the next `\n`: the lines after
-/// it stay there for `io.read_line`, `io.read_stdin` and the REPL's
-/// next entry when the stream is not read to its end; the source takes
-/// a line only when its reader asks ([`ASKED`]). A line the buffer
-/// holds whole is taken without a read (the first of the two: see
-/// [`Next::Read`]); a read fills the buffer by up to [`READ_AT_ONCE`]
-/// bytes. A line that is no UTF-8 ends the source with an error, as
-/// `file_lines` ends.
+/// How far `stream.stdin_lines` has come.
+#[derive(Default)]
+struct StdinLines {
+    /// How many lines were given.
+    given: u64,
+    ended: bool,
+}
+
+impl StdinLines {
+    /// The next line of `reader`, stdin or a line it held; `None` at the
+    /// end. A line that is no UTF-8 ends the source with an error, as
+    /// `file_lines` ends, and so does a read that fails.
+    fn next(&mut self, reader: &mut impl std::io::BufRead) -> Option<Value> {
+        if self.ended {
+            return None;
+        }
+        let read = next_file_line(reader);
+        // (A line that took no line end is the last: stdin has ended, and
+        // a terminal would be asked again.)
+        self.ended = !matches!(&read, Ok(Some((Ok(line), taken))) if line.len() < *taken);
+        match read {
+            Ok(None) => None,
+            Ok(Some((Ok(line), _))) => {
+                self.given += 1;
+                Some(ok(Value::string(line)))
+            }
+            Ok(Some((Err(_), _))) => Some(bad_line(self.given + 1, "stdin")),
+            Err(e) => Some(io_result_err(&e, "")),
+        }
+    }
+}
+
+/// The reads of `stream.stdin_lines`: each takes the next line from the
+/// process's one stdin buffer ([`super::stdin`]), and nothing after it:
+/// the lines after it stay there for `io.read_line`, `io.read_stdin` and
+/// the REPL's next entry when the stream is not read to its end; the
+/// source takes a line only when its reader asks ([`ASKED`]). A line the
+/// buffer holds whole is taken without a read (the first of the two: see
+/// [`Next::Read`]).
 fn stdin_line_reads() -> (HeldItem, impl FnMut() -> Vec<Value> + Send + 'static) {
-    use std::io::BufRead;
-    let lines = LineReads::new(|buf: &mut [u8]| {
-        let mut stdin = super::stdin::stdin();
-        let held = stdin.fill_buf()?;
-        let line = held
-            .iter()
-            .position(|b| *b == b'\n')
-            .map_or(held.len(), |at| at + 1);
-        let n = line.min(buf.len());
-        buf[..n].copy_from_slice(&held[..n]);
-        stdin.consume(n);
-        Ok(n)
-    });
-    let lines = Arc::new(Mutex::new(lines));
+    let lines = Arc::new(Mutex::new(StdinLines::default()));
     let reads = lines.clone();
     let held: HeldItem = Arc::new(move || {
         let mut lines = lines.lock();
-        // (Not while a read has a line in part, nor after the end.)
-        if lines.ended || !lines.pending.is_empty() {
-            return None;
-        }
-        let line = super::stdin::held_line()?;
-        Some(lines.held_line(&line))
+        // (After the end no line is taken.)
+        let line = (!lines.ended).then(super::stdin::held_line)??;
+        lines.next(&mut &line[..])
     });
-    (held, move || reads.lock().next_lines())
+    let read = move || reads.lock().next(&mut *super::stdin::stdin());
+    (held, one_a_read(read))
 }
 
-/// The lines of a source read a piece at a time by `read` (see
-/// [`stdin_line_reads`]). Each byte is looked at for a `\n` once: a line
-/// that many reads bring is not searched again from its start at each
-/// one. A line is as long as stdin makes it, as for `io.read_line`.
 /// How long a line of `stream.tcp_lines` may be: as much as one read of
 /// what a peer sends may take ([`super::tcp::READ_MAX`]). A longer one
 /// ends the source with an error before it is read whole, so a peer that
@@ -1349,128 +1356,6 @@ fn next_file_line(
         Err(why) => Err(why),
     };
     Ok(Some((text, read)))
-}
-
-struct LineReads<R> {
-    read: R,
-    /// What was read and is no line yet.
-    pending: Vec<u8>,
-    /// How much of `pending` is known to have no `\n`.
-    scanned: usize,
-    /// The source has ended; the lines have ended.
-    at_end: bool,
-    ended: bool,
-    /// How many lines were given.
-    given: u64,
-    /// How many bytes were looked at for a `\n`, in all (what a test
-    /// asks: each byte once).
-    #[cfg_attr(not(test), allow(dead_code))]
-    looked: u64,
-}
-
-impl<R: FnMut(&mut [u8]) -> std::io::Result<usize>> LineReads<R> {
-    fn new(read: R) -> LineReads<R> {
-        LineReads {
-            read,
-            pending: Vec::new(),
-            scanned: 0,
-            at_end: false,
-            ended: false,
-            given: 0,
-            looked: 0,
-        }
-    }
-
-    /// The line `line`, taken whole without a read, its `\n` or
-    /// `\r\n` with it if it has one: as [`LineReads::next_lines`] gives
-    /// it. A line that is no UTF-8 ends the lines.
-    fn held_line(&mut self, line: &[u8]) -> Value {
-        let line = match line.strip_suffix(b"\n") {
-            Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
-            // (The last line: a `\r` at its end is its own.)
-            None => line,
-        };
-        match line_text(line) {
-            Ok(line) => {
-                self.given += 1;
-                ok(Value::string(line))
-            }
-            Err(_) => {
-                self.ended = true;
-                bad_line(self.given + 1, "stdin")
-            }
-        }
-    }
-
-    /// The lines of the next read (see [`stdin_line_reads`]).
-    fn next_lines(&mut self) -> Vec<Value> {
-        let mut lines = Vec::new();
-        while !self.ended {
-            let mut taken = 0;
-            let mut held_back = false;
-            loop {
-                let from = taken.max(self.scanned);
-                let Some(at) = self.pending[from..].iter().position(|&b| b == b'\n') else {
-                    self.looked += (self.pending.len() - from) as u64;
-                    break;
-                };
-                self.looked += (at + 1) as u64;
-                let line = &self.pending[taken..from + at];
-                let line = line.strip_suffix(b"\r").unwrap_or(line);
-                match line_text(line) {
-                    Ok(line) => {
-                        self.given += 1;
-                        lines.push(ok(Value::string(line)));
-                    }
-                    Err(_) if lines.is_empty() => {
-                        self.ended = true;
-                        lines.push(bad_line(self.given + 1, "stdin"));
-                        return lines;
-                    }
-                    // The lines before it are given first: the next read
-                    // ends the source with it.
-                    Err(_) => {
-                        held_back = true;
-                        break;
-                    }
-                }
-                taken = from + at + 1;
-            }
-            self.pending.drain(..taken);
-            self.scanned = if held_back { 0 } else { self.pending.len() };
-            if held_back || !lines.is_empty() {
-                break;
-            }
-            if self.at_end {
-                self.ended = true;
-                // Only a `\n` or a `\r\n` is a line end: a last `\r` with
-                // no `\n` after it is the line's, as in a file.
-                if !self.pending.is_empty() {
-                    lines.push(match line_text(&self.pending) {
-                        Ok(line) => ok(Value::string(line)),
-                        Err(_) => bad_line(self.given + 1, "stdin"),
-                    });
-                }
-                break;
-            }
-            let at = self.pending.len();
-            self.pending.resize(at + READ_AT_ONCE, 0);
-            match (self.read)(&mut self.pending[at..]) {
-                Ok(got) => {
-                    self.pending.truncate(at + got);
-                    self.at_end = got == 0;
-                }
-                Err(e) => {
-                    self.pending.truncate(at);
-                    if e.kind() != std::io::ErrorKind::Interrupted {
-                        self.ended = true;
-                        lines.push(io_result_err(&e, ""));
-                    }
-                }
-            }
-        }
-        lines
-    }
 }
 
 /// What one read of `stream.tcp_lines` asks for, the one that may wait
@@ -2594,57 +2479,57 @@ builtins! {
 mod tests {
     use super::*;
 
-    /// The lines of `input`, given `piece` bytes a read, and how many
-    /// bytes were looked at for a `\n`.
-    fn piece_lines_of(input: &[u8], piece: usize) -> (Vec<String>, u64) {
-        let mut at = 0;
-        let input = input.to_vec();
-        let mut lines = LineReads::new(move |buf: &mut [u8]| {
-            let n = piece.min(buf.len()).min(input.len() - at);
-            buf[..n].copy_from_slice(&input[at..at + n]);
-            at += n;
-            Ok(n)
-        });
-        let mut got = Vec::new();
-        loop {
-            let read = lines.next_lines();
-            if read.is_empty() {
-                break;
-            }
-            // A line's text, or "ERR" for an error.
-            got.extend(read.iter().map(|line| match line {
+    /// What `stream.stdin_lines` gives of `input`, given `piece` bytes a
+    /// read: each line's text, or "ERR" for an error.
+    fn piece_lines_of(input: &[u8], piece: usize) -> Vec<String> {
+        let mut reader = std::io::BufReader::with_capacity(piece, input);
+        let mut lines = StdinLines::default();
+        std::iter::from_fn(|| lines.next(&mut reader))
+            .map(|line| match &line {
                 Value::Variant(v) if v.is(bv::OK) => match v.fields() {
                     [Value::String(text, _)] => text.to_string(),
                     _ => "?".to_string(),
                 },
                 _ => "ERR".to_string(),
-            }));
-        }
-        (got, lines.looked)
+            })
+            .collect()
     }
 
-    /// A line that many reads bring is looked at once, not again from
-    /// its start at each read: one line of 2,000,000 bytes in reads of
-    /// 100 bytes looks at 2,000,000 bytes and a few, not 2 * 10^10.
     #[test]
-    fn a_long_line_over_many_reads_is_looked_at_once() {
+    fn a_long_line_over_many_reads_is_one_line() {
         let mut input = vec![b'a'; 2_000_000];
         input.extend_from_slice(b"\nb\r\nlast");
-        let (lines, looked) = piece_lines_of(&input, 100);
+        let lines = piece_lines_of(&input, 100);
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0].len(), 2_000_000);
         assert_eq!(lines[1..], ["b".to_string(), "last".to_string()]);
-        assert!(
-            looked <= input.len() as u64,
-            "looked at {looked} bytes of {}",
-            input.len()
-        );
     }
 
     #[test]
-    fn line_reads_give_the_lines_before_one_that_is_no_utf8() {
-        let (lines, _) = piece_lines_of(b"one\ntwo\n\xff\nfour\n", 3);
+    fn stdin_lines_ends_at_a_line_that_is_no_utf8() {
+        let lines = piece_lines_of(b"one\ntwo\n\xff\nfour\n", 3);
         assert_eq!(lines, ["one", "two", "ERR"]);
+    }
+
+    /// A last line with no line end ends the source: stdin is not read
+    /// again after its end (a terminal would wait for more lines).
+    #[test]
+    fn stdin_is_not_read_again_after_its_end() {
+        struct Typed(std::collections::VecDeque<&'static [u8]>);
+        impl std::io::Read for Typed {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let got = self.0.pop_front().expect("a read after the end");
+                out[..got.len()].copy_from_slice(got);
+                Ok(got.len())
+            }
+        }
+        for typed in [&[&b"a\nb"[..], b""][..], &[b"a\nb\n", b""]] {
+            let mut reader = std::io::BufReader::new(Typed(typed.iter().copied().collect()));
+            let mut lines = StdinLines::default();
+            let given = std::iter::from_fn(|| lines.next(&mut reader)).count();
+            assert_eq!(given, 2);
+            assert!(lines.next(&mut reader).is_none());
+        }
     }
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
@@ -2825,7 +2710,7 @@ mod tests {
 after
 ",
         );
-        let (lines, _) = piece_lines_of(&input, 64 * 1024);
+        let lines = piece_lines_of(&input, 64 * 1024);
         assert_eq!(lines.len(), 3, "the lines of stdin");
         assert_eq!((lines[0].as_str(), lines[1].len()), ("ok", 3 * LINE_MAX));
         assert_eq!(lines[2], "after");
@@ -2895,7 +2780,7 @@ after
             assert_eq!(kinds(items), network, "tcp");
             assert_eq!(kinds(file_of(&input)), local, "file");
             for piece in [4096, 65536] {
-                let (lines, _) = piece_lines_of(&input, piece);
+                let lines = piece_lines_of(&input, piece);
                 assert_eq!(kinds(lines), local, "stdin, reads of {piece}");
             }
         }
@@ -2967,7 +2852,7 @@ after
         for (data, want) in cases {
             for piece in [1, 2, 3, 7, 4096] {
                 assert_eq!(
-                    piece_lines_of(data, piece).0,
+                    piece_lines_of(data, piece),
                     want,
                     "{data:?} read {piece} at a time"
                 );
