@@ -152,7 +152,7 @@ pub(super) struct Cells {
     /// the session's cells are.
     ids: Arc<HashSet<ModuleId>>,
     /// The last committed cell.
-    last: Option<ModuleId>,
+    pub(super) last: Option<ModuleId>,
     /// The cells added since that were not committed, and whose
     /// declarations the session has not forgotten yet.
     dropped: Vec<ModuleId>,

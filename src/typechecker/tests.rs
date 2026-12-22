@@ -2577,28 +2577,31 @@ fn test_a_trait_named_like_a_prelude_variant_is_refused() {
     }
 }
 
-/// A REPL session's reach over what earlier cells left waiting follows
-/// each declaration once, however long the chain of calls is: a chain of
-/// functions each calling the one before, all in reach from its last.
+/// The walk over what earlier REPL cells refer to follows each
+/// declaration once, however long the chain of calls is: a chain of
+/// functions each calling the two before, all reached from the last.
+/// (Were each way through it followed, it would not end.)
 #[test]
-fn the_reach_of_a_cell_follows_a_long_chain_in_one_pass() {
+fn what_still_runs_is_found_in_one_pass_over_a_long_chain() {
     use crate::defs::DefId;
-    let n = 2000;
-    let decls: Vec<CellDecl> = (0..n)
+    let n = 20_000;
+    let failed = (0..n)
         .map(|i| CellDecl {
             span: Span::point(crate::source::FileId::BUILTIN, 0),
-            function: None,
+            name: None,
+            stays: false,
             defs: vec![DefId(i)],
-            refers: if i == 0 { vec![] } else { vec![DefId(i - 1)] },
-            ran: false,
+            refers: (i.saturating_sub(2)..i).map(DefId).collect(),
+            hands_on: false,
         })
         .collect();
-    let cell = crate::defs::ModuleId(1);
-    let cells = CellDecls::new(decls.iter().map(|decl| (cell, decl)).collect());
-    let mut live = std::collections::HashSet::new();
-    let followed = cells.reach(&mut live, [DefId(n - 1)].into_iter(), cell);
-    assert_eq!(live.len(), n as usize);
-    assert_eq!(followed, n as usize);
+    let tables = Tables {
+        failed,
+        ..Tables::default()
+    };
+    let last = [DefId(n - 1)].into_iter();
+    let runs = StillRuns::new(&tables, &[], last.clone(), &HashMap::new());
+    assert_eq!(runs.walk(last, |id| [id, id]).len(), n as usize);
 }
 
 // ── Guesses of unknown types ────────────────────────────────────

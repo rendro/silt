@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nlet c = channel.new(5)\nfn show() { match channel.try_receive(c) {\n  channel.Message(v) -> "{v + v}"\n  _ -> "empty"\n} }\nshow()\nfn show() { match channel.try_receive(c) {\n  channel.Message(v) -> "got {v}"\n  _ -> "empty"\n} }\nshow()\nchannel.send(c, "hello")\nshow()\n:quit\n
+-- The first `show` was called, and nothing holds it once it is defined
+-- again: its check of the channel's type is gone with it.

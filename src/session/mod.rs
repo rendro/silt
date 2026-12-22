@@ -485,12 +485,42 @@ impl Session {
     #[cfg(feature = "repl")]
     pub(crate) fn fail_cell(&mut self, file: FileId, is_set: &dyn Fn(u16) -> bool) {
         let id = self.module_of(file);
+        // (The old functions are back in their slots: what the cell's code
+        // calls by their names, if it still runs.)
+        for (old, new) in self.replaced_by(id) {
+            self.tables.replaced.insert(new, old);
+        }
         if let Some(result) = self.results.get(&id)
             && self.tables.bears_on_earlier(id)
             && (self.cells).keep(id, &result.modules, &self.defs, is_set)
         {
             self.release_unnamed(id);
+        } else {
+            self.tables.note_failed(id);
         }
+    }
+
+    /// Whether a REPL cell left a check to a later one: then the check
+    /// of the next needs to know what code can still run
+    /// ([`Session::code_is_held`]).
+    #[cfg(feature = "repl")]
+    pub(crate) fn a_check_waits(&self) -> bool {
+        self.tables.waits()
+    }
+
+    /// The code written at each of `held` is held by a value or a task
+    /// (`crate::vm::held`), as the next cell is checked.
+    #[cfg(feature = "repl")]
+    pub(crate) fn code_is_held(&mut self, held: Vec<Span>) {
+        self.tables.held = held;
+        let last = self.cells.last.and_then(|cell| self.analyses.get(&cell));
+        self.tables.named = (last.iter())
+            .flat_map(|analysis| &analysis.scope.exports.values)
+            .filter_map(|(name, bound)| match bound {
+                names::Binding::Def(id) => Some((*name, *id)),
+                _ => None,
+            })
+            .collect();
     }
 
     /// Give up the REPL cell `cell`, which binds no name, as
@@ -508,6 +538,9 @@ impl Session {
     #[cfg(feature = "repl")]
     pub(crate) fn commit_cell(&mut self, file: FileId) {
         let id = self.module_of(file);
+        for (old, new) in self.replaced_by(id) {
+            self.tables.replaced.insert(old, new);
+        }
         let (Some(analysis), Some(result)) = (self.analyses.get(&id), self.results.get(&id)) else {
             return;
         };
@@ -1391,6 +1424,16 @@ impl Session {
                 Err(errors)
             }
         }
+    }
+
+    /// The functions of earlier cells whose slots those of the REPL cell
+    /// `id` take, each with the one that does. Asked before the cell is
+    /// committed.
+    #[cfg(feature = "repl")]
+    fn replaced_by(&self, id: ModuleId) -> Vec<(crate::defs::DefId, crate::defs::DefId)> {
+        let again = self.redefinitions(id).unwrap_or_default().into_keys();
+        let old = |new| self.cells.function(self.defs.get(new).name);
+        again.filter_map(|new| Some((old(new)?.0, new))).collect()
     }
 
     /// The functions the REPL cell `id` defines again, each with the

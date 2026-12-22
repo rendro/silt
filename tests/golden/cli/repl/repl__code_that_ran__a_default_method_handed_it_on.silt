@@ -1,0 +1,4 @@
+-- cmd: repl
+-- stdin: import channel\nlet ch = channel.new(5)\nlet keep = channel.new(5)\nfn f() { match channel.receive(ch) {\n  Some(v) -> "{v * v}"\n  None -> ""\n} }\nchannel.send(keep, { -> "x" })\ntrait N { fn n(self) -> () { channel.send(keep, f) } }\ntrait N for Int { }\nN.n(1)\nlet first = channel.receive(keep)\nfn f() { "none" }\nchannel.send(ch, "a")\nchannel.send(ch, 3)\nmatch channel.receive(keep) {\n  Some(g) -> g()\n  None -> "nothing"\n}\n:quit\n
+-- As `repl__code_that_ran__an_impl_method_handed_it_on`, of a trait's
+-- default body.

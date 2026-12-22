@@ -10,6 +10,8 @@ pub(crate) mod dispatch;
 mod encode;
 pub(crate) mod error;
 mod give;
+#[cfg(feature = "repl")]
+pub(crate) mod held;
 mod io;
 mod io_op;
 mod iter;
@@ -489,10 +491,13 @@ impl Vm {
     #[cfg(feature = "repl")]
     pub(crate) fn run_cell(&mut self, program: &crate::program::Program) -> Result<Value, VmError> {
         self.load(program);
+        self.note_slots();
         let replaced = self.redefine(&program.redefined);
+        self.note_slots();
         let result = self.run_loaded_script(program);
         if result.is_err() && !replaced.is_empty() {
             self.redefine(&replaced);
+            self.note_slots();
         }
         result
     }

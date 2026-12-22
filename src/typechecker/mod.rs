@@ -47,6 +47,7 @@ mod scheme;
 pub(crate) mod shape;
 mod show;
 mod solve;
+mod still_runs;
 mod structural;
 mod tables;
 pub(crate) mod typeexpr;
@@ -83,6 +84,7 @@ use declare_fns::FnSig;
 use env::TypeEnv;
 use solve::{Goal, Origin, Wanted};
 use std::rc::Rc;
+use still_runs::StillRuns;
 pub(crate) use tables::*;
 pub(crate) use unify::*;
 
@@ -561,9 +563,9 @@ pub(crate) struct TypeChecker {
     /// predicates its header gives the scheme name it in their origin.
     /// `instantiate` takes it.
     pub(super) instance_header: Option<ImplKey>,
-    /// In a REPL cell: the files (cells) of the checks taken up from the
-    /// earlier cells (`take_up_waiting`).
-    pub(super) taken_up: std::collections::HashSet<crate::source::FileId>,
+    /// In a REPL cell: where the checks taken up from the earlier cells
+    /// are (`take_up_waiting`), each with the help for one that fails.
+    pub(super) taken_up: HashMap<Span, String>,
     /// The expression being checked.
     pub(super) at: Span,
     /// The parameter types and the result type the closure literal
@@ -1229,14 +1231,12 @@ impl TypeChecker {
     /// type still unknown: if the cell decides the type, their checks are
     /// its to pass. (They stay the earlier cells' in the session's
     /// tables: a cell that is refused is forgotten, and the next one takes
-    /// them up again.) A check in the body of a definition nothing can
-    /// run any more is not taken up: the cell or an earlier one has
-    /// defined its name again, and neither a definition still in reach nor
-    /// code that ran (`CellDecl::ran`) refers to it: that code may have
-    /// sent it to a task or kept it in a channel. What refers to a
-    /// function by its name runs the newest: code that ran may be in the one
-    /// that was the newest then, and in each one since.
-    fn take_up_waiting(&mut self, program: &Program, earlier: &[(Symbol, crate::defs::DefId)]) {
+    /// them up again.) A check of code that can run no more
+    /// (`still_runs`) is let go of for good.
+    fn take_up_waiting(&mut self, program: &Program) {
+        let Some(defs) = self.defs.clone() else {
+            return;
+        };
         // No earlier cell left a check waiting (a session's usual
         // state): nothing to take up, and no walk over the declarations
         // of every earlier cell, so that an entry's check does not cost
@@ -1244,120 +1244,88 @@ impl TypeChecker {
         if (self.tables.waiting.iter())
             .all(|(module, w)| *module == self.module || w.wanted.is_empty())
         {
-            self.taken_up = self.waiting_files();
             return;
         }
         #[cfg(all(test, feature = "repl"))]
         CELL_WALK_STEPS.with(|steps| {
-            let walked = self
-                .tables
-                .waiting
-                .values()
-                .map(|w| w.decls.len())
-                .sum::<usize>();
+            let walked: usize = self.tables.waiting.values().map(|w| w.decls.len()).sum();
             steps.set(steps.get() + walked);
         });
-        // What is in reach: the names this cell leaves as they were,
-        // what the cell itself refers to, and what those refer to.
-        let own = self.cell_decls(program);
-        let redefined: Vec<Symbol> = program
-            .decls
-            .iter()
-            .filter(|decl| matches!(decl, Decl::Fn(_) | Decl::Let { .. }))
-            .flat_map(crate::parser::top_level_binders)
-            .map(|(name, _, _)| name)
+        self.tables.waiting.remove(&self.module);
+        let names = self.tables.named.clone();
+        let runs = StillRuns::new(&self.tables, &[], names.values().copied(), &HashMap::new());
+        let waits: Vec<Vec<Wanted>> = (self.tables.waiting.values())
+            .map(|cell| {
+                let waits = cell.wanted.iter().filter(|w| runs.because(w).is_some());
+                waits.cloned().collect()
+            })
             .collect();
-        let named = (earlier.iter())
-            .filter(|(name, _)| !redefined.contains(name))
-            .map(|(_, id)| *id);
-        let before = (self.tables.waiting.iter()).filter(|(module, _)| **module != self.module);
-        let cells = CellDecls::new(
-            (before.clone())
-                .flat_map(|(module, cell)| cell.decls.iter().map(|decl| (*module, decl)))
-                .chain(own.iter().map(|decl| (self.module, decl)))
-                .collect(),
-        );
-        let mut live = std::collections::HashSet::new();
-        for (module, cell) in before.clone() {
-            for decl in cell.decls.iter().filter(|decl| decl.ran) {
-                cells.reach(&mut live, decl.refers.iter().copied(), *module);
-            }
+        let held = |decl: &CellDecl| self.tables.held.iter().any(|at| decl.span.contains(at));
+        let failed: Vec<CellDecl> = self
+            .tables
+            .failed
+            .iter()
+            .filter(|d| held(d))
+            .cloned()
+            .collect();
+        self.tables.failed = failed;
+        for (cell, waits) in self.tables.waiting.values_mut().zip(waits) {
+            cell.wanted = waits;
         }
+        // The cell takes names from earlier definitions, a function's
+        // place too. (Not one that runs code: it may fail, and then the
+        // names are the earlier definitions' again, but what it decided
+        // stands, `Session::fail_cell`.)
+        let own = still_runs::cell_decls(&defs, self.module, program);
+        let may_fail = program.decls.iter().any(|decl| {
+            matches!(decl, Decl::Let { value, .. }
+                if !value.is_syntactic_value(Some(&defs), &mut |_| {}))
+        });
+        let taken: HashMap<Symbol, crate::defs::DefId> = (own.iter())
+            .filter(|decl| !decl.stays && !may_fail)
+            .flat_map(|decl| decl.defs.iter().map(|id| (defs.get(*id).name, *id)))
+            .collect();
+        let is_fn = |id| matches!(defs.get(id).kind, crate::defs::DefKind::Fn);
+        let again = (names.iter())
+            .filter_map(|(name, id)| Some((*id, *taken.get(name)?)))
+            .filter(|(id, by)| is_fn(*id) && is_fn(*by))
+            .collect();
+        let standing = names.iter().filter(|(name, _)| !taken.contains_key(name));
         let refers = own.iter().flat_map(|decl| decl.refers.iter().copied());
-        cells.reach(&mut live, named.chain(refers), self.module);
-        for (_, waiting) in before {
-            let waits = |span: &Span| {
-                (waiting.decls.iter())
-                    .filter(|decl| decl.span.contains(span))
-                    .all(|decl| decl.ran || decl.defs.iter().any(|id| live.contains(id)))
+        let named = standing.map(|(_, id)| *id).chain(refers);
+        let runs = StillRuns::new(&self.tables, &own, named, &again);
+        for w in self.tables.waiting.values().flat_map(|cell| &cell.wanted) {
+            let Some(because) = runs.because(w) else {
+                continue;
             };
-            self.wanted.extend(
-                waiting
-                    .wanted
-                    .iter()
-                    .filter(|w| waits(&w.origin.span))
-                    .cloned(),
-            );
-        }
-        self.taken_up = self.waiting_files();
-    }
-
-    /// The functions and `let`s of the cell `program`, each with what it
-    /// defines and what its body refers to.
-    fn cell_decls(&self, program: &Program) -> Vec<CellDecl> {
-        let Some(defs) = &self.defs else {
-            return Vec::new();
-        };
-        let mut decls = Vec::new();
-        for decl in &program.decls {
-            let (span, body, function, ran) = match decl {
-                Decl::Fn(f) => {
-                    let statements = crate::program::is_cell_name(&resolve(f.name));
-                    (f.span, &f.body, Some(f.name), statements)
+            let at = w.origin.span;
+            let name = runs.name_at(&at);
+            let define = name.filter(|(name, ids)| {
+                let bound = names.get(name).is_some_and(|id| ids.contains(id));
+                bound && ids.iter().all(|id| is_fn(*id))
+            });
+            let help = match (because, define) {
+                (still_runs::Because::Named, Some((name, _))) => {
+                    format!("define '{name}' again first, so that it allows the new type")
                 }
-                Decl::Let { span, value, .. } => {
-                    let plain = value.is_syntactic_value(Some(defs), &mut |_| {});
-                    (*span, value, None, !plain)
-                }
-                _ => continue,
+                _ => format!(
+                    "{} can still run (a name, a value or a task leads to it): give the new type to \
+                     a new value (a new channel, a new `let`)",
+                    name.map_or("the code of that input".to_string(), |(name, _)| {
+                        format!("that '{name}'")
+                    })
+                ),
             };
-            let names: Vec<Symbol> = crate::parser::top_level_binders(decl)
-                .into_iter()
-                .map(|(name, _, _)| name)
-                .collect();
-            let own: Vec<crate::defs::DefId> = defs
-                .of_module(self.module)
-                .iter()
-                .copied()
-                .filter(|id| names.contains(&defs.get(*id).name))
-                .collect();
-            let mut refers = Vec::new();
-            order::references_in_expr(body, &mut |mention| {
-                if let Some(crate::defs::Res::Def(id)) = mention.res
-                    && !refers.contains(&id)
-                {
-                    refers.push(id);
-                }
-            });
-            decls.push(CellDecl {
-                span: Span {
-                    file: span.file,
-                    start: span.start.min(body.span.start),
-                    end: span.end.max(body.span.end),
-                },
-                function,
-                defs: own,
-                refers,
-                ran,
-            });
+            self.taken_up.insert(at, help);
+            self.wanted.push(w.clone());
         }
-        decls
     }
 
     /// Leave what this cell's own checks still wait for to the cells
     /// after it.
     fn leave_waiting(&mut self, program: &Program) {
-        let earlier = std::mem::take(&mut self.taken_up);
+        let earlier = self.waiting_files();
+        self.taken_up.clear();
         let own = |span: &Span| !earlier.contains(&span.file);
         let wanted: Vec<_> = std::mem::take(&mut self.wanted)
             .into_iter()
@@ -1371,7 +1339,9 @@ impl TypeChecker {
             }
         }
         let waiting = Waiting {
-            decls: self.cell_decls(program),
+            decls: (self.defs.as_ref()).map_or_else(Vec::new, |defs| {
+                still_runs::cell_decls(defs, self.module, program)
+            }),
             wanted: waits,
         };
         self.tables.waiting.insert(self.module, waiting);
@@ -1421,22 +1391,22 @@ impl TypeChecker {
     fn report_at_cell(&mut self, program: &Program) {
         // (The cell's first declarations are the session's: the imports
         // of what the earlier cells bind.)
-        let Some(at) =
-            program.decls.iter().map(Decl::span).rfind(|span| {
-                span.file != Span::BUILTIN.file && !self.taken_up.contains(&span.file)
-            })
+        let earlier = self.waiting_files();
+        let Some(at) = (program.decls.iter().map(Decl::span))
+            .rfind(|span| span.file != Span::BUILTIN.file && !earlier.contains(&span.file))
         else {
             return;
         };
         for error in &mut self.errors {
-            if error.span.file == at.file || !self.taken_up.contains(&error.span.file) {
+            if error.span.file == at.file || !earlier.contains(&error.span.file) {
                 continue;
             }
-            let earlier = std::mem::replace(&mut error.span, at);
+            let check_at = std::mem::replace(&mut error.span, at);
             let check = std::mem::take(&mut error.message);
             error.message =
                 format!("this input gives a value a type an earlier input does not allow: {check}");
-            error.labels.insert(0, (earlier, check));
+            error.labels.insert(0, (check_at, check));
+            error.help.extend(self.taken_up.get(&check_at).cloned());
             error
                 .notes
                 .push("this input is dropped; the earlier one stands".to_string());
@@ -1445,7 +1415,7 @@ impl TypeChecker {
 
     /// The files of what is waiting: each REPL cell is a file of its own.
     fn waiting_files(&self) -> std::collections::HashSet<crate::source::FileId> {
-        self.wanted.iter().map(|w| w.origin.span.file).collect()
+        self.taken_up.keys().map(|at| at.file).collect()
     }
 
     /// Report each top-level `let` whose type the module's check leaves
@@ -2612,7 +2582,7 @@ pub(crate) fn check_module(program: &mut Program, context: ModuleContext<'_>) ->
         }
     }
     if checker.is_cell {
-        checker.take_up_waiting(program, earlier);
+        checker.take_up_waiting(program);
     }
     let env = checker.check_program_in(program, env);
     let entry_display = match kind {
@@ -2774,71 +2744,6 @@ thread_local! {
 #[cfg(all(test, feature = "repl"))]
 pub(crate) fn cell_walk_steps() -> usize {
     CELL_WALK_STEPS.with(|steps| steps.get())
-}
-
-/// The functions and `let`s of a session's cells, each with its cell, in
-/// the order of the cells.
-struct CellDecls<'a> {
-    decls: Vec<(crate::defs::ModuleId, &'a CellDecl)>,
-    /// The declarations that define each definition.
-    of: HashMap<crate::defs::DefId, Vec<usize>>,
-    /// The definitions of each function's name.
-    functions: HashMap<Symbol, Vec<usize>>,
-}
-
-impl<'a> CellDecls<'a> {
-    fn new(decls: Vec<(crate::defs::ModuleId, &'a CellDecl)>) -> Self {
-        let mut of: HashMap<_, Vec<usize>> = HashMap::new();
-        let mut functions: HashMap<_, Vec<usize>> = HashMap::new();
-        for (i, (_, decl)) in decls.iter().enumerate() {
-            for id in &decl.defs {
-                of.entry(*id).or_default().push(i);
-            }
-            if let Some(name) = decl.function {
-                functions.entry(name).or_default().push(i);
-            }
-        }
-        CellDecls {
-            decls,
-            of,
-            functions,
-        }
-    }
-
-    /// Add to `live` what code that runs from the cell `at` on reaches
-    /// when it refers to `from`: that, what its declarations refer to,
-    /// through any chain of them, and of each function the definition
-    /// its name had at `at` and each one since (see
-    /// `TypeChecker::take_up_waiting`). Code of earlier cells goes first:
-    /// what it reaches a later one need not follow. So each definition is
-    /// followed once, and a session whose functions call one another in a
-    /// long chain costs no more than one whose chains are short; the
-    /// number followed.
-    fn reach(
-        &self,
-        live: &mut std::collections::HashSet<crate::defs::DefId>,
-        from: impl Iterator<Item = crate::defs::DefId>,
-        at: crate::defs::ModuleId,
-    ) -> usize {
-        let mut next: Vec<_> = from.filter(|id| live.insert(*id)).collect();
-        let mut followed = 0;
-        while let Some(id) = next.pop() {
-            for &i in self.of.get(&id).into_iter().flatten() {
-                followed += 1;
-                let decl = self.decls[i].1;
-                let again = decl.function.and_then(|name| {
-                    let all = &self.functions[&name];
-                    let then = all.partition_point(|&k| self.decls[k].0 <= at);
-                    let after = all.partition_point(|&k| k <= i);
-                    all.get(after.max(then.saturating_sub(1)))
-                });
-                let again = again.map_or(&[][..], |&k| &self.decls[k].1.defs);
-                let reached = decl.refers.iter().chain(again).copied();
-                next.extend(reached.filter(|id| live.insert(*id)));
-            }
-        }
-        followed
-    }
 }
 
 #[cfg(test)]

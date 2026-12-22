@@ -363,6 +363,10 @@ pub(crate) struct Newest {
     /// next slice begins ([`Vm::execute_slice`](super::Vm::execute_slice)).
     pub(crate) redefined: std::sync::atomic::AtomicU64,
     pub(crate) view: parking_lot::Mutex<View>,
+    /// The slots of every view of a session that a VM still has: one of
+    /// a task that waits has those it saw last.
+    #[cfg(feature = "repl")]
+    pub(crate) slots: parking_lot::Mutex<Vec<std::sync::Weak<[std::sync::OnceLock<Value>]>>>,
 }
 
 /// What a VM has of the program: the values of its global slots, and

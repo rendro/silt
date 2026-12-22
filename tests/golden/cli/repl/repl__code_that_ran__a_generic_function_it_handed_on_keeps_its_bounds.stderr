@@ -8,6 +8,7 @@ error[type]: this input gives a value a type an earlier input does not allow: ty
  1 | channel.send(keep, sh)
    |                    -- type 'Fn(Int) -> Int' does not implement trait 'Display'
   = note: this input is dropped; the earlier one stands
+  = help: the code of that input can still run (a name, a value or a task leads to it): give the new type to a new value (a new channel, a new `let`)
 error[type]: this input gives a value a type an earlier input does not allow: type 'Fn(Int) -> Int' does not implement trait 'Equal'
  --> <repl:9>:1:1
    |
@@ -18,3 +19,4 @@ error[type]: this input gives a value a type an earlier input does not allow: ty
  1 | channel.send(k2, eq)
    |                  -- type 'Fn(Int) -> Int' does not implement trait 'Equal'
   = note: this input is dropped; the earlier one stands
+  = help: the code of that input can still run (a name, a value or a task leads to it): give the new type to a new value (a new channel, a new `let`)
