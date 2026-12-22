@@ -1129,6 +1129,24 @@ pub(crate) struct Excerpt {
     pub(crate) cut_after: bool,
 }
 
+/// `line` from its character `n` on. The characters in front of it are
+/// counted a block at a time: each of the errors in a line of a megabyte
+/// comes by here.
+fn from_char(line: &str, n: usize) -> &str {
+    const BLOCK: usize = 4096;
+    let (mut rest, mut left) = (line, n);
+    // (A block of so many bytes holds at most so many characters.)
+    while left > BLOCK && rest.len() > BLOCK {
+        let (block, behind) = rest.split_at(rest.floor_char_boundary(BLOCK));
+        left -= block.chars().count();
+        rest = behind;
+    }
+    match rest.char_indices().nth(left) {
+        Some((at, _)) => &rest[at..],
+        None => "",
+    }
+}
+
 /// The part of `line` to show above the caret, and the caret's column in
 /// it. A line of at most `EXCERPT_CHARS` characters is shown whole; a
 /// longer one (a generated 8000-character expression, say) is cut to a
@@ -1141,9 +1159,8 @@ pub(crate) fn excerpt_around(line: &str, col: usize) -> Excerpt {
     // length when the window reaches its end, and otherwise long enough
     // that the excerpt is cut behind the window either way.
     let lead = col.saturating_sub(BEFORE_CARET + EXCERPT_CHARS);
-    let mut chars: Vec<char> = line
+    let mut chars: Vec<char> = from_char(line, lead)
         .chars()
-        .skip(lead)
         .take(BEFORE_CARET + 2 * EXCERPT_CHARS + 2)
         .collect();
     let mut lead = lead;
@@ -1666,6 +1683,17 @@ mod tests {
             visible_line("a\u{3164}b\u{2800}c\u{3000}d\u{e000}e\u{2065}f\u{fe0f}"),
             "a\u{fffd}b\u{fffd}c\u{fffd}d\u{fffd}e\u{fffd}f\u{fe0f}"
         );
+    }
+
+    #[test]
+    fn a_line_is_cut_at_a_character_whatever_blocks_it_is_counted_in() {
+        for word in ["1 + ", "é日x𝄞"] {
+            let line = word.repeat(5000);
+            for at in [0, 1, 4095, 4096, 4097, 9999, 19_999, 20_000, 30_000] {
+                let slow: String = line.chars().skip(at).collect();
+                assert_eq!(from_char(&line, at), slow, "{word:?} {at}");
+            }
+        }
     }
 
     #[test]
