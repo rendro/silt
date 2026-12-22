@@ -498,13 +498,7 @@ impl TypeChecker {
     /// Refuse the record pattern at `span`, which leaves the fields
     /// `left_out` of `record` out and has no `..` (`empty`: it names no
     /// field at all).
-    fn refuse_left_out(
-        &mut self,
-        record: TypeRef,
-        left_out: &[Symbol],
-        empty: bool,
-        span: Span,
-    ) {
+    fn refuse_left_out(&mut self, record: TypeRef, left_out: &[Symbol], empty: bool, span: Span) {
         const SHOWN: usize = 3;
         if left_out.is_empty() {
             return;
