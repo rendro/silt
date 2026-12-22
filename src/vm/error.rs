@@ -178,6 +178,11 @@ impl VmError {
         }
     }
 
+    /// A Ctrl-C stopped the REPL entry that ran.
+    pub(crate) fn interrupted() -> Self {
+        VmError::ending("stopped by Ctrl-C".into())
+    }
+
     /// A `process.exit(code)` in a test ([`Exit::FailsTest`](super::Exit::FailsTest)).
     pub(crate) fn exit_in_a_test(code: u8) -> Self {
         VmError {

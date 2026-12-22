@@ -1876,6 +1876,11 @@ impl Vm {
                 self.woken = None;
                 return Err(VmError::exited(code));
             }
+            // (Of a program, a REPL entry that a Ctrl-C stopped.)
+            if program && !matches!(run, Slice::Done(_)) && self.takes_nothing_new() {
+                self.woken = None;
+                return Err(VmError::interrupted());
+            }
             match run {
                 Slice::Done(_) => return Ok(run),
                 // The frame gave way to other tasks, which a thread

@@ -428,12 +428,41 @@ fn run_entry(
     }
 }
 
+/// The runtime of the session, whose entry a Ctrl-C stops.
+static RUNTIME: std::sync::Mutex<std::sync::Weak<crate::scheduler::Scheduler>> =
+    std::sync::Mutex::new(std::sync::Weak::new());
+
+/// A stop signal came that no program waits for, while an entry typed at
+/// a terminal ran (`interrupt`: a Ctrl-C): a Ctrl-C stops the entry. The
+/// next one ends the process as the system ends it, for an entry in a
+/// call that does not return. So does the first while a program reads the
+/// terminal: that read cannot be stopped, and would take what is typed at
+/// the prompt.
+fn stop_signal(interrupt: bool) {
+    if !interrupt || crate::builtins::stdin::is_being_read() {
+        crate::scheduler::exit_by_signal(interrupt);
+    }
+    let runtime = RUNTIME.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
+    if let Some(runtime) = runtime {
+        // (The terminal has written `^C`.)
+        crate::scheduler::report(|| eprintln!());
+        runtime.interrupt();
+    }
+}
+
 /// Evaluate the entry `input`, and show its diagnostics and its value.
 fn evaluate(rl: &mut Editor<SiltHelper, DefaultHistory>, repl: &mut Repl, input: &str) {
     if input.is_empty() {
         return;
     }
     let _ = rl.add_history_entry(input);
+    // (A Ctrl-C of an entry before has put the system's way back.)
+    if repl.at_the_prompt {
+        *RUNTIME.lock().unwrap_or_else(|e| e.into_inner()) =
+            std::sync::Arc::downgrade(repl.vm.scheduler());
+        repl.vm.set_interruptible(true);
+        crate::builtins::process::when_untaken(stop_signal);
+    }
     let evaluation = repl.eval(input);
     let errors: Vec<String> = (evaluation.diagnostics.iter())
         .map(|d| repl.render(d))
@@ -442,6 +471,7 @@ fn evaluate(rl: &mut Editor<SiltHelper, DefaultHistory>, repl: &mut Repl, input:
         Some(value) if !matches!(value, Value::Unit) => Some(repl.echo(value)),
         _ => None,
     };
+    repl.vm.set_interruptible(false);
     // (What an entry was told by a runtime that has panicked is not
     // its error: the process is ending.)
     crate::scheduler::report(|| {
@@ -1442,6 +1472,59 @@ mod tests {
 
     fn repl() -> Repl {
         Repl::new(ProjectSetup::None)
+    }
+
+    /// An entry holds declarations and then statements: a paste of
+    /// several lines is one entry.
+    #[test]
+    fn an_entry_holds_declarations_and_then_statements() {
+        let mut repl = repl();
+        let evaluation = repl.eval("let a = 1\nfn twice(n: Int) -> Int { n * 2 }\ntwice(a) + 1");
+        assert_eq!(evaluation.value, Some(Value::Int(3)));
+        assert_eq!(repl.eval("twice(a)").value, Some(Value::Int(2)));
+        let evaluation = repl.eval("import list\nlist.sum([1, 2])");
+        assert_eq!(evaluation.value, Some(Value::Int(3)));
+        // One entry: an error in it, or its failure, binds no name.
+        assert!(!repl.eval("let b = 1\nb + \"x\"").committed);
+        assert!(!repl.eval("let c = 1\nc / 0").committed);
+        assert!(!repl.eval("b").committed && !repl.eval("c").committed);
+        // The value's type is `:type`'s, also behind a declaration.
+        let typed = repl.type_of("let d = 1\nd == 1").expect("a value");
+        assert_eq!(typed.ty.as_deref(), Some("Bool"));
+        // Behind a declaration on its line it is no statement.
+        assert!(!repl.eval("let e = 1 e").committed);
+    }
+
+    /// A Ctrl-C stops the entry that runs, computing or waiting, and the
+    /// session goes on.
+    #[test]
+    fn a_ctrl_c_stops_the_entry_that_runs() {
+        let mut repl = repl();
+        assert!(repl.eval("import task\nimport channel\nimport time").committed);
+        assert!(repl.eval("fn on(n: Int) -> Int { on(n + 1) }").committed);
+        let scheduler = repl.vm.scheduler().clone();
+        let waits = [
+            "on(0)",
+            "channel.receive(channel.new(1))",
+            "task.join(task.spawn { -> on(0) })",
+            "time.sleep(time.seconds(1000))",
+        ];
+        for entry in waits {
+            repl.vm.set_interruptible(true);
+            let stopper = {
+                let scheduler = scheduler.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    scheduler.interrupt();
+                })
+            };
+            let evaluation = repl.eval(entry);
+            stopper.join().expect("the stopper ends");
+            repl.vm.set_interruptible(false);
+            assert!(!evaluation.committed, "`{entry}` is stopped");
+            assert_eq!(evaluation.diagnostics.last().map(|d| &*d.message), Some("stopped by Ctrl-C"));
+            assert_eq!(repl.eval("1 + 1").value, Some(Value::Int(2)));
+        }
     }
 
     /// An entry that starts with an operator that goes on with the line

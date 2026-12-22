@@ -402,6 +402,9 @@ struct Inner {
     /// The code of the first `process.exit` that ended the run
     /// ([`Scheduler::exit`]).
     exit: OnceLock<u8>,
+    /// The flag of the REPL entry that runs, which a Ctrl-C sets
+    /// ([`Scheduler::interrupt`]).
+    entry: Mutex<Option<Arc<AtomicBool>>>,
     /// Test-only: where the runtime is to panic, once at each
     /// ([`PanicAt`]).
     #[cfg(any(test, feature = "test-hooks"))]
@@ -662,6 +665,7 @@ impl Scheduler {
                 broken: AtomicBool::new(false),
                 panic: Mutex::default(),
                 exit: OnceLock::new(),
+                entry: Mutex::default(),
                 #[cfg(any(test, feature = "test-hooks"))]
                 panic_at: Mutex::new(Vec::new()),
                 #[cfg(any(test, feature = "test-hooks"))]
@@ -1142,7 +1146,14 @@ impl Scheduler {
         // (As a task, a thread begins no wait once the program has exited
         // or the tasks that it counts with are being stopped: whoever
         // stops them has been through those that wait.)
-        let refused = || group.stopped.load(Ordering::SeqCst) || inner.exit.get().is_some();
+        // Nor the program's own once a Ctrl-C has stopped its REPL entry.
+        let interrupted = || {
+            let entry = inner.entry.lock();
+            main && entry.as_ref().is_some_and(|it| it.load(Ordering::SeqCst))
+        };
+        let refused = || {
+            group.stopped.load(Ordering::SeqCst) || inner.exit.get().is_some() || interrupted()
+        };
         // What the code let go of before it waits is stopped first, as
         // for a task.
         run_deferred();
@@ -1189,6 +1200,7 @@ impl Scheduler {
                     let _ = report_unread_failures(inner);
                     verdict
                 }
+                None if interrupted() => VmError::interrupted(),
                 None => VmError::ending("the VM that ran the program has been dropped".into()),
             }),
         }
@@ -1222,6 +1234,29 @@ impl Scheduler {
     /// has been one ([`Scheduler::exit`]).
     pub(crate) fn exit_code(&self) -> Option<u8> {
         self.inner.exit.get().copied()
+    }
+
+    /// `entry` is the cancel flag of the VM that runs the program, while
+    /// it runs a REPL entry; none when the entry is over.
+    #[cfg(feature = "repl")]
+    pub(crate) fn set_entry(&self, entry: Option<Arc<AtomicBool>>) {
+        *self.inner.entry.lock() = entry;
+    }
+
+    /// Stop the REPL entry that runs, if one does, as a cancel stops a
+    /// task: at its next step, or in its wait. Tasks go on.
+    #[cfg(feature = "repl")]
+    pub(crate) fn interrupt(&self) {
+        let inner = &self.inner;
+        // The flag first: a thread on its way into a wait reads it.
+        match &*inner.entry.lock() {
+            Some(entry) => entry.store(true, Ordering::SeqCst),
+            None => return,
+        }
+        let waits = inner.main.lock().as_ref().map(|main| main.waits.clone());
+        if let Some(MainWaits::Blocked(id)) = waits {
+            inner.parking.end(id);
+        }
     }
 
     /// If a thread of the runtime has panicked, the panic goes on
