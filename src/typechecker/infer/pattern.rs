@@ -495,6 +495,50 @@ impl TypeChecker {
         pat
     }
 
+    /// Refuse the record pattern at `span`, which leaves the fields
+    /// `left_out` of `record` out and has no `..` (`empty`: it names no
+    /// field at all).
+    fn refuse_left_out(
+        &mut self,
+        record: TypeRef,
+        left_out: &[Symbol],
+        empty: bool,
+        span: Span,
+    ) {
+        const SHOWN: usize = 3;
+        if left_out.is_empty() {
+            return;
+        }
+        let record = self.show_type(&Type::Generic(record, Vec::new()));
+        let mut names: Vec<String> = (left_out.iter().take(SHOWN))
+            .map(|name| format!("`{name}`"))
+            .collect();
+        if left_out.len() > SHOWN {
+            names.push(format!("{} more", left_out.len() - SHOWN));
+        }
+        let last = names.pop().unwrap_or_default();
+        let names = match names.is_empty() {
+            true => last,
+            false => format!("{} and {last}", names.join(", ")),
+        };
+        let many = left_out.len();
+        let message = match empty {
+            true => format!("this pattern names no field of `{record}`, which has {names}"),
+            false => format!(
+                "`{record}` has the {} {names} too",
+                plural(many, "field", "fields")
+            ),
+        };
+        let help = match empty {
+            true => format!("write `{record} {{ .. }}` for any `{record}`"),
+            false => format!(
+                "write {}, or `..` behind the last field for the rest",
+                plural(many, "it", "them")
+            ),
+        };
+        self.error_help(Code::MissingField, (message, Some(help)), span);
+    }
+
     /// The pattern of the constructor `id` with the patterns `args` of
     /// its fields.
     fn ctor_pat(&self, id: CtorId, args: Vec<Pat>) -> Pat {
@@ -667,7 +711,13 @@ impl TypeChecker {
                 };
                 Pat::list(elems, tail)
             }
-            PatternKind::Record { name, fields, .. } => {
+            PatternKind::Record {
+                name,
+                fields,
+                has_rest,
+                ..
+            } => {
+                let before = self.errors.len();
                 // A field named twice (`Point { x: a, x: b }`): the
                 // binder check sees only the shorthand `{ x, x }`.
                 self.refuse_repeats(
@@ -711,6 +761,18 @@ impl TypeChecker {
                     self.opaque_error(message, module, pattern_span);
                     self.bind_unresolved(pattern, env);
                     return Pat::Wild;
+                }
+                // (Of a pattern with another error, a field it misspells
+                // say, what it leaves out is not known.)
+                if let Some((rec_ref, declared_fields, _)) = &declared
+                    && !*has_rest
+                    && self.errors.len() == before
+                    && (fields.iter()).all(|(f, ..)| declared_fields.iter().any(|(n, _)| n == f))
+                {
+                    let left_out: Vec<Symbol> = (declared_fields.iter().map(|(n, _)| *n))
+                        .filter(|n| !fields.iter().any(|(f, ..)| f == n))
+                        .collect();
+                    self.refuse_left_out(*rec_ref, &left_out, fields.is_empty(), pattern_span);
                 }
                 let mut subs: Vec<(Symbol, Pat)> = Vec::with_capacity(fields.len());
                 for (field_name, field_span, sub_pat) in fields.iter_mut() {

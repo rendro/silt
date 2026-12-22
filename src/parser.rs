@@ -6078,12 +6078,9 @@ impl<'src> Parser<'src> {
                 },
             )
             .map_err(|err| match &alone_then_as {
-                Some((field, name)) => {
-                    let ty = self.written(start.to(name_span)).unwrap_or("P");
-                    err.with_help(format!(
-                        "to bind the field `{field}` to the name `{name}`, write `{ty} {{ {field}: {name} }}`"
-                    ))
-                }
+                Some((field, name)) => err.with_help(format!(
+                    "to bind the field `{field}` to the name `{name}`, write `{field}: {name}`"
+                )),
                 None => err,
             })?;
             let fields = fields.into_iter().flatten().collect();

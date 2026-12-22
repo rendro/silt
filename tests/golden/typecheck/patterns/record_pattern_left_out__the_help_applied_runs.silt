@@ -1,0 +1,61 @@
+-- The program of `record_pattern_left_out__is_refused_wherever_a_pattern_stands`
+-- with what its helps write; every field named takes a `..` too.
+type P {
+  x: Int,
+  y: Int,
+}
+
+type User {
+  name: String,
+  admin: Bool,
+}
+
+type Wide {
+  a: Int,
+  b: Int,
+  c: Int,
+  d: Int,
+  e: Int,
+}
+
+let P { x, .. } = P { x: 1, y: 2 }
+
+fn who(u: User) -> String {
+  match u {
+    User { name: "root", .. } -> "root"
+    User { name, admin } -> "{name} {admin}"
+  }
+}
+
+fn any(p: P) -> Int {
+  match p {
+    P { .. } -> 1
+  }
+}
+
+fn nested(p: Option((P, Int))) -> Int {
+  when let Some((P { x: 1, .. }, n)) = p else {
+    return 0
+  }
+  n
+}
+
+fn wide(w: Wide) -> Int {
+  let Wide { a, e, .. } = w
+  a + e
+}
+
+fn all(p: P) -> Int {
+  let P { x, y, .. } = p
+  x + y
+}
+
+fn main() {
+  println(x)
+  println(who(User { name: "ann", admin: true }))
+  let sum = { P { x, .. }, n -> x + n }
+  let p = P { x: 1, y: 2 }
+  println(sum(p, 3))
+  println((any(p), nested(Some((p, 7))), all(p)))
+  println(wide(Wide { a: 1, b: 2, c: 3, d: 4, e: 5 }))
+}
