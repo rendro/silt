@@ -1888,6 +1888,91 @@ fn silt_update_says_what_moved() {
     let _ = fs::remove_dir_all(&ws);
 }
 
+/// A dependency whose package changed its name is one line of
+/// `silt update`, under the name silt.toml has it by. FAILS on the base:
+/// "remote: removed" and "newer (../lib): added", which reads as if the
+/// dependency had left.
+#[test]
+fn silt_update_says_a_package_changed_its_name() {
+    let ws = fresh_workspace("update_renamed");
+    if !git_installed() {
+        return;
+    }
+    let first = sibling_repository(&ws, "pub fn v() { 1 }\n");
+    let repo = ws.join("lib");
+    let app = ws.join("app");
+    let deps = ["remote = { git = \"../lib\", branch = \"main\" }"];
+    write_package(&app, "app", &deps, "main.silt", "fn main() {}\n");
+    let update = || {
+        let out = silt(&ws, &app, &["update"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        stderr(&out)
+    };
+    update();
+    fs::write(
+        repo.join("silt.toml"),
+        "[package]\nname = \"newer\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    let second = commit_all(&ws, &repo, "renamed");
+    assert_eq!(
+        update(),
+        format!(
+            "remote: now named `newer`, {} -> {} (branch `main` moved)\n",
+            &first[..7],
+            &second[..7]
+        )
+    );
+    assert_eq!(update(), "silt.lock is up to date.\n");
+    let _ = fs::remove_dir_all(&ws);
+}
+
+/// A commit the repository does not have is said so: one silt.toml gives
+/// in full, and one silt.lock pins that a force-push took away, with what
+/// pins the commit there is now. FAILS on the base: git's own "reference
+/// is not a tree", after the command that ran.
+#[test]
+fn a_commit_the_repository_does_not_have_is_not_found() {
+    let ws = fresh_workspace("commit_gone");
+    if !git_installed() {
+        return;
+    }
+    sibling_repository(&ws, "pub fn v() { 1 }\n");
+    let app = ws.join("app");
+    let none = "0000000000000000000000000000000000000000";
+    let rev = format!("remote = {{ git = \"../lib\", rev = \"{none}\" }}");
+    write_package(&app, "app", &[&rev], "main.silt", "fn main() {}\n");
+    let out = silt(&ws, &app, &["check"]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(&format!("git ref not found: rev `{none}`")) && !err.contains("silt update"),
+        "{err}"
+    );
+
+    let deps = ["remote = { git = \"../lib\", branch = \"main\" }"];
+    write_package(&app, "app", &deps, "main.silt", "fn main() {}\n");
+    assert!(silt(&ws, &app, &["check"]).status.success());
+    let lock = fs::read_to_string(app.join("silt.lock")).unwrap();
+    let pinned = (lock.split(|c: char| !c.is_ascii_hexdigit()))
+        .find(|word| word.len() == 40)
+        .expect("a pin")
+        .to_string();
+    fs::write(app.join("silt.lock"), lock.replace(&pinned, none)).unwrap();
+    let out = silt(&ws, &app, &["check"]);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(&format!("git ref not found: rev `{none}`"))
+            && err.contains("silt.lock pins this commit")
+            && err.contains("run `silt update`"),
+        "{err}"
+    );
+    assert!(silt(&ws, &app, &["update"]).status.success());
+    assert!(silt(&ws, &app, &["check"]).status.success());
+    let _ = fs::remove_dir_all(&ws);
+}
+
 /// `silt update <name>...` resolves only the named dependencies again:
 /// the others keep the commits the lock pins, and a name that is no
 /// dependency is an error that leaves the lock alone. FAILS on the base:

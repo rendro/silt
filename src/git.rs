@@ -1740,7 +1740,18 @@ fn finish_checkout(
         checkout.extend(["-c", setting]);
     }
     checkout.extend(["checkout", "--quiet", "--detach", &commit]);
-    run_git(&checkout)?;
+    if let Err(e) = run_git(&checkout) {
+        // A full id is looked up in the clone only here: one the repository
+        // does not have (a branch was force-pushed) is that.
+        let object = format!("{commit}^{{commit}}");
+        return Err(match run_git(&["-C", tmp_str, "cat-file", "-e", &object]) {
+            Err(GitError::CommandFailed { .. }) => GitError::RefNotFound {
+                url: url.to_string(),
+                ref_spec: GitRef::Rev(commit),
+            },
+            _ => e,
+        });
+    }
     // The checkout is the commit's files and nothing else: a commit not
     // in the cache is cloned again.
     let history = tmp.join(".git");
