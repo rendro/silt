@@ -1,0 +1,21 @@
+-- A trait whose supertraits give one trait at two arguments: each is
+-- found, by a bound in a body (`f`) and by one of an impl's header
+-- (`Name for B(a)`).
+trait Low(t) { fn low(self) -> t }
+trait Mid(t): Low(t) {}
+trait Top: Mid(Int) + Mid(String) {}
+type U { x: Int }
+trait Low(Int) for U { fn low(self) { self.x } }
+trait Low(String) for U { fn low(self) { "low{self.x}" } }
+trait Mid(Int) for U {}
+trait Mid(String) for U {}
+trait Top for U {}
+type B(a) { v: a }
+trait Name: Low(String) { fn name(self) -> String { "[{Low.low(self)}]" } }
+trait Low(String) for B(a) where a: Low(String) { fn low(self) { "B{Low.low(self.v)}" } }
+trait Name for B(a) where a: Top {}
+fn f(u: q) -> (Int, String) where q: Top { (Low.low(u), Low.low(u)) }
+fn main() {
+  println(Name.name(B { v: U { x: 1 } }))
+  println(f(U { x: 1 }))
+}

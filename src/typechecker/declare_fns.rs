@@ -364,35 +364,12 @@ impl TypeChecker {
         // arity error on parameter / return type annotations.
         let prev_type_span = self.current_type_anno_span.replace(f.span);
         for param in &f.params {
-            let ty = match param.kind {
-                ParamKind::Type => {
-                    // `type a` parameter — seed `a` as a fresh type variable
-                    // in `param_map` so it is in scope for the rest of the
-                    // signature and any where clauses. The parameter's own
-                    // compile-time type is the runtime type descriptor
-                    // `TypeOf(a)`, which unifies with record / primitive
-                    // descriptors at call sites.
-                    let name = match &param.pattern.kind {
-                        PatternKind::Ident(n) => *n,
-                        _ => unreachable!("parser guarantees `type` params use an Ident pattern"),
-                    };
-                    let var = self.type_param_var(&mut param_map, name, param.pattern.span);
-                    if let Type::Var(v) = var {
-                        self.valued_vars.insert(v);
-                    }
-                    Type::type_of(var)
-                }
-                ParamKind::Data => {
-                    if let Some(te) = &param.ty {
-                        self.resolve_type_expr(te, &mut param_map)
-                    } else if f.is_recovery_stub {
-                        // What a recovery stub was meant to take is not
-                        // known: no use of it is judged.
-                        Type::Error
-                    } else {
-                        self.fresh_var()
-                    }
-                }
+            let ty = match self.written_param_type(param, &mut param_map) {
+                Some(ty) => ty,
+                // What a recovery stub was meant to take is not known: no
+                // use of it is judged.
+                None if f.is_recovery_stub => Type::Error,
+                None => self.fresh_var(),
             };
             param_types.push(ty);
         }

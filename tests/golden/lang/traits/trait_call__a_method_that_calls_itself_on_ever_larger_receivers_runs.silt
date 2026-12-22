@@ -1,0 +1,46 @@
+-- A method that calls itself on a value that grows each round: a
+-- default's, an impl's, two traits' in turn, and one that encodes.
+import json
+type Box(a) { v: a }
+trait P1 {
+  fn p1(self, x: b, k: Int) -> Int where b: P1 {
+    match k {
+      0 -> 0
+      _ -> 1 + P1.p1(x, Box { v: x }, k - 1)
+    }
+  }
+}
+trait P1 for Int {}
+trait P1 for Box(a) where a: P1 {}
+trait P2 { fn p2(self, x: b, k: Int) -> String where b: P2 + json.Encode }
+trait P2 for Int {
+  fn p2(self, x, k) {
+    match k {
+      0 -> json.stringify(x)
+      _ -> P2.p2(x, Box { v: x }, k - 1)
+    }
+  }
+}
+trait P2 for Box(a) where a: P2 {
+  fn p2(self, x, k) {
+    match k {
+      0 -> json.stringify(x)
+      _ -> P2.p2(x, Box { v: x }, k - 1)
+    }
+  }
+}
+trait P3 { fn p3(self, x: b, k: Int) -> Int where b: Q3 }
+trait Q3 { fn q3(self, x: b, k: Int) -> Int where b: P3 }
+trait P3 for Int { fn p3(self, x, k) { match k { 0 -> 0
+ _ -> 1 + Q3.q3(x, Box { v: self }, k - 1) } } }
+trait Q3 for Int { fn q3(self, x, k) { match k { 0 -> 0
+ _ -> 1 + P3.p3(x, Box { v: self }, k - 1) } } }
+trait P3 for Box(a) { fn p3(self, x, k) { match k { 0 -> 0
+ _ -> 1 + Q3.q3(x, Box { v: self }, k - 1) } } }
+trait Q3 for Box(a) { fn q3(self, x, k) { match k { 0 -> 0
+ _ -> 1 + P3.p3(x, Box { v: self }, k - 1) } } }
+fn main() {
+  println(P1.p1(1, 2, 5))
+  println(P2.p2(1, 2, 5))
+  println(P3.p3(1, 2, 5))
+}

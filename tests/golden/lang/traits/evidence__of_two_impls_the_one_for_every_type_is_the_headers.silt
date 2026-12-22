@@ -1,0 +1,10 @@
+-- Of two impls that could be the header's, the one for every type it
+-- stands for.
+trait Get(t) { fn get(self) -> t }
+type Box(a) { v: a }
+trait Get(a) for Box(a) { fn get(self) { self.v } }
+trait Get(String) for Box(Int) { fn get(self) { "i" } }
+trait S(t): Get(t) {}
+trait S(a) for Box(a) {}
+fn go(x: q, type t) -> t where q: S(t) { Get.get(x) }
+fn main() { println(go(Box { v: 3 }, Int)) }

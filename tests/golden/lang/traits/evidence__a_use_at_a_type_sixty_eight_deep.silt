@@ -1,0 +1,9 @@
+-- A use at a type nested deeper than any the parser reads.
+trait S { fn s(self) -> Int }
+trait S for Int { fn s(self) { 1 } }
+trait S for Tuple(a, b) where a: S, b: S { fn s(self) { let (x, y) = self
+ S.s(x) + S.s(y) } }
+fn w(x: a) -> (Int, a) { (1, x) }
+fn w4(x: a) { w(w(w(w(x)))) }
+fn w16(x: a) { w4(w4(w4(w4(x)))) }
+fn main() { println(S.s(w16(w16(w16(w16(w4(1))))))) }

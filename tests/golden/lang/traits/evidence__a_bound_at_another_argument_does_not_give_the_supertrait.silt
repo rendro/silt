@@ -1,0 +1,19 @@
+-- cmd: check
+-- exit: 1
+-- `Mid(Int)` gives `Low(Int)`, not `Low(String)`: refused, of a
+-- supertrait and of a trait's own `where` clause.
+trait Low(t) { fn low(self) -> t }
+trait Mid(t): Low(t) {}
+type U { x: Int }
+trait Low(Int) for U { fn low(self) { self.x } }
+trait Mid(Int) for U {}
+type B(a) { v: a }
+trait Name: Low(String) { fn name(self) -> String { "[{Low.low(self)}]" } }
+trait Low(String) for B(a) where a: Low(String) { fn low(self) { "B{Low.low(self.v)}" } }
+trait Name for B(a) where a: Mid(Int) {}
+trait Q(t) where t: Low(String) { fn q(self, x: t) -> String { Low.low(x) } }
+trait Q(a) for Int where a: Mid(Int) {}
+fn main() {
+  println(Name.name(B { v: U { x: 1 } }))
+  println(Q.q(1, U { x: 1 }))
+}

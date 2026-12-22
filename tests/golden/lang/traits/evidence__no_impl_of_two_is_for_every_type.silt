@@ -1,0 +1,19 @@
+-- cmd: check
+-- exit: 1
+-- Two impls could each be the one the header needs, and neither is it
+-- for every `t`: refused, of a supertrait and of a trait's own `where`
+-- clause.
+trait P(t) { fn p(self) -> t }
+trait C(t): P((t, Int)) { fn c(self, x: t) -> (t, Int) { P.p(self) } }
+type V { x: Int }
+trait P((Int, Int)) for V { fn p(self) { (1, 1) } }
+trait P((String, Int)) for V { fn p(self) { ("s", 1) } }
+type B(a) { v: a }
+trait P(t) for B(a) where a: P(t) { fn p(self) { P.p(self.v) } }
+trait C(t) for B(V) {}
+trait Q(t, u) where t: P((u, Int)) { fn q(self, x: t, y: u) -> (u, Int) { P.p(x) } }
+trait Q(B(V), u) for Int {}
+fn main() {
+  println(C.c(B { v: V { x: 1 } }, true))
+  println(Q.q(1, B { v: V { x: 1 } }, true))
+}

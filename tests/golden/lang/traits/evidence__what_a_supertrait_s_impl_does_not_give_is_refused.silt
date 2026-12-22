@@ -1,0 +1,25 @@
+-- cmd: check
+-- exit: 1
+-- The impl of the supertrait is at another trait argument, for one
+-- instance of the type, or asks what a part or the header does not give.
+trait P(t) { fn p(self) -> t }
+trait C(t): P((t, Int)) { fn c(self, x: t) -> (t, Int) { P.p(self) } }
+type V { x: Int }
+trait P((Int, Int)) for V { fn p(self) { (1, 1) } }
+trait C(t) for V {}
+
+trait One { fn one(self) -> Int }
+trait Two: One {}
+type W(a) { x: a }
+trait One for W(Int) { fn one(self) { self.x + 1 } }
+trait Two for W(t) {}
+
+type L(a) { x: a }
+type M(a) { x: a }
+trait E { fn e(self) -> Bool }
+trait F: E {}
+trait E for L(a) where a: Equal { fn e(self) { self.x == self.x } }
+trait E for M(a) where a: Equal { fn e(self) { self.x == self.x } }
+trait F for L(Fn(Int) -> Int) {}
+trait F for M(a) {}
+fn main() { println(1) }

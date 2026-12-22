@@ -1,0 +1,7 @@
+-- cmd: check
+-- exit: 1
+-- A trait that is its own supertrait at a larger argument.
+trait A(t): B(List(t)) { fn a(self) -> t }
+trait B(t): A(t) { fn b(self) -> t }
+fn f(x: q) -> Int where q: A(Int) { A.a(x) }
+fn main() { println(1) }

@@ -1,0 +1,13 @@
+error[type]: type 'Int' implements 'C' but does not implement supertrait 'P(Int)'
+ --> evidence__an_impl_that_asks_for_itself_is_refused_in_a_header.silt:8:1
+   |
+ 8 | trait C for Int {}
+   | ^^^^^^^^^^^^^^^^^^ type 'Int' implements 'C' but does not implement supertrait 'P(Int)'
+  = note: the impl of 'P(Int)' for 'Int' asks for itself
+
+error[type]: type 'Int' implements 'D' but does not implement supertrait 'G(Int)'
+ --> evidence__an_impl_that_asks_for_itself_is_refused_in_a_header.silt:14:1
+    |
+ 14 | trait D for Int {}
+    | ^^^^^^^^^^^^^^^^^^ type 'Int' implements 'D' but does not implement supertrait 'G(Int)'
+  = note: the impl of 'G(T(T(Int)))' for 'T(Int)' asks for itself at ever larger types

@@ -1,0 +1,15 @@
+-- cmd: check
+-- exit: 1
+-- What a part nested deep in the type of a header lacks: a trait found
+-- by the value, and one of the program.
+type B(a) { v: a }
+type L(a) { x: a }
+trait E { fn e(self) -> Bool }
+trait C: E {}
+trait D: E {}
+trait E for B(a) where a: E { fn e(self) { E.e(self.v) } }
+trait E for L(a) where a: Equal { fn e(self) { self.x == self.x } }
+trait C for B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(L(Fn(Int) -> Int))))))))))))))))) {}
+trait D for B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(B(String))))))))))))))))) {}
+fn go(x: a) -> Bool where a: C { E.e(x) }
+fn main() { println(go(B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: B { v: L { x: { n: Int -> n } } } } } } } } } } } } } } } } } })) }

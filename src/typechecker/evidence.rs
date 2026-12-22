@@ -167,7 +167,260 @@ struct Owner {
     bounds: Vec<BoundKey>,
 }
 
+/// What a trait asks of a type variable for a type to have it: the
+/// variable, the trait and the trait arguments (none: any).
+pub(super) type VarNeed = BoundKey;
+
+/// How many supertraits a trait may have, each counted at each of its
+/// arguments (`refuse_wide_traits`).
+const SUPERS_LIMIT: usize = 1_000;
+
+/// The header of an impl as the evidence that rests on its bounds is
+/// looked for (`TypeChecker::evidence_of`), and what there is none for.
+pub(super) struct Header {
+    /// Its bounds that pass a dictionary.
+    owner: Owner,
+    /// Its other bounds: of traits found by the value.
+    by_value: Vec<(TyVar, TraitKey)>,
+    way: Way,
+    /// What the types need of the header's variables that it does not
+    /// give them: each once, in order.
+    pub(super) unmet: Vec<VarNeed>,
+    /// A part that is no variable lacks its trait; the impl that asks for
+    /// itself, if that is why.
+    pub(super) lacks: Option<Option<Endless>>,
+}
+
+impl Default for Header {
+    fn default() -> Header {
+        Header {
+            owner: Owner {
+                tag: crate::evidence::IMPL_HEADER,
+                bounds: Vec::new(),
+            },
+            by_value: Vec::new(),
+            way: Way::default(),
+            unmet: Vec::new(),
+            lacks: None,
+        }
+    }
+}
+
+impl Header {
+    /// A part lacks its trait.
+    fn lacking(&mut self, why: Option<Endless>) -> Evidence {
+        self.lacks = Some(why);
+        Evidence::Missing
+    }
+}
+
+/// An ask of an impl's header that has no end: how, and the trait (at its
+/// arguments) and the type it is of (of one that grows, where it began).
+pub(super) type Endless = (Again, (TraitKey, Vec<Type>), Type);
+
+/// Why an impl is not asked again on the way it is met on ([`Way::enter`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Again {
+    /// It is being asked at the same type and trait arguments.
+    Same,
+    /// It is being asked at larger ones, and the asks are past a limit
+    /// ([`ASK_GROWTH`], [`ASK_LEVELS`]).
+    Grows,
+    /// The way is [`ASK_LEVELS`] long.
+    Deep,
+    /// The asks of one use, or of one header, are more than [`ASKS`].
+    Many,
+}
+
+/// How much larger than where it was first asked an impl may be asked
+/// inside itself: its type and its trait arguments, by the types they are
+/// made of. (Asks that grow may end, as a part of what grows shrinks:
+/// `P((S(a), b)) for Int where Int: P((a, List(b)))`.)
+const ASK_GROWTH: usize = 1_000;
+
+/// How many impls deep the asks of a header go: a type nested as deep.
+const ASK_LEVELS: usize = 500;
+
+/// How many impls one use, or one header, asks in all: where two traits
+/// each ask both of a part, each level of a type doubles them.
+const ASKS: usize = 200_000;
+
+/// The impls whose headers are being asked, each inside the one before:
+/// the one rule for when the asks have no end, of a use (`verify_impl`)
+/// and of an impl's header (`evidence_of`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Way {
+    asked: Vec<Asked>,
+    /// The impls asked since the way was empty.
+    count: usize,
+    /// One of those asks had no end, and no more are asked.
+    ended: bool,
+}
+
+/// One impl of a [`Way`]: the place of the use, the trait arguments and
+/// the type it is asked at, and how many types those are made of.
+#[derive(Debug, Clone)]
+struct Asked {
+    key: ImplKey,
+    place: Span,
+    args: Vec<Type>,
+    ty: Type,
+    size: usize,
+}
+
+impl Way {
+    /// Ask the header of the impl `key` for the use at `place`, at the
+    /// trait arguments `args` and the type `ty` (both canonical); not
+    /// where the asks would have no end (none: as an ask before it said).
+    pub(super) fn enter(
+        &mut self,
+        key: ImplKey,
+        place: Span,
+        args: Vec<Type>,
+        ty: Type,
+    ) -> Result<(), Option<Endless>> {
+        if self.asked.is_empty() {
+            (self.count, self.ended) = (0, false);
+        }
+        if self.ended {
+            return Err(None);
+        }
+        self.count += 1;
+        let size = (std::iter::once(&ty).chain(&args))
+            .map(super::builtin_needs::type_size)
+            .sum();
+        let mut before = (self.asked.iter()).filter(|on| on.key == key && on.place == place);
+        let first = before.clone().next();
+        if before.any(|on| on.size == size && on.ty == ty && on.args == args) {
+            return Err(Some((Again::Same, (key.0, args), ty)));
+        }
+        let deep = self.asked.len() >= ASK_LEVELS;
+        let most = if deep { 0 } else { ASK_GROWTH };
+        let grown = first.filter(|first| size > first.size + most);
+        if grown.is_some() || deep || self.count > ASKS {
+            let end = match grown {
+                Some(first) => (Again::Grows, (key.0, first.args.clone()), first.ty.clone()),
+                None if deep => (Again::Deep, (key.0, args), ty),
+                None => (Again::Many, (key.0, args), ty),
+            };
+            self.ended = true;
+            return Err(Some(end));
+        }
+        self.asked.push(Asked {
+            key,
+            place,
+            args,
+            ty,
+            size,
+        });
+        Ok(())
+    }
+
+    /// The impl entered last was asked.
+    pub(super) fn leave(&mut self) {
+        self.asked.pop();
+    }
+}
+
+/// A supertrait of a bound (`TypeChecker::supers_at`): the trait, its
+/// arguments, and the way to it, each step a supertrait with its place
+/// among those of the trait before it.
+pub(super) struct Reached {
+    pub(super) tr: TraitKey,
+    pub(super) args: Vec<Type>,
+    path: Vec<(TraitKey, u16)>,
+}
+
 impl TypeChecker {
+    /// The supertraits the bound `tr(args)` brings into scope, at the
+    /// arguments it gives them, theirs too: each once, the nearest first.
+    /// (Up to one past [`SUPERS_LIMIT`]: such a trait is refused,
+    /// `refuse_wide_traits`.)
+    pub(super) fn supers_at(&self, tr: TraitKey, args: &[Type]) -> Vec<Reached> {
+        let mut found: Vec<Reached> = Vec::new();
+        let mut next = 0;
+        let (mut at, mut at_args, mut path) = (tr, args.to_vec(), Vec::new());
+        loop {
+            let supertraits =
+                (self.tables.traits.get(&at)).map_or(&[][..], |info| &info.supertraits);
+            for (i, sup) in supertraits.iter().enumerate() {
+                let args: Vec<Type> = self.tables.traits[&at].supertrait_args_at(i, &at_args);
+                // (One on the way to itself is refused: `refuse_supertrait_cycles`.)
+                let on_way = *sup == tr || path.iter().any(|(on_way, _)| on_way == sup);
+                if on_way || found.iter().any(|f| f.tr == *sup && f.args == args) {
+                    continue;
+                }
+                let mut path: Vec<(TraitKey, u16)> = path.clone();
+                path.push((*sup, u16::try_from(i).unwrap_or(u16::MAX)));
+                found.push(Reached {
+                    tr: *sup,
+                    args,
+                    path,
+                });
+                if found.len() > SUPERS_LIMIT {
+                    return found;
+                }
+            }
+            let Some(sup) = found.get(next) else {
+                return found;
+            };
+            (at, at_args, path) = (sup.tr, sup.args.clone(), sup.path.clone());
+            next += 1;
+        }
+    }
+
+    /// Refuse each trait of `decls` with more supertraits, counted at
+    /// their arguments, than [`SUPERS_LIMIT`]: one that asks a trait at
+    /// two arguments doubles them with each level. (Said once, of the
+    /// first: not of a trait that has a refused one among its own.)
+    pub(super) fn refuse_wide_traits(&mut self, decls: &[Decl]) {
+        let wide = |checker: &Self, tr: TraitKey| {
+            let own: Vec<Type> = (checker.tables.traits.get(&tr))
+                .map(|info| info.param_var_ids.iter().map(|v| Type::Var(*v)).collect())
+                .unwrap_or_default();
+            checker.supers_at(tr, &own).len() > SUPERS_LIMIT
+        };
+        for decl in decls {
+            let Decl::Trait(t) = decl else {
+                continue;
+            };
+            let tr = self.own_trait(t.name);
+            let above = self.supertraits_of(tr);
+            if !wide(self, tr) || above.iter().any(|sup| *sup != tr && wide(self, *sup)) {
+                continue;
+            }
+            let message = format!(
+                "trait '{}' has more than {} supertraits, counted at each of their arguments",
+                t.name,
+                super::shape::thousands(SUPERS_LIMIT)
+            );
+            self.error(Code::InvalidTraitDeclaration, message, t.name_span);
+        }
+    }
+
+    /// Why the asks of an impl's header do not end, as a message says it.
+    pub(super) fn endless_message(&self, (again, (tr, args), ty): &Endless) -> String {
+        let shown = |ty: &Type| crate::builtins::registry::decoding::shown_short(self, ty);
+        let args: Vec<String> = args.iter().map(shown).collect();
+        let bound = match args.is_empty() {
+            true => self.show_trait(*tr),
+            false => format!("{}({})", self.show_trait(*tr), args.join(", ")),
+        };
+        let ty = shown(ty);
+        let limit = |n: usize| super::shape::thousands(n);
+        match again {
+            Again::Same => format!("the impl of '{bound}' for '{ty}' asks for itself"),
+            Again::Grows => {
+                format!("the impl of '{bound}' for '{ty}' asks for itself at ever larger types")
+            }
+            Again::Deep => format!(
+                "the impls asked for one another are more than {} deep at '{bound}' for '{ty}'",
+                limit(ASK_LEVELS)
+            ),
+            Again::Many => format!("the impls ask one another more than {} times", limit(ASKS)),
+        }
+    }
+
     /// A new node of the ledger.
     pub(super) fn ev_new(&mut self, node: EvNode) -> EvId {
         let id = EvId::try_from(self.ev.nodes.len()).unwrap_or(EvId::MAX);
@@ -350,10 +603,7 @@ impl TypeChecker {
 
     /// The evidence of the node `id`, in a body inside `owners`
     /// (innermost last).
-    fn ev_final(&self, id: EvId, owners: &[Owner], depth: usize) -> Evidence {
-        if depth > 64 {
-            return Evidence::Missing;
-        }
+    fn ev_final(&self, id: EvId, owners: &[Owner]) -> Evidence {
         match self.ev.nodes.get(id as usize) {
             // (A REPL input's predicate a later input decides.)
             Some(EvNode::Pending) if self.is_cell => Evidence::Pending(crate::evidence::Late {
@@ -376,10 +626,7 @@ impl TypeChecker {
                 tr: tr.id,
                 ty: ty.id,
                 args: *args,
-                subs: subs
-                    .iter()
-                    .map(|sub| self.ev_final(*sub, owners, depth + 1))
-                    .collect(),
+                subs: subs.iter().map(|sub| self.ev_final(*sub, owners)).collect(),
                 full: (full.as_ref())
                     .map(|full| self.full_type(full))
                     .filter(|full| !self.type_args_of(full).is_empty())
@@ -434,31 +681,9 @@ impl TypeChecker {
         to: TraitKey,
         to_args: &[Type],
     ) -> Option<Vec<(TraitKey, u16)>> {
-        let mut seen: Vec<TraitKey> = vec![from];
-        let mut next: Vec<(TraitKey, Vec<Type>, Vec<(TraitKey, u16)>)> =
-            vec![(from, from_args.to_vec(), Vec::new())];
-        while !next.is_empty() {
-            let mut later = Vec::new();
-            for (t, args, path) in next {
-                let Some(info) = self.tables.traits.get(&t) else {
-                    continue;
-                };
-                for (i, sup) in info.supertraits.iter().enumerate() {
-                    let sup_args: Vec<Type> = info.supertrait_args_at(i, &args);
-                    let mut path = path.clone();
-                    path.push((*sup, u16::try_from(i).unwrap_or(u16::MAX)));
-                    if *sup == to && self.bound_args_agree(&sup_args, to_args) {
-                        return Some(path);
-                    }
-                    if !seen.contains(sup) {
-                        seen.push(*sup);
-                        later.push((*sup, sup_args, path));
-                    }
-                }
-            }
-            next = later;
-        }
-        None
+        (self.supers_at(from, from_args).into_iter())
+            .find(|sup| sup.tr == to && self.bound_args_agree(&sup.args, to_args))
+            .map(|sup| sup.path)
     }
 
     /// What the impl of `tr` for `head` proves from the predicates of its
@@ -473,19 +698,17 @@ impl TypeChecker {
         ) else {
             return Default::default();
         };
-        let header = Owner {
-            tag: crate::evidence::IMPL_HEADER,
-            bounds: (self.tables.impl_preds.get(&key))
-                .map(|preds| self.trait_bounds(preds))
-                .unwrap_or_default(),
-        };
+        let mut header = self.header_of(key);
         let impl_args = (self.tables.impl_trait_args.get(&key))
             .cloned()
             .unwrap_or_default();
         let supers = (info.supertraits.iter().enumerate())
             .map(|(i, sup)| {
                 let args: Vec<Type> = info.supertrait_args_at(i, &impl_args);
-                (sup.id, self.evidence_of(*sup, &args, self_ty, &header, 0))
+                (
+                    sup.id,
+                    self.evidence_of((*sup, &args), self_ty, &mut header),
+                )
             })
             .collect();
         // (The bound's own trait arguments are written with the trait's
@@ -499,7 +722,7 @@ impl TypeChecker {
                     let args: Vec<Type> = (args.iter())
                         .map(|ty| substitute_vars(ty, &at_impl))
                         .collect();
-                    self.evidence_of(bound, &args, arg, &header, 0)
+                    self.evidence_of((bound, &args), arg, &mut header)
                 }
                 None => Evidence::Missing,
             })
@@ -527,69 +750,182 @@ impl TypeChecker {
             .collect()
     }
 
-    /// The evidence that `ty` implements `tr(args)` where the bounds of
-    /// `owner` are given.
+    /// The header of the impl `key`, to look for evidence from its bounds.
+    fn header_of(&self, key: ImplKey) -> Header {
+        let preds = self.tables.impl_preds.get(&key);
+        Header {
+            owner: Owner {
+                tag: crate::evidence::IMPL_HEADER,
+                bounds: preds
+                    .map(|preds| self.trait_bounds(preds))
+                    .unwrap_or_default(),
+            },
+            by_value: (preds.into_iter().flatten())
+                .filter(|pred| !passes_dictionary(pred))
+                .filter_map(|pred| match pred {
+                    Pred::Trait { tr, subject, .. } => Some((self.bound_var(subject)?, *tr)),
+                    _ => None,
+                })
+                .flat_map(|(var, tr)| {
+                    (std::iter::once(tr).chain(self.supertraits_of(tr))).map(move |tr| (var, tr))
+                })
+                .collect(),
+            ..Header::default()
+        }
+    }
+
+    /// Whether the header of the impl `key` (of no impl: one that gives
+    /// nothing) gives `ty` the trait `tr` at `args`: what its variables
+    /// need and it does not give them (`Header::unmet`), or that a part
+    /// that is no variable lacks it (`Header::lacks`). It holds exactly
+    /// when its evidence can be made: this makes it.
+    pub(super) fn header_gives(
+        &self,
+        key: Option<ImplKey>,
+        bound: (TraitKey, &[Type]),
+        ty: &Type,
+    ) -> Header {
+        let mut header = key.map_or_else(Header::default, |key| self.header_of(key));
+        self.evidence_of(bound, ty, &mut header);
+        header
+    }
+
+    /// The evidence that `ty` implements the trait `tr` at the trait
+    /// arguments `args` where the bounds of `header` are given: the bound
+    /// of a variable; of a trait found by the value, that each part of the
+    /// type has it; the impl written for the type's head (at those trait
+    /// arguments), with the evidence of what its header asks at the type's
+    /// arguments. What there is none for is in `header`: the needs of the
+    /// variables that no bound gives, or that a part that is no variable
+    /// lacks the trait, which ends the search.
     fn evidence_of(
         &self,
-        tr: TraitKey,
-        args: &[Type],
+        (tr, args): (TraitKey, &[Type]),
         ty: &Type,
-        owner: &Owner,
-        depth: usize,
+        header: &mut Header,
     ) -> Evidence {
-        if depth > 16 {
-            return Evidence::Missing;
-        }
+        let by_value = Evidence::Structural { tr: tr.id };
         let ty = crate::types::canonical::canonicalize(&self.tables.resolver, &self.apply(ty));
         if let Some(var) = self.bound_var(&ty) {
-            let owners = [Owner {
-                tag: owner.tag,
-                bounds: owner.bounds.clone(),
-            }];
-            return self.bound_evidence(var, tr, args, &owners);
+            let mut found = self.bound_evidence(var, tr, args, std::slice::from_ref(&header.owner));
+            if !has_dictionary(tr)
+                && (found != Evidence::Missing || header.by_value.contains(&(var, tr)))
+            {
+                found = by_value;
+            }
+            if found == Evidence::Missing {
+                let need = (raw_var(&ty).unwrap_or(var), tr, args.to_vec());
+                if !header.unmet.contains(&need) {
+                    header.unmet.push(need);
+                }
+            }
+            return found;
         }
         let Some(head) = self.type_name_for_impl(&ty) else {
             return Evidence::Missing;
         };
         if self.by_structure(tr, head) {
-            return Evidence::Structural { tr: tr.id };
+            // (What json decodes is the decoder's to say.)
+            if Self::is_decode(tr) {
+                return by_value;
+            }
+            let mut walk = super::solve::Walk::default();
+            if self.structure_gap(tr, &ty, &mut walk, 0).is_some() {
+                return header.lacking(None);
+            }
+            for part in walk.open.iter().chain(&walk.written) {
+                self.evidence_of((tr, &[]), part, header);
+                if header.lacks.is_some() {
+                    return Evidence::Missing;
+                }
+            }
+            return by_value;
         }
         if !self.tables.trait_impl_set.contains(&(tr, head)) {
-            return Evidence::Missing;
+            return header.lacking(None);
         }
-        if self.provided(tr, head) {
+        if self.provided(tr, head) && args.is_empty() {
             return Evidence::Native {
                 tr: tr.id,
                 ty: head.id,
             };
         }
-        // (The impl of the trait arguments: they are decided here, the
-        // arguments of an impl's header.)
-        let Some(key) = self.impl_for_use((tr, head), Some(&ty), args, args) else {
-            return Evidence::Missing;
+        let Some(key) = self.impl_at_every(tr, head, &ty, args) else {
+            return header.lacking(None);
         };
+        if !self.tables.impl_self_types.contains_key(&key) {
+            return Evidence::Missing;
+        }
+        let at: Vec<Type> = args.iter().map(|arg| self.full_type(arg)).collect();
+        match (header.way).enter(key, crate::evidence::IMPL_HEADER, at, ty.clone()) {
+            Ok(()) => {}
+            // (A trait found by the value holds of a type that holds
+            // itself if its other parts have it.)
+            Err(Some((Again::Same, ..))) if !has_dictionary(tr) => return by_value,
+            Err(endless) => return header.lacking(endless),
+        }
         let mapping = self.impl_vars_at(key, &ty, args);
-        let subs = (self.tables.impl_preds.get(&key).into_iter().flatten())
-            .filter(|pred| passes_dictionary(pred))
-            .filter_map(|pred| match pred {
-                Pred::Trait {
-                    tr, args, subject, ..
-                } => {
-                    let args: Vec<Type> =
-                        args.iter().map(|t| substitute_vars(t, &mapping)).collect();
-                    let subject = substitute_vars(subject, &mapping);
-                    Some(self.evidence_of(*tr, &args, &subject, owner, depth + 1))
-                }
-                _ => None,
-            })
-            .collect();
+        let mut subs = Vec::new();
+        for pred in self.tables.impl_preds.get(&key).into_iter().flatten() {
+            let Pred::Trait {
+                tr, args, subject, ..
+            } = pred
+            else {
+                continue;
+            };
+            let args: Vec<Type> = args.iter().map(|t| substitute_vars(t, &mapping)).collect();
+            let subject = substitute_vars(subject, &mapping);
+            let sub = self.evidence_of((*tr, &args), &subject, header);
+            if header.lacks.is_some() {
+                return Evidence::Missing;
+            }
+            if has_dictionary(*tr) {
+                subs.push(sub);
+            }
+        }
+        header.way.leave();
         Evidence::Impl {
             tr: tr.id,
             ty: head.id,
             args: key.2,
             subs,
-            full: (!self.type_args_of(&ty).is_empty()).then(|| Box::new(self.full_type(&ty))),
+            full: (!self.type_args_of(&ty).is_empty()).then(|| Box::new(ty)),
         }
+    }
+
+    /// The impl of `tr` for `head` that gives `ty` the trait at `args` at
+    /// every type its variables stand for: an impl for `Box(Int)` is none
+    /// for `Box(a)`, and `Conv(a) for Box(a)` is `Conv(Int)` of `Box(a)`
+    /// only where `a` is Int. None where two might be it and neither is
+    /// it for all.
+    fn impl_at_every(
+        &self,
+        tr: TraitKey,
+        head: TypeRef,
+        ty: &Type,
+        args: &[Type],
+    ) -> Option<ImplKey> {
+        let key = match self.has_instances(tr, head) {
+            true => {
+                let mut fitting = (self.impls_fitting(tr, head, Some(ty), args))
+                    .into_iter()
+                    .filter(|key| {
+                        self.impl_instance(key).is_none_or(|instance| {
+                            super::solve::match_one_way(&instance, ty, &mut HashMap::new())
+                        })
+                    });
+                let key = fitting.next()?;
+                if fitting.next().is_some() {
+                    return None;
+                }
+                key
+            }
+            false => self.impl_for_use((tr, head), Some(ty), args, args)?,
+        };
+        let written = (self.tables.impl_trait_args.get(&key)).map_or(&[][..], |args| &args[..]);
+        (args.is_empty()
+            || (written.len() == args.len() && self.super_args_hold(key, ty, args, args, written)))
+        .then_some(key)
     }
 
     /// The type `ty` as the evidence of an impl for it gives it in full:
@@ -639,6 +975,7 @@ impl TypeChecker {
             .filter(|(_, bounds)| !bounds.is_empty())
             .collect();
         self.write_evidence_of(program, env);
+        self.refuse_missing_evidence(program);
         // (Their places past the limit were clamped: the program does
         // not run. A definition refused for the 255 a function has is
         // not refused again.)
@@ -649,11 +986,44 @@ impl TypeChecker {
         }
     }
 
+    /// Refuse an impl with no evidence of what its trait asks of it, in a
+    /// module with no error: `validate_trait_impls` refused each it looked
+    /// for and did not find, and none may reach the run time.
+    fn refuse_missing_evidence(&mut self, program: &Program) {
+        fn missing(ev: &Evidence) -> bool {
+            match ev {
+                Evidence::Missing => true,
+                Evidence::Impl { subs, .. } => subs.iter().any(missing),
+                Evidence::Super { of, .. } => missing(of),
+                _ => false,
+            }
+        }
+        if self.errors.iter().any(Diagnostic::is_error) {
+            return;
+        }
+        for decl in &program.decls {
+            let Decl::TraitImpl(ti) = decl else {
+                continue;
+            };
+            let supers = (ti.evidence.supers.iter())
+                .filter(|(sup, _)| crate::defs::has_dictionary(*sup))
+                .map(|(_, ev)| ev);
+            if supers.chain(&ti.evidence.wheres).any(missing) {
+                let message = format!(
+                    "the impl of '{}' does not have what the trait asks of its type and its \
+                     trait arguments",
+                    ti.trait_name
+                );
+                self.error(Code::MissingTraitImpl, message, ti.span);
+            }
+        }
+    }
+
     /// `write_evidence`, the module's top-level bounds being known.
     fn write_evidence_of(&self, program: &mut Program, env: &TypeEnv) {
         use crate::evidence::{Layout, Shape};
         program.late_evidence = (self.ev.late.iter())
-            .map(|(late, id)| (*late, self.ev_final(*id, &[], 0)))
+            .map(|(late, id)| (*late, self.ev_final(*id, &[])))
             .collect();
         let count = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
         let scheme = |n: usize| Shape {
@@ -1209,13 +1579,13 @@ impl TypeChecker {
             if matches!(expr.kind, ExprKind::FieldAccess(..))
                 && let Some((recv, own)) = self.ev.calls.get(&span)
             {
-                evs.push(self.ev_final(*recv, owners, 0));
-                evs.extend(own.iter().map(|k| self.ev_final(*k, owners, 0)));
+                evs.push(self.ev_final(*recv, owners));
+                evs.extend(own.iter().map(|k| self.ev_final(*k, owners)));
             } else if let Some(ids) = self.ev.refs.get(&span) {
                 evs.extend(
                     (ids.iter())
                         .filter(|k| !self.silent_at_use(expr.res, **k))
-                        .map(|k| self.ev_final(*k, owners, 0)),
+                        .map(|k| self.ev_final(*k, owners)),
                 );
             }
             let mut params = Vec::new();
@@ -1318,9 +1688,9 @@ impl TypeChecker {
         if matches!(expr.kind, ExprKind::FieldAccess(..))
             && let Some((recv, own)) = self.ev.calls.get(&span)
         {
-            note(&self.ev_final(*recv, owners, 0), Need::Always);
+            note(&self.ev_final(*recv, owners), Need::Always);
             for k in own {
-                note(&self.ev_final(*k, owners, 0), Need::Always);
+                note(&self.ev_final(*k, owners), Need::Always);
             }
         } else if matches!(expr.kind, ExprKind::Ident(_) | ExprKind::FieldAccess(..))
             && let Some(ids) = self.ev.refs.get(&span)
@@ -1328,7 +1698,7 @@ impl TypeChecker {
             for id in ids {
                 let var = self.ev.number_vars.get(id).copied();
                 if let Some(need) = need_of(var) {
-                    note(&self.ev_final(*id, owners, 0), need);
+                    note(&self.ev_final(*id, owners), need);
                 }
             }
         } else if let ExprKind::Ident(name) = expr.kind
@@ -1390,8 +1760,8 @@ impl TypeChecker {
             && let Some((recv, own)) = self.ev.calls.get(&span)
         {
             expr.ev = Some(Box::new(Site::Method {
-                recv: self.ev_final(*recv, owners, 0),
-                own: own.iter().map(|k| self.ev_final(*k, owners, 0)).collect(),
+                recv: self.ev_final(*recv, owners),
+                own: own.iter().map(|k| self.ev_final(*k, owners)).collect(),
             }));
         } else if matches!(expr.kind, ExprKind::Ident(_) | ExprKind::FieldAccess(..))
             && let Some(ids) = self.ev.refs.get(&span)
@@ -1400,7 +1770,7 @@ impl TypeChecker {
             // no site, as a use of a definition with no bounds.)
             let evs: Vec<Evidence> = (ids.iter())
                 .filter(|k| !self.silent_at_use(expr.res, **k))
-                .map(|k| self.ev_final(*k, owners, 0))
+                .map(|k| self.ev_final(*k, owners))
                 .collect();
             if !evs.is_empty() {
                 expr.ev = Some(Box::new(Site::Ref(evs)));
