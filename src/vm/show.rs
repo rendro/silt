@@ -36,8 +36,8 @@ pub(crate) enum Limit {
     /// None kept: only the parts written impls show are wanted (a print,
     /// which writes the text out itself).
     Discard,
-    /// All of it (a REPL entry's value, as the released REPL shows it).
-    #[cfg_attr(not(feature = "repl"), allow(dead_code))]
+    /// All of it (a REPL entry's value, as the released REPL shows it;
+    /// the key of a map written as data).
     Whole,
 }
 
@@ -396,37 +396,88 @@ impl Vm {
     /// What the formatter writes for `value`, with nothing for the
     /// parts a written impl of the table `table` shows, and those parts,
     /// each with its type's `display`, in the order the formatter comes
-    /// to them; and whether a record or variant in the value has no
-    /// written impl in the table.
+    /// to them; and whether a record or variant the formatter came to
+    /// has no written impl in the table. An error if the formatter comes
+    /// to a list that cannot be written out: what a part a written impl
+    /// shows holds is the impl's, and is not looked at.
     fn parts_shown(
         &self,
         table: &Globals,
         value: &Value,
         limit: Limit,
-    ) -> Result<((String, Parts), bool), VmError> {
+    ) -> (Result<(String, Parts), VmError>, bool) {
         let parts: RefCell<Parts> = RefCell::new(Vec::new());
-        let unset: RefCell<Option<VmError>> = RefCell::new(None);
+        let failed: RefCell<Option<VmError>> = RefCell::new(None);
         let unwritten = Cell::new(false);
         let shown = Shown(value, &|part, _| {
-            let (slot, display) = match self.written_display(table, part) {
-                Ok(Some(written)) => written,
-                Ok(None) => {
-                    unwritten.set(true);
-                    return None;
+            let found = match part {
+                Value::List(items) => items.writable().map(|()| None).map_err(VmError::from),
+                part => self.written_display(table, part).inspect(|found| {
+                    unwritten.set(unwritten.get() || found.is_none());
+                }),
+            };
+            match found {
+                Ok(found) => {
+                    let (slot, display) = found?;
+                    parts.borrow_mut().push((part.clone(), slot, display));
+                    Some(Ok(()))
                 }
                 Err(error) => {
-                    unset.borrow_mut().get_or_insert(error);
-                    return None;
+                    failed.borrow_mut().get_or_insert(error);
+                    Some(Err(std::fmt::Error))
                 }
-            };
-            parts.borrow_mut().push((part.clone(), slot, display));
-            Some(Ok(()))
+            }
         });
-        let text = written(limit, |out| write!(out, "{shown}"))?;
-        match unset.into_inner() {
+        let text = written(limit, |out| write!(out, "{shown}"));
+        let found = match failed.into_inner() {
             Some(error) => Err(error),
-            None => Ok(((text, parts.into_inner()), unwritten.get())),
-        }
+            None => text.map(|text| (text, parts.into_inner())),
+        };
+        (found, unwritten.get())
+    }
+
+    /// The text the key `key` of a map is written with where the map is
+    /// written as data (`json.stringify`): as `println` shows it.
+    /// `None` if a written `Display` impl of `table` shows a part of it:
+    /// the impl is to be called ([`Vm::show_each`]).
+    pub(super) fn key_text(
+        &self,
+        table: Option<&Globals>,
+        key: &Value,
+    ) -> Result<Option<String>, VmError> {
+        let Some(table) = table else {
+            key.writable()?;
+            return Ok(Some(key.to_string()));
+        };
+        let (text, parts) = self.parts_shown(table, key, Limit::Whole).0?;
+        Ok(parts.is_empty().then_some(text))
+    }
+
+    /// The table [`Vm::key_text`] finds the written `Display` impls by:
+    /// the program's newest, `None` if it has no such impl.
+    pub(super) fn shown_table(&mut self) -> Option<Arc<Globals>> {
+        self.wider_table(Globals::any_shown).or_else(|| {
+            let table = &self.view.table;
+            Globals::any_shown(table).then(|| table.clone())
+        })
+    }
+
+    /// Show each of `values`, one after the other, and go on with
+    /// `then`, which gets their texts.
+    pub(super) fn show_each(
+        &mut self,
+        mut values: std::vec::IntoIter<Value>,
+        mut texts: Vec<String>,
+        then: Box<dyn FnOnce(&mut Vm, Vec<String>) -> Result<Step, VmError> + Send>,
+    ) -> Result<Step, VmError> {
+        let Some(value) = values.next() else {
+            return then(self, texts);
+        };
+        let next: Then = Box::new(move |vm, text| {
+            texts.push(text);
+            vm.show_each(values, texts, then)
+        });
+        self.show_to(&value, Deliver::Text(Limit::Whole, next))
     }
 
     /// A record or variant has no written impl (of `Display`, of
@@ -458,7 +509,7 @@ impl Vm {
 
     /// The table the parts of a value that written impls of a trait
     /// handle are found by, and what `find` finds with it (it also says
-    /// whether a record or variant in the value has no impl in the
+    /// whether a record or variant it came to has no impl in the
     /// table): this VM's table, or the wider one ([`Vm::wider_table`])
     /// where this VM's has no impl of the trait (`any`) and the value
     /// `holds_parts`, or where this VM's has none for a part. `None`
@@ -468,21 +519,21 @@ impl Vm {
         &mut self,
         any: fn(&Globals) -> bool,
         holds_parts: bool,
-        find: impl Fn(&Vm, &Globals) -> Result<(T, bool), E>,
+        find: impl Fn(&Vm, &Globals) -> (Result<T, E>, bool),
     ) -> Option<(Arc<Globals>, Result<T, E>)> {
         let (mut table, widened) = match any(&self.view.table) {
             true => (self.view.table.clone(), false),
             false => (holds_parts.then(|| self.wider_table(any)).flatten()?, true),
         };
-        let mut found = find(self, &table);
+        let (mut found, unwritten) = find(self, &table);
         if !widened
-            && let Ok((_, true)) = found
+            && unwritten
             && let Some(wider) = self.wider_table(any)
         {
-            found = find(self, &wider);
+            found = find(self, &wider).0;
             table = wider;
         }
-        Some((table, found.map(|(found, _)| found)))
+        Some((table, found))
     }
 
     /// Show `value` as a message (a panic's): cut at [`MESSAGE_MOST`]
@@ -534,7 +585,6 @@ impl Vm {
     /// `Display` impl has a part in it, else as a frame that calls the
     /// impls first.
     fn show_to(&mut self, value: &Value, deliver: Deliver) -> Result<Step, VmError> {
-        value.writable()?;
         let limit = deliver.limit();
         // Only a value that can hold a record or a variant is asked about
         // in a wider table.
@@ -551,6 +601,7 @@ impl Vm {
             vm.parts_shown(table, value, limit)
         });
         let Some((table, found)) = found else {
+            value.writable()?;
             let value = value.clone();
             return deliver.deliver(
                 self,

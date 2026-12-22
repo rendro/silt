@@ -146,7 +146,7 @@ pub(crate) fn top_level_binders(decl: &Decl) -> Vec<(Symbol, Span, &'static str)
 /// name is bound once: two imports of the same name, an import and a
 /// declaration, or two declarations may not share it, so which one a use
 /// refers to never depends on their order. (Shadowing inside a function
-/// body is unaffected.) Two items of `import m.{ ... }` lines are left
+/// body is unaffected.) Items of two `import m.{ ... }` lines are left
 /// to the resolver: they are one binding when they name one definition.
 ///
 /// Of two declarations that bind one name, the first is the one `silt
@@ -158,19 +158,28 @@ pub(crate) fn top_level_binders(decl: &Decl) -> Vec<(Symbol, Span, &'static str)
 ///
 /// Returns the first `keep` of the errors, and how many more there are.
 fn top_level_name_errors(decls: &[Decl], keep: usize) -> (Vec<Diagnostic>, usize) {
-    let mut first: std::collections::HashMap<Symbol, (Span, &'static str, bool)> =
+    // (The last: the declaration, where it is an `import m.{ ... }`.)
+    let mut first: std::collections::HashMap<Symbol, (Span, &'static str, Option<usize>)> =
         std::collections::HashMap::new();
     let mut errors = Vec::new();
     let mut more = 0;
-    for decl in decls_as_formatted(decls) {
-        let is_item = matches!(decl, Decl::Import(ImportTarget::Items(..), _));
+    for (at, decl) in decls_as_formatted(decls).into_iter().enumerate() {
+        let items = matches!(decl, Decl::Import(ImportTarget::Items(..), _)).then_some(at);
         for (name, span, kind) in top_level_binders(decl) {
             if intern::resolve(name) == "_" {
                 continue;
             }
             match first.get(&name) {
-                Some(&(_, _, true)) if is_item => {}
+                Some(&(_, _, Some(other))) if items.is_some_and(|at| at != other) => {}
                 Some(_) if errors.len() >= keep => more += 1,
+                Some(&(first_span, _, Some(_))) if items.is_some() => errors.push(
+                    Diagnostic::error(
+                        Code::DuplicateTopLevel,
+                        span,
+                        format!("'{name}' stands twice in this import: write it once"),
+                    )
+                    .with_label(first_span, "first written here"),
+                ),
                 Some(&(first_span, first_kind, _)) => errors.push(
                     Diagnostic::error(
                         Code::DuplicateTopLevel,
@@ -184,7 +193,7 @@ fn top_level_name_errors(decls: &[Decl], keep: usize) -> (Vec<Diagnostic>, usize
                     .with_note("a top-level name can be bound only once"),
                 ),
                 None => {
-                    first.insert(name, (span, kind, is_item));
+                    first.insert(name, (span, kind, items));
                 }
             }
         }
@@ -1033,6 +1042,23 @@ impl<'src> Parser<'src> {
             self.close(open),
             format!("empty parentheses behind `{name}`: {fix}"),
         ));
+    }
+
+    /// Report the braces that `open` starts (the last token consumed is
+    /// their `}`) behind `p.`: an update of no field gives `p` itself, as
+    /// which the parse goes on.
+    fn empty_update(&mut self, open: Span) {
+        if self.cut_short {
+            return;
+        }
+        self.keep_or_count(
+            Diagnostic::error(
+                Code::ExpectedIdentifier,
+                self.close(open),
+                "a record update without a field changes nothing",
+            )
+            .with_help("leave out the `.{}`, or write the fields to change, as in `p.{ x: 2 }`"),
+        );
     }
 
     /// The error of a record type declared with no fields, `type Void {}`
@@ -3539,6 +3565,16 @@ impl<'src> Parser<'src> {
             });
         }
         let (module, name, name_span) = self.parse_qualified_name("type name")?;
+        if module.is_none() && name == intern::intern("self") {
+            return Err(Diagnostic::error(
+                Code::ExpectedType,
+                name_span,
+                "`self` is a value, the one a trait's method is called on, and names no type",
+            )
+            .with_help(
+                "the type of `self` is written `Self`; a type variable has another name, `a` say",
+            ));
+        }
         if module.is_none() && name == intern::intern("Self") {
             // `Self(a)`: `Self` applied, in a trait of type constructors,
             // is read like `List(a)` below.
@@ -4696,7 +4732,12 @@ impl<'src> Parser<'src> {
                     if self.at(&Token::LBrace) {
                         // Record update: expr.{ field: value }
                         let span = left.span;
+                        let open = self.span();
                         let (fields, punned) = self.parse_record_fields()?;
+                        if fields.is_empty() {
+                            self.empty_update(open);
+                            continue;
+                        }
                         left = self.mk_expr(
                             ExprKind::RecordUpdate {
                                 expr: Box::new(left),
@@ -6078,12 +6119,9 @@ impl<'src> Parser<'src> {
                 },
             )
             .map_err(|err| match &alone_then_as {
-                Some((field, name)) => {
-                    let ty = self.written(start.to(name_span)).unwrap_or("P");
-                    err.with_help(format!(
-                        "to bind the field `{field}` to the name `{name}`, write `{ty} {{ {field}: {name} }}`"
-                    ))
-                }
+                Some((field, name)) => err.with_help(format!(
+                    "to bind the field `{field}` to the name `{name}`, write `{field}: {name}`"
+                )),
                 None => err,
             })?;
             let fields = fields.into_iter().flatten().collect();
@@ -6336,8 +6374,8 @@ impl<'src> Parser<'src> {
                 self.advance();
                 match self.peek().clone() {
                     Token::Ident(name) if !self.nl_before() => {
-                        self.advance();
-                        Ok(mk(PatternKind::Pin(name)))
+                        let name_span = self.advance().span;
+                        Ok(mk(PatternKind::Pin(name, name_span)))
                     }
                     _ => Err(Diagnostic::error(
                         Code::ExpectedIdentifier,
@@ -6447,6 +6485,14 @@ fn check_type_param(
             format!("{what} parameter '{text}' must be a lowercase type variable"),
         )
         .with_help(type_param_fix(&text, others)));
+    }
+    if text == "self" {
+        return Err(Diagnostic::error(
+            Code::InvalidDeclaration,
+            span,
+            format!("{what} parameter 'self' has the name of the value a method is called on"),
+        )
+        .with_help("name it otherwise, `a` say"));
     }
     if !seen.insert(param) {
         return Err(Diagnostic::error(
@@ -7582,7 +7628,7 @@ fn main() {
         assert_eq!(prog.decls.len(), 1);
         let arm = first_match_arm_of_main(&prog);
         assert!(
-            matches!(&arm.pattern.kind, PatternKind::Pin(name) if *name == intern::intern("x"))
+            matches!(&arm.pattern.kind, PatternKind::Pin(name, _) if *name == intern::intern("x"))
         );
     }
 

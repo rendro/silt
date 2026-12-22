@@ -9,8 +9,9 @@ use crate::ast::{
 use crate::builtins::registry::docs::{
     Qualify, opaque_declaration, signature, trait_declaration, type_declaration, type_expr,
 };
-use crate::defs::{TraitId, TypeId};
+use crate::defs::{DefKind, Res, TraitId, TypeId};
 use crate::intern::resolve;
+use crate::source::Span;
 
 use super::Server;
 use super::state::Document;
@@ -20,8 +21,7 @@ impl Server {
     /// document `doc`: the trait's signature, and below it its doc
     /// comment (one of silt's own: its documentation).
     pub(super) fn trait_hover_text(&self, doc: &Document, id: TraitId) -> Option<String> {
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(doc)?;
         let def = session.defs().get(id.0);
         let (signature, doc_text) = if def.module.is_builtin() || !def.span.is_in_source() {
             let (decl, q) = self.trait_decl(doc, id)?;
@@ -60,8 +60,7 @@ impl Server {
     /// document `doc`, with how a builtin module's names are written
     /// (`None` for a trait of a file or of the prelude).
     fn trait_decl(&self, doc: &Document, id: TraitId) -> Option<(TraitDecl, Option<Qualify>)> {
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(doc)?;
         let def = session.defs().get(id.0);
         if !def.module.is_builtin() && def.span.is_in_source() {
             let analysis = session.module_analysis(def.module)?;
@@ -90,8 +89,7 @@ impl Server {
     pub(super) fn trait_written(&self, doc: &Document, prefix: &str) -> Option<TraitId> {
         use crate::typechecker::names::Binding;
         let scope = &self.checked_module(doc)?.scope;
-        let module = doc.module.as_ref()?;
-        let session = &self.projects.get(&module.project)?.session;
+        let (session, _) = self.session_of(doc)?;
         let (_, builtin) = crate::typechecker::names::builtins();
         let binding = match prefix.split_once('.') {
             None => {
@@ -139,6 +137,72 @@ impl Server {
             .filter(|f| !uncalled && takes_self(f))
             .map(|f| trait_method(q.as_ref(), f))
             .collect()
+    }
+
+    /// The trait `res` names, its methods that make a value of a type (called on
+    /// the type), and what it names as its supertraits.
+    pub(super) fn trait_maker_methods(
+        &self,
+        doc: &Document,
+        res: Option<Res>,
+    ) -> Option<(TraitId, Vec<TraitMethod>, Vec<Option<Res>>)> {
+        let (session, _) = self.session_of(doc)?;
+        let Some(Res::Def(id)) = res else {
+            return None;
+        };
+        let DefKind::Trait(tr) = session.defs().get(id).kind else {
+            return None;
+        };
+        let (decl, q) = self.trait_decl(doc, tr)?;
+        let made = decl.methods.iter().filter(|f| !takes_self(f));
+        Some((
+            tr,
+            made.map(|f| trait_method(q.as_ref(), f)).collect(),
+            decl.supertraits.iter().map(|above| above.res).collect(),
+        ))
+    }
+
+    /// What hover shows on the name of a method or a field where a trait, an
+    /// impl or a type of the open document `doc` declares it at byte
+    /// `cursor`: the declaration, and the doc comment (an impl's method
+    /// without one has its trait's).
+    pub(super) fn member_declaration_hover(
+        &self,
+        doc: &Document,
+        cursor: usize,
+    ) -> Option<(String, Option<String>)> {
+        let on = |span: Span| (span.start as usize..span.end as usize).contains(&cursor);
+        let method = |methods: &[FnDecl]| -> Option<TraitMethod> {
+            (methods.iter().find(|f| on(f.name_span))).map(|f| trait_method(None, f))
+        };
+        doc.program
+            .as_ref()?
+            .decls
+            .iter()
+            .find_map(|decl| match decl {
+                Decl::Trait(t) => method(&t.methods).map(|m| (m.label, m.doc)),
+                Decl::TraitImpl(ti) => method(&ti.methods).map(|m| {
+                    let of_trait = || match ti.trait_res {
+                        Some(Res::Def(tr)) => {
+                            let (decl, _) = self.trait_decl(doc, TraitId(tr))?;
+                            decl.methods.iter().find(|f| f.name == m.name)?.doc.clone()
+                        }
+                        _ => None,
+                    };
+                    (m.label, m.doc.or_else(of_trait))
+                }),
+                Decl::Type(TypeDecl {
+                    name,
+                    body: TypeBody::Record(fields),
+                    ..
+                }) => (fields.iter().find(|f| on(f.name_span))).map(|f| {
+                    (
+                        format!("{name}.{}: {}", f.name, type_expr(None, &f.ty)),
+                        None,
+                    )
+                }),
+                _ => None,
+            })
     }
 
     /// The methods called on the type `ty` (`Int.empty()`), those that
@@ -207,8 +271,8 @@ impl Server {
     /// it, and below them its documentation, if it has any (no type of
     /// the prelude has).
     pub(super) fn builtin_type_hover_text(&self, doc: &Document, id: TypeId) -> Option<String> {
-        let module = doc.module.as_ref()?;
-        let def = self.projects.get(&module.project)?.session.defs().get(id.0);
+        let (session, _) = self.session_of(doc)?;
+        let def = session.defs().get(id.0);
         let name = resolve(def.name);
         let impls = (self.impls_line(doc, id)).map_or(String::new(), |line| format!("\n\n{line}"));
         let Some(module) = def.module.builtin_name() else {

@@ -385,3 +385,73 @@ fn methods_of_65537_bounds_are_refused_at_little_memory() {
         );
     }
 }
+
+/// `n` types, each unlike the others: tuples of eight builtin types.
+#[cfg(target_os = "linux")]
+fn many_types(n: usize) -> Vec<String> {
+    let digits = ["Int", "Float", "Bool", "String"];
+    (0..n)
+        .map(|i| {
+            let of: Vec<&str> = (0..8).map(|k| digits[(i >> (2 * k)) & 3]).collect();
+            format!("({})", of.join(", "))
+        })
+        .collect()
+}
+
+/// What is written twice is found by a look for its key, not by a
+/// comparison with all before it, and a bound written thousands of times
+/// is one error (each error shows its line, which holds them all: one
+/// error for each repeat took minutes). So with the fields a record
+/// pattern leaves out (each on a line of its own: each is a name that
+/// nothing uses, and is warned of).
+#[test]
+#[cfg(target_os = "linux")]
+fn repeated_bounds_names_and_left_out_fields_are_told_in_linear_time() {
+    const N: usize = 65_536;
+    let conv = "trait Conv(b) { fn conv(self) -> b }\n";
+    let main = "fn main() {}\n";
+    let types: Vec<String> = many_types(N).iter().map(|t| format!("Conv({t})")).collect();
+    let types = types.join(" + ");
+    let fields: Vec<String> = (0..N).map(|i| format!("f{i}")).collect();
+    let wide = format!("type Wide {{ {}: Int }}\n", fields.join(": Int, "));
+    let cases = [
+        (
+            "supertraits_written_again",
+            format!(
+                "trait Many: {} {{ fn m(self) -> Int }}\n{main}",
+                vec!["Display"; N].join(" + ")
+            ),
+            "'Display' is written twice as a bound of 'Many'",
+        ),
+        (
+            "supertraits_of_many_arguments",
+            format!(
+                "{conv}trait Many: {types} + Conv(Bool) + Conv(Bool) {{ fn m(self) -> Int }}\n{main}"
+            ),
+            "'Conv' is written twice as a bound of 'Many'",
+        ),
+        (
+            "names_imported_again",
+            format!("import list.{{ {} }}\n{main}", vec!["map"; N].join(", ")),
+            "'map' stands twice in this import",
+        ),
+        (
+            "a_field_left_out",
+            format!(
+                "{wide}fn f(w: Wide) -> Int {{\n  let Wide {{ {} }} = w\n  f0\n}}\n{main}",
+                fields[..N - 1].join(",\n")
+            ),
+            "`Wide` has the field `f65535` too",
+        ),
+    ];
+    for (name, source, message) in cases {
+        let (code, stderr, resident, took) = check_measured(name, &source);
+        assert_eq!(code, 1, "{name}");
+        assert!(stderr.contains(message), "{name}");
+        assert!(resident < 1024 * 1024, "{name} took {resident} kB");
+        assert!(
+            took < std::time::Duration::from_secs(60),
+            "{name} took {took:?}"
+        );
+    }
+}

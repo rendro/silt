@@ -72,7 +72,7 @@ fn main() {
 | `last_index_of` | `(String, String) -> Option(Int)` | Character index of last occurrence |
 | `left` | `(a, Int) -> String where a: Display` | The value as Display shows it, padded with spaces on the right to width |
 | `length` | `(String) -> Int` | Length in characters |
-| `lines` | `(String) -> List(String)` | Split on `\n` (strips trailing `\r`, no empty final element) |
+| `lines` | `(String) -> List(String)` | The lines, without their `\n` or `\r\n` (no empty final element) |
 | `pad_left` | `(String, Int, String) -> String` | Pad to width on the left |
 | `pad_right` | `(String, Int, String) -> String` | Pad to width on the right |
 | `repeat` | `(String, Int) -> String` | Repeat string n times |
@@ -473,10 +473,10 @@ fn main() {
 string.lines(s: String) -> List(String)
 ```
 
-Splits `s` on `\n` newline characters. A trailing newline does *not* produce
-an empty final element, so `"a\nb\n"` yields `["a", "b"]`. A trailing `\r`
-on each line is stripped, which normalises `\r\n` line endings from Windows
-sources.
+The lines of `s`, without their line ends, `\n` or `\r\n`. A trailing
+newline does *not* produce an empty final element, so `"a\nb\n"` yields
+`["a", "b"]`. A `\r` with no `\n` after it is a character of its line, as
+for `io.read_line` and `stream.file_lines`.
 
 ```silt
 import string
@@ -487,9 +487,6 @@ fn main() {
   println(string.lines("")) -- []
 }
 ```
-
-Input containing `\r\n` sequences (Windows line endings) has the trailing
-`\r` on each line stripped automatically.
 
 
 ## `string.pad_left`

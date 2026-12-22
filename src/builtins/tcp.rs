@@ -114,7 +114,7 @@ mod tls {
                 server_config()?
                     .with_no_client_auth()
                     .with_single_cert(parse_cert_chain(&cert_pem)?, parse_private_key(&key_pem)?)
-                    .map_err(|e| format!("server config: {e}"))
+                    .map_err(refused_pair)
             })
         }
 
@@ -151,7 +151,7 @@ mod tls {
                 server_config()?
                     .with_client_cert_verifier(verifier)
                     .with_single_cert(certs, key)
-                    .map_err(|e| format!("server config: {e}"))
+                    .map_err(refused_pair)
             })
         }
     }
@@ -289,8 +289,24 @@ mod tls {
         Ok(certs)
     }
 
+    /// Why a certificate chain and a private key make no server.
+    fn refused_pair(e: rustls::Error) -> String {
+        match e {
+            rustls::Error::InconsistentKeys(_) => "the private key is not that of the first \
+                 certificate in the cert PEM: the server's own certificate comes first, \
+                 then those that signed it"
+                .into(),
+            e => format!("server config: {e}"),
+        }
+    }
+
     fn parse_private_key(pem: &[u8]) -> Result<PrivateKeyDer<'static>, String> {
+        // (In a PEM that holds a key, base64 can spell this too.)
+        let encrypted = || pem.windows(9).any(|word| word == b"ENCRYPTED");
         PrivateKeyDer::from_pem_slice(pem).map_err(|e| match e {
+            _ if encrypted() => "the private key is encrypted: decrypt it first, for example \
+                 with `openssl pkey -in key.pem -out plain.pem`"
+                .into(),
             pem::Error::NoItemsFound => "key PEM contains no private key".into(),
             e => format!("parse private key: {}", pem_error(&e)),
         })
@@ -448,6 +464,44 @@ mod tls {
 
     stream_wrapper!(ClientStreamWrapper, ClientConnection, "the server");
     stream_wrapper!(ServerStreamWrapper, ServerConnection, "the client");
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A certificate and a key that make no server say which of the two
+        /// is wrong: a key that is encrypted, one of another certificate (a
+        /// chain that starts with the authority's).
+        #[test]
+        fn a_key_that_is_no_server_s_says_why() {
+            let begin = |kind: &str| format!("-----BEGIN {kind}-----\n");
+            let encrypted = [
+                begin("ENCRYPTED PRIVATE KEY") + "AAAA\n-----END ENCRYPTED PRIVATE KEY-----\n",
+                begin("RSA PRIVATE KEY")
+                    + "Proc-Type: 4,ENCRYPTED\n\nAAAA\n-----END RSA PRIVATE KEY-----\n",
+            ];
+            for pem in encrypted {
+                let why = parse_private_key(pem.as_bytes()).expect_err("encrypted");
+                assert!(why.starts_with("the private key is encrypted: "), "{why}");
+            }
+            assert_eq!(
+                parse_private_key(b"").expect_err("empty"),
+                "key PEM contains no private key"
+            );
+            let [one, other] = ["one", "other"].map(|name| {
+                rcgen::generate_simple_self_signed([name.to_string()]).expect("a certificate")
+            });
+            let chain = parse_cert_chain(one.cert.pem().as_bytes()).expect("a chain");
+            let key = parse_private_key(other.key_pair.serialize_pem().as_bytes()).expect("a key");
+            let config = server_config().expect("a config").with_no_client_auth();
+            let why = config.with_single_cert(chain, key).map_err(refused_pair);
+            let why = why.expect_err("another certificate's key");
+            assert!(
+                why.starts_with("the private key is not that of the first"),
+                "{why}"
+            );
+        }
+    }
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────

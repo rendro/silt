@@ -1,0 +1,13 @@
+import json
+
+pub opaque type Email { raw: String }
+
+pub fn email(raw: String) -> Email { Email { raw } }
+
+trait Display for Email {
+  fn display(self) -> String { "<email>" }
+}
+
+trait json.Encode for Email {
+  fn encode(self) -> json.Value { json.String("<encoded>") }
+}

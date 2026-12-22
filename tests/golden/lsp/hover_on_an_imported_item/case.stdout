@@ -99,7 +99,7 @@ stored as UTC:
 
 | Field type | Accepted formats | Example |
 |------------|-----------------|---------|
-| `Date` | `YYYY-MM-DD`, a year of more digits or with a sign as silt shows it (`12026-01-01`, `-001-01-01`) | `"2024-03-15"` |
+| `Date` | `YYYY-MM-DD`, a year past 9999 or before 0 as silt shows it, with a sign (`+12026-01-01`, `-0001-01-01`), one past 9999 without a sign too | `"2024-03-15"` |
 | `Time` | `HH:MM:SS`, `HH:MM`, `HH:MM:SS.fffffffff` | `"14:30:00"`, `"14:30:00.25"` |
 | `DateTime` | `YYYY-MM-DDTHH:MM:SS`, `YYYY-MM-DDTHH:MM`, a fractional second, with optional `Z` or `±HH:MM` offset; the year as for `Date` | `"2024-03-15T09:00:00+09:00"` |
 

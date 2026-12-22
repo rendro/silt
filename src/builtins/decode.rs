@@ -155,10 +155,9 @@ impl std::fmt::Display for At<'_> {
 // ── Dates and times ─────────────────────────────────────────────────
 
 /// `s`, the text of a date or a datetime, as chrono reads it: a year of
-/// five or more digits, which silt writes without a sign
-/// (`12026-01-01`), takes the `+` that chrono's `%Y` wants of one. A
-/// year padded with zeros (`02026`) is no text silt writes, and stays
-/// refused.
+/// five or more digits without a sign (`12026-01-01`), as Postgres's
+/// `to_json` writes it, takes the `+` that chrono's `%Y` wants of one.
+/// A year padded with zeros (`02026`) stays refused.
 fn signed_year(s: &str) -> std::borrow::Cow<'_, str> {
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
     match digits > 4 && !s.starts_with('0') && s.as_bytes().get(digits) == Some(&b'-') {
@@ -169,17 +168,22 @@ fn signed_year(s: &str) -> std::borrow::Cow<'_, str> {
 
 /// The date that the text `s` of a document writes: `YYYY-MM-DD`, the
 /// year with more digits or a sign where it has them, as silt shows it
-/// (`12026-01-01`, `-001-01-01`).
+/// (`+12026-01-01`, `-0001-01-01`).
 pub(crate) fn parse_date(s: &str) -> Result<NaiveDate, chrono::ParseError> {
     NaiveDate::parse_from_str(&signed_year(s), DATE)
 }
 
 /// How a document writes a date, a time of day (with seconds or without)
-/// and a date and time (with an offset or without).
+/// and a date and time (with an offset, `Z` read as `+00:00`, or
+/// without).
 const DATE: &str = "%Y-%m-%d";
 const TIME: &str = "%H:%M:%S%.f";
 const TIME_MINUTES: &str = "%H:%M";
-const DATETIME_OFFSET: [&str; 2] = ["%Y-%m-%dT%H:%M:%S%.f%z", "%Y-%m-%d %H:%M:%S%.f%z"];
+const DATETIME_OFFSET: [&str; 3] = [
+    "%Y-%m-%dT%H:%M:%S%.f%z",
+    "%Y-%m-%d %H:%M:%S%.f%z",
+    "%Y-%m-%dT%H:%M%z",
+];
 const DATETIME: [&str; 3] = [
     "%Y-%m-%dT%H:%M:%S%.f",
     "%Y-%m-%d %H:%M:%S%.f",
@@ -282,19 +286,20 @@ pub(crate) fn parse_time(s: &str) -> Result<NaiveTime, Unread> {
 /// The date and time that the text `s` of a document writes, in UTC
 /// where it has an offset: RFC 3339, the same with a space for the `T`,
 /// or without an offset; seconds with a fraction up to nanoseconds, or
-/// no seconds (`2024-03-09T07:30`); the year as in [`parse_date`]. Else
+/// no seconds (`2024-03-09T07:30`, `2024-03-09T07:30Z`); the year as in [`parse_date`]. Else
 /// the message of the decoder's error: a second 60 is a leap second,
 /// which is refused, and a text written so whose field is out of its
 /// range says which.
 pub(crate) fn parse_datetime(s: &str) -> Result<NaiveDateTime, std::string::String> {
     let signed = signed_year(s);
     let read = &*signed;
+    let zoned = numeric_offset(read);
     let offset = DATETIME_OFFSET.into_iter();
     let naive = DATETIME.into_iter();
     let dt = chrono::DateTime::parse_from_rfc3339(read)
         .ok()
         .into_iter()
-        .chain(offset.filter_map(|f| chrono::DateTime::parse_from_str(read, f).ok()))
+        .chain(offset.filter_map(|f| chrono::DateTime::parse_from_str(&zoned, f).ok()))
         .map(|dt| dt.naive_utc())
         .chain(naive.filter_map(|f| NaiveDateTime::parse_from_str(read, f).ok()))
         .next();
@@ -308,21 +313,26 @@ pub(crate) fn parse_datetime(s: &str) -> Result<NaiveDateTime, std::string::Stri
     }
 }
 
+/// `read` with an offset `Z` written as `+00:00`, which chrono's `%z`
+/// reads.
+fn numeric_offset(read: &str) -> std::borrow::Cow<'_, str> {
+    match read.strip_suffix(['Z', 'z']) {
+        Some(before) => format!("{before}+00:00").into(),
+        None => read.into(),
+    }
+}
+
 /// Why `s` (`read` with its year signed as [`parse_date`] reads it),
 /// written as a date and time with or without an offset, is none: the
-/// field out of its range. `None` for a text not written so. An offset
-/// `Z` is read as `+00:00`, which chrono's `%z` reads.
+/// field out of its range. `None` for a text not written so.
 fn datetime_out_of_range(s: &str, read: &str) -> Option<std::string::String> {
     if datetime_written(s) != Some("") {
         return None;
     }
-    let zulu = match read.strip_suffix(['Z', 'z']) {
-        Some(before) => format!("{before}+00:00"),
-        None => read.to_string(),
-    };
+    let zoned = numeric_offset(read);
     let offset = DATETIME_OFFSET.into_iter().filter_map(|pattern| {
-        let err = chrono::DateTime::parse_from_str(&zulu, pattern).err()?;
-        Some((pattern, err, &*zulu))
+        let err = chrono::DateTime::parse_from_str(&zoned, pattern).err()?;
+        Some((pattern, err, &*zoned))
     });
     let naive = DATETIME.into_iter().filter_map(|pattern| {
         let err = NaiveDateTime::parse_from_str(read, pattern).err()?;
@@ -2425,7 +2435,7 @@ mod tests {
             Some("2026-10-19 13:14:00")
         );
         assert_eq!(datetime("2026-10-19").as_deref(), None);
-        // A year as silt shows it: five digits without a sign, or a sign.
+        // A year of five digits without a sign, and one with a sign.
         let date = |s: &str| parse_date(s).map(|d| d.to_string()).ok();
         assert_eq!(date("12026-01-02").as_deref(), Some("+12026-01-02"));
         assert_eq!(date("-001-01-02").as_deref(), Some("-0001-01-02"));

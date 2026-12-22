@@ -285,26 +285,11 @@ builtins! {
     }
 
     fn lines(s: &str) -> Vec<Value> {
-        // Split on '\n' only. A trailing '\n' must NOT produce an empty
-        // final element (matches user expectation: "a\nb\n".lines() ==
-        // ["a", "b"]). Also strip a trailing '\r' from each line to
-        // normalise \r\n line endings. Empty input yields [] (matches
-        // Rust's str::lines and Python's str.splitlines).
-        if s.is_empty() {
-            return Vec::new();
-        }
-        let mut lines: Vec<Value> = Vec::new();
-        let mut iter = s.split('\n').peekable();
-        while let Some(part) = iter.next() {
-            // If this is the final empty segment that comes from a
-            // trailing '\n', drop it.
-            if part.is_empty() && iter.peek().is_none() && s.ends_with('\n') {
-                break;
-            }
-            let trimmed = part.strip_suffix('\r').unwrap_or(part);
-            lines.push(Value::string(trimmed));
-        }
-        lines
+        // The one rule of a line, `io.read_line`'s: a trailing `\n` ends
+        // the last line and starts none.
+        s.split_inclusive('\n')
+            .map(|line| Value::string(super::stdin::without_line_end(line)))
+            .collect()
     }
 
     // A predicate: an offset that is not in the string is `false`, not

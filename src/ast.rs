@@ -379,8 +379,9 @@ pub enum PatternKind {
     FloatRange(f64, f64),
     /// Map pattern: #{ "key": value } — keys are string literals, not identifiers
     Map(Vec<(String, Span, Pattern)>),
-    /// Pin pattern: ^name -- matches against the existing variable's value
-    Pin(Symbol),
+    /// Pin pattern: ^name -- matches against the existing variable's
+    /// value; with the span of the name.
+    Pin(Symbol, Span),
     /// `pattern as name`: what `pattern` matches, with the whole value
     /// also bound to `name`. An or-pattern stands in parentheses in
     /// front of the `as`: `(A | B) as x`.
@@ -470,6 +471,45 @@ impl TypeExpr {
                 each(name, at, applied);
             }
         });
+    }
+}
+
+/// A piece of written types, as the resolver read them ([`type_parts`]):
+/// each with how many types it is made of.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum TypePart {
+    Def(crate::defs::DefId, usize),
+    Name(Symbol, usize),
+    Tuple(usize),
+    Function(usize),
+    SelfType,
+}
+
+/// Add the pieces of `types` to `parts`: equal lists of pieces are equal
+/// types, and two names of one definition are one type.
+pub(crate) fn type_parts(types: &[TypeExpr], parts: &mut Vec<TypePart>) {
+    for te in types {
+        let named = |name: Symbol, args: usize| match te.res {
+            Some(Res::Def(id)) => TypePart::Def(id, args),
+            _ => TypePart::Name(name, args),
+        };
+        match &te.kind {
+            TypeExprKind::Named { name, .. } => parts.push(named(*name, 0)),
+            TypeExprKind::Generic { name, args, .. } => {
+                parts.push(named(*name, args.len()));
+                type_parts(args, parts);
+            }
+            TypeExprKind::Tuple(elems) => {
+                parts.push(TypePart::Tuple(elems.len()));
+                type_parts(elems, parts);
+            }
+            TypeExprKind::Function(params, ret) => {
+                parts.push(TypePart::Function(params.len()));
+                type_parts(params, parts);
+                type_parts(std::slice::from_ref(ret), parts);
+            }
+            TypeExprKind::SelfType => parts.push(TypePart::SelfType),
+        }
     }
 }
 
@@ -1334,7 +1374,7 @@ impl Pattern {
             | PatternKind::StringLit(_)
             | PatternKind::Range(..)
             | PatternKind::FloatRange(..)
-            | PatternKind::Pin(_) => ControlFlow::Continue(()),
+            | PatternKind::Pin(..) => ControlFlow::Continue(()),
             PatternKind::Tuple(ps)
             | PatternKind::Or(ps)
             | PatternKind::Constructor { args: ps, .. } => ps.iter().try_for_each(f),

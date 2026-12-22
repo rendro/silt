@@ -4,7 +4,9 @@
 -- fills it; a text that is no URL is its own error; a field that only a
 -- json document fills (a record, a map, a tuple, a type with a
 -- `json.Decode` impl) says so, a list of one that an array of documents
--- fills too; a NULL, and what a json document holds, say nothing more.
+-- fills too; a NULL, what a json document holds, and a value that does
+-- not fit though its column has the right type, say nothing more. A
+-- column whose name SQL would read as another is named in quotes.
 import list
 import postgres
 
@@ -23,7 +25,14 @@ fn main() {
     postgres.TypeMismatch("metas", "List(Meta)", "text[]"),
     postgres.TypeMismatch("metas", "List(Option(Meta))", "int4[]"),
     postgres.TypeMismatch("grid", "List(List(Meta))", "int4[]"),
+    postgres.TypeMismatch("order", "Int", "text"),
+    postgres.TypeMismatch("Id", "Int", "text"),
     postgres.TypeMismatch("meta", "Meta", "NULL"),
+    postgres.TypeMismatch("r", "Float", "NaN"),
+    postgres.TypeMismatch("r", "json.Value", "NaN"),
+    postgres.TypeMismatch("t", "time.Time", "24:00:00"),
+    postgres.TypeMismatch("d", "time.Date", "a date out of Date's range"),
+    postgres.TypeMismatch("x", "List(Int)", "int8[] with 2 dimensions"),
     postgres.TypeMismatch("meta", "Meta", "jsonb: expected a record at n"),
   ]
   mismatches |> list.each { e -> println("{e}") }

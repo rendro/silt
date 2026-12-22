@@ -40,7 +40,7 @@ its result are decoded into a record type the program declares (or into
 | `cursor` | `(postgres.PgTx, String, p, Int, type r) -> Result(postgres.PgCursor(r), postgres.PostgresError)` | Declare a server-side cursor with batch size |
 | `cursor_next` | `(postgres.PgCursor(r)) -> Result(List(r), postgres.PostgresError)` | Fetch the next batch of decoded rows from a cursor |
 | `cursor_close` | `(postgres.PgCursor(r)) -> Result((), postgres.PostgresError)` | Release a cursor and its underlying connection |
-| `listen` | `(postgres.PgPool, String) -> Result(Channel(postgres.Notification), postgres.PostgresError)` | LISTEN on a channel; delivers async notifications |
+| `listen` | `(postgres.PgPool, String) -> Result(Channel(Result(postgres.Notification, postgres.PostgresError)), postgres.PostgresError)` | LISTEN on a channel; delivers async notifications |
 | `notify` | `(a, String, String) -> Result((), postgres.PostgresError)` | NOTIFY a channel with a payload |
 
 The first argument of `query`, `execute`, `stream` and `notify` (`a`
@@ -320,10 +320,10 @@ fn main() -> Result((), postgres.PostgresError) {
 ## `postgres.listen`
 
 ```
-postgres.listen(pool: postgres.PgPool, channel: String) -> Result(Channel(postgres.Notification), postgres.PostgresError)
+postgres.listen(pool: postgres.PgPool, channel: String) -> Result(Channel(Result(postgres.Notification, postgres.PostgresError)), postgres.PostgresError)
 ```
 
-Listens on the PostgreSQL channel `channel` and gives a channel that receives a `Notification` (`channel`, `payload`, and `pid`, the session that sent it) for each `NOTIFY` on it. The listener holds one of the pool's connections until its channel is closed, or its pool (`postgres.close`, which closes the channel). See [LISTEN / NOTIFY](#listen--notify).
+Listens on the PostgreSQL channel `channel` and gives a channel that receives `Ok(Notification)` (`channel`, `payload`, and `pid`, the session that sent it) for each `NOTIFY` on it, and `Err(Closed)` as its last element if the connection is lost. The listener holds one of the pool's connections until its channel is closed, or its pool (`postgres.close`, which closes the channel). See [LISTEN / NOTIFY](#listen--notify).
 
 ```silt
 import channel
@@ -334,7 +334,8 @@ fn main() -> Result((), postgres.PostgresError) {
   let events = postgres.listen(pool, "orders")?
   postgres.notify(pool, "orders", "order 42 paid")?
   match channel.receive(events) {
-    Some(n) -> println("{n.channel}: {n.payload}")
+    Some(Ok(n)) -> println("{n.channel}: {n.payload}")
+    Some(Err(e)) -> println("the listener was lost: {e}")
     None -> println("the listener ended")
   }
   channel.close(events)
@@ -395,10 +396,12 @@ value:
 | `Int`, `Float`, `Bool`, `String` | its text (a `Float` keeps its point: `2.0`, which no integer column takes) |
 | `Bytes` | `bytea`'s hex text, `\x00ff` |
 | `Date`, `Time`, `DateTime` | silt's text of it: `2026-10-13`, `01:02:03`; a `DateTime` in UTC, `2026-10-13T01:02:03+00`; a year before 1 as a year BC, `0044-03-15 BC` |
+| `url.Url` | its whole text, as `url.to_string` gives it, its user and password included; into a `json` or `jsonb` column, send `json.stringify(u)` |
 | `time.Instant` | a `timestamptz`: its date and time in UTC, as a `DateTime` is sent (`2026-11-01T06:00:00.123+00`); into a `json` or `jsonb` column, send `json.stringify(at)` |
 | a `List` | an array (`{"1","2"}`) where the statement's parameter is an array (`id = ANY($1)`), and JSON anywhere else |
 | a variant without fields | its name, as a `String` is sent (so `Active` goes into a `text` column, or a postgres enum with the label `Active`); like a `String`, it is no JSON for a `json` or `jsonb` column: there, send it in a record or as a `json.Value` |
 | a record, a `Map`, a tuple, a variant with fields, a `json.Value` | JSON, as `json.stringify` writes it (`json.Null` is the JSON `null`, not SQL `NULL`) |
+| `time.Duration` | the JSON of its record, `{"ns":1500000000}`, which no `interval` column takes: write `make_interval(secs => $1)` and send the seconds as a `Float` |
 | a value of a type with a written [`json.Encode`](json.md#jsonencode) impl | the `json.Value` its `encode` gives, sent as a `json.Value` is (JSON), wherever the value is in the parameter |
 
 A `DateTime` read from a `timestamptz` (in UTC, see the table of
@@ -485,7 +488,8 @@ the fields once per result, before the statement runs:
   its values (an `Int` field is not filled from a `float8` column even
   where the value is `2.0`). The error shown, `"{e}"`, says how to go on:
   ``postgres type mismatch on column `id`: expected Int, got float8;
-  cast it in SQL, for example id::bigint``, to a column type that fills
+  cast it in SQL, for example id::bigint`` (`"order"::bigint`, a name SQL
+  would read as another in quotes), to a column type that fills
   the field (`bigint`, `float8`, `text`, `boolean`, `bytea`, `date`,
   `time`, `timestamp`; an array of it for a list). A field that only a json
   document fills (a record, a map, a tuple, a type with a `json.Decode`
@@ -509,11 +513,11 @@ any other field with nothing, `Err(TypeMismatch(column, field type,
 `TypeMismatch(column, field type, "NaN")` (or `"Infinity"`,
 `"-Infinity"`); an array of more dimensions, or of fewer, than the
 field's list has levels is `TypeMismatch(column, "List(List(Int))",
-"int4[] with 1 dimension")`. The message of each says to cast the
-column in SQL, but that of a `NULL` does not, nor that of anything a
-`json` or `jsonb` column holds, nor that of a text that is no URL for a
-`url.Url` field: the URL's own error is the message,
-`TypeMismatch("u", "url.Url", "invalid url.Url: ...")`. A failed decode is never a value: it is
+"int4[] with 1 dimension")`; a text that is no URL, for a `url.Url`
+field, is `TypeMismatch("u", "url.Url", "invalid url.Url: ...")`, the
+URL's own error. The message of these names no cast, as the column has
+the right type already: only a `NaN` or an `Infinity` in a
+`json.Value` row can be cast, to `text`. A failed decode is never a value: it is
 the call's `Err`.
 
 | Column type | Field types it fills | In a `json.Value` row |
@@ -540,7 +544,9 @@ document that does not fit its field is `TypeMismatch(column, field
 type, "jsonb: <why>")`, with the column's type and why as
 `json.parse` says it, the line and column in the document and the path of
 the value there: `TypeMismatch("doc", "Meta", "jsonb: json type mismatch at
-line 1, column 11: expected Int, got string at level")`. Every other type (`interval`, `timetz`, `inet`, `money`, ...)
+line 1, column 11: expected Int, got string at level")`. So is a
+document the server takes and silt does not read: one of more than 127
+levels, or with half a surrogate pair (`"\ud83d"`). Every other type (`interval`, `timetz`, `inet`, `money`, ...)
 fills no field, and is an error in a `json.Value` row as well: cast it
 in SQL, `col::text`.
 
@@ -817,13 +823,17 @@ commit/rollback, which cleans up).
 ## LISTEN / NOTIFY
 
 `postgres.listen(pool, "channel_name")` returns a `Channel` that
-delivers a `postgres.Notification` record for every NOTIFY on that
+delivers `Ok(postgres.Notification)` for every NOTIFY on that
 PostgreSQL channel: its `channel`, its `payload`, and `pid`, the process
 id of the session that sent it. The listener holds one of the pool's
 connections until its channel is closed: while it is open, the pool has
 one connection fewer for statements (with `max_pool_size` 1, a
 statement waits the pool's 30 seconds and is `Timeout`). `postgres.close`
 of its pool closes the channel too: a task that waits on it gets `None`.
+When the connection is lost (the server restarts, the network fails), the
+channel's last element is `Err(Closed)`, and `None` comes after it: listen
+again, and read again what the notifications tell of, since those sent in
+between are gone.
 A notification may come at any time, so a task that waits on the channel
 is never judged deadlocked; and a listener keeps no program going: a
 program ends when `main` returns, whether or not it closed its listeners.
@@ -933,6 +943,13 @@ plaintext on handshake failure. A silt program whose URL is just
 `postgres://user@host/db` now requires a valid, hostname-matching TLS
 cert — or an explicit opt-out via `?sslmode=disable`.
 
+`sslrootcert=/path/ca.pem` names a file of root certificates in PEM, for
+a server whose certificate a private authority signed: each certificate
+of the file is trusted, besides the system's own. A client certificate
+is not supported: a connection string with `sslcert` or `sslkey` is
+`Err(Connect("postgres: invalid URL: sslcert is not supported: ..."))`,
+and nothing is sent to the server.
+
 Every mode that requires encryption (the default, `require`,
 `verify-ca`, `verify-full`) refuses a server without TLS: the connect
 is `Tls(msg)`, and nothing more is sent to the server. Only `prefer`
@@ -958,6 +975,8 @@ concrete reason otherwise.
 **Recommended**:
 - `postgres://user:pw@host/db` (nothing after the path) — safe default.
 - `postgres://user:pw@host/db?sslmode=verify-full` — explicit, same behaviour.
+- `postgres://user:pw@host/db?sslrootcert=/path/ca.pem` — a server with a
+  private authority's certificate.
 - `postgres://user:pw@host/db?sslmode=disable` — local dev / Unix socket.
 - Use `verify-ca` only when DNS / hostname configuration makes
   `verify-full` impractical.

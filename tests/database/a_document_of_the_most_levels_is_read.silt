@@ -1,0 +1,104 @@
+-- A `json` or `jsonb` cell of 127 levels, the most silt's reader takes,
+-- is read into every type that goes down it: `json.Value`, and types
+-- that hold themselves in an `Option`, a list, a map, a tuple and a
+-- variant (126 where two levels at a time are one too many). So by
+-- `postgres.query` and `postgres.stream`. (The rows are decoded on a
+-- thread of the I/O pool, whose stack was too small for them in a debug
+-- build: the process aborted.)
+import env
+import json
+import list
+import map
+import postgres
+import stream
+
+type InOption {
+  a: Option(InOption),
+}
+
+type InList {
+  a: List(InList),
+}
+
+type InMap {
+  a: Map(String, InMap),
+}
+
+type InTuple {
+  a: Option((Int, InTuple)),
+}
+
+type Tree {
+  Leaf,
+  Node(Option(Tree)),
+}
+
+type InVariant {
+  t: Option(Tree),
+}
+
+type Row(a) {
+  v: a,
+}
+
+fn url() -> String {
+  match env.get("SILT_TEST_POSTGRES_URL") {
+    Some(url) -> url
+    None -> ""
+  }
+}
+
+-- `times` times `open`, then `bottom`, then `times` times `close`.
+fn nested(times: Int, open: String, bottom: String, close: String) -> String {
+  "SELECT (repeat('{open}', {times}) || '{bottom}' || repeat('{close}', {times}))::jsonb AS v"
+}
+
+fn value_levels(v: json.Value, above: Int) -> Int {
+  match v {
+    json.Array([inner]) -> value_levels(inner, above + 1)
+    json.Array(_) -> above + 1
+    json.Object(fields) -> match map.get(fields, "a") {
+      Some(inner) -> value_levels(inner, above + 1)
+      None -> above + 1
+    }
+    _ -> above
+  }
+}
+
+fn option_records(r: InOption, above: Int) -> Int {
+  match r.a {
+    Some(inner) -> option_records(inner, above + 1)
+    None -> above + 1
+  }
+}
+
+fn main() -> Result((), postgres.PostgresError) {
+  let db = postgres.connect(url())?
+  let arrays = nested(127, "[", "", "]")
+  let objects = nested(127, """{"a":""", "1", "}")
+  let values = postgres.query(db, arrays, (), Row(json.Value))?
+  println("arrays: {list.map(values) { row -> value_levels(row.v, 0) }}")
+  let values = postgres.query(db, objects, (), Row(json.Value))?
+  println("objects: {list.map(values) { row -> value_levels(row.v, 0) }}")
+
+  let options = nested(127, """{"a":""", "null", "}")
+  let rows = postgres.query(db, options, (), Row(InOption))?
+  println("query: {list.map(rows) { row -> option_records(row.v, 0) }}")
+  let streamed = postgres.stream(db, options, (), Row(InOption))?
+  println("stream: {list.map(stream.collect(streamed)) { row -> match row {
+    Ok(row) -> option_records(row.v, 0)
+    Err(_) -> 0
+  } }}")
+
+  let lists = nested(63, """{"a":[""", "", "]}")
+  println("lists: {list.length(postgres.query(db, lists, (), Row(InList))?)}")
+  let maps = nested(62, """{"a":{"k":""", """{"a":{}}""", "}}")
+  println("maps: {list.length(postgres.query(db, maps, (), Row(InMap))?)}")
+  let tuples = nested(63, """{"a":[1,""", """{"a":null}""", "]}")
+  println("tuples: {list.length(postgres.query(db, tuples, (), Row(InTuple))?)}")
+  let variants = nested(63, """{"variant":"Node","fields":[""", "null", "]}")
+  let within = "SELECT jsonb_build_object('t', v) AS v FROM ({variants}) AS inner_row"
+  println("variants: {list.length(postgres.query(db, within, (), Row(InVariant))?)}")
+  postgres.close(db)
+  Ok(())
+}

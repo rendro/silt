@@ -106,7 +106,7 @@ rendered string.
 | `InvalidResponse(msg)` | `String` | what the server sent is no HTTP (a status line that is none, a chunk length that is no number, `content-length` headers that disagree or a length that is no number, a redirect with two locations, a head that is too large, a body that says it is packed and, though all of it arrived, does not unpack: no bytes at all among them), or its body is larger than 10,000,000 bytes. Also a proxy (see [Proxies](#proxies)) that answers no HTTP |
 | `ClosedEarly` | — | the server went away before the response was complete, head or body, packed or not |
 | `TooManyRedirects` | — | `http.get` or `http.request` was redirected more than ten times |
-| `Other(msg)` | `String` | any other failure: a header name or value of the request that is none, a header given twice (in two cases of its name), a `Host` or `Authorization` that is no ASCII text |
+| `Other(msg)` | `String` | any other failure: a header name or value of the request that is none, a header given twice (in two cases of its name) |
 
 Which variant a failure is, is decided by the kind of failure the
 transport reports, never by the wording of its message: the message is
@@ -216,7 +216,9 @@ the server sent, with one exception:
 - A body of more than 10,000,000 bytes (the limit of what one read
   from the network may take, as for `tcp.read_exact`), counted as the
   program would get it, is
-  `Err(InvalidResponse(_))`: no part of it is returned.
+  `Err(InvalidResponse(_))`: no part of it is returned. To fetch a
+  larger file, ask for it in pieces, each with a `range` header
+  (`bytes=0-9999999`), of a server that answers `206`.
 
 Every request says who sends it, `user-agent: silt/<version>` (the
 version of `silt` that runs the program).
@@ -296,8 +298,11 @@ body goes whole, with its own length, and the connection is the client's.
 A header's name is the same in any case: two keys of `headers` that
 differ only in case (`User-Agent` and `user-agent`) are one header given
 twice, and the request is `Err(Other("the header user-agent is given
-twice"))`; so is a `Host` or an `Authorization` that is no ASCII text
-(`Err(Other("the header host is no ASCII text"))`). Nothing is sent then.
+twice"))`. A value holds printable ASCII characters, spaces and tabs; one
+with any other character (a line end, `é`) is `Err(Other("the value of the
+header x-name cannot be sent: ..."))`, and a name that is none, such as
+one with a space or an empty one, `Err(Other("\"x y\" is no name of a
+header"))`. Nothing is sent then.
 
 The user and password of the URL (`url.with_user`, `url.with_password`,
 which escape them) are sent as `authorization: Basic ...` (RFC 7617),
@@ -625,6 +630,11 @@ server's own answers, such as a `405` or a `503`, are a word of text and
 say `text/plain; charset=UTF-8`.) There is no `Server` header.
 
 ### Limits
+
+A body is held whole, a request's, a response's and a handler's: there is
+no streamed one. A file larger than 10,000,000 bytes is sent or fetched in
+pieces (`range` requests), or over [tcp](tcp.md), whose
+`stream.tcp_chunks` and `stream.write_to_tcp` take a stream of any size.
 
 | Limit | | Beyond it |
 |---|---|---|

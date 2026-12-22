@@ -1,0 +1,17 @@
+error[lex]: number literal out of range (nearer to 0 than any other Float: write `0.0`)
+ --> float_literal__that_reads_as_zero_is_refused.silt:4:11
+   |
+ 4 |   println(1e-400)
+   |           ^^^^^^ number literal out of range (nearer to 0 than any other Float: write `0.0`)
+
+error[lex]: number literal out of range (nearer to 0 than any other Float: write `0.0`)
+ --> float_literal__that_reads_as_zero_is_refused.silt:5:12
+   |
+ 5 |   println(-0.000_1e-330)
+   |            ^^^^^^^^^^^^ number literal out of range (nearer to 0 than any other Float: write `0.0`)
+
+error[lex]: number literal out of range (nearer to 0 than any other Float: write `0.0`)
+ --> float_literal__that_reads_as_zero_is_refused.silt:7:5
+   |
+ 7 |     2e-324 -> println("a")
+   |     ^^^^^^ number literal out of range (nearer to 0 than any other Float: write `0.0`)

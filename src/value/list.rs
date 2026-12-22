@@ -123,6 +123,99 @@ pub(super) const FLAT_MOST: usize = 64;
 /// joined; putting an element in, some 30 nanoseconds.
 const PUSHED_MOST: usize = 1024;
 
+/// The tree of a long list, and how worn it is.
+///
+/// Where two trees are joined `imbl` leaves a leaf or two of a few
+/// elements, and joins at one place, again and again (an element put
+/// into the middle), leave one there each time: the next join goes
+/// through all of them, and an element is further from the root. So the
+/// joins that made a tree are counted, and one that is worn
+/// ([`joins_most`]) is packed: written into a new tree, once, which is
+/// kept with it for every change that starts from it.
+#[derive(Default)]
+pub(crate) struct Tree {
+    of: Vector<Value>,
+    joins: usize,
+    packed: OnceLock<Vector<Value>>,
+}
+
+/// The joins after which a tree of `len` elements is packed. Packing
+/// copies `len` elements, so some 30 a join, or for a list of ten
+/// million ten thousand, where the join itself copies some 4,000.
+///
+/// Measured 2026-12-22 on `imbl` 7.1 alone, an element put into the
+/// middle of a list of `n` 4,000 times: never packed, the leaves grew
+/// from 126 to 3,747 (`n` = 8,000) and from 501 to 3,555 (32,000), and
+/// the memory a join takes from 72 KB to 155 KB and from 79 to 145.
+fn joins_most(len: usize) -> usize {
+    (64 + len / 32).min(1024)
+}
+
+impl std::ops::Deref for Tree {
+    type Target = Vector<Value>;
+
+    fn deref(&self) -> &Vector<Value> {
+        &self.of
+    }
+}
+
+impl FromIterator<Value> for Tree {
+    fn from_iter<I: IntoIterator<Item = Value>>(items: I) -> Tree {
+        Tree {
+            of: items.into_iter().collect(),
+            ..Tree::default()
+        }
+    }
+}
+
+impl Tree {
+    /// The `len` elements from `start`, in a tree of their own that
+    /// shares all but its edges with this one, or with this one packed.
+    /// It has its share of the joins, rounded up, so that two halves
+    /// have no fewer than the whole.
+    fn part(&self, start: usize, len: usize) -> Tree {
+        let (of, joins) = match self.joins < joins_most(self.len()) {
+            true => (&self.of, (self.joins * len).div_ceil(self.len().max(1))),
+            false => {
+                let packed = self.packed.get_or_init(|| {
+                    copied(self.len());
+                    self.iter().cloned().collect()
+                });
+                (packed, 0)
+            }
+        };
+        let mut part = match start {
+            0 => of.clone(),
+            _ => of.skip(start),
+        };
+        part.truncate(len);
+        Tree {
+            of: part,
+            joins,
+            packed: OnceLock::new(),
+        }
+    }
+
+    /// The elements, to change where they are.
+    fn change(&mut self) -> &mut Vector<Value> {
+        self.packed.take();
+        &mut self.of
+    }
+
+    /// Put the elements of `other` after these.
+    fn join(&mut self, other: Tree) {
+        self.joins += other.joins + 1;
+        self.change().append(other.of);
+    }
+
+    /// Take out the element at `index`: one that is not at an end is
+    /// where the tree is split and joined again.
+    fn remove(&mut self, index: usize) {
+        self.joins += usize::from(index > 0 && index + 1 < self.len());
+        self.change().remove(index);
+    }
+}
+
 /// A list.
 #[derive(Clone)]
 pub struct List(Stored);
@@ -480,9 +573,7 @@ impl List {
                     (false, LongItems::Side { items, .. }) => {
                         List::from(items[start + from..start + to].to_vec())
                     }
-                    (false, LongItems::Tree(tree)) => {
-                        List::of_tree(part_of(tree, start + from, len))
-                    }
+                    (false, LongItems::Tree(tree)) => List::of_tree(tree.part(start + from, len)),
                 }
             }
             Form::Long { long, start, .. } => List::of_long(long.clone(), start + from, len),
@@ -538,8 +629,9 @@ impl List {
             }
             let mut tree = other.to_tree();
             copied(self.len());
+            let of = tree.change();
             for item in self.iter().rev() {
-                tree.push_front(item);
+                of.push_front(item);
             }
             tree
         } else if other.len() <= PUSHED_MOST {
@@ -548,11 +640,11 @@ impl List {
             }
             let mut tree = self.to_tree();
             copied(other.len());
-            tree.extend(other.iter());
+            tree.change().extend(other.iter());
             tree
         } else {
             let mut tree = self.to_tree();
-            tree.append(other.to_tree());
+            tree.join(other.to_tree());
             tree
         };
         Ok(List::of_tree(tree))
@@ -573,7 +665,7 @@ impl List {
         }
         let mut tree = self.to_tree();
         copied(1);
-        tree.push_front(value);
+        tree.change().push_front(value);
         Ok(List::of_tree(tree))
     }
 
@@ -592,7 +684,7 @@ impl List {
         }
         let mut tree = self.to_tree();
         copied(1);
-        tree.push_back(value);
+        tree.change().push_back(value);
         Ok(List::of_tree(tree))
     }
 
@@ -635,7 +727,7 @@ impl List {
             return None;
         };
         match long.get_mut()? {
-            LongItems::Tree(tree) if tree.len() == *len => Some((tree, len)),
+            LongItems::Tree(tree) if tree.len() == *len => Some((tree.change(), len)),
             LongItems::Tree(_) | LongItems::Side { .. } => None,
         }
     }
@@ -752,7 +844,7 @@ impl List {
         }
         let mut tree = self.to_tree();
         copied(1);
-        tree.set(index, value);
+        tree.change().set(index, value);
         Ok(Some(List::of_tree(tree)))
     }
 
@@ -921,7 +1013,7 @@ impl List {
     }
 
     /// The list of the elements of `tree`.
-    fn of_tree(tree: Vector<Value>) -> List {
+    fn of_tree(tree: Tree) -> List {
         let len = tree.len();
         List::of_long(Long::from(LongItems::Tree(tree)), 0, len)
     }
@@ -955,19 +1047,17 @@ impl List {
     /// The elements, in a tree of their own that a change may be made
     /// to: the tree the list keeps them in, or the part of it the list
     /// is, which shares all of it but its edges with it.
-    fn to_tree(&self) -> Vector<Value> {
+    fn to_tree(&self) -> Tree {
         match self.form() {
             Form::Long { long, start, len } => match &**long {
-                LongItems::Tree(tree) => part_of(tree, start, len),
+                LongItems::Tree(tree) => tree.part(start, len),
                 // (The tree of a list made in one go is made once, and
                 // the next change starts from it too.)
-                LongItems::Side { items, tree } => {
-                    let tree = tree.get_or_init(|| {
-                        copied(items.len());
-                        items.iter().cloned().collect()
-                    });
-                    part_of(tree, start, len)
-                }
+                LongItems::Side { items, tree } => (tree.get_or_init(|| {
+                    copied(items.len());
+                    items.iter().cloned().collect()
+                }))
+                .part(start, len),
             },
             Form::Items { .. } | Form::Ints { .. } => {
                 copied(self.len());
@@ -1032,16 +1122,6 @@ impl List {
             }
         }
     }
-}
-
-/// The `len` elements of `tree` from `start`, as a tree of their own.
-fn part_of(tree: &Vector<Value>, start: usize, len: usize) -> Vector<Value> {
-    let mut part = match start {
-        0 => tree.clone(),
-        _ => tree.skip(start),
-    };
-    part.truncate(len);
-    part
 }
 
 /// Count a change of a list in a tree that copies a part of the tree

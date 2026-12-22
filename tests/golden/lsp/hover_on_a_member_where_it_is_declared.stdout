@@ -1,0 +1,32 @@
+> hover 13:6
+```silt
+fn area(self, scale: Int) -> Int
+```
+
+---
+
+The area, in squares.
+> hover 16:6
+```silt
+fn area(self, scale: Int) -> Int
+```
+
+---
+
+The area, in squares.
+> hover 18:16
+```silt
+Conf.limit: List(a)
+```
+> hover 20:7
+```silt
+Fn(b, c) -> (c, b)
+```
+> hover 20:13
+```silt
+b
+```
+> hover 20:16
+```silt
+c
+```

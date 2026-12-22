@@ -1,0 +1,17 @@
+> rename 7:9 want
+a_pin_in_parentheses_is_its_name.silt:7:9-7:10 => want
+a_pin_in_parentheses_is_its_name.silt:9:8-9:9 => want
+a_pin_in_parentheses_is_its_name.silt:10:10-10:11 => want
+a_pin_in_parentheses_is_its_name.silt:11:9-11:10 => want
+> references 9:8
+a_pin_in_parentheses_is_its_name.silt:7:9-7:10
+a_pin_in_parentheses_is_its_name.silt:9:8-9:9
+a_pin_in_parentheses_is_its_name.silt:10:10-10:11
+a_pin_in_parentheses_is_its_name.silt:11:9-11:10
+> highlight 10:10
+7:9-7:10
+9:8-9:9
+10:10-10:11
+11:9-11:10
+> prepare-rename 11:9
+11:9-11:10

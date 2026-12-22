@@ -1,0 +1,69 @@
+error[type]: `P` has the field `y` too
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:29:5
+    |
+ 29 | let P { x } = P { x: 1, y: 2 }
+    |     ^^^^^^^ `P` has the field `y` too
+  = help: write it, or `..` behind the last field for the rest
+
+error[type]: `User` has the field `admin` too
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:33:5
+    |
+ 33 |     User { name: "root" } -> "root"
+    |     ^^^^^^^^^^^^^^^^^^^^^ `User` has the field `admin` too
+  = help: write it, or `..` behind the last field for the rest
+
+error[type]: `User` has the field `admin` too
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:34:5
+    |
+ 34 |     User { name } -> name
+    |     ^^^^^^^^^^^^^ `User` has the field `admin` too
+  = help: write it, or `..` behind the last field for the rest
+
+error[type]: `P` has the field `x` too
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:38:10
+    |
+ 38 | fn param(P { y }: P) -> Int {
+    |          ^^^^^^^ `P` has the field `x` too
+  = help: write it, or `..` behind the last field for the rest
+
+error[type]: this pattern names no field of `P`, which has `x` and `y`
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:44:5
+    |
+ 44 |     P {} -> 1
+    |     ^^^^ this pattern names no field of `P`, which has `x` and `y`
+  = help: write `P { .. }` for any `P`
+
+error[type]: `P` has the field `y` too
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:49:18
+    |
+ 49 |   when let Some((P { x: 1 }, n)) = p else {
+    |                  ^^^^^^^^^^ `P` has the field `y` too
+  = help: write it, or `..` behind the last field for the rest
+
+error[type]: `Wide` has the fields `b`, `c` and `d` too
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:56:7
+    |
+ 56 |   let Wide { a, e } = w
+    |       ^^^^^^^^^^^^^ `Wide` has the fields `b`, `c` and `d` too
+  = help: write them, or `..` behind the last field for the rest
+
+error[type]: `Wide` has the fields `b`, `c`, `d` and 1 more too
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:57:7
+    |
+ 57 |   let Wide { a: b } = v
+    |       ^^^^^^^^^^^^^ `Wide` has the fields `b`, `c`, `d` and 1 more too
+  = help: write them, or `..` behind the last field for the rest
+
+error[type]: `Box` has the field `size` too
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:62:7
+    |
+ 62 |   let IntBox { held } = b
+    |       ^^^^^^^^^^^^^^^ `Box` has the field `size` too
+  = help: write it, or `..` behind the last field for the rest
+
+error[type]: `P` has the field `y` too
+ --> record_pattern_left_out__is_refused_wherever_a_pattern_stands.silt:69:15
+    |
+ 69 |   let sum = { P { x }, n -> x + n }
+    |               ^^^^^^^ `P` has the field `y` too
+  = help: write it, or `..` behind the last field for the rest

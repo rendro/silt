@@ -18,7 +18,9 @@
 //! old one is written: a rename that would capture another name, or be
 //! captured by one, is refused with the clash; so is a field name the
 //! type has already, and a name that an import would come to bind in a
-//! file where a local has it (the local would hide the import).
+//! file where a local has it (the local would hide the import). Whatever
+//! the way, a rename after which a name means something else or a new
+//! error is there is refused (see `rename_check.rs`).
 //! A record field written without its value (`P { x }`) is written out:
 //! renaming what it holds gives `P { x: new }`, since the field keeps
 //! its name; renaming the field gives `P { new: x }`, since the local
@@ -179,6 +181,13 @@ impl Server {
         if changes.is_empty() {
             return Ok(None);
         }
+        // The checks above name the clashes a rename commonly makes; what
+        // decides is the program the edits make.
+        if let Some(why) = self.rename_changes_the_program(&target, &new_name, &changes) {
+            return Err(invalid(format!(
+                "`{old_name}` cannot be renamed to `{new_name}`: {why}"
+            )));
+        }
         Ok(Some(WorkspaceEdit {
             changes: Some(changes),
             document_changes: None,
@@ -220,7 +229,8 @@ impl Server {
 
     /// Why renaming `target` from `old` to `new` would give the name, or
     /// take from it, a meaning that no other name has, if it would:
-    /// `Self` names only the type of a trait or an impl; a top-level
+    /// `Self` names only the type of a trait or an impl, `self` only the
+    /// receiver of a method; a top-level
     /// function named `main` is where a program starts; one whose name
     /// starts with `test_` or `skip_test_` is a test.
     fn fixed_meaning(&self, target: &Target, old: &str, new: &str) -> Option<String> {
@@ -230,6 +240,9 @@ impl Server {
                  they are for"
                     .to_string(),
             );
+        }
+        if new == "self" && !matches!(target, Target::Field { .. }) {
+            return Some("`self` is the name of a method's receiver".to_string());
         }
         if !self.is_top_level_fn(target) {
             return None;

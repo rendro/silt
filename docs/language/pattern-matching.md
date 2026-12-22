@@ -125,7 +125,8 @@ fn fizzbuzz(n) {
 
 ## Record Patterns
 
-Use `..` to ignore remaining fields:
+A record pattern names every field of its type, or ends in `..`, which
+stands for the fields it leaves out:
 
 ```silt
 fn greet(user) {
@@ -135,6 +136,10 @@ fn greet(user) {
   }
 }
 ```
+
+A pattern that leaves a field out without `..` is an error, so a field
+added to a type shows every pattern to look at: "`User` has the field
+`admin` too". `User { .. }` matches every `User`.
 
 ## List Patterns
 

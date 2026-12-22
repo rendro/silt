@@ -407,10 +407,25 @@ enum Runs<'a, const N: usize> {
     /// The elements of lists, in runs of them ([`List::runs`]) that
     /// may end in different places in each list.
     Elements([list::Runs<'a>; N]),
-    /// Lists that are answered for without their elements.
+    /// Values that are answered for without their parts.
     Done,
     /// Maps or sets: their parts are in no run.
     Not,
+}
+
+/// Whether the two values, whose heads are equal, have one storage of
+/// their parts.
+#[inline]
+fn share_parts(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::List(a), Value::List(b)) => a.shares(b),
+        (Value::Map(a), Value::Map(b)) => a.shares(b),
+        (Value::Set(a), Value::Set(b)) => a.shares(b),
+        (Value::Tuple(a), Value::Tuple(b)) => std::ptr::eq(&a[..], &b[..]),
+        (Value::Variant(a), Value::Variant(b)) => std::ptr::eq(a.fields(), b.fields()),
+        (Value::Record(a), Value::Record(b)) => std::ptr::eq(a.fields(), b.fields()),
+        _ => false,
+    }
 }
 
 /// The parts of `values`, whose heads are visited and of one kind with
@@ -425,6 +440,15 @@ fn runs<'a, const N: usize, V: Visit<N>>(
     // from their heads. One that is not has no parts here.)
     let mut runs: [&'a [Value]; N] = [&[]; N];
     match values[0] {
+        // (Every value equals itself, a `Float` too, which is never
+        // `nan`: values that share their parts are not gone through.)
+        _ if N > 1
+            && values[1..]
+                .iter()
+                .all(|value| share_parts(values[0], value)) =>
+        {
+            Continue(Runs::Done)
+        }
         Value::Tuple(_) | Value::Variant(_) | Value::VmClosure(_) => {
             let mut lens = [0; N];
             for ((run, len), value) in runs.iter_mut().zip(&mut lens).zip(values) {
@@ -819,6 +843,57 @@ impl Visit<2> for Order {
             true => Ordering::Less,
             false => Ordering::Greater,
         })
+    }
+}
+
+/// A comparison a program asks for (`==`, `<`, `Compare.compare`): the
+/// walk of `V`, which stops where it comes to a function (`None`).
+/// Neither `Equal` nor `Compare` is a function's, so the checker lets
+/// no program compare one; where it is wrong the program ends, and is
+/// not told that two closures are ordered by where they are.
+struct Asked<V>(V);
+
+impl<V: Visit<2>> Visit<2> for Asked<V> {
+    type Stop = Option<V::Stop>;
+
+    #[inline]
+    fn heads(&mut self, [a, b]: [&Value; 2]) -> ControlFlow<Self::Stop> {
+        if a.is_fn() || b.is_fn() {
+            return Break(None);
+        }
+        self.0.heads([a, b]).map_break(Some)
+    }
+
+    fn lens(&mut self, lens: [usize; 2]) -> ControlFlow<Self::Stop> {
+        self.0.lens(lens).map_break(Some)
+    }
+
+    fn lists(&mut self, lists: [&List; 2]) -> ControlFlow<Self::Stop, bool> {
+        self.0.lists(lists).map_break(Some)
+    }
+
+    fn uneven(&mut self, ended: [bool; 2]) -> ControlFlow<Self::Stop> {
+        self.0.uneven(ended).map_break(Some)
+    }
+}
+
+impl Value {
+    /// Whether the value equals `other`, for a program that asks;
+    /// `None` if the comparison comes to a function.
+    pub(crate) fn asked_eq(&self, other: &Value) -> Option<bool> {
+        match walk([self, other], &mut Asked(Equal)) {
+            Break(unequal) => unequal.map(|()| false),
+            Continue(()) => Some(true),
+        }
+    }
+
+    /// The order of the value and `other`, for a program that asks;
+    /// `None` if the comparison comes to a function.
+    pub(crate) fn asked_cmp(&self, other: &Value) -> Option<Ordering> {
+        match walk([self, other], &mut Asked(Order)) {
+            Break(unequal) => unequal,
+            Continue(()) => Some(Ordering::Equal),
+        }
     }
 }
 
