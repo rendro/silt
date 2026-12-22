@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use super::order::{is_ring, strong_parts};
 use crate::ast::*;
-use crate::defs::{DefId, DefKind, DefTable, Res};
+use crate::defs::{DefKind, DefTable, Res};
 use crate::diagnostic::{Code, Diagnostic};
 use crate::intern::{Symbol, resolve};
 use crate::source::{FileId, Span};
@@ -138,7 +138,7 @@ pub(crate) struct Earlier<'a> {
     /// The entry's own file.
     pub(crate) file: Option<FileId>,
     /// The global slot of a definition of an earlier entry.
-    pub(crate) slot_of: &'a dyn Fn(DefId) -> Option<u16>,
+    pub(crate) slot_of: &'a dyn Fn(crate::defs::DefId) -> Option<u16>,
     /// The slots the entry's functions take, by name.
     pub(crate) takes: HashMap<Symbol, u16>,
     /// The global slots of the earlier entries' `let`s of an element

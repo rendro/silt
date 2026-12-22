@@ -437,6 +437,7 @@ pub(crate) fn module_lines(module: &'static Module, block: bool) -> Vec<String> 
 
 /// The lines that state the prelude: its types, its opaque types and
 /// its functions, as [`module_lines`] writes a module's.
+#[cfg(any(test, feature = "test-hooks"))]
 fn prelude_lines() -> Vec<String> {
     let mut lines = declared_lines(super::PRELUDE_TYPES, None, false);
     lines.extend(
@@ -465,6 +466,7 @@ fn prelude_lines() -> Vec<String> {
 
 /// The signature block of a function of the prelude: `println(value:
 /// a) -> () where a: Display`.
+#[cfg(any(test, feature = "test-hooks"))]
 fn prelude_signature(row: &Row) -> String {
     row.signature.trim_start_matches("fn ").to_string()
 }
