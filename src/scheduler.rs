@@ -1139,12 +1139,14 @@ impl Scheduler {
         // (`ready`: not as late as when the thread has woken), or was
         // over at once.
         group.parking.fetch_add(1, Ordering::SeqCst);
-        // (A thread of a program that has exited begins no wait.)
-        let exited = || inner.exit.get().is_some();
+        // (As a task, a thread begins no wait once the program has exited
+        // or the tasks that it counts with are being stopped: whoever
+        // stops them has been through those that wait.)
+        let refused = || group.stopped.load(Ordering::SeqCst) || inner.exit.get().is_some();
         // What the code let go of before it waits is stopped first, as
         // for a task.
         run_deferred();
-        let resumed = match inner.parking.park(id, sleeper, wait, exited) {
+        let resumed = match inner.parking.park(id, sleeper, wait, refused) {
             Some((_, resumed)) => {
                 group.parking.fetch_sub(1, Ordering::SeqCst);
                 resumed
@@ -4465,6 +4467,29 @@ fn main() {
         assert_eq!(out.take(), "27527500\n");
         let looks = vm.scheduler().inner.looks.load(Ordering::SeqCst);
         assert!(looks <= 2 * 10_000, "{looks} looks for 10,000 values");
+    }
+
+    /// A thread that is not the program's own (one of the I/O pool that
+    /// sends the rows of a stream) and comes to a wait after the stop of
+    /// the tasks has been through those that wait gets no wait: nothing
+    /// would end it, and the stop waited for the thread for ever.
+    #[test]
+    fn a_thread_begins_no_wait_while_the_tasks_are_stopped() {
+        use crate::runtime::sync::{Arm, Wait};
+        let out = HostIo::buffer(&crate::vm::Buffer::new());
+        let scheduler = Arc::new(super::Scheduler::new(out));
+        let group = scheduler.inner.group(scheduler.current_owner());
+        group.stopped.store(true, Ordering::SeqCst);
+        let (tell, told) = std::sync::mpsc::channel();
+        let on_the_thread = scheduler.clone();
+        std::thread::spawn(move || {
+            let never = Arc::new(super::TaskHandle::new(0));
+            let wait = Wait::new(vec![Arm::Cell(never.done())]);
+            let ended = on_the_thread.block_thread(wait, super::Blocks::Thread);
+            let _ = tell.send(ended.is_err());
+        });
+        assert_eq!(told.recv_timeout(Duration::from_secs(20)), Ok(true));
+        assert_eq!(group.live.load(Ordering::SeqCst), 0);
     }
 
     /// A look at the tasks while a thread takes stops out of the queue

@@ -193,8 +193,8 @@ fn a_run_that_fails_where_success_is_expected_is_a_finding() {
         "main returned",
     );
     // A stage that fails and whose output nobody reads makes `silt run`
-    // fail.
-    let unread = "import stream\nlet s = stream.from_list([0]) |> stream.map { x -> 10 / x } |> stream.buffered(1)\nfn main() {\n  ()\n}\n";
+    // fail, if it has failed when `main` returns.
+    let unread = "import stream\nimport time\nlet s = stream.from_list([0]) |> stream.map { x -> 10 / x } |> stream.buffered(1)\nfn main() {\n  time.sleep(time.ms(500))\n}\n";
     assert_finding(
         verdict_with(unread, succeeds()),
         Kind::Expectation,
